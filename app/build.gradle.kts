@@ -1,4 +1,5 @@
 import com.google.gms.googleservices.GoogleServicesPlugin.MissingGoogleServicesStrategy
+import java.io.File
 import java.util.Base64
 
 plugins {
@@ -115,6 +116,8 @@ dependencies {
   implementation(libs.androidx.credentials.play.services)
   implementation(libs.googleid)
   implementation(libs.androidx.work.runtime.ktx)
+  implementation(libs.play.app.update)
+  implementation(libs.play.app.update.ktx)
   // implementation(libs.firebase.appcheck.recaptcha)
   // implementation(libs.firebase.appcheck.debug)
   implementation(libs.kotlinx.coroutines.android)
@@ -143,15 +146,51 @@ dependencies {
 }
 
 // Automatically materialize debug.keystore from debug.keystore.base64 on fresh clones / GitHub CI
-// where gitignored debug.keystore is absent. Never modifies debug.keystore.base64 or existing keystores.
+// where gitignored debug.keystore is absent, or generate a standard debug keystore via keytool if
+// debug.keystore.base64 was omitted during export. Never modifies existing keystores.
 val ensureDebugKeystore =
   tasks.register("ensureDebugKeystore") {
     val keystoreFile = rootProject.layout.projectDirectory.file("debug.keystore").asFile
     val base64File = rootProject.layout.projectDirectory.file("debug.keystore.base64").asFile
-    onlyIf { !keystoreFile.exists() && base64File.exists() }
+    onlyIf { !keystoreFile.exists() }
     doLast {
-      val encoded = base64File.readText().replace(Regex("\\s+"), "")
-      keystoreFile.writeBytes(Base64.getDecoder().decode(encoded))
+      if (base64File.exists()) {
+        val encoded = base64File.readText().replace(Regex("\\s+"), "")
+        keystoreFile.writeBytes(Base64.getDecoder().decode(encoded))
+      } else {
+        val keytoolPath =
+          File(System.getProperty("java.home"), "bin/keytool")
+            .takeIf { it.exists() }
+            ?.absolutePath ?: "keytool"
+        val process =
+          ProcessBuilder(
+              keytoolPath,
+              "-genkeypair",
+              "-v",
+              "-keystore",
+              keystoreFile.absolutePath,
+              "-storepass",
+              "android",
+              "-alias",
+              "androiddebugkey",
+              "-keypass",
+              "android",
+              "-keyalg",
+              "RSA",
+              "-keysize",
+              "2048",
+              "-validity",
+              "10000",
+              "-dname",
+              "CN=Android Debug,O=Android,C=US",
+            )
+            .redirectErrorStream(true)
+            .start()
+        val output = process.inputStream.bufferedReader().readText()
+        if (process.waitFor() != 0) {
+          throw IllegalStateException("Failed to generate debug.keystore via keytool:\n$output")
+        }
+      }
     }
   }
 

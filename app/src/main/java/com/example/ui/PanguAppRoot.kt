@@ -17,8 +17,10 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -56,6 +58,7 @@ import com.example.ui.screens.ProfileTabScreen
 import com.example.ui.theme.PanguTheme
 import com.example.ui.viewmodel.PanguMainViewModel
 import com.example.ui.viewmodel.UiState
+import com.example.update.PlayUpdateUiState
 import com.example.worker.OverdueReminderWorker
 import com.google.firebase.Firebase
 import com.google.firebase.auth.FirebaseAuth
@@ -75,7 +78,13 @@ private val BOTTOM_TABS = listOf(
 )
 
 @Composable
-fun PanguAppRoot() {
+fun PanguAppRoot(
+    playUpdateState: PlayUpdateUiState = PlayUpdateUiState.Idle,
+    onCheckPlayUpdate: () -> Unit = {},
+    onStartPlayUpdate: () -> Unit = {},
+    onCompletePlayUpdate: () -> Unit = {},
+    onOpenPlayStore: () -> Unit = {}
+) {
     val context = LocalContext.current
     val prefsRepo = remember(context) { PanguPreferencesRepository(context) }
     val prefs by prefsRepo.preferencesFlow.collectAsStateWithLifecycle(
@@ -106,7 +115,12 @@ fun PanguAppRoot() {
                 AuthenticatedPanguShell(
                     currentUserId = uid,
                     userDisplayName = user.displayName ?: "Member",
-                    userEmail = user.email ?: ""
+                    userEmail = user.email ?: "",
+                    playUpdateState = playUpdateState,
+                    onCheckPlayUpdate = onCheckPlayUpdate,
+                    onStartPlayUpdate = onStartPlayUpdate,
+                    onCompletePlayUpdate = onCompletePlayUpdate,
+                    onOpenPlayStore = onOpenPlayStore
                 )
             }
         }
@@ -117,7 +131,12 @@ fun PanguAppRoot() {
 private fun AuthenticatedPanguShell(
     currentUserId: String,
     userDisplayName: String,
-    userEmail: String
+    userEmail: String,
+    playUpdateState: PlayUpdateUiState,
+    onCheckPlayUpdate: () -> Unit,
+    onStartPlayUpdate: () -> Unit,
+    onCompletePlayUpdate: () -> Unit,
+    onOpenPlayStore: () -> Unit
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -161,6 +180,19 @@ private fun AuthenticatedPanguShell(
     LaunchedEffect(viewModel) {
         viewModel.snackbarMessages.collect { msg ->
             snackbarHostState.showSnackbar(msg)
+        }
+    }
+
+    LaunchedEffect(playUpdateState) {
+        if (playUpdateState is PlayUpdateUiState.DownloadedReadyToInstall) {
+            val result = snackbarHostState.showSnackbar(
+                message = "Pangu update downloaded from Google Play",
+                actionLabel = "Restart",
+                duration = SnackbarDuration.Indefinite
+            )
+            if (result == SnackbarResult.ActionPerformed) {
+                onCompletePlayUpdate()
+            }
         }
     }
 
@@ -309,6 +341,11 @@ private fun AuthenticatedPanguShell(
                         onOpenDiagnostics = {
                             showDiagnosticsScreen = true
                         },
+                        playUpdateState = playUpdateState,
+                        onCheckPlayUpdate = onCheckPlayUpdate,
+                        onStartPlayUpdate = onStartPlayUpdate,
+                        onCompletePlayUpdate = onCompletePlayUpdate,
+                        onOpenPlayStore = onOpenPlayStore,
                         onSignOut = {
                             signOutPangu(credentialManager, scope)
                         }

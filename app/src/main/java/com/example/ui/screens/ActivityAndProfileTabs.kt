@@ -35,18 +35,21 @@ import androidx.compose.material.icons.rounded.HistoryEdu
 import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.Save
+import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material.icons.rounded.ViewQuilt
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -61,8 +64,10 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import com.example.BuildConfig
 import com.example.data.PanguUserPreferences
 import com.example.data.model.ActivityAuditLog
+import com.example.update.PlayUpdateUiState
 import com.example.data.model.AuditActionType
 import com.example.data.model.PanguGroup
 import com.example.data.model.UserProfile
@@ -205,6 +210,11 @@ fun ProfileTabScreen(
     onUpdateReminders: (enabled: Boolean, quietEnabled: Boolean, quietStart: Int, quietEnd: Int) -> Unit,
     onRunReminderTestNow: () -> Unit,
     onOpenDiagnostics: () -> Unit,
+    playUpdateState: PlayUpdateUiState = PlayUpdateUiState.Idle,
+    onCheckPlayUpdate: () -> Unit = {},
+    onStartPlayUpdate: () -> Unit = {},
+    onCompletePlayUpdate: () -> Unit = {},
+    onOpenPlayStore: () -> Unit = {},
     onSignOut: () -> Unit
 ) {
     val context = LocalContext.current
@@ -502,6 +512,150 @@ fun ProfileTabScreen(
                             .testTag("test_reminder_worker_button")
                     ) {
                         Text("Check Overdue Balances & Send Reminder Now")
+                    }
+                }
+            }
+        }
+
+        // Google Play In-App Updates Card
+        item {
+            PanguCard(modifier = Modifier.fillMaxWidth()) {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(
+                                imageVector = Icons.Rounded.SystemUpdate,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            Column {
+                                Text(
+                                    text = "App Updates (Google Play)",
+                                    style = MaterialTheme.typography.titleMedium
+                                )
+                                Text(
+                                    text = "Version ${BuildConfig.VERSION_NAME} (build ${BuildConfig.VERSION_CODE})",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                    }
+
+                    when (playUpdateState) {
+                        is PlayUpdateUiState.Idle -> {
+                            Text(
+                                text = "Updates install seamlessly in-app via Google Play while keeping all groups and sign-in intact.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        is PlayUpdateUiState.Checking -> {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                                Text("Checking Google Play Store…", style = MaterialTheme.typography.bodySmall)
+                            }
+                        }
+                        is PlayUpdateUiState.UpToDate -> {
+                            Text(
+                                text = "Pangu is up to date on Google Play.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                        }
+                        is PlayUpdateUiState.UpdateAvailable -> {
+                            Text(
+                                text = "New version (build ${playUpdateState.availableVersionCode}) is ready on Google Play.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.primary,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+                        is PlayUpdateUiState.Downloading -> {
+                            val progress = if (playUpdateState.totalBytesToDownload > 0L) {
+                                (playUpdateState.bytesDownloaded.toFloat() / playUpdateState.totalBytesToDownload.toFloat()).coerceIn(0f, 1f)
+                            } else 0f
+                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Text(
+                                    text = "Downloading update from Google Play (${(progress * 100).toInt()}%)…",
+                                    style = MaterialTheme.typography.bodySmall
+                                )
+                                LinearProgressIndicator(
+                                    progress = { progress },
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                            }
+                        }
+                        is PlayUpdateUiState.DownloadedReadyToInstall -> {
+                            Text(
+                                text = "Update downloaded! Restart Pangu to complete installation.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.primary,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+                        is PlayUpdateUiState.InfoMessage -> {
+                            Text(
+                                text = playUpdateState.message,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        when (playUpdateState) {
+                            is PlayUpdateUiState.DownloadedReadyToInstall -> {
+                                Button(
+                                    onClick = onCompletePlayUpdate,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .testTag("play_update_install_button")
+                                ) {
+                                    Text("Restart & Install")
+                                }
+                            }
+                            is PlayUpdateUiState.UpdateAvailable -> {
+                                Button(
+                                    onClick = onStartPlayUpdate,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .testTag("play_update_start_button")
+                                ) {
+                                    Text("Update Now")
+                                }
+                            }
+                            else -> {
+                                OutlinedButton(
+                                    onClick = onCheckPlayUpdate,
+                                    enabled = playUpdateState !is PlayUpdateUiState.Checking &&
+                                        playUpdateState !is PlayUpdateUiState.Downloading,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .testTag("play_update_check_button")
+                                ) {
+                                    Text("Check for Updates")
+                                }
+                            }
+                        }
+                        TextButton(
+                            onClick = onOpenPlayStore,
+                            modifier = Modifier.testTag("open_play_store_button")
+                        ) {
+                            Text("Play Store")
+                        }
                     }
                 }
             }
