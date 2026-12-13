@@ -1,0 +1,234 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Private profile and preferences for a signed-in Pangu user.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Firebase Auth UID" },
+        "displayName": { "type": "string", "description": "User display name" },
+        "email": { "type": "string", "format": "email", "description": "Google account email" },
+        "phone": { "type": "string", "description": "Indian mobile number (+91 normalized)" },
+        "upiId": { "type": "string", "description": "User UPI VPA (e.g., name@upi)" },
+        "notificationsEnabled": { "type": "boolean" },
+        "quietStartHour": { "type": "integer" },
+        "quietEndHour": { "type": "integer" },
+        "selectedTheme": { "type": "string" },
+        "selectedLayout": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp" }
+      },
+      "required": ["userId", "displayName", "email", "createdAt", "updatedAt"]
+    },
+    "Group": {
+      "title": "Group",
+      "description": "Collaborative expense group with monthly cycle accounting and carry-forward balances.",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string" },
+        "description": { "type": "string" },
+        "currency": { "type": "string", "enum": ["INR"] },
+        "createdBy": { "type": "string" },
+        "memberUids": { "type": "array" },
+        "members": { "type": "object" },
+        "activeCycleId": { "type": "string", "description": "YYYY-MM cycle identifier" },
+        "closedCycles": { "type": "array" },
+        "processedTransactions": { "type": "array" },
+        "openingBalancesByCycle": { "type": "object" },
+        "memberBalancesPaise": { "type": "object" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "name",
+        "currency",
+        "createdBy",
+        "memberUids",
+        "members",
+        "activeCycleId",
+        "closedCycles",
+        "processedTransactions",
+        "openingBalancesByCycle",
+        "memberBalancesPaise",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "Expense": {
+      "title": "Expense",
+      "description": "Group expense in exact integer paise partitioned by YYYY-MM cycle.",
+      "type": "object",
+      "properties": {
+        "groupId": { "type": "string" },
+        "cycleId": { "type": "string" },
+        "title": { "type": "string" },
+        "category": { "type": "string" },
+        "amountPaise": { "type": "integer" },
+        "paidByMemberId": { "type": "string" },
+        "splitType": { "type": "string", "enum": ["EQUAL", "EXACT"] },
+        "splitsPaise": { "type": "object" },
+        "notes": { "type": "string" },
+        "deleted": { "type": "boolean" },
+        "createdBy": { "type": "string" },
+        "updatedBy": { "type": "string" },
+        "memberUids": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "groupId",
+        "cycleId",
+        "title",
+        "category",
+        "amountPaise",
+        "paidByMemberId",
+        "splitType",
+        "splitsPaise",
+        "deleted",
+        "createdBy",
+        "updatedBy",
+        "memberUids",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "Settlement": {
+      "title": "Settlement",
+      "description": "Variable UPI or manual settlement separating PENDING_CONFIRMATION from CONFIRMED with excess/deficit tracking.",
+      "type": "object",
+      "properties": {
+        "groupId": { "type": "string" },
+        "cycleId": { "type": "string" },
+        "fromMemberId": { "type": "string" },
+        "toMemberId": { "type": "string" },
+        "expectedAmountPaise": { "type": "integer" },
+        "actualPaidPaise": { "type": "integer" },
+        "variancePaise": { "type": "integer" },
+        "varianceType": { "type": "string", "enum": ["EXACT", "DEFICIT", "EXCESS"] },
+        "status": { "type": "string", "enum": ["PENDING_CONFIRMATION", "CONFIRMED", "CANCELLED"] },
+        "paymentMethod": { "type": "string", "enum": ["UPI", "MANUAL"] },
+        "upiId": { "type": "string" },
+        "upiTxnId": { "type": "string" },
+        "note": { "type": "string" },
+        "initiatedBy": { "type": "string" },
+        "confirmedBy": { "type": "string" },
+        "memberUids": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "groupId",
+        "cycleId",
+        "fromMemberId",
+        "toMemberId",
+        "expectedAmountPaise",
+        "actualPaidPaise",
+        "variancePaise",
+        "varianceType",
+        "status",
+        "paymentMethod",
+        "upiTxnId",
+        "initiatedBy",
+        "memberUids",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "GroupMessage": {
+      "title": "GroupMessage",
+      "description": "Group chat message or CARRY_FORWARD / ledger system card.",
+      "type": "object",
+      "properties": {
+        "groupId": { "type": "string" },
+        "cycleId": { "type": "string" },
+        "type": { "type": "string", "enum": ["TEXT", "CARRY_FORWARD", "SETTLEMENT_UPDATE", "EXPENSE_UPDATE"] },
+        "senderId": { "type": "string" },
+        "senderName": { "type": "string" },
+        "body": { "type": "string" },
+        "metadata": { "type": "object" },
+        "memberUids": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "groupId",
+        "cycleId",
+        "type",
+        "senderId",
+        "senderName",
+        "body",
+        "memberUids",
+        "createdAt"
+      ]
+    },
+    "ActivityAuditLog": {
+      "title": "ActivityAuditLog",
+      "description": "Immutable Before -> After accounting audit trail entry written atomically inside Firestore transactions.",
+      "type": "object",
+      "properties": {
+        "groupId": { "type": "string" },
+        "cycleId": { "type": "string" },
+        "actionType": {
+          "type": "string",
+          "enum": [
+            "EXPENSE_CREATED",
+            "EXPENSE_CORRECTED",
+            "EXPENSE_DELETED",
+            "SETTLEMENT_INITIATED",
+            "SETTLEMENT_CONFIRMED",
+            "SETTLEMENT_UPDATED",
+            "MONTHLY_ROLLOVER"
+          ]
+        },
+        "targetId": { "type": "string" },
+        "targetLabel": { "type": "string" },
+        "actorId": { "type": "string" },
+        "actorName": { "type": "string" },
+        "reason": { "type": "string" },
+        "beforeState": { "type": "object" },
+        "afterState": { "type": "object" },
+        "memberUids": { "type": "array" },
+        "timestamp": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "groupId",
+        "cycleId",
+        "actionType",
+        "targetId",
+        "targetLabel",
+        "actorId",
+        "actorName",
+        "reason",
+        "beforeState",
+        "afterState",
+        "memberUids",
+        "timestamp"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Private user profile, UPI ID, +91 phone, and reminder/theme preferences."
+    },
+    "/groups/{groupId}": {
+      "schema": { "$ref": "#/entities/Group" },
+      "description": "Collaborative expense groups scoped to memberUids."
+    },
+    "/groups/{groupId}/expenses/{expenseId}": {
+      "schema": { "$ref": "#/entities/Expense" },
+      "description": "Expenses partitioned by monthly cycleId."
+    },
+    "/groups/{groupId}/settlements/{settlementId}": {
+      "schema": { "$ref": "#/entities/Settlement" },
+      "description": "Variable UPI and manual settlements with PENDING_CONFIRMATION vs CONFIRMED states."
+    },
+    "/groups/{groupId}/messages/{messageId}": {
+      "schema": { "$ref": "#/entities/GroupMessage" },
+      "description": "Group chat messages and CARRY_FORWARD summary cards."
+    },
+    "/groups/{groupId}/audit_logs/{logId}": {
+      "schema": { "$ref": "#/entities/ActivityAuditLog" },
+      "description": "Immutable activity audit log with Before -> After diffs."
+    }
+  }
+}

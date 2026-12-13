@@ -1,0 +1,568 @@
+package com.example.ui.screens
+
+import android.Manifest
+import android.os.Build
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowForward
+import androidx.compose.material.icons.automirrored.rounded.Logout
+import androidx.compose.material.icons.rounded.BugReport
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.HistoryEdu
+import androidx.compose.material.icons.rounded.NotificationsActive
+import androidx.compose.material.icons.rounded.Palette
+import androidx.compose.material.icons.rounded.Save
+import androidx.compose.material.icons.rounded.ViewQuilt
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.unit.dp
+import com.example.data.PanguUserPreferences
+import com.example.data.model.ActivityAuditLog
+import com.example.data.model.AuditActionType
+import com.example.data.model.PanguGroup
+import com.example.data.model.UserProfile
+import com.example.ui.components.AuditLogDiffCard
+import com.example.ui.components.PanguCard
+import com.example.ui.theme.LocalPanguLayout
+import com.example.ui.theme.PanguColorTheme
+import com.example.ui.theme.PanguLayoutPreset
+import com.example.ui.viewmodel.UiState
+import com.example.worker.OverdueReminderWorker
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun ActivityTabScreen(
+    auditLogsState: UiState<List<Pair<PanguGroup, ActivityAuditLog>>>
+) {
+    val layout = LocalPanguLayout.current
+    var activeFilter by remember { mutableStateOf("ALL") }
+
+    val allLogs = (auditLogsState as? UiState.Success)?.data.orEmpty()
+    val filteredLogs = remember(allLogs, activeFilter) {
+        when (activeFilter) {
+            "CORRECTIONS" -> allLogs.filter {
+                it.second.actionType in setOf(
+                    AuditActionType.EXPENSE_CORRECTED,
+                    AuditActionType.EXPENSE_DELETED,
+                    AuditActionType.SETTLEMENT_UPDATED
+                )
+            }
+            "SETTLEMENTS" -> allLogs.filter {
+                it.second.actionType in setOf(
+                    AuditActionType.SETTLEMENT_INITIATED,
+                    AuditActionType.SETTLEMENT_CONFIRMED,
+                    AuditActionType.SETTLEMENT_UPDATED
+                )
+            }
+            "ROLLOVERS" -> allLogs.filter { it.second.actionType == AuditActionType.MONTHLY_ROLLOVER }
+            else -> allLogs
+        }
+    }
+
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(16.dp),
+        verticalArrangement = Arrangement.spacedBy(layout.itemSpacing)
+    ) {
+        item {
+            Column {
+                Text(
+                    text = "Audit Activity",
+                    style = MaterialTheme.typography.headlineLarge,
+                    color = MaterialTheme.colorScheme.onBackground
+                )
+                Text(
+                    text = "Immutable ledger trail — tap any card for Before → After diff",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
+
+        item {
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                listOf(
+                    "ALL" to "All (${allLogs.size})",
+                    "CORRECTIONS" to "Corrections",
+                    "SETTLEMENTS" to "Settlements",
+                    "ROLLOVERS" to "Rollovers"
+                ).forEach { (key, label) ->
+                    FilterChip(
+                        selected = activeFilter == key,
+                        onClick = { activeFilter = key },
+                        label = { Text(label) }
+                    )
+                }
+            }
+        }
+
+        when (auditLogsState) {
+            is UiState.Loading -> item {
+                Box(Modifier.fillMaxWidth().padding(32.dp), contentAlignment = Alignment.Center) {
+                    CircularProgressIndicator()
+                }
+            }
+            is UiState.Error -> item {
+                PanguCard(containerColor = MaterialTheme.colorScheme.errorContainer) {
+                    Text(auditLogsState.message, color = MaterialTheme.colorScheme.onErrorContainer)
+                }
+            }
+            is UiState.Success -> {
+                if (filteredLogs.isEmpty()) {
+                    item {
+                        PanguCard(modifier = Modifier.fillMaxWidth()) {
+                            Column(
+                                modifier = Modifier.fillMaxWidth().padding(12.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.HistoryEdu,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(40.dp)
+                                )
+                                Text(
+                                    text = "No audit events yet",
+                                    style = MaterialTheme.typography.titleMedium
+                                )
+                                Text(
+                                    text = "Every expense creation, member correction, UPI settlement, and monthly rollover writes an immutable diff here.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                    }
+                } else {
+                    items(filteredLogs, key = { (g, l) -> "${g.id}_${l.id}" }) { (group, log) ->
+                        AuditLogDiffCard(log = log, groupName = group.name)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun ProfileTabScreen(
+    userProfile: UserProfile?,
+    fallbackName: String,
+    fallbackEmail: String,
+    preferences: PanguUserPreferences,
+    onSaveProfile: (displayName: String, phone: String, upiId: String) -> Unit,
+    onSelectTheme: (PanguColorTheme) -> Unit,
+    onSelectLayout: (PanguLayoutPreset) -> Unit,
+    onUpdateReminders: (enabled: Boolean, quietEnabled: Boolean, quietStart: Int, quietEnd: Int) -> Unit,
+    onRunReminderTestNow: () -> Unit,
+    onOpenDiagnostics: () -> Unit,
+    onSignOut: () -> Unit
+) {
+    val context = LocalContext.current
+    val layout = LocalPanguLayout.current
+
+    var nameInput by remember(userProfile?.displayName, fallbackName) {
+        mutableStateOf(userProfile?.displayName?.ifBlank { fallbackName } ?: fallbackName)
+    }
+    var phoneInput by remember(userProfile?.phone) { mutableStateOf(userProfile?.phone.orEmpty()) }
+    var upiInput by remember(userProfile?.upiId) { mutableStateOf(userProfile?.upiId.orEmpty()) }
+
+    var remindersEnabled by remember(preferences.remindersEnabled) { mutableStateOf(preferences.remindersEnabled) }
+    var quietEnabled by remember(preferences.quietHoursEnabled) { mutableStateOf(preferences.quietHoursEnabled) }
+    var quietStart by remember(preferences.quietStartHour) { mutableIntStateOf(preferences.quietStartHour) }
+    var quietEnd by remember(preferences.quietEndHour) { mutableIntStateOf(preferences.quietEndHour) }
+
+    val notificationPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) {
+            OverdueReminderWorker.schedulePeriodic(context, true)
+        }
+    }
+
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(16.dp),
+        verticalArrangement = Arrangement.spacedBy(layout.itemSpacing)
+    ) {
+        item {
+            Text(
+                text = "Profile & Pangu Studio",
+                style = MaterialTheme.typography.headlineLarge,
+                color = MaterialTheme.colorScheme.onBackground
+            )
+        }
+
+        // Identity & UPI Details
+        item {
+            PanguCard(modifier = Modifier.fillMaxWidth()) {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Text(
+                        text = "UPI & Contact Details",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Text(
+                        text = userProfile?.email?.ifBlank { fallbackEmail } ?: fallbackEmail,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    OutlinedTextField(
+                        value = nameInput,
+                        onValueChange = { nameInput = it },
+                        label = { Text("Display Name") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    OutlinedTextField(
+                        value = phoneInput,
+                        onValueChange = { phoneInput = it },
+                        label = { Text("Indian Mobile (+91)") },
+                        placeholder = { Text("98765 43210") },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    OutlinedTextField(
+                        value = upiInput,
+                        onValueChange = { upiInput = it },
+                        label = { Text("Your UPI ID (for receiving settlements)") },
+                        placeholder = { Text("yourname@okaxis") },
+                        singleLine = true,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("profile_upi_input")
+                    )
+                    Button(
+                        onClick = { onSaveProfile(nameInput, phoneInput, upiInput) },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("save_profile_button")
+                    ) {
+                        Icon(Icons.Rounded.Save, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text("Save Profile & UPI ID")
+                    }
+                }
+            }
+        }
+
+        // 10-Theme PanguTheme System
+        item {
+            PanguCard(modifier = Modifier.fillMaxWidth()) {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Rounded.Palette, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            text = "10-Theme Pangu Palette",
+                            style = MaterialTheme.typography.titleMedium
+                        )
+                    }
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        PanguColorTheme.entries.forEach { theme ->
+                            val selected = theme == preferences.theme
+                            Surface(
+                                shape = RoundedCornerShape(14.dp),
+                                color = if (selected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+                                border = if (selected) BorderStroke(2.dp, MaterialTheme.colorScheme.primary) else null,
+                                modifier = Modifier
+                                    .clickable { onSelectTheme(theme) }
+                                    .testTag("theme_swatch_${theme.name}")
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(20.dp)
+                                            .clip(CircleShape)
+                                            .background(theme.swatchPrimary),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        if (selected) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.Check,
+                                                contentDescription = "Selected",
+                                                tint = MaterialTheme.colorScheme.onPrimary,
+                                                modifier = Modifier.size(13.dp)
+                                            )
+                                        }
+                                    }
+                                    Spacer(Modifier.width(8.dp))
+                                    Column {
+                                        Text(
+                                            text = theme.displayName,
+                                            style = MaterialTheme.typography.labelLarge,
+                                            color = MaterialTheme.colorScheme.onSurface
+                                        )
+                                        Text(
+                                            text = theme.tamilSubtitle,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // 5-Layout System
+        item {
+            PanguCard(modifier = Modifier.fillMaxWidth()) {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Rounded.ViewQuilt, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            text = "5-Layout System",
+                            style = MaterialTheme.typography.titleMedium
+                        )
+                    }
+                    PanguLayoutPreset.entries.forEach { preset ->
+                        val selected = preset == preferences.layoutPreset
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = if (selected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { onSelectLayout(preset) }
+                                .testTag("layout_option_${preset.name}")
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = preset.displayName,
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
+                                    )
+                                    Text(
+                                        text = preset.description,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                                if (selected) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Check,
+                                        contentDescription = "Selected layout",
+                                        tint = MaterialTheme.colorScheme.primary
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Periodic Auto-Reminder Worker & Quiet Hours
+        item {
+            PanguCard(modifier = Modifier.fillMaxWidth()) {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Rounded.NotificationsActive, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            text = "Auto-Reminders & Quiet Hours",
+                            style = MaterialTheme.typography.titleMedium
+                        )
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("Periodic Overdue Balance Checks", style = MaterialTheme.typography.titleSmall)
+                            Text(
+                                "Runs via WorkManager with 1-tap WhatsApp action",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Switch(
+                            checked = remindersEnabled,
+                            onCheckedChange = { checked ->
+                                remindersEnabled = checked
+                                if (checked && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                                    notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                                }
+                                OverdueReminderWorker.schedulePeriodic(context, checked)
+                                onUpdateReminders(checked, quietEnabled, quietStart, quietEnd)
+                            },
+                            modifier = Modifier.testTag("toggle_auto_reminders")
+                        )
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("Quiet Hours (${quietStart}:00 – ${quietEnd}:00)", style = MaterialTheme.typography.titleSmall)
+                            Text(
+                                "Silence overdue nudges during night hours",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Switch(
+                            checked = quietEnabled,
+                            onCheckedChange = { checked ->
+                                quietEnabled = checked
+                                onUpdateReminders(remindersEnabled, checked, quietStart, quietEnd)
+                            }
+                        )
+                    }
+                    if (quietEnabled) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            listOf(21 to 7, 22 to 8, 23 to 9).forEach { (start, end) ->
+                                FilterChip(
+                                    selected = quietStart == start && quietEnd == end,
+                                    onClick = {
+                                        quietStart = start
+                                        quietEnd = end
+                                        onUpdateReminders(remindersEnabled, true, start, end)
+                                    },
+                                    label = { Text("${start}:00–${end}:00") }
+                                )
+                            }
+                        }
+                    }
+                    OutlinedButton(
+                        onClick = {
+                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                                notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                            }
+                            onRunReminderTestNow()
+                        },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("test_reminder_worker_button")
+                    ) {
+                        Text("Check Overdue Balances & Send Reminder Now")
+                    }
+                }
+            }
+        }
+
+        // Developer Diagnostics Entry
+        item {
+            PanguCard(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("open_developer_diagnostics_button"),
+                onClick = onOpenDiagnostics
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+                        Icon(
+                            imageVector = Icons.Rounded.BugReport,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary
+                        )
+                        Spacer(Modifier.width(12.dp))
+                        Column {
+                            Text(
+                                text = "Developer Diagnostics",
+                                style = MaterialTheme.typography.titleMedium
+                            )
+                            Text(
+                                text = "Firestore listeners, offline pending writes & WorkManager queue",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Rounded.ArrowForward,
+                        contentDescription = "Open Developer Diagnostics",
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+        }
+
+        // Sign Out
+        item {
+            OutlinedButton(
+                onClick = onSignOut,
+                colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(50.dp)
+                    .testTag("sign_out_button")
+            ) {
+                Icon(Icons.AutoMirrored.Rounded.Logout, contentDescription = null)
+                Spacer(Modifier.width(8.dp))
+                Text("Sign Out")
+            }
+            Spacer(Modifier.height(16.dp))
+        }
+    }
+}

@@ -1,0 +1,797 @@
+package com.example.ui.components
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.Send
+import androidx.compose.material.icons.rounded.AccountBalanceWallet
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.Info
+import androidx.compose.material.icons.rounded.Payment
+import androidx.compose.material.icons.rounded.WarningAmber
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.unit.dp
+import com.example.data.model.EXPENSE_CATEGORIES
+import com.example.data.model.GroupMember
+import com.example.data.model.PanguExpense
+import com.example.domain.accounting.MonthlyRolloverManager
+import com.example.domain.accounting.PaiseFormatter
+import com.example.domain.accounting.SettlementEngine
+import com.example.domain.accounting.SettlementVarianceType
+import com.example.ui.theme.JetBrainsMonoFamily
+import com.example.ui.theme.PanguAmountText
+import com.example.ui.theme.PanguCreditGreen
+import com.example.ui.theme.PanguCreditGreenContainer
+import com.example.ui.theme.PanguDeficitCoral
+import com.example.ui.theme.PanguDeficitCoralContainer
+import com.example.ui.theme.PanguExcessIndigo
+import com.example.ui.theme.PanguExcessIndigoContainer
+import com.example.ui.theme.PanguWhatsAppGreen
+import com.example.util.PanguIntentHelper
+import java.util.UUID
+
+/**
+ * Variable UPI Settlement Bottom Sheet:
+ * - Pre-fills `expectedAmountPaise` while letting the payer edit `actualPaidPaise`
+ * - Shows live tabular (`tnum`) variance preview banner (Exact / Deficit / Excess)
+ * - Strictly records `PENDING_CONFIRMATION` (never marks `CONFIRMED` just for opening `upi://pay`)
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun VariableSettlementSheet(
+    groupName: String,
+    fromMember: GroupMember,
+    toMember: GroupMember,
+    expectedAmountPaise: Long,
+    onDismiss: () -> Unit,
+    onRecordPending: (
+        actualPaidPaise: Long,
+        paymentMethod: String,
+        upiId: String,
+        upiTxnId: String,
+        note: String,
+        launchUpiIntent: Boolean
+    ) -> Unit
+) {
+    val context = LocalContext.current
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+
+    var actualPaidInput by remember(expectedAmountPaise) {
+        mutableStateOf(PaiseFormatter.toEditableRupees(expectedAmountPaise))
+    }
+    var upiIdInput by remember(toMember.upiId) { mutableStateOf(toMember.upiId) }
+    var noteInput by remember { mutableStateOf("Pangu settlement • $groupName") }
+    var upiTxnIdInput by remember {
+        mutableStateOf("PGU${System.currentTimeMillis().toString().takeLast(8)}${UUID.randomUUID().toString().take(4).uppercase()}")
+    }
+
+    val parsedActualPaise = PaiseFormatter.parseRupeesToPaise(actualPaidInput)
+    val liveVariance = if (parsedActualPaise != null && parsedActualPaise >= 0L) {
+        SettlementEngine.computeSettlementVariance(expectedAmountPaise, parsedActualPaise)
+    } else null
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = MaterialTheme.colorScheme.surface
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 20.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            Text(
+                text = "Variable UPI Settlement",
+                style = MaterialTheme.typography.headlineMedium,
+                color = MaterialTheme.colorScheme.onSurface
+            )
+
+            Surface(
+                shape = RoundedCornerShape(16.dp),
+                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(
+                    modifier = Modifier.padding(14.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column {
+                        Text(
+                            text = "${fromMember.name} → ${toMember.name}",
+                            style = MaterialTheme.typography.titleSmall,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Text(
+                            text = "Simplified expected debt",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    PanguAmountText(
+                        text = PaiseFormatter.formatInr(expectedAmountPaise),
+                        style = MaterialTheme.typography.titleLarge,
+                        color = MaterialTheme.colorScheme.primary,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+            }
+
+            OutlinedTextField(
+                value = actualPaidInput,
+                onValueChange = { actualPaidInput = it },
+                label = { Text("Actual Paid Amount (₹)") },
+                prefix = { Text("₹ ") },
+                singleLine = true,
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                supportingText = {
+                    Text("Edit to pay partial (deficit) or extra advance (excess)")
+                },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("settlement_actual_amount_input")
+            )
+
+            // Live Tabular Variance Preview Banner
+            if (liveVariance != null) {
+                val (bg, fg, icon) = when (liveVariance.varianceType) {
+                    SettlementVarianceType.EXACT -> Triple(
+                        PanguCreditGreenContainer, PanguCreditGreen, Icons.Rounded.CheckCircle
+                    )
+                    SettlementVarianceType.DEFICIT -> Triple(
+                        PanguDeficitCoralContainer, PanguDeficitCoral, Icons.Rounded.WarningAmber
+                    )
+                    SettlementVarianceType.EXCESS -> Triple(
+                        PanguExcessIndigoContainer, PanguExcessIndigo, Icons.Rounded.Info
+                    )
+                }
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = bg,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("settlement_variance_banner")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(14.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            imageVector = icon,
+                            contentDescription = liveVariance.varianceType.name,
+                            tint = fg,
+                            modifier = Modifier.size(22.dp)
+                        )
+                        Spacer(Modifier.width(10.dp))
+                        PanguAmountText(
+                            text = liveVariance.previewBannerText,
+                            style = MaterialTheme.typography.labelLarge,
+                            color = fg,
+                            maxLines = 3
+                        )
+                    }
+                }
+            }
+
+            OutlinedTextField(
+                value = upiIdInput,
+                onValueChange = { upiIdInput = it },
+                label = { Text("Receiver UPI ID (pa=)") },
+                placeholder = { Text("e.g., karthik@okhdfcbank") },
+                singleLine = true,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("settlement_upi_id_input")
+            )
+
+            OutlinedTextField(
+                value = upiTxnIdInput,
+                onValueChange = { upiTxnIdInput = it },
+                label = { Text("Unique Transaction Ref (Dedup Guard)") },
+                singleLine = true,
+                textStyle = MaterialTheme.typography.bodyMedium.copy(fontFamily = JetBrainsMonoFamily),
+                modifier = Modifier.fillMaxWidth()
+            )
+
+            OutlinedTextField(
+                value = noteInput,
+                onValueChange = { noteInput = it },
+                label = { Text("Note") },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth()
+            )
+
+            Text(
+                text = "Launching UPI records this payment as PENDING_CONFIRMATION. Balances update only after a member confirms receipt.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+
+            val canSubmit = parsedActualPaise != null && parsedActualPaise > 0L && upiTxnIdInput.trim().length >= 4
+
+            Button(
+                onClick = {
+                    val paid = parsedActualPaise ?: return@Button
+                    val upi = upiIdInput.trim()
+                    if (upi.isNotBlank()) {
+                        val uri = PanguIntentHelper.buildUpiPayUri(
+                            upiId = upi,
+                            payeeName = toMember.name,
+                            amountPaise = paid,
+                            txnRef = upiTxnIdInput.trim(),
+                            note = noteInput
+                        )
+                        PanguIntentHelper.launchUpiPayment(context, uri)
+                    }
+                    onRecordPending(paid, "UPI", upi, upiTxnIdInput.trim(), noteInput, true)
+                },
+                enabled = canSubmit && upiIdInput.isNotBlank(),
+                shape = RoundedCornerShape(14.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(52.dp)
+                    .testTag("launch_upi_settlement_button")
+            ) {
+                Icon(Icons.Rounded.Payment, contentDescription = null)
+                Spacer(Modifier.width(8.dp))
+                Text("Pay via UPI (Mark Pending)")
+            }
+
+            OutlinedButton(
+                onClick = {
+                    val paid = parsedActualPaise ?: return@OutlinedButton
+                    onRecordPending(paid, "MANUAL", upiIdInput.trim(), upiTxnIdInput.trim(), noteInput, false)
+                },
+                enabled = canSubmit,
+                shape = RoundedCornerShape(14.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(50.dp)
+                    .testTag("record_manual_pending_button")
+            ) {
+                Icon(Icons.Rounded.AccountBalanceWallet, contentDescription = null)
+                Spacer(Modifier.width(8.dp))
+                Text("Record Manual Settlement (Pending)")
+            }
+
+            Spacer(Modifier.height(10.dp))
+        }
+    }
+}
+
+/**
+ * Pre-send preview dialog for +91 WhatsApp Nudge reminders.
+ */
+@Composable
+fun WhatsAppPreviewDialog(
+    groupName: String,
+    cycleId: String,
+    debtorName: String,
+    debtorRawPhone: String,
+    receiverName: String,
+    carriedForwardPaise: Long,
+    currentMonthDeltaPaise: Long,
+    netPayablePaise: Long,
+    receiverUpiId: String,
+    onDismiss: () -> Unit
+) {
+    val context = LocalContext.current
+    var phoneInput by remember(debtorRawPhone) { mutableStateOf(debtorRawPhone) }
+    val normalizedPhone = PanguIntentHelper.normalizeIndianPhone(phoneInput)
+    val previewMessage = remember(
+        groupName, cycleId, debtorName, receiverName,
+        carriedForwardPaise, currentMonthDeltaPaise, netPayablePaise, receiverUpiId
+    ) {
+        PanguIntentHelper.buildWhatsAppReminderText(
+            groupName = groupName,
+            cycleId = cycleId,
+            debtorName = debtorName,
+            receiverName = receiverName,
+            carriedForwardPaise = carriedForwardPaise,
+            currentMonthDeltaPaise = currentMonthDeltaPaise,
+            netPayablePaise = netPayablePaise,
+            receiverUpiId = receiverUpiId
+        )
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("WhatsApp Nudge Preview") },
+        text = {
+            Column(
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+                modifier = Modifier.verticalScroll(rememberScrollState())
+            ) {
+                OutlinedTextField(
+                    value = phoneInput,
+                    onValueChange = { phoneInput = it },
+                    label = { Text("Indian Mobile Number (+91)") },
+                    placeholder = { Text("98765 43210") },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
+                    supportingText = {
+                        Text(
+                            text = if (normalizedPhone != null) {
+                                "Normalized: https://wa.me/$normalizedPhone"
+                            } else {
+                                "Invalid 10-digit number — will use Android Share fallback"
+                            },
+                            style = MaterialTheme.typography.labelSmall
+                        )
+                    },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("whatsapp_phone_input")
+                )
+
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        text = previewMessage,
+                        style = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = "tnum"),
+                        color = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.padding(14.dp)
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = {
+                    PanguIntentHelper.launchWhatsAppReminder(
+                        context = context,
+                        rawPhone = phoneInput,
+                        messageText = previewMessage
+                    )
+                    onDismiss()
+                },
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = PanguWhatsAppGreen,
+                    contentColor = Color.White
+                ),
+                modifier = Modifier.testTag("send_whatsapp_nudge_button")
+            ) {
+                Icon(Icons.AutoMirrored.Rounded.Send, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(6.dp))
+                Text("Send on WhatsApp")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Cancel") }
+        }
+    )
+}
+
+/**
+ * Bottom sheet for creating a new expense OR correcting an existing expense (all-member edit with mandatory reason).
+ */
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@Composable
+fun ExpenseEditorSheet(
+    members: List<GroupMember>,
+    existingExpense: PanguExpense? = null,
+    defaultPaidByMemberId: String,
+    onDismiss: () -> Unit,
+    onSave: (
+        title: String,
+        category: String,
+        amountPaise: Long,
+        paidByMemberId: String,
+        splitType: String,
+        splitsPaise: Map<String, Long>,
+        notes: String,
+        correctionReason: String
+    ) -> Unit
+) {
+    val isCorrection = existingExpense != null
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+
+    var title by remember { mutableStateOf(existingExpense?.title.orEmpty()) }
+    var amountInput by remember {
+        mutableStateOf(
+            if (existingExpense != null) PaiseFormatter.toEditableRupees(existingExpense.amountPaise) else ""
+        )
+    }
+    var category by remember { mutableStateOf(existingExpense?.category ?: EXPENSE_CATEGORIES.first()) }
+    var paidBy by remember { mutableStateOf(existingExpense?.paidByMemberId ?: defaultPaidByMemberId) }
+    var splitType by remember { mutableStateOf(existingExpense?.splitType ?: "EQUAL") }
+    var notes by remember { mutableStateOf(existingExpense?.notes.orEmpty()) }
+    var reason by remember { mutableStateOf("") }
+
+    val selectedMembers = remember {
+        mutableStateListOf<String>().apply {
+            val initial = existingExpense?.parsedSplitsPaise()?.keys?.toList()
+                ?.takeIf { it.isNotEmpty() }
+                ?: members.map { it.memberId }
+            addAll(initial)
+        }
+    }
+
+    val exactInputs = remember {
+        mutableStateMapOf<String, String>().apply {
+            val existingSplits = existingExpense?.parsedSplitsPaise().orEmpty()
+            members.forEach { m ->
+                val v = existingSplits[m.memberId]
+                put(m.memberId, if (v != null && v > 0L) PaiseFormatter.toEditableRupees(v) else "")
+            }
+        }
+    }
+
+    val totalPaise = PaiseFormatter.parseRupeesToPaise(amountInput)
+    val computedSplits: Map<String, Long>? = remember(totalPaise, splitType, selectedMembers.toList(), exactInputs.toMap()) {
+        if (totalPaise == null || totalPaise <= 0L) return@remember null
+        if (splitType == "EQUAL") {
+            if (selectedMembers.isEmpty()) null else PaiseFormatter.splitEqually(totalPaise, selectedMembers.toList())
+        } else {
+            val map = linkedMapOf<String, Long>()
+            members.forEach { m ->
+                val p = PaiseFormatter.parseRupeesToPaise(exactInputs[m.memberId].orEmpty()) ?: 0L
+                if (p > 0L) map[m.memberId] = p
+            }
+            if (map.isNotEmpty() && map.values.sum() == totalPaise) map else null
+        }
+    }
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = MaterialTheme.colorScheme.surface
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 20.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Text(
+                text = if (isCorrection) "Correct Expense (Audited)" else "Add Group Expense",
+                style = MaterialTheme.typography.headlineMedium,
+                color = MaterialTheme.colorScheme.onSurface
+            )
+
+            OutlinedTextField(
+                value = title,
+                onValueChange = { title = it },
+                label = { Text("Description") },
+                placeholder = { Text("e.g., Nilgiris Groceries, EB Bill") },
+                singleLine = true,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("expense_title_input")
+            )
+
+            OutlinedTextField(
+                value = amountInput,
+                onValueChange = { amountInput = it },
+                label = { Text("Amount (₹)") },
+                prefix = { Text("₹ ") },
+                singleLine = true,
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("expense_amount_input")
+            )
+
+            Text("Category", style = MaterialTheme.typography.labelLarge)
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                EXPENSE_CATEGORIES.forEach { cat ->
+                    FilterChip(
+                        selected = category == cat,
+                        onClick = { category = cat },
+                        label = { Text(cat) }
+                    )
+                }
+            }
+
+            Text("Paid By", style = MaterialTheme.typography.labelLarge)
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                members.forEach { m ->
+                    FilterChip(
+                        selected = paidBy == m.memberId,
+                        onClick = { paidBy = m.memberId },
+                        label = { Text(m.name) }
+                    )
+                }
+            }
+
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FilterChip(
+                    selected = splitType == "EQUAL",
+                    onClick = { splitType = "EQUAL" },
+                    label = { Text("Equal Split") }
+                )
+                FilterChip(
+                    selected = splitType == "EXACT",
+                    onClick = { splitType = "EXACT" },
+                    label = { Text("Exact Amounts (₹)") }
+                )
+            }
+
+            if (splitType == "EQUAL") {
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    members.forEach { m ->
+                        val included = m.memberId in selectedMembers
+                        FilterChip(
+                            selected = included,
+                            onClick = {
+                                if (included && selectedMembers.size > 1) {
+                                    selectedMembers.remove(m.memberId)
+                                } else if (!included) {
+                                    selectedMembers.add(m.memberId)
+                                }
+                            },
+                            label = { Text(m.name) }
+                        )
+                    }
+                }
+            } else {
+                val exactSum = members.sumOf {
+                    PaiseFormatter.parseRupeesToPaise(exactInputs[it.memberId].orEmpty()) ?: 0L
+                }
+                val diff = (totalPaise ?: 0L) - exactSum
+                Text(
+                    text = if (diff == 0L && (totalPaise ?: 0L) > 0L) {
+                        "Exact splits match total (₹0.00 remaining)"
+                    } else {
+                        "Remaining to allocate: ${PaiseFormatter.formatInr(diff)}"
+                    },
+                    style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
+                    color = if (diff == 0L) PanguCreditGreen else PanguDeficitCoral
+                )
+                members.forEach { m ->
+                    OutlinedTextField(
+                        value = exactInputs[m.memberId].orEmpty(),
+                        onValueChange = { exactInputs[m.memberId] = it },
+                        label = { Text("${m.name}'s share (₹)") },
+                        prefix = { Text("₹ ") },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            }
+
+            OutlinedTextField(
+                value = notes,
+                onValueChange = { notes = it },
+                label = { Text("Notes (optional)") },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth()
+            )
+
+            if (isCorrection) {
+                OutlinedTextField(
+                    value = reason,
+                    onValueChange = { reason = it },
+                    label = { Text("Correction Reason (Required for Audit Log)") },
+                    placeholder = { Text("e.g., Added missing delivery fee from receipt") },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("expense_correction_reason_input")
+                )
+            }
+
+            val canSave = title.isNotBlank() &&
+                totalPaise != null && totalPaise > 0L &&
+                computedSplits != null &&
+                (!isCorrection || reason.isNotBlank())
+
+            Button(
+                onClick = {
+                    val paise = totalPaise ?: return@Button
+                    val splits = computedSplits ?: return@Button
+                    onSave(title.trim(), category, paise, paidBy, splitType, splits, notes.trim(), reason.trim())
+                },
+                enabled = canSave,
+                shape = RoundedCornerShape(14.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(52.dp)
+                    .testTag("save_expense_button")
+            ) {
+                Text(if (isCorrection) "Save Correction & Log Diff" else "Save Expense")
+            }
+
+            Spacer(Modifier.height(12.dp))
+        }
+    }
+}
+
+/**
+ * Dialog to create a new collaborative group with initial members (+91 phones & UPI IDs).
+ */
+@Composable
+fun CreateGroupDialog(
+    onDismiss: () -> Unit,
+    onCreate: (name: String, description: String, members: List<GroupMember>, cycleId: String) -> Unit
+) {
+    var name by remember { mutableStateOf("") }
+    var description by remember { mutableStateOf("") }
+    val currentCycle = remember { MonthlyRolloverManager.currentCycleId() }
+    val prevCycle = remember { MonthlyRolloverManager.previousCycleId(currentCycle) }
+    var selectedCycle by remember { mutableStateOf(currentCycle) }
+
+    var memberName by remember { mutableStateOf("") }
+    var memberPhone by remember { mutableStateOf("") }
+    var memberUpi by remember { mutableStateOf("") }
+    val addedMembers = remember { mutableStateListOf<GroupMember>() }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Create Pangu Group") },
+        text = {
+            Column(
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier.verticalScroll(rememberScrollState())
+            ) {
+                OutlinedTextField(
+                    value = name,
+                    onValueChange = { name = it },
+                    label = { Text("Group Name") },
+                    placeholder = { Text("e.g., Velachery Flatmates") },
+                    singleLine = true,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("create_group_name_input")
+                )
+                OutlinedTextField(
+                    value = description,
+                    onValueChange = { description = it },
+                    label = { Text("Description") },
+                    placeholder = { Text("Rent, groceries & utilities") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+
+                Text("Starting Ledger Cycle", style = MaterialTheme.typography.labelLarge)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilterChip(
+                        selected = selectedCycle == currentCycle,
+                        onClick = { selectedCycle = currentCycle },
+                        label = { Text(MonthlyRolloverManager.formatCycleLabel(currentCycle)) }
+                    )
+                    FilterChip(
+                        selected = selectedCycle == prevCycle,
+                        onClick = { selectedCycle = prevCycle },
+                        label = { Text("${MonthlyRolloverManager.formatCycleLabel(prevCycle)} (Auto-Roll)") }
+                    )
+                }
+
+                Text("Add Members (optional)", style = MaterialTheme.typography.labelLarge)
+                OutlinedTextField(
+                    value = memberName,
+                    onValueChange = { memberName = it },
+                    label = { Text("Friend's Name") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = memberPhone,
+                        onValueChange = { memberPhone = it },
+                        label = { Text("+91 Phone") },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
+                        modifier = Modifier.weight(1f)
+                    )
+                    OutlinedTextField(
+                        value = memberUpi,
+                        onValueChange = { memberUpi = it },
+                        label = { Text("UPI ID") },
+                        singleLine = true,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+                OutlinedButton(
+                    onClick = {
+                        if (memberName.isNotBlank()) {
+                            addedMembers.add(
+                                GroupMember(
+                                    memberId = "mem_${UUID.randomUUID().toString().take(8)}",
+                                    name = memberName.trim(),
+                                    phone = memberPhone.trim(),
+                                    upiId = memberUpi.trim()
+                                )
+                            )
+                            memberName = ""
+                            memberPhone = ""
+                            memberUpi = ""
+                        }
+                    },
+                    enabled = memberName.isNotBlank(),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Add Member")
+                }
+
+                if (addedMembers.isNotEmpty()) {
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        addedMembers.forEach { m ->
+                            Text(
+                                text = "• ${m.name} (${m.phone.ifBlank { "No phone" }} • ${m.upiId.ifBlank { "No UPI" }})",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = {
+                    onCreate(name.trim(), description.trim(), addedMembers.toList(), selectedCycle)
+                },
+                enabled = name.isNotBlank(),
+                modifier = Modifier.testTag("confirm_create_group_button")
+            ) {
+                Text("Create")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Cancel") }
+        }
+    )
+}

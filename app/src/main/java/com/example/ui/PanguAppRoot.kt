@@ -1,0 +1,332 @@
+package com.example.ui
+
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Groups
+import androidx.compose.material.icons.outlined.History
+import androidx.compose.material.icons.outlined.Home
+import androidx.compose.material.icons.outlined.Person
+import androidx.compose.material.icons.rounded.Groups
+import androidx.compose.material.icons.rounded.History
+import androidx.compose.material.icons.rounded.Home
+import androidx.compose.material.icons.rounded.Person
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.credentials.CredentialManager
+import androidx.lifecycle.ViewModelProvider.AndroidViewModelFactory.Companion.APPLICATION_KEY
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.lifecycle.viewmodel.initializer
+import androidx.lifecycle.viewmodel.viewModelFactory
+import com.example.auth.signOutPangu
+import com.example.data.PanguFirestoreProvider
+import com.example.data.PanguPreferencesRepository
+import com.example.data.PanguRepository
+import com.example.ui.components.CreateGroupDialog
+import com.example.ui.screens.ActivityTabScreen
+import com.example.ui.screens.AuthScreen
+import com.example.ui.screens.DeveloperDiagnosticsScreen
+import com.example.ui.screens.GroupDetailScreen
+import com.example.ui.screens.GroupsTabScreen
+import com.example.ui.screens.HomeTabScreen
+import com.example.ui.screens.ProfileTabScreen
+import com.example.ui.theme.PanguTheme
+import com.example.ui.viewmodel.PanguMainViewModel
+import com.example.ui.viewmodel.UiState
+import com.example.worker.OverdueReminderWorker
+import com.google.firebase.Firebase
+import com.google.firebase.auth.FirebaseAuth
+import com.google.firebase.auth.auth
+
+private data class PanguNavTab(
+    val label: String,
+    val selectedIcon: ImageVector,
+    val unselectedIcon: ImageVector
+)
+
+private val BOTTOM_TABS = listOf(
+    PanguNavTab("Home", Icons.Rounded.Home, Icons.Outlined.Home),
+    PanguNavTab("Groups", Icons.Rounded.Groups, Icons.Outlined.Groups),
+    PanguNavTab("Activity", Icons.Rounded.History, Icons.Outlined.History),
+    PanguNavTab("Profile", Icons.Rounded.Person, Icons.Outlined.Person)
+)
+
+@Composable
+fun PanguAppRoot() {
+    val context = LocalContext.current
+    val prefsRepo = remember(context) { PanguPreferencesRepository(context) }
+    val prefs by prefsRepo.preferencesFlow.collectAsStateWithLifecycle(
+        initialValue = com.example.data.PanguUserPreferences()
+    )
+
+    var currentUser by remember { mutableStateOf(Firebase.auth.currentUser) }
+    DisposableEffect(Unit) {
+        val listener = FirebaseAuth.AuthStateListener { auth ->
+            currentUser = auth.currentUser
+        }
+        Firebase.auth.addAuthStateListener(listener)
+        onDispose { Firebase.auth.removeAuthStateListener(listener) }
+    }
+
+    PanguTheme(
+        theme = prefs.theme,
+        layoutPreset = prefs.layoutPreset
+    ) {
+        val user = currentUser
+        if (user == null) {
+            AuthScreen(
+                onAuthSuccess = { currentUser = Firebase.auth.currentUser }
+            )
+        } else {
+            val uid = user.uid
+            key(uid) {
+                AuthenticatedPanguShell(
+                    currentUserId = uid,
+                    userDisplayName = user.displayName ?: "Member",
+                    userEmail = user.email ?: ""
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun AuthenticatedPanguShell(
+    currentUserId: String,
+    userDisplayName: String,
+    userEmail: String
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val credentialManager = remember(context) { CredentialManager.create(context) }
+    val snackbarHostState = remember { SnackbarHostState() }
+
+    val viewModel: PanguMainViewModel = viewModel(
+        key = currentUserId,
+        factory = viewModelFactory {
+            initializer {
+                val app = checkNotNull(this[APPLICATION_KEY]) {
+                    "APPLICATION_KEY missing from CreationExtras"
+                }
+                val db = PanguFirestoreProvider.getInstance(app)
+                PanguMainViewModel(
+                    repository = PanguRepository(db),
+                    preferencesRepository = PanguPreferencesRepository(app),
+                    currentUserId = currentUserId
+                )
+            }
+        }
+    )
+
+    val preferences by viewModel.preferences.collectAsStateWithLifecycle()
+    val userProfile by viewModel.userProfile.collectAsStateWithLifecycle()
+    val groupsState by viewModel.groupsState.collectAsStateWithLifecycle()
+    val allAuditLogsState by viewModel.allAuditLogsState.collectAsStateWithLifecycle()
+    val pendingSettlementsState by viewModel.pendingSettlementsState.collectAsStateWithLifecycle()
+    val selectedGroupId by viewModel.selectedGroupId.collectAsStateWithLifecycle()
+    val groupDetailState by viewModel.groupDetailState.collectAsStateWithLifecycle()
+
+    var activeTabIndex by remember { mutableIntStateOf(0) }
+    var showCreateGroupDialog by remember { mutableStateOf(false) }
+    var showDiagnosticsScreen by remember { mutableStateOf(false) }
+
+    LaunchedEffect(Unit) {
+        OverdueReminderWorker.ensureNotificationChannel(context)
+        OverdueReminderWorker.schedulePeriodic(context, preferences.remindersEnabled)
+    }
+
+    LaunchedEffect(viewModel) {
+        viewModel.snackbarMessages.collect { msg ->
+            snackbarHostState.showSnackbar(msg)
+        }
+    }
+
+    if (showDiagnosticsScreen) {
+        Scaffold(
+            snackbarHost = { SnackbarHost(snackbarHostState) }
+        ) { _ ->
+            DeveloperDiagnosticsScreen(
+                onBack = { showDiagnosticsScreen = false },
+                onMessage = { viewModel.emitMessage(it) }
+            )
+        }
+    } else if (selectedGroupId != null) {
+        Scaffold(
+            snackbarHost = { SnackbarHost(snackbarHostState) }
+        ) { _ ->
+            when (val detailUi = groupDetailState) {
+                is UiState.Loading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    CircularProgressIndicator()
+                }
+                is UiState.Error -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    Text(detailUi.message)
+                }
+                is UiState.Success -> {
+                    val detail = detailUi.data
+                    if (detail == null) {
+                        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                            CircularProgressIndicator()
+                        }
+                    } else {
+                        GroupDetailScreen(
+                            detail = detail,
+                            currentUserId = currentUserId,
+                            onBack = { viewModel.closeGroupDetail() },
+                            onSelectCycle = { viewModel.selectCycle(it) },
+                            onTriggerAutoRollover = { viewModel.triggerAutoRolloverIfNeeded(it) },
+                            onManualCloseMonth = { viewModel.closeMonthManually(it) },
+                            onCreateExpense = { title, cat, paise, paidBy, splitType, splits, notes ->
+                                viewModel.createExpense(detail.group.id, title, cat, paise, paidBy, splitType, splits, notes)
+                            },
+                            onCorrectExpense = { expId, title, cat, paise, paidBy, splitType, splits, notes, reason ->
+                                viewModel.correctExpense(detail.group.id, expId, title, cat, paise, paidBy, splitType, splits, notes, reason)
+                            },
+                            onDeleteExpense = { expId, reason ->
+                                viewModel.deleteExpense(detail.group.id, expId, reason)
+                            },
+                            onInitiateSettlement = { fromId, toId, expected, actual, method, upiId, txnId, note ->
+                                viewModel.initiatePendingSettlement(
+                                    groupId = detail.group.id,
+                                    fromMemberId = fromId,
+                                    toMemberId = toId,
+                                    expectedAmountPaise = expected,
+                                    actualPaidPaise = actual,
+                                    paymentMethod = method,
+                                    upiId = upiId,
+                                    upiTxnId = txnId,
+                                    note = note
+                                )
+                            },
+                            onConfirmSettlement = { stlId ->
+                                viewModel.confirmSettlement(detail.group.id, stlId)
+                            },
+                            onCorrectSettlement = { stlId, newPaid, reason ->
+                                viewModel.correctSettlement(detail.group.id, stlId, newPaid, reason)
+                            },
+                            onCancelSettlement = { stlId, reason ->
+                                viewModel.cancelPendingSettlement(detail.group.id, stlId, reason)
+                            },
+                            onAddMember = { name, phone, upi ->
+                                viewModel.addMember(detail.group.id, name, phone, upi)
+                            },
+                            onSendMessage = { body ->
+                                viewModel.sendChatMessage(detail.group.id, body)
+                            }
+                        )
+                    }
+                }
+            }
+        }
+    } else {
+        Scaffold(
+            snackbarHost = { SnackbarHost(snackbarHostState) },
+            bottomBar = {
+                NavigationBar {
+                    BOTTOM_TABS.forEachIndexed { idx, tab ->
+                        val selected = activeTabIndex == idx
+                        NavigationBarItem(
+                            selected = selected,
+                            onClick = { activeTabIndex = idx },
+                            icon = {
+                                Icon(
+                                    imageVector = if (selected) tab.selectedIcon else tab.unselectedIcon,
+                                    contentDescription = tab.label
+                                )
+                            },
+                            label = { Text(tab.label) },
+                            modifier = Modifier.testTag("bottom_tab_${tab.label.lowercase()}")
+                        )
+                    }
+                }
+            }
+        ) { innerPadding ->
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(innerPadding)
+            ) {
+                when (activeTabIndex) {
+                    0 -> HomeTabScreen(
+                        currentUserId = currentUserId,
+                        userDisplayName = userProfile?.displayName?.ifBlank { userDisplayName } ?: userDisplayName,
+                        groupsState = groupsState,
+                        pendingSettlementsState = pendingSettlementsState,
+                        onOpenGroup = { viewModel.openGroup(it) },
+                        onCreateGroupClick = { showCreateGroupDialog = true },
+                        onConfirmPendingSettlement = { gId, sId ->
+                            viewModel.confirmSettlement(gId, sId)
+                        }
+                    )
+                    1 -> GroupsTabScreen(
+                        currentUserId = currentUserId,
+                        groupsState = groupsState,
+                        onOpenGroup = { viewModel.openGroup(it) },
+                        onCreateGroupClick = { showCreateGroupDialog = true }
+                    )
+                    2 -> ActivityTabScreen(
+                        auditLogsState = allAuditLogsState
+                    )
+                    3 -> ProfileTabScreen(
+                        userProfile = userProfile,
+                        fallbackName = userDisplayName,
+                        fallbackEmail = userEmail,
+                        preferences = preferences,
+                        onSaveProfile = { name, phone, upi ->
+                            viewModel.saveUserProfile(name, phone, upi)
+                        },
+                        onSelectTheme = { viewModel.updateTheme(it) },
+                        onSelectLayout = { viewModel.updateLayoutPreset(it) },
+                        onUpdateReminders = { enabled, quiet, start, end ->
+                            viewModel.updateReminderSettings(enabled, quiet, start, end)
+                        },
+                        onRunReminderTestNow = {
+                            OverdueReminderWorker.triggerImmediateCheck(context)
+                            viewModel.emitMessage("Overdue balance check queued via WorkManager")
+                        },
+                        onOpenDiagnostics = {
+                            showDiagnosticsScreen = true
+                        },
+                        onSignOut = {
+                            signOutPangu(credentialManager, scope)
+                        }
+                    )
+                }
+            }
+        }
+    }
+
+    if (showCreateGroupDialog) {
+        CreateGroupDialog(
+            onDismiss = { showCreateGroupDialog = false },
+            onCreate = { name, desc, members, cycleId ->
+                showCreateGroupDialog = false
+                viewModel.createGroup(name, desc, members, cycleId) { createdId ->
+                    viewModel.openGroup(createdId)
+                }
+            }
+        )
+    }
+}

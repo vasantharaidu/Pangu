@@ -1,0 +1,235 @@
+package com.example.domain.accounting
+
+import java.util.Calendar
+import java.util.Locale
+
+data class MemberMonthlyBreakdown(
+    val memberId: String,
+    val openingPaise: Long,
+    val paidInMonthPaise: Long,
+    val shareInMonthPaise: Long,
+    val settlementsPaidPaise: Long,
+    val settlementsReceivedPaise: Long,
+    val closingPaise: Long
+)
+
+data class MonthlyCycleSummary(
+    val cycleId: String,
+    val nextCycleId: String,
+    val breakdowns: Map<String, MemberMonthlyBreakdown>,
+    val openingBalancesPaise: Map<String, Long>,
+    val closingBalancesPaise: Map<String, Long>,
+    val carryForwardBalancesPaise: Map<String, Long>,
+    val totalSpendPaise: Long,
+    val totalConfirmedSettlementsPaise: Long,
+    val openingZeroSumPaise: Long,
+    val closingZeroSumPaise: Long
+)
+
+/**
+ * Monthly Accounting Carry-Forward Engine (`YYYY-MM` cycles).
+ *
+ * Enforces the canonical double-entry balance formula:
+ * `closingPaise = openingPaise + paidInMonthPaise - shareInMonthPaise + settlementsPaidPaise - settlementsReceivedPaise`
+ * and double-entry zero-sum invariants:
+ * `sum(openingBalancesPaise) == 0L` and `sum(closingBalancesPaise) == 0L`.
+ */
+object MonthlyRolloverManager {
+
+    private val CYCLE_REGEX = Regex("^(\\d{4})-(0[1-9]|1[0-2])$")
+
+    private val MONTH_ABBR = arrayOf(
+        "Jan", "Feb", "Mar", "Apr", "May", "Jun",
+        "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"
+    )
+
+    fun currentCycleId(calendar: Calendar = Calendar.getInstance()): String {
+        val year = calendar.get(Calendar.YEAR)
+        val month = calendar.get(Calendar.MONTH) + 1
+        return String.format(Locale.US, "%04d-%02d", year, month)
+    }
+
+    fun nextCycleId(cycleId: String): String {
+        val (year, month) = parseCycleId(cycleId)
+        return if (month == 12) {
+            String.format(Locale.US, "%04d-%02d", year + 1, 1)
+        } else {
+            String.format(Locale.US, "%04d-%02d", year, month + 1)
+        }
+    }
+
+    fun previousCycleId(cycleId: String): String {
+        val (year, month) = parseCycleId(cycleId)
+        return if (month == 1) {
+            String.format(Locale.US, "%04d-%02d", year - 1, 12)
+        } else {
+            String.format(Locale.US, "%04d-%02d", year, month - 1)
+        }
+    }
+
+    fun formatCycleLabel(cycleId: String): String {
+        val match = CYCLE_REGEX.matchEntire(cycleId) ?: return cycleId
+        val year = match.groupValues[1]
+        val monthIndex = match.groupValues[2].toInt() - 1
+        return "${MONTH_ABBR[monthIndex]} $year"
+    }
+
+    /**
+     * Returns true when the active cycle is strictly behind the current calendar month and has not been closed yet,
+     * triggering automatic month-end rollover upon opening the group.
+     */
+    fun shouldAutoRollover(
+        activeCycleId: String,
+        currentCalendarCycleId: String,
+        closedCycles: Collection<String>
+    ): Boolean {
+        if (activeCycleId in closedCycles) return false
+        return compareCycles(activeCycleId, currentCalendarCycleId) < 0
+    }
+
+    fun compareCycles(a: String, b: String): Int {
+        val (ay, am) = parseCycleId(a)
+        val (by, bm) = parseCycleId(b)
+        return if (ay != by) ay.compareTo(by) else am.compareTo(bm)
+    }
+
+    /**
+     * Computes full member-level monthly ledger breakdown and non-zero carry-forward opening balances
+     * for `nextCycleId`. Strictly excludes `PENDING_CONFIRMATION` and `CANCELLED` settlements and deleted expenses.
+     */
+    fun computeCycleSummary(
+        cycleId: String,
+        memberIds: Collection<String>,
+        openingBalancesPaise: Map<String, Long>,
+        expenses: List<ExpenseLedgerEntry>,
+        settlements: List<SettlementLedgerEntry>
+    ): MonthlyCycleSummary {
+        parseCycleId(cycleId) // validate format
+
+        val allMemberIds = (memberIds + openingBalancesPaise.keys).toSortedSet()
+        val normalizedOpening = allMemberIds.associateWith { openingBalancesPaise[it] ?: 0L }
+        val openingSum = normalizedOpening.values.sum()
+        require(openingSum == 0L) {
+            "Opening balances must satisfy zero-sum invariant (sum=$openingSum for cycle $cycleId)"
+        }
+
+        val cycleExpenses = expenses.filter { !it.deleted && it.cycleId == cycleId }
+        val confirmedSettlements = settlements.filter {
+            it.cycleId == cycleId && it.status == SettlementStatus.CONFIRMED
+        }
+
+        val paidMap = mutableMapOf<String, Long>()
+        val shareMap = mutableMapOf<String, Long>()
+        var totalSpend = 0L
+
+        for (expense in cycleExpenses) {
+            val splitSum = expense.splitsPaise.values.sum()
+            require(splitSum == expense.amountPaise) {
+                "Expense ${expense.id} split sum ($splitSum) does not match amountPaise (${expense.amountPaise})"
+            }
+            allMemberIds.add(expense.paidByMemberId)
+            allMemberIds.addAll(expense.splitsPaise.keys)
+
+            paidMap[expense.paidByMemberId] = (paidMap[expense.paidByMemberId] ?: 0L) + expense.amountPaise
+            expense.splitsPaise.forEach { (memberId, share) ->
+                shareMap[memberId] = (shareMap[memberId] ?: 0L) + share
+            }
+            totalSpend += expense.amountPaise
+        }
+
+        val settlementsPaidMap = mutableMapOf<String, Long>()
+        val settlementsReceivedMap = mutableMapOf<String, Long>()
+        var totalConfirmedSettlements = 0L
+
+        // Deduplicate confirmed settlements defensively by upiTxnId as well
+        val seenTxnIds = mutableSetOf<String>()
+        for (settlement in confirmedSettlements) {
+            val txnKey = settlement.upiTxnId.trim().lowercase(Locale.US)
+            if (txnKey.isNotEmpty() && !seenTxnIds.add(txnKey)) {
+                continue
+            }
+            allMemberIds.add(settlement.fromMemberId)
+            allMemberIds.add(settlement.toMemberId)
+
+            settlementsPaidMap[settlement.fromMemberId] =
+                (settlementsPaidMap[settlement.fromMemberId] ?: 0L) + settlement.actualPaidPaise
+            settlementsReceivedMap[settlement.toMemberId] =
+                (settlementsReceivedMap[settlement.toMemberId] ?: 0L) + settlement.actualPaidPaise
+            totalConfirmedSettlements += settlement.actualPaidPaise
+        }
+
+        val breakdowns = linkedMapOf<String, MemberMonthlyBreakdown>()
+        val closingBalances = linkedMapOf<String, Long>()
+
+        for (memberId in allMemberIds) {
+            val opening = normalizedOpening[memberId] ?: 0L
+            val paid = paidMap[memberId] ?: 0L
+            val share = shareMap[memberId] ?: 0L
+            val sPaid = settlementsPaidMap[memberId] ?: 0L
+            val sReceived = settlementsReceivedMap[memberId] ?: 0L
+            val closing = opening + paid - share + sPaid - sReceived
+
+            breakdowns[memberId] = MemberMonthlyBreakdown(
+                memberId = memberId,
+                openingPaise = opening,
+                paidInMonthPaise = paid,
+                shareInMonthPaise = share,
+                settlementsPaidPaise = sPaid,
+                settlementsReceivedPaise = sReceived,
+                closingPaise = closing
+            )
+            closingBalances[memberId] = closing
+        }
+
+        val closingSum = closingBalances.values.sum()
+        check(closingSum == 0L) {
+            "Double-entry zero-sum invariant violated at cycle close $cycleId: sum=$closingSum"
+        }
+
+        val carryForward = closingBalances.filterValues { it != 0L }
+        check(carryForward.values.sum() == 0L) {
+            "Non-zero carry-forward map violated zero-sum invariant"
+        }
+
+        return MonthlyCycleSummary(
+            cycleId = cycleId,
+            nextCycleId = nextCycleId(cycleId),
+            breakdowns = breakdowns,
+            openingBalancesPaise = normalizedOpening,
+            closingBalancesPaise = closingBalances,
+            carryForwardBalancesPaise = carryForward,
+            totalSpendPaise = totalSpend,
+            totalConfirmedSettlementsPaise = totalConfirmedSettlements,
+            openingZeroSumPaise = openingSum,
+            closingZeroSumPaise = closingSum
+        )
+    }
+
+    /**
+     * Generates a human-readable CARRY_FORWARD summary message for Group Chat and Activity cards.
+     */
+    fun buildCarryForwardSummaryBody(
+        summary: MonthlyCycleSummary,
+        memberNames: Map<String, String>
+    ): String {
+        val fromLabel = formatCycleLabel(summary.cycleId)
+        val toLabel = formatCycleLabel(summary.nextCycleId)
+        if (summary.carryForwardBalancesPaise.isEmpty()) {
+            return "Month $fromLabel closed cleanly (₹0.00 carried forward to $toLabel). All members settled!"
+        }
+        val lines = summary.carryForwardBalancesPaise.entries
+            .sortedByDescending { it.value }
+            .joinToString("\n") { (memberId, paise) ->
+                val name = memberNames[memberId] ?: memberId
+                val role = if (paise > 0L) "advance credit" else "payable deficit"
+                "• $name: ${PaiseFormatter.formatInr(paise, showPlusSign = true)} ($role)"
+            }
+        return "Month $fromLabel closed → carried forward to $toLabel:\n$lines\nZero-Sum Verified (Σ = ₹0.00)"
+    }
+
+    private fun parseCycleId(cycleId: String): Pair<Int, Int> {
+        val match = CYCLE_REGEX.matchEntire(cycleId)
+            ?: throw IllegalArgumentException("Invalid cycleId '$cycleId'. Expected YYYY-MM.")
+        return match.groupValues[1].toInt() to match.groupValues[2].toInt()
+    }
+}

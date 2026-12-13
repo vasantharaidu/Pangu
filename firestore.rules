@@ -1,0 +1,439 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Pillar 1: Global Default-Deny Safety Net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Global hardened helper primitives
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isCycleId(val) {
+      return val is string && val.size() == 7 && val.matches('^[0-9]{4}-[0-9]{2}$');
+    }
+
+    function isBoundedString(val, minLen, maxLen) {
+      return val is string && val.size() >= minLen && val.size() <= maxLen;
+    }
+
+    function isOptionalString(data, field, maxLen) {
+      return !(field in data) || data[field] == null || (data[field] is string && data[field].size() <= maxLen);
+    }
+
+    function isValidTimestamp(val) {
+      return val is timestamp && val <= request.time;
+    }
+
+    function isGroupMemberAfter(groupId) {
+      return existsAfter(/databases/$(database)/documents/groups/$(groupId)) &&
+             (request.auth.uid in getAfter(/databases/$(database)/documents/groups/$(groupId)).data.memberUids);
+    }
+
+    // --- Validation Blueprints ---
+
+    function isValidUserProfile(data, userId) {
+      return data.userId == userId &&
+             isBoundedString(data.displayName, 1, 80) &&
+             isBoundedString(data.email, 3, 160) &&
+             isOptionalString(data, 'phone', 20) &&
+             isOptionalString(data, 'upiId', 120) &&
+             (!('notificationsEnabled' in data) || data.notificationsEnabled is bool) &&
+             (!('quietStartHour' in data) || (data.quietStartHour is int && data.quietStartHour >= 0 && data.quietStartHour <= 23)) &&
+             (!('quietEndHour' in data) || (data.quietEndHour is int && data.quietEndHour >= 0 && data.quietEndHour <= 23)) &&
+             isOptionalString(data, 'selectedTheme', 40) &&
+             isOptionalString(data, 'selectedLayout', 40) &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidGroup(data) {
+      return isBoundedString(data.name, 1, 80) &&
+             isOptionalString(data, 'description', 240) &&
+             data.currency == 'INR' &&
+             isBoundedString(data.createdBy, 1, 128) &&
+             data.memberUids is list &&
+             data.memberUids.size() >= 1 &&
+             data.memberUids.size() <= 50 &&
+             data.memberUids[0] is string &&
+             data.members is map &&
+             data.members.size() >= 1 &&
+             data.members.size() <= 50 &&
+             isCycleId(data.activeCycleId) &&
+             data.closedCycles is list &&
+             data.closedCycles.size() <= 120 &&
+             (data.closedCycles.size() == 0 || data.closedCycles[0] is string) &&
+             data.processedTransactions is list &&
+             data.processedTransactions.size() <= 500 &&
+             (data.processedTransactions.size() == 0 || data.processedTransactions[0] is string) &&
+             data.openingBalancesByCycle is map &&
+             data.memberBalancesPaise is map &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidExpense(data, groupId) {
+      return data.groupId == groupId &&
+             isCycleId(data.cycleId) &&
+             isBoundedString(data.title, 1, 120) &&
+             isBoundedString(data.category, 1, 40) &&
+             data.amountPaise is int &&
+             data.amountPaise > 0 &&
+             data.amountPaise <= 100000000000 &&
+             isBoundedString(data.paidByMemberId, 1, 128) &&
+             data.splitType in ['EQUAL', 'EXACT'] &&
+             data.splitsPaise is map &&
+             data.splitsPaise.size() >= 1 &&
+             data.splitsPaise.size() <= 50 &&
+             data.deleted is bool &&
+             isOptionalString(data, 'notes', 300) &&
+             isBoundedString(data.createdBy, 1, 128) &&
+             isBoundedString(data.updatedBy, 1, 128) &&
+             data.memberUids is list &&
+             data.memberUids.size() >= 1 &&
+             data.memberUids.size() <= 50 &&
+             data.memberUids[0] is string &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidSettlement(data, groupId) {
+      return data.groupId == groupId &&
+             isCycleId(data.cycleId) &&
+             isBoundedString(data.fromMemberId, 1, 128) &&
+             isBoundedString(data.toMemberId, 1, 128) &&
+             data.fromMemberId != data.toMemberId &&
+             data.expectedAmountPaise is int &&
+             data.expectedAmountPaise > 0 &&
+             data.expectedAmountPaise <= 100000000000 &&
+             data.actualPaidPaise is int &&
+             data.actualPaidPaise > 0 &&
+             data.actualPaidPaise <= 100000000000 &&
+             data.variancePaise is int &&
+             data.variancePaise == (data.actualPaidPaise - data.expectedAmountPaise) &&
+             data.varianceType in ['EXACT', 'DEFICIT', 'EXCESS'] &&
+             data.status in ['PENDING_CONFIRMATION', 'CONFIRMED', 'CANCELLED'] &&
+             data.paymentMethod in ['UPI', 'MANUAL'] &&
+             isBoundedString(data.upiTxnId, 4, 120) &&
+             isOptionalString(data, 'upiId', 120) &&
+             isOptionalString(data, 'note', 240) &&
+             isBoundedString(data.initiatedBy, 1, 128) &&
+             isOptionalString(data, 'confirmedBy', 128) &&
+             data.memberUids is list &&
+             data.memberUids.size() >= 1 &&
+             data.memberUids.size() <= 50 &&
+             data.memberUids[0] is string &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidGroupMessage(data, groupId) {
+      return data.groupId == groupId &&
+             isCycleId(data.cycleId) &&
+             data.type in ['TEXT', 'CARRY_FORWARD', 'SETTLEMENT_UPDATE', 'EXPENSE_UPDATE'] &&
+             isBoundedString(data.senderId, 1, 128) &&
+             isBoundedString(data.senderName, 1, 80) &&
+             isBoundedString(data.body, 1, 1500) &&
+             (!('metadata' in data) || data.metadata == null || data.metadata is map) &&
+             data.memberUids is list &&
+             data.memberUids.size() >= 1 &&
+             data.memberUids.size() <= 50 &&
+             data.memberUids[0] is string &&
+             isValidTimestamp(data.createdAt);
+    }
+
+    function isValidAuditLog(data, groupId) {
+      return data.groupId == groupId &&
+             isCycleId(data.cycleId) &&
+             data.actionType in [
+               'EXPENSE_CREATED',
+               'EXPENSE_CORRECTED',
+               'EXPENSE_DELETED',
+               'SETTLEMENT_INITIATED',
+               'SETTLEMENT_CONFIRMED',
+               'SETTLEMENT_UPDATED',
+               'MONTHLY_ROLLOVER'
+             ] &&
+             isBoundedString(data.targetId, 1, 128) &&
+             isBoundedString(data.targetLabel, 1, 160) &&
+             isBoundedString(data.actorId, 1, 128) &&
+             isBoundedString(data.actorName, 1, 80) &&
+             isBoundedString(data.reason, 1, 300) &&
+             data.beforeState is map &&
+             data.afterState is map &&
+             data.memberUids is list &&
+             data.memberUids.size() >= 1 &&
+             data.memberUids.size() <= 50 &&
+             data.memberUids[0] is string &&
+             isValidTimestamp(data.timestamp);
+    }
+
+    // --- Collection Rules ---
+
+    // 1. User Profiles (Strict PII Isolation: owner-only)
+    match /users/{userId} {
+      allow get: if isSignedIn() && isValidId(userId) && request.auth.uid == userId;
+      allow list: if isSignedIn() && request.auth.uid == userId;
+
+      allow create: if isSignedIn() &&
+                       isValidId(userId) &&
+                       request.auth.uid == userId &&
+                       incoming().keys().hasAll(['userId', 'displayName', 'email', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly([
+                         'userId', 'displayName', 'email', 'phone', 'upiId',
+                         'notificationsEnabled', 'quietStartHour', 'quietEndHour',
+                         'selectedTheme', 'selectedLayout', 'createdAt', 'updatedAt'
+                       ]) &&
+                       isValidUserProfile(incoming(), userId);
+
+      allow update: if isSignedIn() &&
+                       isValidId(userId) &&
+                       request.auth.uid == userId &&
+                       isValidUserProfile(incoming(), userId) &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly([
+                         'displayName', 'email', 'phone', 'upiId',
+                         'notificationsEnabled', 'quietStartHour', 'quietEndHour',
+                         'selectedTheme', 'selectedLayout', 'updatedAt'
+                       ]);
+
+      allow delete: if isSignedIn() && isValidId(userId) && request.auth.uid == userId;
+    }
+
+    // 2. Collaborative Groups
+    match /groups/{groupId} {
+      allow get: if isSignedIn() && isValidId(groupId) && (request.auth.uid in existing().memberUids);
+      allow list: if isSignedIn() && (request.auth.uid in resource.data.memberUids);
+
+      allow create: if isSignedIn() &&
+                       isValidId(groupId) &&
+                       incoming().keys().hasAll([
+                         'name', 'currency', 'createdBy', 'memberUids', 'members',
+                         'activeCycleId', 'closedCycles', 'processedTransactions',
+                         'openingBalancesByCycle', 'memberBalancesPaise', 'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'name', 'description', 'currency', 'createdBy', 'memberUids', 'members',
+                         'activeCycleId', 'closedCycles', 'processedTransactions',
+                         'openingBalancesByCycle', 'memberBalancesPaise', 'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().createdBy == request.auth.uid &&
+                       (request.auth.uid in incoming().memberUids) &&
+                       isValidGroup(incoming());
+
+      allow update: if isSignedIn() &&
+                       isValidId(groupId) &&
+                       isValidGroup(incoming()) &&
+                       (request.auth.uid in existing().memberUids) &&
+                       incoming().createdBy == existing().createdBy &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().currency == existing().currency && (
+                         // Action A: Ledger, Settlement, or Monthly Rollover update
+                         incoming().diff(existing()).affectedKeys().hasOnly([
+                           'memberBalancesPaise', 'processedTransactions', 'activeCycleId',
+                           'closedCycles', 'openingBalancesByCycle', 'updatedAt'
+                         ]) ||
+                         // Action B: Group metadata or member roster update
+                         (
+                           (request.auth.uid in incoming().memberUids) &&
+                           incoming().diff(existing()).affectedKeys().hasOnly([
+                             'name', 'description', 'memberUids', 'members',
+                             'memberBalancesPaise', 'openingBalancesByCycle', 'updatedAt'
+                           ])
+                         )
+                       );
+
+      allow delete: if isSignedIn() && isValidId(groupId) && existing().createdBy == request.auth.uid;
+
+      // 2a. Expenses Subcollection (All active members can create & correct)
+      match /expenses/{expenseId} {
+        allow get: if isSignedIn() && isValidId(groupId) && isValidId(expenseId) &&
+                      (request.auth.uid in existing().memberUids);
+        allow list: if isSignedIn() && (request.auth.uid in resource.data.memberUids);
+
+        allow create: if isSignedIn() &&
+                         isValidId(groupId) &&
+                         isValidId(expenseId) &&
+                         incoming().keys().hasAll([
+                           'groupId', 'cycleId', 'title', 'category', 'amountPaise',
+                           'paidByMemberId', 'splitType', 'splitsPaise', 'deleted',
+                           'createdBy', 'updatedBy', 'memberUids', 'createdAt', 'updatedAt'
+                         ]) &&
+                         incoming().keys().hasOnly([
+                           'groupId', 'cycleId', 'title', 'category', 'amountPaise',
+                           'paidByMemberId', 'splitType', 'splitsPaise', 'notes', 'deleted',
+                           'createdBy', 'updatedBy', 'memberUids', 'createdAt', 'updatedAt'
+                         ]) &&
+                         isValidExpense(incoming(), groupId) &&
+                         incoming().createdBy == request.auth.uid &&
+                         incoming().updatedBy == request.auth.uid &&
+                         (request.auth.uid in incoming().memberUids) &&
+                         isGroupMemberAfter(groupId);
+
+        allow update: if isSignedIn() &&
+                         isValidId(groupId) &&
+                         isValidId(expenseId) &&
+                         isValidExpense(incoming(), groupId) &&
+                         (request.auth.uid in existing().memberUids) &&
+                         incoming().groupId == existing().groupId &&
+                         incoming().cycleId == existing().cycleId &&
+                         incoming().createdBy == existing().createdBy &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().updatedBy == request.auth.uid &&
+                         (request.auth.uid in incoming().memberUids) &&
+                         incoming().diff(existing()).affectedKeys().hasOnly([
+                           'title', 'category', 'amountPaise', 'paidByMemberId',
+                           'splitType', 'splitsPaise', 'notes', 'deleted',
+                           'updatedBy', 'updatedAt', 'memberUids'
+                         ]) &&
+                         isGroupMemberAfter(groupId);
+
+        allow delete: if false;
+      }
+
+      // 2b. Settlements Subcollection (Strict PENDING_CONFIRMATION vs CONFIRMED separation)
+      match /settlements/{settlementId} {
+        allow get: if isSignedIn() && isValidId(groupId) && isValidId(settlementId) &&
+                      (request.auth.uid in existing().memberUids);
+        allow list: if isSignedIn() && (request.auth.uid in resource.data.memberUids);
+
+        allow create: if isSignedIn() &&
+                         isValidId(groupId) &&
+                         isValidId(settlementId) &&
+                         incoming().keys().hasAll([
+                           'groupId', 'cycleId', 'fromMemberId', 'toMemberId',
+                           'expectedAmountPaise', 'actualPaidPaise', 'variancePaise',
+                           'varianceType', 'status', 'paymentMethod', 'upiTxnId',
+                           'initiatedBy', 'memberUids', 'createdAt', 'updatedAt'
+                         ]) &&
+                         incoming().keys().hasOnly([
+                           'groupId', 'cycleId', 'fromMemberId', 'toMemberId',
+                           'expectedAmountPaise', 'actualPaidPaise', 'variancePaise',
+                           'varianceType', 'status', 'paymentMethod', 'upiId', 'upiTxnId',
+                           'note', 'initiatedBy', 'confirmedBy', 'memberUids', 'createdAt', 'updatedAt'
+                         ]) &&
+                         isValidSettlement(incoming(), groupId) &&
+                         incoming().initiatedBy == request.auth.uid &&
+                         (request.auth.uid in incoming().memberUids) &&
+                         // UPI settlements MUST start as PENDING_CONFIRMATION; manual may start PENDING or CONFIRMED
+                         (
+                           incoming().status == 'PENDING_CONFIRMATION' ||
+                           (incoming().status == 'CONFIRMED' && incoming().paymentMethod == 'MANUAL' && incoming().confirmedBy == request.auth.uid)
+                         ) &&
+                         isGroupMemberAfter(groupId);
+
+        allow update: if isSignedIn() &&
+                         isValidId(groupId) &&
+                         isValidId(settlementId) &&
+                         isValidSettlement(incoming(), groupId) &&
+                         (request.auth.uid in existing().memberUids) &&
+                         incoming().groupId == existing().groupId &&
+                         incoming().cycleId == existing().cycleId &&
+                         incoming().fromMemberId == existing().fromMemberId &&
+                         incoming().toMemberId == existing().toMemberId &&
+                         incoming().expectedAmountPaise == existing().expectedAmountPaise &&
+                         incoming().upiTxnId == existing().upiTxnId &&
+                         incoming().initiatedBy == existing().initiatedBy &&
+                         incoming().createdAt == existing().createdAt &&
+                         existing().status != 'CANCELLED' && (
+                           // Action A: Confirm a PENDING_CONFIRMATION settlement
+                           (
+                             existing().status == 'PENDING_CONFIRMATION' &&
+                             incoming().status == 'CONFIRMED' &&
+                             incoming().confirmedBy == request.auth.uid &&
+                             incoming().diff(existing()).affectedKeys().hasOnly([
+                               'status', 'confirmedBy', 'actualPaidPaise', 'variancePaise',
+                               'varianceType', 'note', 'updatedAt'
+                             ])
+                           ) ||
+                           // Action B: Cancel a PENDING_CONFIRMATION settlement
+                           (
+                             existing().status == 'PENDING_CONFIRMATION' &&
+                             incoming().status == 'CANCELLED' &&
+                             incoming().diff(existing()).affectedKeys().hasOnly([
+                               'status', 'note', 'updatedAt'
+                             ])
+                           ) ||
+                           // Action C: All-member correction on settlement amount/note
+                           (
+                             incoming().status == existing().status &&
+                             incoming().diff(existing()).affectedKeys().hasOnly([
+                               'actualPaidPaise', 'variancePaise', 'varianceType',
+                               'note', 'upiId', 'updatedAt'
+                             ])
+                           )
+                         ) &&
+                         isGroupMemberAfter(groupId);
+
+        allow delete: if false;
+      }
+
+      // 2c. Group Chat & CARRY_FORWARD System Cards (Immutable append-only)
+      match /messages/{messageId} {
+        allow get: if isSignedIn() && isValidId(groupId) && isValidId(messageId) &&
+                      (request.auth.uid in existing().memberUids);
+        allow list: if isSignedIn() && (request.auth.uid in resource.data.memberUids);
+
+        allow create: if isSignedIn() &&
+                         isValidId(groupId) &&
+                         isValidId(messageId) &&
+                         incoming().keys().hasAll([
+                           'groupId', 'cycleId', 'type', 'senderId', 'senderName',
+                           'body', 'memberUids', 'createdAt'
+                         ]) &&
+                         incoming().keys().hasOnly([
+                           'groupId', 'cycleId', 'type', 'senderId', 'senderName',
+                           'body', 'metadata', 'memberUids', 'createdAt'
+                         ]) &&
+                         isValidGroupMessage(incoming(), groupId) &&
+                         incoming().senderId == request.auth.uid &&
+                         (request.auth.uid in incoming().memberUids) &&
+                         isGroupMemberAfter(groupId);
+
+        allow update, delete: if false;
+      }
+
+      // 2d. Immutable Activity Audit Logs (Append-only, strictly non-modifiable)
+      match /audit_logs/{logId} {
+        allow get: if isSignedIn() && isValidId(groupId) && isValidId(logId) &&
+                      (request.auth.uid in existing().memberUids);
+        allow list: if isSignedIn() && (request.auth.uid in resource.data.memberUids);
+
+        allow create: if isSignedIn() &&
+                         isValidId(groupId) &&
+                         isValidId(logId) &&
+                         incoming().keys().hasAll([
+                           'groupId', 'cycleId', 'actionType', 'targetId', 'targetLabel',
+                           'actorId', 'actorName', 'reason', 'beforeState', 'afterState',
+                           'memberUids', 'timestamp'
+                         ]) &&
+                         incoming().keys().hasOnly([
+                           'groupId', 'cycleId', 'actionType', 'targetId', 'targetLabel',
+                           'actorId', 'actorName', 'reason', 'beforeState', 'afterState',
+                           'memberUids', 'timestamp'
+                         ]) &&
+                         isValidAuditLog(incoming(), groupId) &&
+                         incoming().actorId == request.auth.uid &&
+                         (request.auth.uid in incoming().memberUids) &&
+                         isGroupMemberAfter(groupId);
+
+        allow update, delete: if false;
+      }
+    }
+  }
+}

@@ -1,0 +1,1143 @@
+package com.example.ui.screens
+
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.Send
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Autorenew
+import androidx.compose.material.icons.rounded.Cancel
+import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.Payment
+import androidx.compose.material.icons.rounded.PersonAdd
+import androidx.compose.material.icons.rounded.ReceiptLong
+import androidx.compose.material.icons.rounded.Schedule
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FloatingActionButton
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.ScrollableTabRow
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Tab
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.unit.dp
+import com.example.data.model.GroupMember
+import com.example.data.model.PanguExpense
+import com.example.data.model.PanguSettlement
+import com.example.domain.accounting.MonthlyRolloverManager
+import com.example.domain.accounting.PaiseFormatter
+import com.example.domain.accounting.PairwiseDebt
+import com.example.domain.accounting.SettlementStatus
+import com.example.ui.components.AuditLogDiffCard
+import com.example.ui.components.ExpenseEditorSheet
+import com.example.ui.components.PanguCard
+import com.example.ui.components.VariableSettlementSheet
+import com.example.ui.components.WhatsAppPreviewDialog
+import com.example.ui.theme.LocalPanguLayout
+import com.example.ui.theme.PanguAmountText
+import com.example.ui.theme.PanguCreditGreen
+import com.example.ui.theme.PanguCreditGreenContainer
+import com.example.ui.theme.PanguDeficitCoral
+import com.example.ui.theme.PanguDeficitCoralContainer
+import com.example.ui.theme.PanguExcessIndigo
+import com.example.ui.theme.PanguExcessIndigoContainer
+import com.example.ui.theme.PanguWarningAmber
+import com.example.ui.theme.PanguWarningAmberContainer
+import com.example.ui.theme.PanguWhatsAppGreen
+import com.example.ui.viewmodel.GroupDetailState
+import com.example.util.PanguIntentHelper
+import kotlin.math.abs
+
+private val GROUP_TABS = listOf("Overview", "Activity", "Member", "Chat", "Chart")
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun GroupDetailScreen(
+    detail: GroupDetailState,
+    currentUserId: String,
+    onBack: () -> Unit,
+    onSelectCycle: (String) -> Unit,
+    onTriggerAutoRollover: (GroupDetailState) -> Unit,
+    onManualCloseMonth: (GroupDetailState) -> Unit,
+    onCreateExpense: (title: String, category: String, amountPaise: Long, paidBy: String, splitType: String, splits: Map<String, Long>, notes: String) -> Unit,
+    onCorrectExpense: (expenseId: String, title: String, category: String, amountPaise: Long, paidBy: String, splitType: String, splits: Map<String, Long>, notes: String, reason: String) -> Unit,
+    onDeleteExpense: (expenseId: String, reason: String) -> Unit,
+    onInitiateSettlement: (fromId: String, toId: String, expectedPaise: Long, actualPaise: Long, method: String, upiId: String, txnId: String, note: String) -> Unit,
+    onConfirmSettlement: (settlementId: String) -> Unit,
+    onCorrectSettlement: (settlementId: String, newPaidPaise: Long, reason: String) -> Unit,
+    onCancelSettlement: (settlementId: String, reason: String) -> Unit,
+    onAddMember: (name: String, phone: String, upiId: String) -> Unit,
+    onSendMessage: (body: String) -> Unit
+) {
+    BackHandler(onBack = onBack)
+
+    // Automatic month-end rollover when opening a group in a new calendar month
+    LaunchedEffect(detail.group.id, detail.group.activeCycleId, detail.autoRolloverPending) {
+        if (detail.autoRolloverPending) {
+            onTriggerAutoRollover(detail)
+        }
+    }
+
+    var selectedTabIndex by remember { mutableIntStateOf(0) }
+    var showAddExpenseSheet by remember { mutableStateOf(false) }
+    var editingExpense by remember { mutableStateOf<PanguExpense?>(null) }
+    var deletingExpense by remember { mutableStateOf<PanguExpense?>(null) }
+    var settlingDebt by remember { mutableStateOf<PairwiseDebt?>(null) }
+    var editingSettlement by remember { mutableStateOf<PanguSettlement?>(null) }
+    var whatsAppNudgeTarget by remember { mutableStateOf<PairwiseDebt?>(null) }
+    var showCloseMonthDialog by remember { mutableStateOf(false) }
+    var showAddMemberDialog by remember { mutableStateOf(false) }
+
+    val members = remember(detail.group.members) { detail.group.parsedMembers() }
+    val membersById = remember(members) { members.associateBy { it.memberId } }
+    val isViewingActiveCycle = detail.viewingCycleId == detail.group.activeCycleId
+
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                title = {
+                    Column {
+                        Text(
+                            text = detail.group.name,
+                            style = MaterialTheme.typography.titleLarge,
+                            maxLines = 1
+                        )
+                        Text(
+                            text = "${MonthlyRolloverManager.formatCycleLabel(detail.viewingCycleId)} (${detail.viewingCycleId})",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                },
+                navigationIcon = {
+                    IconButton(
+                        onClick = onBack,
+                        modifier = Modifier.testTag("group_detail_back_button")
+                    ) {
+                        Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back to groups")
+                    }
+                }
+            )
+        },
+        floatingActionButton = {
+            if (selectedTabIndex == 0 && isViewingActiveCycle) {
+                FloatingActionButton(
+                    onClick = { showAddExpenseSheet = true },
+                    modifier = Modifier.testTag("add_expense_fab")
+                ) {
+                    Icon(Icons.Rounded.Add, contentDescription = "Add expense")
+                }
+            } else if (selectedTabIndex == 2) {
+                FloatingActionButton(
+                    onClick = { showAddMemberDialog = true },
+                    modifier = Modifier.testTag("add_member_fab")
+                ) {
+                    Icon(Icons.Rounded.PersonAdd, contentDescription = "Add member")
+                }
+            }
+        }
+    ) { innerPadding ->
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(innerPadding)
+        ) {
+            // 5-Tab Group Details Strip: Overview, Activity, Member, Chat, Chart
+            ScrollableTabRow(
+                selectedTabIndex = selectedTabIndex,
+                edgePadding = 12.dp
+            ) {
+                GROUP_TABS.forEachIndexed { idx, title ->
+                    Tab(
+                        selected = selectedTabIndex == idx,
+                        onClick = { selectedTabIndex = idx },
+                        text = { Text(title, fontWeight = if (selectedTabIndex == idx) FontWeight.Bold else FontWeight.Medium) },
+                        modifier = Modifier.testTag("group_tab_${title.lowercase()}")
+                    )
+                }
+            }
+
+            // Cycle switcher row
+            if (detail.availableCycles.size > 1) {
+                LazyRow(
+                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    items(detail.availableCycles) { cycle ->
+                        val isActive = cycle == detail.group.activeCycleId
+                        FilterChip(
+                            selected = cycle == detail.viewingCycleId,
+                            onClick = { onSelectCycle(cycle) },
+                            label = {
+                                Text(
+                                    MonthlyRolloverManager.formatCycleLabel(cycle) +
+                                        if (isActive) " (Active)" else " (Closed)"
+                                )
+                            }
+                        )
+                    }
+                }
+            }
+
+            when (selectedTabIndex) {
+                0 -> GroupOverviewTab(
+                    detail = detail,
+                    membersById = membersById,
+                    isViewingActiveCycle = isViewingActiveCycle,
+                    onSettleDebt = { settlingDebt = it },
+                    onWhatsAppNudge = { whatsAppNudgeTarget = it },
+                    onConfirmSettlement = onConfirmSettlement,
+                    onEditSettlement = { editingSettlement = it },
+                    onCancelSettlement = { onCancelSettlement(it, "Cancelled from Group Overview") },
+                    onOpenCloseMonth = { showCloseMonthDialog = true },
+                    onEditExpense = { editingExpense = it },
+                    onDeleteExpense = { deletingExpense = it }
+                )
+                1 -> GroupActivityTab(detail = detail)
+                2 -> GroupMembersTab(
+                    detail = detail,
+                    members = members,
+                    membersById = membersById,
+                    onWhatsAppNudge = { whatsAppNudgeTarget = it },
+                    onAddMemberClick = { showAddMemberDialog = true }
+                )
+                3 -> GroupChatTab(
+                    detail = detail,
+                    currentUserId = currentUserId,
+                    onSendMessage = onSendMessage
+                )
+                4 -> GroupChartTab(detail = detail)
+            }
+        }
+    }
+
+    // Add Expense Sheet
+    if (showAddExpenseSheet) {
+        ExpenseEditorSheet(
+            members = members,
+            existingExpense = null,
+            defaultPaidByMemberId = currentUserId,
+            onDismiss = { showAddExpenseSheet = false },
+            onSave = { title, cat, paise, paidBy, splitType, splits, notes, _ ->
+                onCreateExpense(title, cat, paise, paidBy, splitType, splits, notes)
+                showAddExpenseSheet = false
+            }
+        )
+    }
+
+    // All-Member Expense Correction Sheet
+    val targetEditExpense = editingExpense
+    if (targetEditExpense != null) {
+        ExpenseEditorSheet(
+            members = members,
+            existingExpense = targetEditExpense,
+            defaultPaidByMemberId = targetEditExpense.paidByMemberId,
+            onDismiss = { editingExpense = null },
+            onSave = { title, cat, paise, paidBy, splitType, splits, notes, reason ->
+                onCorrectExpense(targetEditExpense.id, title, cat, paise, paidBy, splitType, splits, notes, reason)
+                editingExpense = null
+            }
+        )
+    }
+
+    // Delete Expense Confirmation with Reason
+    val targetDeleteExpense = deletingExpense
+    if (targetDeleteExpense != null) {
+        var deleteReason by remember { mutableStateOf("") }
+        AlertDialog(
+            onDismissRequest = { deletingExpense = null },
+            title = { Text("Remove Expense (Audited)") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        "Removing \"${targetDeleteExpense.title}\" (${PaiseFormatter.formatInr(targetDeleteExpense.amountPaise)}) updates balances atomically and logs a Before → After entry."
+                    )
+                    OutlinedTextField(
+                        value = deleteReason,
+                        onValueChange = { deleteReason = it },
+                        label = { Text("Reason") },
+                        placeholder = { Text("e.g., Duplicate entry") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        onDeleteExpense(targetDeleteExpense.id, deleteReason.ifBlank { "Removed by member" })
+                        deletingExpense = null
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)
+                ) {
+                    Text("Remove")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { deletingExpense = null }) { Text("Cancel") }
+            }
+        )
+    }
+
+    // Variable UPI Settlement Bottom Sheet
+    val activeDebt = settlingDebt
+    if (activeDebt != null) {
+        val fromMember = membersById[activeDebt.fromMemberId]
+            ?: GroupMember(activeDebt.fromMemberId, activeDebt.fromMemberId)
+        val toMember = membersById[activeDebt.toMemberId]
+            ?: GroupMember(activeDebt.toMemberId, activeDebt.toMemberId)
+
+        VariableSettlementSheet(
+            groupName = detail.group.name,
+            fromMember = fromMember,
+            toMember = toMember,
+            expectedAmountPaise = activeDebt.amountPaise,
+            onDismiss = { settlingDebt = null },
+            onRecordPending = { actualPaid, method, upiId, txnId, note, _ ->
+                onInitiateSettlement(
+                    activeDebt.fromMemberId,
+                    activeDebt.toMemberId,
+                    activeDebt.amountPaise,
+                    actualPaid,
+                    method,
+                    upiId,
+                    txnId,
+                    note
+                )
+                settlingDebt = null
+            }
+        )
+    }
+
+    // All-Member Settlement Correction Dialog
+    val targetEditSettlement = editingSettlement
+    if (targetEditSettlement != null) {
+        var newAmtInput by remember(targetEditSettlement.id) {
+            mutableStateOf(PaiseFormatter.toEditableRupees(targetEditSettlement.actualPaidPaise))
+        }
+        var editReason by remember { mutableStateOf("") }
+        val parsedNewPaise = PaiseFormatter.parseRupeesToPaise(newAmtInput)
+
+        AlertDialog(
+            onDismissRequest = { editingSettlement = null },
+            title = { Text("Correct Settlement Amount") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    OutlinedTextField(
+                        value = newAmtInput,
+                        onValueChange = { newAmtInput = it },
+                        label = { Text("Corrected Actual Paid (₹)") },
+                        prefix = { Text("₹ ") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    OutlinedTextField(
+                        value = editReason,
+                        onValueChange = { editReason = it },
+                        label = { Text("Correction Reason (Required)") },
+                        placeholder = { Text("e.g., Adjusted per UPI screenshot") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        val paise = parsedNewPaise ?: return@Button
+                        onCorrectSettlement(targetEditSettlement.id, paise, editReason)
+                        editingSettlement = null
+                    },
+                    enabled = parsedNewPaise != null && parsedNewPaise > 0L && editReason.isNotBlank()
+                ) {
+                    Text("Save Correction")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { editingSettlement = null }) { Text("Cancel") }
+            }
+        )
+    }
+
+    // WhatsApp Nudge Pre-Send Preview Dialog
+    val nudgeDebt = whatsAppNudgeTarget
+    if (nudgeDebt != null) {
+        val debtor = membersById[nudgeDebt.fromMemberId]
+            ?: GroupMember(nudgeDebt.fromMemberId, nudgeDebt.fromMemberId)
+        val receiver = membersById[nudgeDebt.toMemberId]
+            ?: GroupMember(nudgeDebt.toMemberId, nudgeDebt.toMemberId)
+        val breakdown = detail.cycleSummary.breakdowns[debtor.memberId]
+        val carriedForward = breakdown?.openingPaise ?: 0L
+        val currentMonthDelta = (breakdown?.closingPaise ?: -nudgeDebt.amountPaise) - carriedForward
+
+        WhatsAppPreviewDialog(
+            groupName = detail.group.name,
+            cycleId = detail.viewingCycleId,
+            debtorName = debtor.name,
+            debtorRawPhone = debtor.phone,
+            receiverName = receiver.name,
+            carriedForwardPaise = carriedForward,
+            currentMonthDeltaPaise = currentMonthDelta,
+            netPayablePaise = nudgeDebt.amountPaise,
+            receiverUpiId = receiver.upiId,
+            onDismiss = { whatsAppNudgeTarget = null }
+        )
+    }
+
+    // Manual Close Month & Carry Forward Dialog
+    if (showCloseMonthDialog) {
+        val memberNames = detail.group.memberNamesMap()
+        val previewText = MonthlyRolloverManager.buildCarryForwardSummaryBody(detail.cycleSummary, memberNames)
+        AlertDialog(
+            onDismissRequest = { showCloseMonthDialog = false },
+            title = { Text("Close Month & Carry Forward") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        text = "Atomically closes ${MonthlyRolloverManager.formatCycleLabel(detail.group.activeCycleId)} and writes non-zero closing balances as opening balances in ${MonthlyRolloverManager.formatCycleLabel(detail.cycleSummary.nextCycleId)}.",
+                        style = MaterialTheme.typography.bodyMedium
+                    )
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = previewText,
+                            style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
+                            modifier = Modifier.padding(12.dp)
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        onManualCloseMonth(detail)
+                        showCloseMonthDialog = false
+                    },
+                    modifier = Modifier.testTag("confirm_close_month_button")
+                ) {
+                    Text("Close & Roll Forward")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showCloseMonthDialog = false }) { Text("Cancel") }
+            }
+        )
+    }
+
+    // Add Member Dialog
+    if (showAddMemberDialog) {
+        var newName by remember { mutableStateOf("") }
+        var newPhone by remember { mutableStateOf("") }
+        var newUpi by remember { mutableStateOf("") }
+
+        AlertDialog(
+            onDismissRequest = { showAddMemberDialog = false },
+            title = { Text("Add Group Member") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    OutlinedTextField(
+                        value = newName,
+                        onValueChange = { newName = it },
+                        label = { Text("Member Name") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    OutlinedTextField(
+                        value = newPhone,
+                        onValueChange = { newPhone = it },
+                        label = { Text("+91 Mobile Number") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    OutlinedTextField(
+                        value = newUpi,
+                        onValueChange = { newUpi = it },
+                        label = { Text("UPI ID (optional)") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        onAddMember(newName, newPhone, newUpi)
+                        showAddMemberDialog = false
+                    },
+                    enabled = newName.isNotBlank()
+                ) {
+                    Text("Add")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showAddMemberDialog = false }) { Text("Cancel") }
+            }
+        )
+    }
+}
+
+@Composable
+private fun GroupOverviewTab(
+    detail: GroupDetailState,
+    membersById: Map<String, GroupMember>,
+    isViewingActiveCycle: Boolean,
+    onSettleDebt: (PairwiseDebt) -> Unit,
+    onWhatsAppNudge: (PairwiseDebt) -> Unit,
+    onConfirmSettlement: (String) -> Unit,
+    onEditSettlement: (PanguSettlement) -> Unit,
+    onCancelSettlement: (String) -> Unit,
+    onOpenCloseMonth: () -> Unit,
+    onEditExpense: (PanguExpense) -> Unit,
+    onDeleteExpense: (PanguExpense) -> Unit
+) {
+    val layout = LocalPanguLayout.current
+    val pendingSettlements = detail.cycleSettlements.filter { it.parsedStatus() == SettlementStatus.PENDING_CONFIRMATION }
+    val confirmedSettlements = detail.cycleSettlements.filter { it.parsedStatus() == SettlementStatus.CONFIRMED }
+
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(16.dp),
+        verticalArrangement = Arrangement.spacedBy(layout.itemSpacing)
+    ) {
+        // Monthly Cycle Summary & Rollover Card
+        item {
+            PanguCard(
+                containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "Cycle ${MonthlyRolloverManager.formatCycleLabel(detail.viewingCycleId)}",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Surface(
+                            shape = RoundedCornerShape(50),
+                            color = PanguCreditGreenContainer
+                        ) {
+                            Text(
+                                text = "Σ = ₹0.00 Verified",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = PanguCreditGreen,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                            )
+                        }
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("Month Spend", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            PanguAmountText(
+                                text = PaiseFormatter.formatInr(detail.cycleSummary.totalSpendPaise),
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("Confirmed Settled", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            PanguAmountText(
+                                text = PaiseFormatter.formatInr(detail.cycleSummary.totalConfirmedSettlementsPaise),
+                                style = MaterialTheme.typography.titleMedium,
+                                color = PanguCreditGreen,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                    }
+
+                    if (isViewingActiveCycle) {
+                        Button(
+                            onClick = onOpenCloseMonth,
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("close_month_carry_forward_button")
+                        ) {
+                            Icon(Icons.Rounded.Autorenew, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(8.dp))
+                            Text("Close Month & Carry Forward")
+                        }
+                    }
+                }
+            }
+        }
+
+        // Simplified Pairwise Debts
+        item {
+            Text(
+                text = "Simplified Settlements (${detail.simplifiedDebts.size})",
+                style = MaterialTheme.typography.titleMedium
+            )
+        }
+        if (detail.simplifiedDebts.isEmpty()) {
+            item {
+                PanguCard(modifier = Modifier.fillMaxWidth()) {
+                    Text(
+                        text = "All balances are completely settled for ${MonthlyRolloverManager.formatCycleLabel(detail.viewingCycleId)}!",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = PanguCreditGreen
+                    )
+                }
+            }
+        } else {
+            items(detail.simplifiedDebts, key = { "${it.fromMemberId}_${it.toMemberId}" }) { debt ->
+                val fromName = membersById[debt.fromMemberId]?.name ?: debt.fromMemberId
+                val toName = membersById[debt.toMemberId]?.name ?: debt.toMemberId
+                PanguCard(modifier = Modifier.fillMaxWidth()) {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "$fromName owes $toName",
+                                    style = MaterialTheme.typography.titleSmall
+                                )
+                                Text(
+                                    text = "Pre-fills variable UPI settlement sheet",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            PanguAmountText(
+                                text = PaiseFormatter.formatInr(debt.amountPaise),
+                                style = MaterialTheme.typography.titleMedium,
+                                color = PanguDeficitCoral,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                        if (isViewingActiveCycle) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Button(
+                                    onClick = { onSettleDebt(debt) },
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .testTag("settle_upi_button_${debt.fromMemberId}")
+                                ) {
+                                    Icon(Icons.Rounded.Payment, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text("Settle (UPI)")
+                                }
+                                FilledTonalButton(
+                                    onClick = { onWhatsAppNudge(debt) },
+                                    colors = ButtonDefaults.filledTonalButtonColors(
+                                        containerColor = PanguWhatsAppGreen.copy(alpha = 0.16f),
+                                        contentColor = PanguWhatsAppGreen
+                                    ),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .testTag("whatsapp_nudge_button_${debt.fromMemberId}")
+                                ) {
+                                    Icon(Icons.AutoMirrored.Rounded.Send, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text("WhatsApp")
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Pending Confirmations Section
+        if (pendingSettlements.isNotEmpty()) {
+            item {
+                Text(
+                    text = "Pending Confirmation (${pendingSettlements.size})",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = PanguWarningAmber
+                )
+            }
+            items(pendingSettlements, key = { it.id }) { stl ->
+                val fromName = membersById[stl.fromMemberId]?.name ?: stl.fromMemberId
+                val toName = membersById[stl.toMemberId]?.name ?: stl.toMemberId
+                PanguCard(
+                    containerColor = PanguWarningAmberContainer.copy(alpha = 0.4f),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Icon(Icons.Rounded.Schedule, contentDescription = null, tint = PanguWarningAmber, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text(
+                                    text = "$fromName → $toName",
+                                    style = MaterialTheme.typography.titleSmall
+                                )
+                            }
+                            PanguAmountText(
+                                text = PaiseFormatter.formatInr(stl.actualPaidPaise),
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                        Text(
+                            text = "Status: PENDING_CONFIRMATION • ${stl.varianceType} (Expected ${PaiseFormatter.formatInr(stl.expectedAmountPaise)}) • Ref: ${stl.upiTxnId}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Button(
+                                onClick = { onConfirmSettlement(stl.id) },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("confirm_settlement_button_${stl.id}")
+                            ) {
+                                Icon(Icons.Rounded.CheckCircle, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text("Confirm Settled")
+                            }
+                            OutlinedButton(onClick = { onEditSettlement(stl) }) {
+                                Icon(Icons.Rounded.Edit, contentDescription = "Edit settlement", modifier = Modifier.size(16.dp))
+                            }
+                            OutlinedButton(onClick = { onCancelSettlement(stl.id) }) {
+                                Icon(Icons.Rounded.Cancel, contentDescription = "Cancel settlement", modifier = Modifier.size(16.dp))
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Confirmed Settlements
+        if (confirmedSettlements.isNotEmpty()) {
+            item {
+                Text("Confirmed Settlements (${confirmedSettlements.size})", style = MaterialTheme.typography.titleMedium)
+            }
+            items(confirmedSettlements, key = { it.id }) { stl ->
+                val fromName = membersById[stl.fromMemberId]?.name ?: stl.fromMemberId
+                val toName = membersById[stl.toMemberId]?.name ?: stl.toMemberId
+                PanguCard(modifier = Modifier.fillMaxWidth()) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("$fromName → $toName", style = MaterialTheme.typography.titleSmall)
+                            Text(
+                                text = "CONFIRMED • ${stl.varianceType} • Ref ${stl.upiTxnId}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = PanguCreditGreen
+                            )
+                        }
+                        PanguAmountText(
+                            text = PaiseFormatter.formatInr(stl.actualPaidPaise),
+                            style = MaterialTheme.typography.titleSmall,
+                            color = PanguCreditGreen,
+                            fontWeight = FontWeight.Bold
+                        )
+                        IconButton(onClick = { onEditSettlement(stl) }) {
+                            Icon(Icons.Rounded.Edit, contentDescription = "Correct settlement", modifier = Modifier.size(18.dp))
+                        }
+                    }
+                }
+            }
+        }
+
+        // Expenses List (All active members can edit/correct or remove)
+        item {
+            Text(
+                text = "Cycle Expenses (${detail.cycleExpenses.size})",
+                style = MaterialTheme.typography.titleMedium
+            )
+        }
+        if (detail.cycleExpenses.isEmpty()) {
+            item {
+                PanguCard(modifier = Modifier.fillMaxWidth()) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Rounded.ReceiptLong, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                        Spacer(Modifier.width(12.dp))
+                        Text(
+                            text = "No expenses logged in ${MonthlyRolloverManager.formatCycleLabel(detail.viewingCycleId)} yet. Tap + to add one.",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+            }
+        } else {
+            items(detail.cycleExpenses, key = { it.id }) { expense ->
+                val payerName = membersById[expense.paidByMemberId]?.name ?: expense.paidByMemberId
+                PanguCard(modifier = Modifier.fillMaxWidth()) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(expense.title, style = MaterialTheme.typography.titleSmall)
+                            Text(
+                                text = "${expense.category} • Paid by $payerName • ${expense.splitType}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        PanguAmountText(
+                            text = PaiseFormatter.formatInr(expense.amountPaise),
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold
+                        )
+                        IconButton(
+                            onClick = { onEditExpense(expense) },
+                            modifier = Modifier.testTag("edit_expense_${expense.id}")
+                        ) {
+                            Icon(Icons.Rounded.Edit, contentDescription = "Correct expense", modifier = Modifier.size(18.dp))
+                        }
+                        IconButton(
+                            onClick = { onDeleteExpense(expense) },
+                            modifier = Modifier.testTag("delete_expense_${expense.id}")
+                        ) {
+                            Icon(
+                                Icons.Rounded.DeleteOutline,
+                                contentDescription = "Remove expense",
+                                tint = MaterialTheme.colorScheme.error,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    }
+                }
+            }
+        }
+        item { Spacer(Modifier.height(72.dp)) }
+    }
+}
+
+@Composable
+private fun GroupActivityTab(detail: GroupDetailState) {
+    val layout = LocalPanguLayout.current
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(16.dp),
+        verticalArrangement = Arrangement.spacedBy(layout.itemSpacing)
+    ) {
+        if (detail.auditLogs.isEmpty()) {
+            item {
+                PanguCard(modifier = Modifier.fillMaxWidth()) {
+                    Text(
+                        text = "No immutable activity logs yet for this group.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+        } else {
+            items(detail.auditLogs, key = { it.id }) { log ->
+                AuditLogDiffCard(log = log)
+            }
+        }
+    }
+}
+
+@Composable
+private fun GroupMembersTab(
+    detail: GroupDetailState,
+    members: List<GroupMember>,
+    membersById: Map<String, GroupMember>,
+    onWhatsAppNudge: (PairwiseDebt) -> Unit,
+    onAddMemberClick: () -> Unit
+) {
+    val layout = LocalPanguLayout.current
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(16.dp),
+        verticalArrangement = Arrangement.spacedBy(layout.itemSpacing)
+    ) {
+        item {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text("Members (${members.size})", style = MaterialTheme.typography.titleMedium)
+                FilledTonalButton(onClick = onAddMemberClick) {
+                    Icon(Icons.Rounded.PersonAdd, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Add Member")
+                }
+            }
+        }
+
+        items(members, key = { it.memberId }) { member ->
+            val breakdown = detail.cycleSummary.breakdowns[member.memberId]
+            val closing = breakdown?.closingPaise ?: 0L
+            val opening = breakdown?.openingPaise ?: 0L
+            val paid = breakdown?.paidInMonthPaise ?: 0L
+            val share = breakdown?.shareInMonthPaise ?: 0L
+            val debtForMember = detail.simplifiedDebts.firstOrNull { it.fromMemberId == member.memberId }
+
+            PanguCard(modifier = Modifier.fillMaxWidth()) {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(member.name, style = MaterialTheme.typography.titleMedium)
+                            Text(
+                                text = buildString {
+                                    append(if (member.phone.isNotBlank()) PanguIntentHelper.formatDisplayIndianPhone(member.phone) else "No +91 phone")
+                                    append(" • ")
+                                    append(member.upiId.ifBlank { "No UPI ID" })
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        PanguAmountText(
+                            text = PaiseFormatter.formatInr(closing, showPlusSign = true),
+                            style = MaterialTheme.typography.titleMedium,
+                            color = when {
+                                closing > 0L -> PanguCreditGreen
+                                closing < 0L -> PanguDeficitCoral
+                                else -> MaterialTheme.colorScheme.onSurfaceVariant
+                            },
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text("Open: ${PaiseFormatter.formatInr(opening, true)}", style = MaterialTheme.typography.labelSmall)
+                        Text("Paid: ${PaiseFormatter.formatInr(paid)}", style = MaterialTheme.typography.labelSmall)
+                        Text("Share: ${PaiseFormatter.formatInr(share)}", style = MaterialTheme.typography.labelSmall)
+                    }
+
+                    if (debtForMember != null) {
+                        val receiverName = membersById[debtForMember.toMemberId]?.name ?: debtForMember.toMemberId
+                        FilledTonalButton(
+                            onClick = { onWhatsAppNudge(debtForMember) },
+                            colors = ButtonDefaults.filledTonalButtonColors(
+                                containerColor = PanguWhatsAppGreen.copy(alpha = 0.16f),
+                                contentColor = PanguWhatsAppGreen
+                            ),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Icon(Icons.AutoMirrored.Rounded.Send, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Nudge ${member.name} to pay $receiverName (${PaiseFormatter.formatInr(abs(debtForMember.amountPaise))})")
+                        }
+                    }
+                }
+            }
+        }
+        item { Spacer(Modifier.height(72.dp)) }
+    }
+}
+
+@Composable
+private fun GroupChatTab(
+    detail: GroupDetailState,
+    currentUserId: String,
+    onSendMessage: (String) -> Unit
+) {
+    var draft by remember { mutableStateOf("") }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .imePadding()
+    ) {
+        LazyColumn(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth(),
+            contentPadding = PaddingValues(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            if (detail.messages.isEmpty()) {
+                item {
+                    PanguCard(modifier = Modifier.fillMaxWidth()) {
+                        Text(
+                            text = "Group chat & automatic CARRY_FORWARD rollover cards appear here.",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+            } else {
+                items(detail.messages, key = { it.id }) { msg ->
+                    when (msg.type) {
+                        "CARRY_FORWARD" -> {
+                            PanguCard(
+                                containerColor = PanguExcessIndigoContainer,
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Icon(Icons.Rounded.Autorenew, contentDescription = null, tint = PanguExcessIndigo, modifier = Modifier.size(18.dp))
+                                        Spacer(Modifier.width(6.dp))
+                                        Text(
+                                            text = "CARRY_FORWARD ROLLOVER CARD",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = PanguExcessIndigo,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                    }
+                                    Text(
+                                        text = msg.body,
+                                        style = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = "tnum"),
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                }
+                            }
+                        }
+                        "SETTLEMENT_UPDATE", "EXPENSE_UPDATE" -> {
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text(
+                                    text = "${msg.senderName}: ${msg.body}",
+                                    style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.padding(12.dp)
+                                )
+                            }
+                        }
+                        else -> {
+                            val isMe = msg.senderId == currentUserId
+                            Box(
+                                modifier = Modifier.fillMaxWidth(),
+                                contentAlignment = if (isMe) Alignment.CenterEnd else Alignment.CenterStart
+                            ) {
+                                Surface(
+                                    shape = RoundedCornerShape(16.dp),
+                                    color = if (isMe) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surface,
+                                    tonalElevation = 1.dp
+                                ) {
+                                    Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
+                                        if (!isMe) {
+                                            Text(
+                                                text = msg.senderName,
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.primary,
+                                                fontWeight = FontWeight.Bold
+                                            )
+                                        }
+                                        Text(
+                                            text = msg.body,
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            color = if (isMe) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Composer Row
+        Surface(
+            color = MaterialTheme.colorScheme.surface,
+            tonalElevation = 3.dp,
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                OutlinedTextField(
+                    value = draft,
+                    onValueChange = { draft = it },
+                    placeholder = { Text("Message group…") },
+                    singleLine = true,
+                    shape = RoundedCornerShape(24.dp),
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("chat_message_input")
+                )
+                Spacer(Modifier.width(8.dp))
+                IconButton(
+                    onClick = {
+                        if (draft.isNotBlank()) {
+                            onSendMessage(draft)
+                            draft = ""
+                        }
+                    },
+                    enabled = draft.isNotBlank(),
+                    modifier = Modifier.testTag("chat_send_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Rounded.Send,
+                        contentDescription = "Send message",
+                        tint = MaterialTheme.colorScheme.primary
+                    )
+                }
+            }
+        }
+    }
+}

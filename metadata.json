@@ -1,0 +1,6 @@
+{
+  "name": "Pangu",
+  "description": "Pangu (பங்கு) — Collaborative INR expense splitting, variable UPI settlements, monthly carry-forward accounting, WhatsApp nudges, and immutable audit logs.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

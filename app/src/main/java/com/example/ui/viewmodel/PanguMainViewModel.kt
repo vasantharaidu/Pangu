@@ -1,0 +1,536 @@
+package com.example.ui.viewmodel
+
+import android.util.Log
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import com.example.data.PanguPreferencesRepository
+import com.example.data.PanguRepository
+import com.example.data.PanguUserPreferences
+import com.example.data.model.ActivityAuditLog
+import com.example.data.model.GroupMember
+import com.example.data.model.GroupMessage
+import com.example.data.model.PanguExpense
+import com.example.data.model.PanguGroup
+import com.example.data.model.PanguSettlement
+import com.example.data.model.UserProfile
+import com.example.domain.accounting.MonthlyCycleSummary
+import com.example.domain.accounting.MonthlyRolloverManager
+import com.example.domain.accounting.PairwiseDebt
+import com.example.domain.accounting.SettlementEngine
+import com.example.ui.theme.PanguColorTheme
+import com.example.ui.theme.PanguLayoutPreset
+import com.google.firebase.Firebase
+import com.google.firebase.auth.auth
+import com.google.firebase.firestore.FirebaseFirestoreException
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
+
+sealed interface UiState<out T> {
+    data object Loading : UiState<Nothing>
+    data class Success<T>(val data: T) : UiState<T>
+    data class Error(val message: String) : UiState<Nothing>
+}
+
+data class GroupDetailState(
+    val group: PanguGroup,
+    val viewingCycleId: String,
+    val availableCycles: List<String>,
+    val expenses: List<PanguExpense>,
+    val cycleExpenses: List<PanguExpense>,
+    val settlements: List<PanguSettlement>,
+    val cycleSettlements: List<PanguSettlement>,
+    val messages: List<GroupMessage>,
+    val auditLogs: List<ActivityAuditLog>,
+    val cycleSummary: MonthlyCycleSummary,
+    val simplifiedDebts: List<PairwiseDebt>,
+    val autoRolloverPending: Boolean
+)
+
+class PanguMainViewModel(
+    private val repository: PanguRepository,
+    private val preferencesRepository: PanguPreferencesRepository,
+    val currentUserId: String
+) : ViewModel() {
+
+    private val _selectedGroupId = MutableStateFlow<String?>(null)
+    val selectedGroupId: StateFlow<String?> = _selectedGroupId.asStateFlow()
+
+    private val _selectedCycleOverride = MutableStateFlow<String?>(null)
+
+    private val _snackbarMessages = MutableSharedFlow<String>(extraBufferCapacity = 8)
+    val snackbarMessages: SharedFlow<String> = _snackbarMessages.asSharedFlow()
+
+    private val _isBusy = MutableStateFlow(false)
+    val isBusy: StateFlow<Boolean> = _isBusy.asStateFlow()
+
+    private val autoRolloverAttempted = mutableSetOf<String>()
+
+    val preferences: StateFlow<PanguUserPreferences> = preferencesRepository.preferencesFlow
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
+            initialValue = PanguUserPreferences()
+        )
+
+    val userProfile: StateFlow<UserProfile?> = repository.observeUserProfile(currentUserId)
+        .catch { error ->
+            unwrapFirestoreOrRethrow(error, "userProfile")
+            emit(null)
+        }
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
+            initialValue = null
+        )
+
+    val groupsState: StateFlow<UiState<List<PanguGroup>>> = repository.observeGroups(currentUserId)
+        .toUiState("groups")
+
+    val allAuditLogsState: StateFlow<UiState<List<Pair<PanguGroup, ActivityAuditLog>>>> =
+        repository.observeAllAuditLogs(currentUserId)
+            .toUiState("allAuditLogs")
+
+    val pendingSettlementsState: StateFlow<UiState<List<Pair<PanguGroup, PanguSettlement>>>> =
+        repository.observeAllPendingSettlements(currentUserId)
+            .toUiState("pendingSettlements")
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    val groupDetailState: StateFlow<UiState<GroupDetailState?>> = _selectedGroupId
+        .flatMapLatest { groupId ->
+            if (groupId == null) {
+                flowOf(UiState.Success(null))
+            } else {
+                combine(
+                    repository.observeGroup(groupId),
+                    repository.observeExpenses(groupId, currentUserId),
+                    repository.observeSettlements(groupId, currentUserId),
+                    repository.observeMessages(groupId, currentUserId),
+                    repository.observeGroupAuditLogs(groupId, currentUserId),
+                    _selectedCycleOverride
+                ) { array ->
+                    val group = array[0] as PanguGroup?
+                    @Suppress("UNCHECKED_CAST")
+                    val expenses = array[1] as List<PanguExpense>
+                    @Suppress("UNCHECKED_CAST")
+                    val settlements = array[2] as List<PanguSettlement>
+                    @Suppress("UNCHECKED_CAST")
+                    val messages = array[3] as List<GroupMessage>
+                    @Suppress("UNCHECKED_CAST")
+                    val auditLogs = array[4] as List<ActivityAuditLog>
+                    val cycleOverride = array[5] as String?
+
+                    if (group == null) {
+                        return@combine UiState.Success(null)
+                    }
+
+                    val availableCycles = (group.closedCycles + group.activeCycleId +
+                        expenses.map { it.cycleId } + settlements.map { it.cycleId })
+                        .filter { it.matches(Regex("^\\d{4}-\\d{2}$")) }
+                        .distinct()
+                        .sortedDescending()
+
+                    val viewingCycle = cycleOverride?.takeIf { it in availableCycles }
+                        ?: group.activeCycleId
+
+                    val openingForCycle = group.parsedOpeningBalances(viewingCycle)
+                    val summary = MonthlyRolloverManager.computeCycleSummary(
+                        cycleId = viewingCycle,
+                        memberIds = group.members.keys,
+                        openingBalancesPaise = openingForCycle,
+                        expenses = expenses.map { it.toLedgerEntry() },
+                        settlements = settlements.map { it.toLedgerEntry() }
+                    )
+
+                    val debts = SettlementEngine.simplifyDebts(summary.closingBalancesPaise)
+                    val calendarCycle = MonthlyRolloverManager.currentCycleId()
+                    val needsAutoRollover = MonthlyRolloverManager.shouldAutoRollover(
+                        activeCycleId = group.activeCycleId,
+                        currentCalendarCycleId = calendarCycle,
+                        closedCycles = group.closedCycles
+                    )
+
+                    val state: UiState<GroupDetailState?> = UiState.Success(
+                        GroupDetailState(
+                            group = group,
+                            viewingCycleId = viewingCycle,
+                            availableCycles = availableCycles,
+                            expenses = expenses,
+                            cycleExpenses = expenses.filter { it.cycleId == viewingCycle },
+                            settlements = settlements,
+                            cycleSettlements = settlements.filter { it.cycleId == viewingCycle },
+                            messages = messages,
+                            auditLogs = auditLogs,
+                            cycleSummary = summary,
+                            simplifiedDebts = debts,
+                            autoRolloverPending = needsAutoRollover
+                        )
+                    )
+                    state
+                }.catch { error ->
+                    val root = unwrapFirestoreOrRethrow(error, "groupDetail")
+                    emit(UiState.Error(root.message ?: "Unable to load group details"))
+                }
+            }
+        }
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
+            initialValue = UiState.Success(null)
+        )
+
+    init {
+        val currentUser = Firebase.auth.currentUser
+        if (currentUser != null) {
+            viewModelScope.launch {
+                repository.ensureUserProfile(
+                    displayName = currentUser.displayName ?: "Pangu Member",
+                    email = currentUser.email ?: "member@pangu.app"
+                )
+            }
+        }
+    }
+
+    fun openGroup(groupId: String) {
+        _selectedCycleOverride.value = null
+        _selectedGroupId.value = groupId
+    }
+
+    fun closeGroupDetail() {
+        _selectedGroupId.value = null
+        _selectedCycleOverride.value = null
+    }
+
+    fun selectCycle(cycleId: String) {
+        _selectedCycleOverride.value = cycleId
+    }
+
+    /**
+     * Automatically triggers month-end rollover when a user opens a group whose active cycle
+     * belongs to a past calendar month.
+     */
+    fun triggerAutoRolloverIfNeeded(detail: GroupDetailState) {
+        if (!detail.autoRolloverPending) return
+        val key = "${detail.group.id}:${detail.group.activeCycleId}"
+        if (!autoRolloverAttempted.add(key)) return
+
+        viewModelScope.launch {
+            val result = repository.closeMonthAndCarryForward(
+                groupId = detail.group.id,
+                cycleId = detail.group.activeCycleId,
+                expenses = detail.expenses,
+                settlements = detail.settlements,
+                isAutoRollover = true
+            )
+            result.onSuccess { summary ->
+                _selectedCycleOverride.value = summary.nextCycleId
+                emitMessage(
+                    "Auto-rolled ${MonthlyRolloverManager.formatCycleLabel(summary.cycleId)} → ${MonthlyRolloverManager.formatCycleLabel(summary.nextCycleId)}"
+                )
+            }.onFailure { err ->
+                autoRolloverAttempted.remove(key)
+                emitMessage(err.message ?: "Auto-rollover failed")
+            }
+        }
+    }
+
+    fun closeMonthManually(detail: GroupDetailState) {
+        runMutation("Month closed & balances carried forward!") {
+            val res = repository.closeMonthAndCarryForward(
+                groupId = detail.group.id,
+                cycleId = detail.group.activeCycleId,
+                expenses = detail.expenses,
+                settlements = detail.settlements,
+                isAutoRollover = false
+            )
+            res.onSuccess { summary ->
+                _selectedCycleOverride.value = summary.nextCycleId
+            }
+            res.map { }
+        }
+    }
+
+    fun createGroup(
+        name: String,
+        description: String,
+        additionalMembers: List<GroupMember>,
+        initialCycleId: String = MonthlyRolloverManager.currentCycleId(),
+        onCreated: (String) -> Unit = {}
+    ) {
+        val profile = userProfile.value
+        viewModelScope.launch {
+            _isBusy.value = true
+            val result = repository.createGroup(
+                name = name,
+                description = description,
+                selfUpiId = profile?.upiId.orEmpty(),
+                selfPhone = profile?.phone.orEmpty(),
+                additionalMembers = additionalMembers,
+                initialCycleId = initialCycleId
+            )
+            _isBusy.value = false
+            result.onSuccess { groupId ->
+                emitMessage("Created group \"$name\"")
+                onCreated(groupId)
+            }.onFailure { err ->
+                emitMessage(err.message ?: "Failed to create group")
+            }
+        }
+    }
+
+    fun addMember(groupId: String, name: String, phone: String, upiId: String) {
+        runMutation("Added $name to group") {
+            repository.addGroupMember(groupId, name, phone, upiId)
+        }
+    }
+
+    fun createExpense(
+        groupId: String,
+        title: String,
+        category: String,
+        amountPaise: Long,
+        paidByMemberId: String,
+        splitType: String,
+        splitsPaise: Map<String, Long>,
+        notes: String
+    ) {
+        runMutation("Added expense \"$title\"") {
+            repository.createExpense(
+                groupId = groupId,
+                title = title,
+                category = category,
+                amountPaise = amountPaise,
+                paidByMemberId = paidByMemberId,
+                splitType = splitType,
+                splitsPaise = splitsPaise,
+                notes = notes
+            ).map { }
+        }
+    }
+
+    fun correctExpense(
+        groupId: String,
+        expenseId: String,
+        newTitle: String,
+        newCategory: String,
+        newAmountPaise: Long,
+        newPaidByMemberId: String,
+        newSplitType: String,
+        newSplitsPaise: Map<String, Long>,
+        newNotes: String,
+        reason: String
+    ) {
+        runMutation("Correction saved to audit log") {
+            repository.correctExpense(
+                groupId = groupId,
+                expenseId = expenseId,
+                newTitle = newTitle,
+                newCategory = newCategory,
+                newAmountPaise = newAmountPaise,
+                newPaidByMemberId = newPaidByMemberId,
+                newSplitType = newSplitType,
+                newSplitsPaise = newSplitsPaise,
+                newNotes = newNotes,
+                correctionReason = reason
+            )
+        }
+    }
+
+    fun deleteExpense(groupId: String, expenseId: String, reason: String) {
+        runMutation("Expense removed & logged") {
+            repository.deleteExpense(groupId, expenseId, reason)
+        }
+    }
+
+    fun initiatePendingSettlement(
+        groupId: String,
+        fromMemberId: String,
+        toMemberId: String,
+        expectedAmountPaise: Long,
+        actualPaidPaise: Long,
+        paymentMethod: String,
+        upiId: String,
+        upiTxnId: String,
+        note: String,
+        onRecorded: () -> Unit = {}
+    ) {
+        viewModelScope.launch {
+            _isBusy.value = true
+            val result = repository.initiatePendingSettlement(
+                groupId = groupId,
+                fromMemberId = fromMemberId,
+                toMemberId = toMemberId,
+                expectedAmountPaise = expectedAmountPaise,
+                actualPaidPaise = actualPaidPaise,
+                paymentMethod = paymentMethod,
+                upiId = upiId,
+                upiTxnId = upiTxnId,
+                note = note
+            )
+            _isBusy.value = false
+            result.onSuccess {
+                emitMessage("Settlement logged as PENDING_CONFIRMATION. Confirm once received.")
+                onRecorded()
+            }.onFailure { err ->
+                emitMessage(err.message ?: "Failed to record settlement")
+            }
+        }
+    }
+
+    fun confirmSettlement(
+        groupId: String,
+        settlementId: String,
+        confirmedActualPaidPaise: Long? = null,
+        note: String = ""
+    ) {
+        runMutation("Settlement CONFIRMED & ledger updated!") {
+            repository.confirmSettlement(groupId, settlementId, confirmedActualPaidPaise, note)
+        }
+    }
+
+    fun correctSettlement(
+        groupId: String,
+        settlementId: String,
+        newActualPaidPaise: Long,
+        reason: String
+    ) {
+        runMutation("Settlement updated & logged") {
+            repository.correctSettlement(groupId, settlementId, newActualPaidPaise, reason)
+        }
+    }
+
+    fun cancelPendingSettlement(groupId: String, settlementId: String, reason: String) {
+        runMutation("Pending settlement cancelled") {
+            repository.cancelPendingSettlement(groupId, settlementId, reason)
+        }
+    }
+
+    fun sendChatMessage(groupId: String, body: String) {
+        viewModelScope.launch {
+            repository.sendChatMessage(groupId, body).onFailure { err ->
+                emitMessage(err.message ?: "Failed to send message")
+            }
+        }
+    }
+
+    fun updateTheme(theme: PanguColorTheme) {
+        viewModelScope.launch {
+            preferencesRepository.setTheme(theme)
+            syncPreferencesToProfile()
+        }
+    }
+
+    fun updateLayoutPreset(layout: PanguLayoutPreset) {
+        viewModelScope.launch {
+            preferencesRepository.setLayoutPreset(layout)
+            syncPreferencesToProfile()
+        }
+    }
+
+    fun updateReminderSettings(
+        enabled: Boolean,
+        quietHoursEnabled: Boolean,
+        quietStartHour: Int,
+        quietEndHour: Int
+    ) {
+        viewModelScope.launch {
+            preferencesRepository.setReminderSettings(
+                remindersEnabled = enabled,
+                quietHoursEnabled = quietHoursEnabled,
+                quietStartHour = quietStartHour,
+                quietEndHour = quietEndHour
+            )
+            syncPreferencesToProfile()
+            emitMessage(if (enabled) "Auto-reminders enabled" else "Auto-reminders paused")
+        }
+    }
+
+    fun saveUserProfile(displayName: String, phone: String, upiId: String) {
+        val prefs = preferences.value
+        runMutation("Profile & UPI ID saved") {
+            repository.updateUserProfile(
+                displayName = displayName,
+                phone = phone,
+                upiId = upiId,
+                notificationsEnabled = prefs.remindersEnabled,
+                quietStartHour = prefs.quietStartHour,
+                quietEndHour = prefs.quietEndHour,
+                selectedTheme = prefs.theme.name,
+                selectedLayout = prefs.layoutPreset.name
+            )
+        }
+    }
+
+    private suspend fun syncPreferencesToProfile() {
+        val profile = userProfile.value ?: return
+        val prefs = preferencesRepository.currentPreferences()
+        repository.updateUserProfile(
+            displayName = profile.displayName,
+            phone = profile.phone,
+            upiId = profile.upiId,
+            notificationsEnabled = prefs.remindersEnabled,
+            quietStartHour = prefs.quietStartHour,
+            quietEndHour = prefs.quietEndHour,
+            selectedTheme = prefs.theme.name,
+            selectedLayout = prefs.layoutPreset.name
+        )
+    }
+
+    fun emitMessage(message: String) {
+        _snackbarMessages.tryEmit(message)
+    }
+
+    private fun runMutation(successMessage: String, block: suspend () -> Result<Unit>) {
+        viewModelScope.launch {
+            _isBusy.value = true
+            val result = block()
+            _isBusy.value = false
+            result.onSuccess {
+                emitMessage(successMessage)
+            }.onFailure { err ->
+                emitMessage(err.message ?: "Operation failed")
+            }
+        }
+    }
+
+    private fun <T> Flow<T>.toUiState(streamName: String): StateFlow<UiState<T>> =
+        map<T, UiState<T>> { UiState.Success(it) }
+            .catch { error ->
+                val root = unwrapFirestoreOrRethrow(error, streamName)
+                emit(UiState.Error(root.message ?: "Failed to load $streamName"))
+            }
+            .stateIn(
+                scope = viewModelScope,
+                started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
+                initialValue = UiState.Loading
+            )
+
+    private fun unwrapFirestoreOrRethrow(error: Throwable, streamName: String): Throwable {
+        val firestoreError = generateSequence(error) { it.cause }
+            .filterIsInstance<FirebaseFirestoreException>()
+            .firstOrNull()
+        if (firestoreError == null && error is CancellationException) throw error
+        val root = firestoreError ?: error
+        Log.w(TAG, "Stream error in $streamName", root)
+        return root
+    }
+
+    private companion object {
+        const val TAG = "PanguMainVM"
+        const val STOP_TIMEOUT_MILLIS = 5000L
+    }
+}

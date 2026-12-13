@@ -1,0 +1,223 @@
+package com.example.data.model
+
+import androidx.annotation.Keep
+import com.example.domain.accounting.ExpenseLedgerEntry
+import com.example.domain.accounting.MonthlyRolloverManager
+import com.example.domain.accounting.SettlementLedgerEntry
+import com.example.domain.accounting.SettlementStatus
+import com.example.domain.accounting.SettlementVarianceType
+import com.google.firebase.Timestamp
+import com.google.firebase.firestore.DocumentId
+import com.google.firebase.firestore.IgnoreExtraProperties
+import com.google.firebase.firestore.ServerTimestamp
+
+@Keep
+@IgnoreExtraProperties
+data class UserProfile(
+    @DocumentId val id: String = "",
+    val userId: String = "",
+    val displayName: String = "",
+    val email: String = "",
+    val phone: String = "",
+    val upiId: String = "",
+    val notificationsEnabled: Boolean = true,
+    val quietStartHour: Int = 22,
+    val quietEndHour: Int = 8,
+    val selectedTheme: String = "PEACOCK_TEAL",
+    val selectedLayout: String = "CLASSIC_LEDGER",
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class GroupMember(
+    val memberId: String = "",
+    val name: String = "",
+    val phone: String = "",
+    val upiId: String = "",
+    val uid: String = "",
+    val active: Boolean = true
+) {
+    fun toMap(): Map<String, Any> = mapOf(
+        "memberId" to memberId,
+        "name" to name,
+        "phone" to phone,
+        "upiId" to upiId,
+        "uid" to uid,
+        "active" to active
+    )
+
+    companion object {
+        fun fromRawMap(memberId: String, raw: Map<*, *>?): GroupMember {
+            if (raw == null) return GroupMember(memberId = memberId, name = memberId)
+            return GroupMember(
+                memberId = (raw["memberId"] as? String)?.ifBlank { memberId } ?: memberId,
+                name = (raw["name"] as? String)?.ifBlank { memberId } ?: memberId,
+                phone = raw["phone"] as? String ?: "",
+                upiId = raw["upiId"] as? String ?: "",
+                uid = raw["uid"] as? String ?: "",
+                active = raw["active"] as? Boolean ?: true
+            )
+        }
+    }
+}
+
+@Keep
+@IgnoreExtraProperties
+data class PanguGroup(
+    @DocumentId val id: String = "",
+    val name: String = "",
+    val description: String = "",
+    val currency: String = "INR",
+    val createdBy: String = "",
+    val memberUids: List<String> = emptyList(),
+    val members: Map<String, Map<String, Any>> = emptyMap(),
+    val activeCycleId: String = MonthlyRolloverManager.currentCycleId(),
+    val closedCycles: List<String> = emptyList(),
+    val processedTransactions: List<String> = emptyList(),
+    val openingBalancesByCycle: Map<String, Map<String, Any>> = emptyMap(),
+    val memberBalancesPaise: Map<String, Any> = emptyMap(),
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+) {
+    fun parsedMembers(): List<GroupMember> =
+        members.entries
+            .map { (key, map) -> GroupMember.fromRawMap(key, map) }
+            .sortedBy { it.name.lowercase() }
+
+    fun memberNamesMap(): Map<String, String> =
+        parsedMembers().associate { it.memberId to it.name }
+
+    fun parsedMemberBalances(): Map<String, Long> =
+        memberBalancesPaise.mapValues { (_, v) -> (v as? Number)?.toLong() ?: 0L }
+
+    fun parsedOpeningBalances(cycleId: String): Map<String, Long> {
+        val raw = openingBalancesByCycle[cycleId] ?: return emptyMap()
+        return raw.mapValues { (_, v) -> (v as? Number)?.toLong() ?: 0L }
+    }
+}
+
+@Keep
+@IgnoreExtraProperties
+data class PanguExpense(
+    @DocumentId val id: String = "",
+    val groupId: String = "",
+    val cycleId: String = "",
+    val title: String = "",
+    val category: String = "Groceries",
+    val amountPaise: Long = 0L,
+    val paidByMemberId: String = "",
+    val splitType: String = "EQUAL",
+    val splitsPaise: Map<String, Any> = emptyMap(),
+    val notes: String = "",
+    val deleted: Boolean = false,
+    val createdBy: String = "",
+    val updatedBy: String = "",
+    val memberUids: List<String> = emptyList(),
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+) {
+    fun parsedSplitsPaise(): Map<String, Long> =
+        splitsPaise.mapValues { (_, v) -> (v as? Number)?.toLong() ?: 0L }
+
+    fun toLedgerEntry(): ExpenseLedgerEntry = ExpenseLedgerEntry(
+        id = id,
+        cycleId = cycleId,
+        amountPaise = amountPaise,
+        paidByMemberId = paidByMemberId,
+        splitsPaise = parsedSplitsPaise(),
+        deleted = deleted
+    )
+}
+
+@Keep
+@IgnoreExtraProperties
+data class PanguSettlement(
+    @DocumentId val id: String = "",
+    val groupId: String = "",
+    val cycleId: String = "",
+    val fromMemberId: String = "",
+    val toMemberId: String = "",
+    val expectedAmountPaise: Long = 0L,
+    val actualPaidPaise: Long = 0L,
+    val variancePaise: Long = 0L,
+    val varianceType: String = SettlementVarianceType.EXACT.name,
+    val status: String = SettlementStatus.PENDING_CONFIRMATION.name,
+    val paymentMethod: String = "UPI",
+    val upiId: String = "",
+    val upiTxnId: String = "",
+    val note: String = "",
+    val initiatedBy: String = "",
+    val confirmedBy: String = "",
+    val memberUids: List<String> = emptyList(),
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+) {
+    fun parsedStatus(): SettlementStatus = SettlementStatus.fromNameOrDefault(status)
+    fun parsedVarianceType(): SettlementVarianceType = SettlementVarianceType.fromNameOrDefault(varianceType)
+
+    fun toLedgerEntry(): SettlementLedgerEntry = SettlementLedgerEntry(
+        id = id,
+        cycleId = cycleId,
+        fromMemberId = fromMemberId,
+        toMemberId = toMemberId,
+        expectedAmountPaise = expectedAmountPaise,
+        actualPaidPaise = actualPaidPaise,
+        status = parsedStatus(),
+        upiTxnId = upiTxnId
+    )
+}
+
+@Keep
+@IgnoreExtraProperties
+data class GroupMessage(
+    @DocumentId val id: String = "",
+    val groupId: String = "",
+    val cycleId: String = "",
+    val type: String = "TEXT",
+    val senderId: String = "",
+    val senderName: String = "",
+    val body: String = "",
+    val metadata: Map<String, String> = emptyMap(),
+    val memberUids: List<String> = emptyList(),
+    @ServerTimestamp val createdAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class ActivityAuditLog(
+    @DocumentId val id: String = "",
+    val groupId: String = "",
+    val cycleId: String = "",
+    val actionType: String = "",
+    val targetId: String = "",
+    val targetLabel: String = "",
+    val actorId: String = "",
+    val actorName: String = "",
+    val reason: String = "",
+    val beforeState: Map<String, String> = emptyMap(),
+    val afterState: Map<String, String> = emptyMap(),
+    val memberUids: List<String> = emptyList(),
+    @ServerTimestamp val timestamp: Timestamp? = null
+)
+
+object AuditActionType {
+    const val EXPENSE_CREATED = "EXPENSE_CREATED"
+    const val EXPENSE_CORRECTED = "EXPENSE_CORRECTED"
+    const val EXPENSE_DELETED = "EXPENSE_DELETED"
+    const val SETTLEMENT_INITIATED = "SETTLEMENT_INITIATED"
+    const val SETTLEMENT_CONFIRMED = "SETTLEMENT_CONFIRMED"
+    const val SETTLEMENT_UPDATED = "SETTLEMENT_UPDATED"
+    const val MONTHLY_ROLLOVER = "MONTHLY_ROLLOVER"
+}
+
+val EXPENSE_CATEGORIES = listOf(
+    "Groceries",
+    "Rent & Utilities",
+    "Dining & Chai",
+    "Travel & Auto",
+    "Bills & Wi-Fi",
+    "Shopping",
+    "General"
+)
