@@ -1,5 +1,6 @@
 package com.example
 
+import android.annotation.SuppressLint
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -13,6 +14,7 @@ import com.example.update.PanguPlayUpdateController
 class MainActivity : ComponentActivity() {
     private lateinit var playUpdateController: PanguPlayUpdateController
 
+    @SuppressLint("InvalidFragmentVersionForActivityResult")
     private val playUpdateLauncher = registerForActivityResult(
         ActivityResultContracts.StartIntentSenderForResult()
     ) { result ->
