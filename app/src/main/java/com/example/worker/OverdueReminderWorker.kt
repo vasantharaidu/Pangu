@@ -29,6 +29,7 @@ import com.example.domain.accounting.PaiseFormatter
 import com.example.domain.accounting.SettlementEngine
 import com.example.util.PanguIntentHelper
 import com.google.firebase.Firebase
+import com.google.firebase.FirebaseApp
 import com.google.firebase.auth.auth
 import java.util.Calendar
 import java.util.concurrent.TimeUnit
@@ -58,6 +59,10 @@ class OverdueReminderWorker(
             return Result.success()
         }
 
+        if (FirebaseApp.getApps(applicationContext).isEmpty()) {
+            Log.w(TAG, "Skipping reminder check: FirebaseApp not initialized.")
+            return Result.success()
+        }
         val user = Firebase.auth.currentUser ?: return Result.success()
         val repository = PanguRepository(applicationContext)
 

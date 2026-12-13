@@ -1,19 +1,28 @@
 package com.example.ui
 
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Groups
 import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.Person
+import androidx.compose.material.icons.rounded.CloudOff
 import androidx.compose.material.icons.rounded.Groups
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.Person
+import androidx.compose.material3.Card
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.Scaffold
@@ -21,6 +30,7 @@ import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SnackbarResult
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -59,8 +69,11 @@ import com.example.ui.theme.PanguTheme
 import com.example.ui.viewmodel.PanguMainViewModel
 import com.example.ui.viewmodel.UiState
 import com.example.update.PlayUpdateUiState
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
 import com.example.worker.OverdueReminderWorker
 import com.google.firebase.Firebase
+import com.google.firebase.FirebaseApp
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.auth
 
@@ -91,37 +104,93 @@ fun PanguAppRoot(
         initialValue = com.example.data.PanguUserPreferences()
     )
 
-    var currentUser by remember { mutableStateOf(Firebase.auth.currentUser) }
-    DisposableEffect(Unit) {
-        val listener = FirebaseAuth.AuthStateListener { auth ->
-            currentUser = auth.currentUser
-        }
-        Firebase.auth.addAuthStateListener(listener)
-        onDispose { Firebase.auth.removeAuthStateListener(listener) }
+    val firebaseReady = remember(context) {
+        FirebaseApp.getApps(context).isNotEmpty() ||
+            runCatching { FirebaseApp.initializeApp(context) != null }.getOrDefault(false)
     }
 
     PanguTheme(
         theme = prefs.theme,
         layoutPreset = prefs.layoutPreset
     ) {
-        val user = currentUser
-        if (user == null) {
-            AuthScreen(
-                onAuthSuccess = { currentUser = Firebase.auth.currentUser }
-            )
+        if (!firebaseReady) {
+            FirebaseConfigMissingScreen()
         } else {
-            val uid = user.uid
-            key(uid) {
-                AuthenticatedPanguShell(
-                    currentUserId = uid,
-                    userDisplayName = user.displayName ?: "Member",
-                    userEmail = user.email ?: "",
-                    playUpdateState = playUpdateState,
-                    onCheckPlayUpdate = onCheckPlayUpdate,
-                    onStartPlayUpdate = onStartPlayUpdate,
-                    onCompletePlayUpdate = onCompletePlayUpdate,
-                    onOpenPlayStore = onOpenPlayStore
+            var currentUser by remember { mutableStateOf(Firebase.auth.currentUser) }
+            DisposableEffect(Unit) {
+                val listener = FirebaseAuth.AuthStateListener { auth ->
+                    currentUser = auth.currentUser
+                }
+                Firebase.auth.addAuthStateListener(listener)
+                onDispose { Firebase.auth.removeAuthStateListener(listener) }
+            }
+
+            val user = currentUser
+            if (user == null) {
+                AuthScreen(
+                    onAuthSuccess = { currentUser = Firebase.auth.currentUser }
                 )
+            } else {
+                val uid = user.uid
+                key(uid) {
+                    AuthenticatedPanguShell(
+                        currentUserId = uid,
+                        userDisplayName = user.displayName ?: "Member",
+                        userEmail = user.email ?: "",
+                        playUpdateState = playUpdateState,
+                        onCheckPlayUpdate = onCheckPlayUpdate,
+                        onStartPlayUpdate = onStartPlayUpdate,
+                        onCompletePlayUpdate = onCompletePlayUpdate,
+                        onOpenPlayStore = onOpenPlayStore
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun FirebaseConfigMissingScreen() {
+    Surface(
+        modifier = Modifier.fillMaxSize(),
+        color = MaterialTheme.colorScheme.background
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(24.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            Card(modifier = Modifier.fillMaxWidth()) {
+                Column(
+                    modifier = Modifier.padding(24.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.CloudOff,
+                        contentDescription = "Firebase configuration missing",
+                        tint = MaterialTheme.colorScheme.error,
+                        modifier = Modifier.size(48.dp)
+                    )
+                    Text(
+                        text = "Firebase Config Missing in Build",
+                        style = MaterialTheme.typography.titleLarge,
+                        textAlign = TextAlign.Center
+                    )
+                    Text(
+                        text = "This APK was compiled without app/google-services.json, so Firebase Authentication and Cloud Firestore could not initialize.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        textAlign = TextAlign.Center
+                    )
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        text = "To run Pangu with Google Sign-In and Cloud Sync:\n• Export the APK directly from Google AI Studio, or\n• Add GOOGLE_SERVICES_JSON_BASE64 and DEBUG_KEYSTORE_BASE64 to GitHub Actions Secrets and rebuild.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
             }
         }
     }
