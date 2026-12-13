@@ -6,14 +6,18 @@ import androidx.compose.material3.Shapes
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.core.view.WindowCompat
+import com.example.auth.findActivity
 
 enum class PanguLayoutPreset(
     val displayName: String,
@@ -85,6 +89,16 @@ fun PanguTheme(
     layoutPreset: PanguLayoutPreset = PanguLayoutPreset.CLASSIC_LEDGER,
     content: @Composable () -> Unit
 ) {
+    val view = LocalView.current
+    if (!view.isInEditMode) {
+        SideEffect {
+            val window = view.context.findActivity()?.window ?: return@SideEffect
+            val insetsController = WindowCompat.getInsetsController(window, view)
+            insetsController.isAppearanceLightStatusBars = !theme.isDark
+            insetsController.isAppearanceLightNavigationBars = !theme.isDark
+        }
+    }
+
     val shapes = Shapes(
         small = RoundedCornerShape(layoutPreset.cardCornerRadius * 0.5f),
         medium = RoundedCornerShape(layoutPreset.cardCornerRadius),
