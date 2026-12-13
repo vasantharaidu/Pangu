@@ -1,1 +1,29 @@
-
+{
+  "project_info": {
+    "project_number": "212159536044",
+    "project_id": "splitmate-expenses",
+    "storage_bucket": "splitmate-expenses.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:212159536044:android:8b96e30a8e3cb69c3bf809",
+        "android_client_info": {
+          "package_name": "com.splitmate.app"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyBlhKblMuIAP3x2I2aqBUag0G1AmQP15HE"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}
