@@ -100,6 +100,8 @@ private val BOTTOM_TABS = listOf(
 @Composable
 fun PanguAppRoot(
     playUpdateState: PlayUpdateUiState = PlayUpdateUiState.Idle,
+    pendingGroupId: String? = null,
+    onGroupLinkHandled: () -> Unit = {},
     onCheckPlayUpdate: () -> Unit = {},
     onStartPlayUpdate: () -> Unit = {},
     onCompletePlayUpdate: () -> Unit = {},
@@ -136,7 +138,7 @@ fun PanguAppRoot(
                 val user = currentUser
                 if (user == null) {
                     AuthScreen(
-                        onAuthSuccess = { currentUser = Firebase.auth.currentUser }
+                        onAuthSuccess = { signedInUser -> currentUser = signedInUser }
                     )
                 } else {
                     val uid = user.uid
@@ -146,6 +148,8 @@ fun PanguAppRoot(
                             userDisplayName = user.displayName ?: "Member",
                             userEmail = user.email ?: "",
                             playUpdateState = playUpdateState,
+                            pendingGroupId = pendingGroupId,
+                            onGroupLinkHandled = onGroupLinkHandled,
                             onCheckPlayUpdate = onCheckPlayUpdate,
                             onStartPlayUpdate = onStartPlayUpdate,
                             onCompletePlayUpdate = onCompletePlayUpdate,
@@ -226,6 +230,8 @@ private fun AuthenticatedPanguShell(
     userDisplayName: String,
     userEmail: String,
     playUpdateState: PlayUpdateUiState,
+    pendingGroupId: String?,
+    onGroupLinkHandled: () -> Unit,
     onCheckPlayUpdate: () -> Unit,
     onStartPlayUpdate: () -> Unit,
     onCompletePlayUpdate: () -> Unit,
@@ -274,6 +280,20 @@ private fun AuthenticatedPanguShell(
         viewModel.snackbarMessages.collect { msg ->
             snackbarHostState.showSnackbar(msg)
         }
+    }
+
+    LaunchedEffect(pendingGroupId, groupsState) {
+        val requestedGroupId = pendingGroupId ?: return@LaunchedEffect
+        val availableGroups = (groupsState as? UiState.Success)?.data ?: return@LaunchedEffect
+        if (availableGroups.any { it.id == requestedGroupId }) {
+            activeTabIndex = 1
+            viewModel.openGroup(requestedGroupId)
+        } else {
+            snackbarHostState.showSnackbar(
+                "This account is not a member of that group. Ask a group admin to add your account first."
+            )
+        }
+        onGroupLinkHandled()
     }
 
     LaunchedEffect(playUpdateState) {
