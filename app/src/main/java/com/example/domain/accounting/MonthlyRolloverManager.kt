@@ -160,14 +160,14 @@ object MonthlyRolloverManager {
 
         // Append-only corrections and late-entry effects are applied in the cycle they
         // were posted, never by rewriting a previously closed cycle.
+        val allAdjustmentKeys = adjustments.map { it.idempotencyKey }
+        require(allAdjustmentKeys.all { it.isNotBlank() } && allAdjustmentKeys.distinct().size == allAdjustmentKeys.size) {
+            "Ledger adjustment idempotency keys must be globally unique."
+        }
         val cycleAdjustments = adjustments.filter { it.cycleId == cycleId }
         val adjustmentMap = mutableMapOf<String, Long>()
-        val seenAdjustmentKeys = mutableSetOf<String>()
         var totalAdjustments = 0L
         for (adjustment in cycleAdjustments) {
-            require(seenAdjustmentKeys.add(adjustment.idempotencyKey)) {
-                "Duplicate adjustment idempotency key: ${adjustment.idempotencyKey}"
-            }
             require(adjustment.idempotencyKey.isNotBlank()) {
                 "Adjustment ${adjustment.id} must have an idempotency key"
             }
