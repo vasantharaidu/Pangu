@@ -2,6 +2,7 @@ package com.example.domain.accounting
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.mockito.Mockito.mock
@@ -22,6 +23,64 @@ class MonthlyRolloverManagerTest {
             carryForwardPaise: Map<String, Long>,
             summaryBody: String
         )
+    }
+
+
+    @Test
+    fun `late expense adjustment is posted to open month without changing original month`() {
+        val adjustment = LedgerAdjustmentEntry(
+            id = "adj_late_nov_expense_1",
+            cycleId = "2026-12",
+            originalCycleId = "2026-11",
+            type = "LATE_EXPENSE",
+            memberDeltasPaise = mapOf("alice" to 75_000L, "bob" to -75_000L),
+            idempotencyKey = "late-expense:expense-1:revision-1"
+        )
+        val decSummary = MonthlyRolloverManager.computeCycleSummary(
+            cycleId = "2026-12",
+            memberIds = listOf("alice", "bob"),
+            openingBalancesPaise = emptyMap(),
+            expenses = emptyList(),
+            settlements = emptyList(),
+            adjustments = listOf(adjustment)
+        )
+        assertEquals(75_000L, decSummary.closingBalancesPaise["alice"])
+        assertEquals(-75_000L, decSummary.closingBalancesPaise["bob"])
+        assertEquals(75_000L, decSummary.totalAdjustmentsPaise)
+        assertEquals(0L, decSummary.closingZeroSumPaise)
+
+        val novSummary = MonthlyRolloverManager.computeCycleSummary(
+            cycleId = "2026-11",
+            memberIds = listOf("alice", "bob"),
+            openingBalancesPaise = emptyMap(),
+            expenses = emptyList(),
+            settlements = emptyList(),
+            adjustments = listOf(adjustment)
+        )
+        assertEquals(0L, novSummary.closingBalancesPaise["alice"])
+        assertEquals(0L, novSummary.closingBalancesPaise["bob"])
+    }
+
+    @Test
+    fun `duplicate adjustment idempotency keys are rejected`() {
+        val adjustment = LedgerAdjustmentEntry(
+            id = "adj_1",
+            cycleId = "2026-12",
+            originalCycleId = "2026-11",
+            type = "LATE_EXPENSE",
+            memberDeltasPaise = mapOf("alice" to 100L, "bob" to -100L),
+            idempotencyKey = "same-key"
+        )
+        assertThrows(IllegalArgumentException::class.java) {
+            MonthlyRolloverManager.computeCycleSummary(
+                cycleId = "2026-12",
+                memberIds = listOf("alice", "bob"),
+                openingBalancesPaise = emptyMap(),
+                expenses = emptyList(),
+                settlements = emptyList(),
+                adjustments = listOf(adjustment, adjustment.copy(id = "adj_2"))
+            )
+        }
     }
 
     @Test
