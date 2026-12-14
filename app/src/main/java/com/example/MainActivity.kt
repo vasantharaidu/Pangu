@@ -1,7 +1,10 @@
 package com.example
 
 import android.annotation.SuppressLint
+import android.Manifest
 import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Build
 import android.os.Bundle
 import android.util.Log
 import androidx.activity.ComponentActivity
@@ -11,6 +14,8 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.getValue
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.ui.PanguAppRoot
+import com.example.notifications.PanguFcmTokenRegistrar
+import com.google.firebase.auth.FirebaseAuth
 import com.example.update.PanguPlayUpdateController
 import com.example.update.PlayUpdateUiState
 import com.example.update.PanguGitHubUpdateController
@@ -22,6 +27,26 @@ class MainActivity : ComponentActivity() {
     private var githubUpdateController: PanguGitHubUpdateController? = null
     private val fallbackUpdateState = MutableStateFlow<PlayUpdateUiState>(PlayUpdateUiState.Idle)
     private val pendingGroupId = MutableStateFlow<String?>(null)
+
+    private val notificationPermissionLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { /* FCM registration remains available even when display permission is denied. */ }
+
+    private val authStateListener = FirebaseAuth.AuthStateListener { firebaseAuth ->
+        if (firebaseAuth.currentUser != null) {
+            runCatching { PanguFcmTokenRegistrar.refresh(this) }
+                .onFailure { Log.w("MainActivity", "FCM token registration unavailable: ${it.message}") }
+            if (Build.VERSION.SDK_INT >= 33 &&
+                checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+            ) {
+                val preferences = getSharedPreferences("pangu_notifications", MODE_PRIVATE)
+                if (!preferences.getBoolean("permission_prompted", false)) {
+                    preferences.edit().putBoolean("permission_prompted", true).apply()
+                    notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                }
+            }
+        }
+    }
 
     @SuppressLint("InvalidFragmentVersionForActivityResult")
     private val playUpdateLauncher = registerForActivityResult(
@@ -69,6 +94,16 @@ class MainActivity : ComponentActivity() {
         super.onNewIntent(intent)
         setIntent(intent)
         pendingGroupId.value = PanguDeepLink.groupIdFrom(intent.dataString)
+    }
+
+    override fun onStart() {
+        super.onStart()
+        FirebaseAuth.getInstance().addAuthStateListener(authStateListener)
+    }
+
+    override fun onStop() {
+        FirebaseAuth.getInstance().removeAuthStateListener(authStateListener)
+        super.onStop()
     }
 
     override fun onResume() {
