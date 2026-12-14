@@ -78,7 +78,10 @@ class MonthlyRolloverManagerTest {
                 openingBalancesPaise = emptyMap(),
                 expenses = emptyList(),
                 settlements = emptyList(),
-                adjustments = listOf(adjustment, adjustment.copy(id = "adj_2"))
+                adjustments = listOf(
+                    adjustment,
+                    adjustment.copy(id = "adj_2", cycleId = "2027-01")
+                )
             )
         }
     }
