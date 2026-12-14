@@ -686,7 +686,7 @@ fun ExpenseEditorSheet(
                 onClick = {
                     val paise = totalPaise ?: return@Button
                     val splits = computedSplits ?: return@Button
-                    onSave(title.trim(), category, paise, paidBy, splitType, splits, notes.trim(), reason.trim())
+                    onSave(title.trim(), category, paise, paidBy, splitType, splits, notes.trim(), reason.trim(), expenseDateMillis)
                 },
                 enabled = canSave,
                 shape = RoundedCornerShape(14.dp),
