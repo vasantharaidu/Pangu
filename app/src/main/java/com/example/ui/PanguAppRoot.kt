@@ -67,6 +67,7 @@ import com.example.ui.screens.HomeTabScreen
 import com.example.ui.screens.ProfileTabScreen
 import com.example.ui.theme.PanguTheme
 import com.example.ui.viewmodel.PanguMainViewModel
+import com.example.util.PanguIntentHelper
 import com.example.ui.viewmodel.UiState
 import com.example.update.PlayUpdateUiState
 import androidx.compose.ui.text.style.TextAlign
@@ -373,6 +374,28 @@ private fun AuthenticatedPanguShell(
                             },
                             onAddMember = { name, phone, upi ->
                                 viewModel.addMember(detail.group.id, name, phone, upi)
+                            },
+                            onShareGroup = {
+                                viewModel.createOrReuseGroupInvitation(detail.group.id) { token ->
+                                    val shareText = PanguIntentHelper.buildGroupInvitationText(
+                                        detail.group.name,
+                                        detail.group.id,
+                                        token
+                                    )
+                                    if (!PanguIntentHelper.launchShareText(context, "Share group invitation", shareText)) {
+                                        viewModel.emitMessage("No app is available to share this invitation.")
+                                    }
+                                }
+                            },
+                            onShareApp = {
+                                if (!PanguIntentHelper.launchShareText(
+                                        context,
+                                        "Share Pangu app",
+                                        PanguIntentHelper.buildAppShareText()
+                                    )
+                                ) {
+                                    viewModel.emitMessage("No app is available to share Pangu.")
+                                }
                             },
                             onSendMessage = { body ->
                                 viewModel.sendChatMessage(detail.group.id, body)
