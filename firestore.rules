@@ -101,6 +101,11 @@ service cloud.firestore {
              data.splitsPaise.size() <= 50 &&
              data.deleted is bool &&
              isOptionalString(data, 'notes', 300) &&
+             (!data.keys().hasAny(['originalCycleId', 'expenseDateMillis', 'isLateEntry']) ||
+               (isCycleId(data.originalCycleId) &&
+                data.expenseDateMillis is int &&
+                data.expenseDateMillis > 0 &&
+                data.isLateEntry is bool)) &&
              isBoundedString(data.createdBy, 1, 128) &&
              isBoundedString(data.updatedBy, 1, 128) &&
              data.memberUids is list &&
@@ -277,6 +282,7 @@ service cloud.firestore {
                          incoming().keys().hasOnly([
                            'groupId', 'cycleId', 'title', 'category', 'amountPaise',
                            'paidByMemberId', 'splitType', 'splitsPaise', 'notes', 'deleted',
+                           'originalCycleId', 'expenseDateMillis', 'isLateEntry',
                            'createdBy', 'updatedBy', 'memberUids', 'createdAt', 'updatedAt'
                          ]) &&
                          isValidExpense(incoming(), groupId) &&
