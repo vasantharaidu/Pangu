@@ -95,12 +95,17 @@ service cloud.firestore {
              data.amountPaise > 0 &&
              data.amountPaise <= 100000000000 &&
              isBoundedString(data.paidByMemberId, 1, 128) &&
-             data.splitType in ['EQUAL', 'EXACT'] &&
+             data.splitType in ['EQUAL', 'EXACT', 'PERCENTAGE'] &&
              data.splitsPaise is map &&
              data.splitsPaise.size() >= 1 &&
              data.splitsPaise.size() <= 50 &&
              data.deleted is bool &&
              isOptionalString(data, 'notes', 300) &&
+             (!data.keys().hasAny(['originalCycleId', 'expenseDateMillis', 'isLateEntry']) ||
+               (isCycleId(data.originalCycleId) &&
+                data.expenseDateMillis is int &&
+                data.expenseDateMillis > 0 &&
+                data.isLateEntry is bool)) &&
              isBoundedString(data.createdBy, 1, 128) &&
              isBoundedString(data.updatedBy, 1, 128) &&
              data.memberUids is list &&
@@ -212,6 +217,19 @@ service cloud.firestore {
                          'selectedTheme', 'selectedLayout', 'updatedAt'
                        ]);
 
+      match /fcm_tokens/{tokenId} {
+        allow get, list: if false;
+        allow create, update: if isSignedIn() &&
+                                 request.auth.uid == userId &&
+                                 request.resource.data.keys().hasOnly(['token', 'platform', 'updatedAt']) &&
+                                 request.resource.data.token is string &&
+                                 request.resource.data.token.size() >= 20 &&
+                                 request.resource.data.token.size() <= 4096 &&
+                                 request.resource.data.platform == 'ANDROID' &&
+                                 request.resource.data.updatedAt == request.time;
+        allow delete: if isSignedIn() && request.auth.uid == userId;
+      }
+
       allow delete: if isSignedIn() && isValidId(userId) && request.auth.uid == userId;
     }
 
@@ -277,6 +295,7 @@ service cloud.firestore {
                          incoming().keys().hasOnly([
                            'groupId', 'cycleId', 'title', 'category', 'amountPaise',
                            'paidByMemberId', 'splitType', 'splitsPaise', 'notes', 'deleted',
+                           'originalCycleId', 'expenseDateMillis', 'isLateEntry',
                            'createdBy', 'updatedBy', 'memberUids', 'createdAt', 'updatedAt'
                          ]) &&
                          isValidExpense(incoming(), groupId) &&
@@ -291,7 +310,18 @@ service cloud.firestore {
                          isValidExpense(incoming(), groupId) &&
                          (request.auth.uid in existing().memberUids) &&
                          incoming().groupId == existing().groupId &&
-                         incoming().cycleId == existing().cycleId &&
+                         (
+                           (
+                             existing().cycleId == get(/databases/$(database)/documents/groups/$(groupId)).data.activeCycleId &&
+                             incoming().cycleId == existing().cycleId
+                           ) ||
+                           (
+                             existing().cycleId in get(/databases/$(database)/documents/groups/$(groupId)).data.closedCycles &&
+                             incoming().cycleId == get(/databases/$(database)/documents/groups/$(groupId)).data.activeCycleId &&
+                             incoming().originalCycleId == existing().cycleId &&
+                             incoming().isLateEntry == true
+                           )
+                         ) &&
                          incoming().createdBy == existing().createdBy &&
                          incoming().createdAt == existing().createdAt &&
                          incoming().updatedBy == request.auth.uid &&
@@ -299,7 +329,8 @@ service cloud.firestore {
                          incoming().diff(existing()).affectedKeys().hasOnly([
                            'title', 'category', 'amountPaise', 'paidByMemberId',
                            'splitType', 'splitsPaise', 'notes', 'deleted',
-                           'updatedBy', 'updatedAt', 'memberUids'
+                           'updatedBy', 'updatedAt', 'memberUids',
+                           'cycleId', 'originalCycleId', 'expenseDateMillis', 'isLateEntry'
                          ]) &&
                          isGroupMemberAfter(groupId);
 
@@ -311,10 +342,8 @@ service cloud.firestore {
         allow get: if isSignedIn() && isValidId(groupId) && isValidId(settlementId) &&
                       (request.auth.uid in existing().memberUids);
         allow list: if isSignedIn() && (request.auth.uid in resource.data.memberUids);
-
         allow create: if isSignedIn() &&
-                         isValidId(groupId) &&
-                         isValidId(settlementId) &&
+                         isValidId(groupId) && isValidId(settlementId) &&
                          incoming().keys().hasAll([
                            'groupId', 'cycleId', 'fromMemberId', 'toMemberId',
                            'expectedAmountPaise', 'actualPaidPaise', 'variancePaise',
@@ -330,16 +359,17 @@ service cloud.firestore {
                          isValidSettlement(incoming(), groupId) &&
                          incoming().initiatedBy == request.auth.uid &&
                          (request.auth.uid in incoming().memberUids) &&
-                         // UPI settlements MUST start as PENDING_CONFIRMATION; manual may start PENDING or CONFIRMED
                          (
                            incoming().status == 'PENDING_CONFIRMATION' ||
-                           (incoming().status == 'CONFIRMED' && incoming().paymentMethod == 'MANUAL' && incoming().confirmedBy == request.auth.uid)
+                           (incoming().status == 'CONFIRMED' &&
+                            incoming().paymentMethod == 'MANUAL' &&
+                            incoming().confirmedBy == request.auth.uid)
                          ) &&
                          isGroupMemberAfter(groupId);
 
+        // Confirmed settlements are permanently immutable.
         allow update: if isSignedIn() &&
-                         isValidId(groupId) &&
-                         isValidId(settlementId) &&
+                         isValidId(groupId) && isValidId(settlementId) &&
                          isValidSettlement(incoming(), groupId) &&
                          (request.auth.uid in existing().memberUids) &&
                          incoming().groupId == existing().groupId &&
@@ -350,10 +380,9 @@ service cloud.firestore {
                          incoming().upiTxnId == existing().upiTxnId &&
                          incoming().initiatedBy == existing().initiatedBy &&
                          incoming().createdAt == existing().createdAt &&
-                         existing().status != 'CANCELLED' && (
-                           // Action A: Confirm a PENDING_CONFIRMATION settlement
+                         existing().status == 'PENDING_CONFIRMATION' &&
+                         (
                            (
-                             existing().status == 'PENDING_CONFIRMATION' &&
                              incoming().status == 'CONFIRMED' &&
                              incoming().confirmedBy == request.auth.uid &&
                              incoming().diff(existing()).affectedKeys().hasOnly([
@@ -361,26 +390,52 @@ service cloud.firestore {
                                'varianceType', 'note', 'updatedAt'
                              ])
                            ) ||
-                           // Action B: Cancel a PENDING_CONFIRMATION settlement
                            (
-                             existing().status == 'PENDING_CONFIRMATION' &&
                              incoming().status == 'CANCELLED' &&
                              incoming().diff(existing()).affectedKeys().hasOnly([
                                'status', 'note', 'updatedAt'
                              ])
-                           ) ||
-                           // Action C: All-member correction on settlement amount/note
-                           (
-                             incoming().status == existing().status &&
-                             incoming().diff(existing()).affectedKeys().hasOnly([
-                               'actualPaidPaise', 'variancePaise', 'varianceType',
-                               'note', 'upiId', 'updatedAt'
-                             ])
                            )
                          ) &&
                          isGroupMemberAfter(groupId);
-
         allow delete: if false;
+      }
+
+      match /adjustments/{adjustmentId} {
+        allow get: if isSignedIn() && isValidId(groupId) && isValidId(adjustmentId) &&
+                      (request.auth.uid in existing().memberUids);
+        allow list: if isSignedIn() && (request.auth.uid in resource.data.memberUids);
+        allow create: if isSignedIn() &&
+                         isValidId(groupId) && isValidId(adjustmentId) &&
+                         incoming().keys().hasAll([
+                           'groupId', 'cycleId', 'originalCycleId', 'type',
+                           'amountPaise', 'memberDeltasPaise', 'idempotencyKey',
+                           'reason', 'createdBy', 'memberUids', 'createdAt'
+                         ]) &&
+                         incoming().keys().hasOnly([
+                           'groupId', 'cycleId', 'originalCycleId', 'type',
+                           'sourceExpenseId', 'sourceSettlementId', 'amountPaise',
+                           'memberDeltasPaise', 'idempotencyKey', 'reason',
+                           'createdBy', 'memberUids', 'createdAt'
+                         ]) &&
+                         incoming().groupId == groupId &&
+                         incoming().cycleId is string &&
+                         incoming().originalCycleId is string &&
+                         incoming().cycleId.matches('^\\d{4}-(0[1-9]|1[0-2])$') &&
+                         incoming().originalCycleId.matches('^\\d{4}-(0[1-9]|1[0-2])$') &&
+                         incoming().type in ['LATE_EXPENSE', 'EXPENSE_REVERSAL', 'SETTLEMENT_CORRECTION', 'MANUAL_ADJUSTMENT'] &&
+                         incoming().amountPaise is int && incoming().amountPaise != 0 &&
+                         incoming().memberDeltasPaise is map &&
+                         incoming().memberDeltasPaise.keys().size() >= 1 &&
+                         incoming().memberDeltasPaise.keys().size() <= 50 &&
+                         incoming().idempotencyKey is string && incoming().idempotencyKey.size() > 8 &&
+                         incoming().reason is string && incoming().reason.size() > 0 &&
+                         incoming().reason.size() <= 300 &&
+                         incoming().createdBy == request.auth.uid &&
+                         request.auth.uid in incoming().memberUids &&
+                         incoming().memberUids == get(/databases/$(database)/documents/groups/$(groupId)).data.memberUids &&
+                         isGroupMemberAfter(groupId);
+        allow update, delete: if false;
       }
 
       // 2c. Group Chat & CARRY_FORWARD System Cards (Immutable append-only)
