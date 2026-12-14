@@ -1,5 +1,6 @@
 package com.example.ui.screens
 
+import android.widget.Toast
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -18,10 +19,12 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -30,6 +33,7 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.example.export.PanguReportExporter
 import com.example.domain.accounting.MonthlyRolloverManager
 import com.example.domain.accounting.PaiseFormatter
 import com.example.ui.components.PanguCard
@@ -53,6 +57,7 @@ private val CHART_PALETTE = listOf(
 @Composable
 fun GroupChartTab(detail: GroupDetailState) {
     val layout = LocalPanguLayout.current
+    val context = LocalContext.current
     val memberNames = detail.group.memberNamesMap()
     val categoryTotals = detail.cycleExpenses
         .groupBy { it.category }
@@ -66,6 +71,41 @@ fun GroupChartTab(detail: GroupDetailState) {
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(layout.itemSpacing)
     ) {
+        item {
+            PanguCard(modifier = Modifier.fillMaxWidth()) {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text("Financial report exports", style = MaterialTheme.typography.titleMedium)
+                    Text(
+                        "Export member balances, expenses, settlements, adjustments and audit history for this month.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedButton(
+                            onClick = {
+                                runCatching { PanguReportExporter.exportExcelCsv(context, detail) }
+                                    .onSuccess {
+                                        Toast.makeText(context, "Excel-compatible CSV saved to Downloads/Pangu", Toast.LENGTH_LONG).show()
+                                    }
+                                    .onFailure {
+                                        Toast.makeText(context, it.message ?: "CSV export failed", Toast.LENGTH_LONG).show()
+                                    }
+                        ) { Text("Excel CSV") }
+                        OutlinedButton(
+                            onClick = {
+                                runCatching { PanguReportExporter.exportPdf(context, detail) }
+                                    .onSuccess {
+                                        Toast.makeText(context, "PDF report saved to Downloads/Pangu", Toast.LENGTH_LONG).show()
+                                    }
+                                    .onFailure {
+                                        Toast.makeText(context, it.message ?: "PDF export failed", Toast.LENGTH_LONG).show()
+                                    }
+                        ) { Text("PDF") }
+                    }
+                }
+            }
+        }
+
         // Category Donut Chart
         item {
             PanguCard(modifier = Modifier.fillMaxWidth()) {
