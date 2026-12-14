@@ -66,9 +66,9 @@ service cloud.firestore {
       let balanceChanges = incoming().memberBalancesPaise.diff(existing().memberBalancesPaise).affectedKeys();
       return incoming().memberUids == existing().memberUids &&
              incoming().members.keys().hasAll(existing().members.keys()) &&
-             !existing().members.keys().hasAny(memberChanges) &&
-             !existing().memberBalancesPaise.keys().hasAny(balanceChanges) &&
-             balanceChanges.hasOnly(memberChanges) &&
+             !memberChanges.hasAny(existing().members.keys()) &&
+             !balanceChanges.hasAny(existing().memberBalancesPaise.keys()) &&
+             balanceChanges.hasOnly(incoming().members.keys()) &&
              incoming().openingBalancesByCycle == existing().openingBalancesByCycle;
     }
 
