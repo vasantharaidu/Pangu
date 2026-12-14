@@ -271,6 +271,11 @@ private fun AuthenticatedPanguShell(
     var showCreateGroupDialog by remember { mutableStateOf(false) }
     var showDiagnosticsScreen by remember { mutableStateOf(false) }
 
+    // Track the initial activity snapshot silently, then surface remote group changes
+    // as in-app alerts while Pangu is open. This uses the existing Firestore stream only.
+    val seenActivityIds = remember(currentUserId) { mutableSetOf<String>() }
+    var activityBaselineReady by remember(currentUserId) { mutableStateOf(false) }
+
     LaunchedEffect(Unit) {
         OverdueReminderWorker.ensureNotificationChannel(context)
         OverdueReminderWorker.schedulePeriodic(context, preferences.remindersEnabled)
@@ -279,6 +284,29 @@ private fun AuthenticatedPanguShell(
     LaunchedEffect(viewModel) {
         viewModel.snackbarMessages.collect { msg ->
             snackbarHostState.showSnackbar(msg)
+        }
+    }
+
+    LaunchedEffect(allAuditLogsState) {
+        val logs = (allAuditLogsState as? UiState.Success)?.data ?: return@LaunchedEffect
+        val unseen = logs.filter { (_, log) -> log.id.isNotBlank() && log.id !in seenActivityIds }
+
+        if (!activityBaselineReady) {
+            seenActivityIds.addAll(logs.map { it.second.id }.filter { it.isNotBlank() })
+            activityBaselineReady = true
+            return@LaunchedEffect
+        }
+
+        seenActivityIds.addAll(unseen.map { it.second.id })
+        val remoteUpdates = unseen.filter { (_, log) -> log.actorId != currentUserId }
+        if (remoteUpdates.isNotEmpty()) {
+            val (group, latest) = remoteUpdates.first()
+            val message = if (remoteUpdates.size == 1) {
+                "${latest.actorName} updated ${group.name}: ${latest.targetLabel}"
+            } else {
+                "${remoteUpdates.size} new group updates. Latest: ${latest.actorName} • ${group.name}"
+            }
+            snackbarHostState.showSnackbar(message, duration = SnackbarDuration.Short)
         }
     }
 
