@@ -34,7 +34,7 @@ jobs:
         id: release
         shell: bash
         run: |
-          source <(sed -E 's/^([A-Z_]+)=(.*)$/export \\1="\\2"/' version.properties)
+          source <(sed -E 's/^([A-Z_]+)=(.*)$/export \1="\2"/' version.properties)
           if [ -z "$VERSION_NAME" ] || [ -z "$VERSION_CODE" ]; then
             echo "::error::VERSION_NAME and VERSION_CODE must be set in version.properties."
             exit 1
@@ -73,7 +73,7 @@ jobs:
             echo "::error::DEBUG_KEYSTORE_BASE64 is required. Refusing to publish an APK with a new signing key."
             exit 1
           fi
-          echo "$DEBUG_KEYSTORE_BASE64" | tr -d '\\r\\n ' | base64 -d > debug.keystore
+          echo "$DEBUG_KEYSTORE_BASE64" | tr -d '\r\n ' | base64 -d > debug.keystore
           keytool -list -keystore debug.keystore -storepass android -alias androiddebugkey >/dev/null
 
       - name: Restore Firebase configuration
