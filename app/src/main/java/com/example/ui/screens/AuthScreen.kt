@@ -35,6 +35,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -57,7 +58,10 @@ import androidx.credentials.CredentialManager
 import com.example.R
 import com.example.auth.attemptAutoSignIn
 import com.example.auth.onGoogleSignInClicked
+import com.google.firebase.Firebase
+import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.FirebaseUser
+import com.google.firebase.auth.auth
 
 @Composable
 fun AuthScreen(
@@ -69,6 +73,20 @@ fun AuthScreen(
 
     var isLoading by remember { mutableStateOf(false) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
+    var diagnosticStatus by remember { mutableStateOf("Waiting for Firebase auth state…") }
+
+    DisposableEffect(Unit) {
+        val listener = FirebaseAuth.AuthStateListener { auth ->
+            val user = auth.currentUser
+            diagnosticStatus = if (user == null) {
+                "Firebase currentUser: NULL (signed out)"
+            } else {
+                "Firebase currentUser: PRESENT (uid " + user.uid.take(8) + "…)"
+            }
+        }
+        Firebase.auth.addAuthStateListener(listener)
+        onDispose { Firebase.auth.removeAuthStateListener(listener) }
+    }
 
     LaunchedEffect(Unit) {
         attemptAutoSignIn(
@@ -236,6 +254,7 @@ fun AuthScreen(
                         credentialManager = credentialManager,
                         onAuthSuccess = { signedInUser ->
                             isLoading = false
+                            diagnosticStatus = "Firebase success callback received (uid " + signedInUser.uid.take(8) + "…)"
                             onAuthSuccess(signedInUser)
                         },
                         onAuthError = { msg ->
@@ -279,6 +298,11 @@ fun AuthScreen(
             }
 
             Spacer(Modifier.height(12.dp))
+            Text(
+                text = "DEBUG: $diagnosticStatus",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
             Text(
                 text = "Synced securely with Cloud Firestore & offline cache",
                 style = MaterialTheme.typography.bodySmall,
