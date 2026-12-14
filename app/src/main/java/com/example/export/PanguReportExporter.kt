@@ -37,7 +37,7 @@ object PanguReportExporter {
     }
 
     fun exportExcelXlsx(context: Context, detail: GroupDetailState): Uri {
-        val bytes = buildXlsx(buildRows(detail))
+        val bytes = buildXlsx(detail)
         return saveToDownloads(
             context = context,
             fileName = fileBaseName(detail) + ".xlsx",
@@ -390,63 +390,131 @@ object PanguReportExporter {
             }
         }
 
-    internal fun buildXlsx(rows: List<List<String>>): ByteArray {
-        val output = java.io.ByteArrayOutputStream()
-        ZipOutputStream(output).use { zip ->
-            zip.writeEntry("[Content_Types].xml", """
-                <?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-                <Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
-                  <Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
-                  <Default Extension="xml" ContentType="application/xml"/>
-                  <Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>
-                  <Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>
-                </Types>
-            """.trimIndent())
-            zip.writeEntry("_rels/.rels", """
-                <?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-                <Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
-                  <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/>
-                </Relationships>
-            """.trimIndent())
-            zip.writeEntry("xl/workbook.xml", """
-                <?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-                <workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
-                  <sheets><sheet name="Pangu Report" sheetId="1" r:id="rId1"/></sheets>
-                </workbook>
-            """.trimIndent())
-            zip.writeEntry("xl/_rels/workbook.xml.rels", """
-                <?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-                <Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
-                  <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/>
-                </Relationships>
-            """.trimIndent())
-            zip.writeEntry("xl/worksheets/sheet1.xml", buildWorksheetXml(rows))
+    interna    private data class XCell(val v: String, val style: Int = 0, val numeric: Boolean = false)
+    private data class XSheet(val name: String, val rows: List<List<XCell>>)
+
+    internal fun buildXlsx(detail: GroupDetailState): ByteArray {
+        val names = detail.group.memberNamesMap()
+        val expenses = detail.cycleExpenses.filterNot { it.deleted }
+        fun t(v: Any?) = XCell(v?.toString().orEmpty())
+        fun money(v: Long) = XCell((v.toDouble() / 100.0).toString(), 4, true)
+        fun head(vararg v: String) = v.map { XCell(it, 3) }
+        fun title(v: String) = listOf(XCell(v, 1))
+        fun who(id: String) = names[id] ?: id
+        val balances = detail.cycleSummary.breakdowns.values.map { b ->
+            listOf(t(who(b.memberId)), money(b.openingPaise), money(b.paidInMonthPaise), money(b.shareInMonthPaise),
+                money(b.settlementsPaidPaise), money(b.settlementsReceivedPaise), money(b.adjustmentsPaise),
+                money(if (b.closingPaise < 0) -b.closingPaise else 0L),
+                money(if (b.closingPaise > 0) b.closingPaise else 0L), money(b.closingPaise))
         }
-        return output.toByteArray()
+        val sheets = listOf(
+            XSheet("Summary", buildList {
+                add(title("PANGU FINANCIAL REPORT")); add(listOf(t("Group"), t(detail.group.name)))
+                add(listOf(t("Reporting cycle"), t(detail.viewingCycleId))); add(emptyList())
+                add(head("Metric", "Value"))
+                add(listOf(t("Total expenses"), money(expenses.sumOf { it.amountPaise })))
+                add(listOf(t("Transactions"), XCell(expenses.size.toString(), 5, true)))
+                add(listOf(t("Settlements paid"), money(detail.cycleSettlements.sumOf { it.actualPaidPaise })))
+                add(emptyList()); add(title("MEMBER CLOSING BALANCES"))
+                add(head("Member", "Opening", "Paid", "Actual share", "Settlements paid", "Settlements received", "Adjustments", "Owed", "Receivable", "Closing"))
+                addAll(balances)
+            }),
+            XSheet("Member Balances", listOf(title("MONTHLY MEMBER BALANCES"),
+                head("Member", "Opening", "Paid", "Actual share", "Settlements paid", "Settlements received", "Adjustments", "Owed", "Receivable", "Closing")) + balances),
+            XSheet("Categories", listOf(title("CATEGORY SUMMARY"), head("Category", "Total spend")) +
+                expenses.filterNot { it.isLateEntry }.groupBy { it.category }
+                    .mapValues { (_, es) -> es.sumOf { it.amountPaise } }.toSortedMap()
+                    .map { (k, v) -> listOf(t(k), money(v)) }),
+            XSheet("Expenses", buildList {
+                add(title("EXPENSE TRANSACTIONS"))
+                add(head("Date", "Description", "Category", "Paid by", "Amount", "Original month", "Late entry", "Split type", "Split details"))
+                expenses.forEach { e -> add(listOf(
+                    t(e.expenseDateMillis?.let { formatDate(Date(it)) } ?: e.createdAt?.toDate()?.let(::formatDate).orEmpty()),
+                    t(e.title), t(e.category), t(who(e.paidByMemberId)), money(e.amountPaise),
+                    t(e.originalCycleId.ifBlank { e.cycleId }), t(if (e.isLateEntry) "Yes" else "No"), t(e.splitType),
+                    t(e.parsedSplitsPaise().entries.joinToString("; ") { who(it.key) + "=" + PaiseFormatter.formatInr(it.value) }))) }
+            }),
+            XSheet("Settlements", buildList {
+                add(title("SETTLEMENTS")); add(head("From", "To", "Expected", "Paid", "Status", "UPI transaction ID"))
+                detail.cycleSettlements.forEach { x -> add(listOf(t(who(x.fromMemberId)), t(who(x.toMemberId)), money(x.expectedAmountPaise), money(x.actualPaidPaise), t(x.status), t(x.upiTxnId))) }
+            }),
+            XSheet("Adjustments", buildList {
+                add(title("CARRY-FORWARD AND CORRECTIONS"))
+                add(head("Adjustment ID", "Type", "Original month", "Posted month", "Amount", "Member deltas", "Reason", "Idempotency key"))
+                detail.cycleAdjustments.forEach { x -> add(listOf(t(x.id), t(x.type), t(x.originalCycleId), t(x.cycleId), money(x.amountPaise),
+                    t(x.parsedMemberDeltasPaise().entries.joinToString("; ") { it.key + "=" + PaiseFormatter.formatInr(it.value) }), t(x.reason), t(x.idempotencyKey))) }
+            }),
+            XSheet("Audit Log", buildList {
+                add(title("AUDIT HISTORY")); add(head("Date / time", "Action", "Member", "Target", "Reason", "Before", "After"))
+                detail.auditLogs.filter { it.cycleId == detail.viewingCycleId }.forEach { x -> add(listOf(
+                    t(x.timestamp?.toDate()?.let(::formatDateTime).orEmpty()), t(x.actionType), t(x.actorName), t(x.targetLabel), t(x.reason),
+                    t(x.beforeState.entries.joinToString("; ") { it.key + "=" + it.value }),
+                    t(x.afterState.entries.joinToString("; ") { it.key + "=" + it.value }))) }
+            })
+        )
+        val out = java.io.ByteArrayOutputStream()
+        ZipOutputStream(out).use { zip ->
+            zip.writeEntry("[Content_Types].xml", buildString {
+                append("""<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/>""")
+                append("""<Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>""")
+                sheets.indices.forEach { i -> append("""<Override PartName="/xl/worksheets/sheet\${i + 1}.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>""") }
+                append("</Types>")
+            })
+            zip.writeEntry("_rels/.rels", """<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>""")
+            zip.writeEntry("xl/workbook.xml", buildString {
+                append("""<?xml version="1.0" encoding="UTF-8" standalone="yes"?><workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets>""")
+                sheets.forEachIndexed { i, sh -> append("""<sheet name="\${xmlEscape(sh.name)}" sheetId="\${i + 1}" r:id="rId\${i + 1}"/>""") }
+                append("</sheets></workbook>")
+            })
+            zip.writeEntry("xl/_rels/workbook.xml.rels", buildString {
+                append("""<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">""")
+                sheets.indices.forEach { i -> append("""<Relationship Id="rId\${i + 1}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet\${i + 1}.xml"/>""") }
+                append("""<Relationship Id="rId\${sheets.size + 1}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/></Relationships>""")
+            })
+            zip.writeEntry("xl/styles.xml", """
+                <?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+                <styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
+                  <numFmts count="1"><numFmt numFmtId="164" formatCode="&quot;₹&quot;#,##0.00;[Red]-&quot;₹&quot;#,##0.00"/></numFmts>
+                  <fonts count="3"><font><sz val="10"/><name val="Aptos"/></font><font><b/><sz val="15"/><color rgb="FFFFFFFF"/></font><font><b/><sz val="10"/><color rgb="FFFFFFFF"/></font></fonts>
+                  <fills count="4"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill><fill><patternFill patternType="solid"><fgColor rgb="FF22577A"/></patternFill></fill><fill><patternFill patternType="solid"><fgColor rgb="FFEFF4F8"/></patternFill></fill></fills>
+                  <borders count="2"><border/><border><bottom style="thin"><color rgb="FFDDE5EC"/></bottom></border></borders>
+                  <cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>
+                  <cellXfs count="6"><xf numFmtId="0" fontId="0" fillId="0" borderId="1" xfId="0"/><xf numFmtId="0" fontId="1" fillId="2" borderId="0" xfId="0"/><xf numFmtId="0" fontId="2" fillId="2" borderId="0" xfId="0"/><xf numFmtId="0" fontId="2" fillId="3" borderId="1" xfId="0" applyAlignment="1"><alignment wrapText="1" vertical="center"/></xf><xf numFmtId="164" fontId="0" fillId="0" borderId="1" xfId="0" applyNumberFormat="1"/><xf numFmtId="3" fontId="0" fillId="0" borderId="1" xfId="0" applyNumberFormat="1"/></cellXfs>
+                  <cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>
+                </styleSheet>
+            """.trimIndent())
+            sheets.forEachIndexed { i, sh -> zip.writeEntry("xl/worksheets/sheet\${i + 1}.xml", buildWorksheetXml(sh)) }
+        }
+        return out.toByteArray()
     }
 
-    private fun buildWorksheetXml(rows: List<List<String>>): String = buildString {
-        append("""<?xml version="1.0" encoding="UTF-8" standalone="yes"?>""")
-        append("""<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>""")
-        rows.forEachIndexed { rowIndex, row ->
-            val rowNumber = rowIndex + 1
-            append("<row r=\"$rowNumber\">")
-            row.forEachIndexed { columnIndex, value ->
-                val cell = columnName(columnIndex + 1) + rowNumber
-                if (value.matches(Regex("-?(0|[1-9][0-9]*)(\\.[0-9]+)?"))) {
-                    append("<c r=\"$cell\"><v>$value</v></c>")
-                } else {
-                    append("<c r=\"$cell\" t=\"inlineStr\"><is><t xml:space=\"preserve\">")
-                    append(xmlEscape(value))
-                    append("</t></is></c>")
-                }
+    private fun buildWorksheetXml(sheet: XSheet): String = buildString {
+        append("""<?xml version="1.0" encoding="UTF-8" standalone="yes"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetViews><sheetView workbookViewId="0"><pane ySplit="2" topLeftCell="A3" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews>""")
+        val count = sheet.rows.maxOfOrNull { it.size } ?: 1
+        append("<cols>")
+        repeat(count) { i ->
+            val width = (sheet.rows.maxOfOrNull { it.getOrNull(i)?.value?.length ?: 0 } ?: 14).coerceIn(12, 42)
+            append("""<col min="\${i + 1}" max="\${i + 1}" width="$width" customWidth="1"/>""")
+        }
+        append("</cols><sheetData>")
+        sheet.rows.forEachIndexed { ri, row ->
+            val rn = ri + 1
+            val height = if (row.any { it.style == 1 }) 28 else if (row.any { it.style == 3 }) 32 else 20
+            append("""<row r="$rn" ht="$height" customHeight="1">""")
+            row.forEachIndexed { ci, cell ->
+                val ref = columnName(ci + 1) + rn
+                if (cell.numeric) append("""<c r="$ref" s="\${cell.style}"><v>\${cell.value}</v></c>""")
+                else append("""<c r="$ref" s="\${cell.style}" t="inlineStr"><is><t xml:space="preserve">\${xmlEscape(cell.value)}</t></is></c>""")
             }
             append("</row>")
         }
-        append("</sheetData></worksheet>")
+        append("</sheetData>")
+        val hr = sheet.rows.indexOfFirst { row -> row.any { it.style == 3 } }
+        if (hr >= 0 && sheet.rows.size > hr + 1) append("""<autoFilter ref="A\${hr + 1}:\${columnName(count)}\${sheet.rows.size}"/>""")
+        append("""<pageMargins left="0.25" right="0.25" top="0.5" bottom="0.5" header="0.2" footer="0.2"/></worksheet>""")
     }
 
-    private fun ZipOutputStream.writeEntry(path: String, content: String) {
+ fun ZipOutputStream.writeEntry(path: String, content: String) {
         putNextEntry(ZipEntry(path))
         write(content.toByteArray(Charsets.UTF_8))
         closeEntry()
