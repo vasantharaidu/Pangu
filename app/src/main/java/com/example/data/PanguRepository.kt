@@ -550,6 +550,54 @@ class PanguRepository(
         }
     }
 
+    /**
+     * Reads the canonical group roster while remaining compatible with both storage layouts.
+     *
+     * The embedded roster remains the source of truth during migration. Member documents,
+     * when present, must exactly match their embedded counterpart; incomplete migration falls
+     * back to the embedded records so no existing member disappears from the UI.
+     */
+    suspend fun getGroupMembersOnce(groupId: String): Result<List<GroupMember>> {
+        val groupRef = db.collection("groups").document(groupId)
+        return try {
+            requireUserId()
+            val groupSnapshot = groupRef.get().await()
+            check(groupSnapshot.exists()) { "Group not found." }
+
+            @Suppress("UNCHECKED_CAST")
+            val legacyMembers = groupSnapshot.get("members") as? Map<String, Map<String, Any>>
+                ?: emptyMap()
+            check(legacyMembers.size <= 50) { "Group exceeds the supported 50-member limit." }
+
+            val memberSnapshots = groupRef.collection("members").get().await()
+            val documentMembers = memberSnapshots.documents.associate { snapshot ->
+                snapshot.id to (snapshot.data ?: emptyMap<String, Any>())
+            }
+
+            val unexpectedIds = documentMembers.keys - legacyMembers.keys
+            check(unexpectedIds.isEmpty()) {
+                "Member document(s) exist outside the legacy roster: ${unexpectedIds.joinToString()}."
+            }
+
+            for ((memberId, documentData) in documentMembers) {
+                check(documentData == legacyMembers[memberId]) {
+                    "Member document '$memberId' differs from the group roster. Refresh or contact support."
+                }
+            }
+
+            Result.success(
+                legacyMembers.entries
+                    .map { (memberId, data) -> GroupMember.fromRawMap(memberId, data) }
+                    .sortedBy { it.name.lowercase() }
+            )
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.GET, groupRef.path)
+            Result.failure(e)
+        }
+    }
+
     suspend fun addGroupMember(
         groupId: String,
         name: String,
