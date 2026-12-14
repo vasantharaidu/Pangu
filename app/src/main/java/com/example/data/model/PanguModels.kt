@@ -202,6 +202,41 @@ data class ActivityAuditLog(
     @ServerTimestamp val timestamp: Timestamp? = null
 )
 
+/**
+ * Immutable, append-only accounting adjustment. The cycleId is the open cycle receiving the
+ * delta; originalCycleId records the month the source transaction belongs to.
+ */
+@Keep
+@IgnoreExtraProperties
+data class PanguLedgerAdjustment(
+    @DocumentId val id: String = "",
+    val groupId: String = "",
+    val cycleId: String = "",
+    val originalCycleId: String = "",
+    val type: String = "",
+    val sourceExpenseId: String = "",
+    val sourceSettlementId: String = "",
+    val amountPaise: Long = 0L,
+    val memberDeltasPaise: Map<String, Any> = emptyMap(),
+    val idempotencyKey: String = "",
+    val reason: String = "",
+    val createdBy: String = "",
+    val memberUids: List<String> = emptyList(),
+    @ServerTimestamp val createdAt: Timestamp? = null
+) {
+    fun parsedMemberDeltasPaise(): Map<String, Long> =
+        memberDeltasPaise.mapValues { (_, value) -> (value as? Number)?.toLong() ?: 0L }
+
+    fun toLedgerEntry() = com.example.domain.accounting.LedgerAdjustmentEntry(
+        id = id,
+        cycleId = cycleId,
+        originalCycleId = originalCycleId,
+        type = type,
+        memberDeltasPaise = parsedMemberDeltasPaise(),
+        idempotencyKey = idempotencyKey
+    )
+}
+
 object AuditActionType {
     const val EXPENSE_CREATED = "EXPENSE_CREATED"
     const val EXPENSE_CORRECTED = "EXPENSE_CORRECTED"
