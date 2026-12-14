@@ -182,7 +182,7 @@ data class GroupMessage(
     val senderId: String = "",
     val senderName: String = "",
     val body: String = "",
-    val metadata: Map<String, String> = emptyMap(),
+    val metadata: Map<String, Any> = emptyMap(),
     val memberUids: List<String> = emptyList(),
     @ServerTimestamp val createdAt: Timestamp? = null
 )
