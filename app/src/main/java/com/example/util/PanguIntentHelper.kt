@@ -15,6 +15,33 @@ import java.nio.charset.StandardCharsets
  */
 object PanguIntentHelper {
 
+    fun buildGroupInvitationText(groupName: String, groupId: String, token: String): String {
+        val inviteLink = Uri.Builder()
+            .scheme("pangu")
+            .authority("join")
+            .appendQueryParameter("groupId", groupId)
+            .appendQueryParameter("token", token)
+            .build()
+            .toString()
+        return "Join my Pangu group: $groupName\\n\\nOpen this invitation in Pangu: $inviteLink\\n\\nIf Pangu is not installed, install it from https://github.com/vasantharaidu/Pangu, then tap this invitation link again."
+    }
+
+    fun buildAppShareText(): String =
+        "Try Pangu (பங்கு), a simple group expense-sharing app.\\nProject and installation information: https://github.com/vasantharaidu/Pangu"
+
+    fun launchShareText(context: Context, chooserTitle: String, text: String): Boolean {
+        val sendIntent = Intent(Intent.ACTION_SEND).apply {
+            type = "text/plain"
+            putExtra(Intent.EXTRA_TEXT, text)
+        }
+        return try {
+            context.startActivity(Intent.createChooser(sendIntent, chooserTitle))
+            true
+        } catch (_: ActivityNotFoundException) {
+            false
+        }
+    }
+
     /**
      * Normalizes an Indian mobile number to `"91<10digits>"` format.
      * Accepts inputs like `9876543210`, `+91 98765-43210`, `09876543210`, `919876543210`.
