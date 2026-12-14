@@ -290,6 +290,38 @@ test("Variable UPI settlements enforce PENDING_CONFIRMATION first and variance m
     })
   );
 
+  // A confirmed settlement is permanently immutable, including amount corrections.
+  await assertFails(
+    aliceDb.collection("groups").doc("grp_adyar").collection("settlements").doc("stl_1").update({
+      actualPaidPaise: 30000,
+      variancePaise: -20000,
+      varianceType: "DEFICIT",
+      updatedAt: pastDate(700),
+    })
+  );
+  await assertFails(
+    aliceDb.collection("groups").doc("grp_adyar").collection("settlements").doc("stl_1").delete()
+  );
+
+  // A separate late-expense adjustment can be appended to the open cycle.
+  const adjustmentRef = aliceDb.collection("groups").doc("grp_adyar").collection("adjustments").doc("adj_late_nov_1");
+  await assertSucceeds(adjustmentRef.set({
+    groupId: "grp_adyar",
+    cycleId: "2027-01",
+    originalCycleId: "2026-12",
+    type: "LATE_EXPENSE",
+    sourceExpenseId: "exp_nov_20",
+    amountPaise: 150000,
+    memberDeltasPaise: { [ALICE_UID]: 75000, [BOB_UID]: -75000 },
+    idempotencyKey: "late-expense:exp_nov_20:rev1",
+    reason: "Expense entered after monthly settlement",
+    createdBy: ALICE_UID,
+    memberUids: [ALICE_UID, BOB_UID],
+    createdAt: pastDate(600),
+  }));
+  await assertFails(adjustmentRef.update({ amountPaise: 100000 }));
+  await assertFails(adjustmentRef.delete());
+
   // Monthly rollover update on group succeeds with CARRY_FORWARD chat card
   await assertSucceeds(
     aliceDb.collection("groups").doc("grp_adyar").update({
