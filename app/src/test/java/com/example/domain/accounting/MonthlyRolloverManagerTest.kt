@@ -84,6 +84,50 @@ class MonthlyRolloverManagerTest {
     }
 
     @Test
+    fun `expense date resolves to original calendar month`() {
+        val nov20 = java.util.Calendar.getInstance().apply {
+            set(2026, java.util.Calendar.NOVEMBER, 20, 12, 0, 0)
+            set(java.util.Calendar.MILLISECOND, 0)
+        }
+        assertEquals("2026-11", MonthlyRolloverManager.cycleIdFromEpochMillis(nov20.timeInMillis))
+    }
+
+    @Test
+    fun `multi-member late adjustments and reversals remain zero sum`() {
+        val adjustments = listOf(
+            LedgerAdjustmentEntry(
+                id = "late-entry",
+                cycleId = "2026-12",
+                originalCycleId = "2026-11",
+                type = "LATE_EXPENSE",
+                memberDeltasPaise = mapOf("alice" to 150_000L, "bob" to -50_000L, "cara" to -100_000L),
+                idempotencyKey = "late-expense:one"
+            ),
+            LedgerAdjustmentEntry(
+                id = "late-entry-reversal",
+                cycleId = "2026-12",
+                originalCycleId = "2026-11",
+                type = "EXPENSE_REVERSAL",
+                memberDeltasPaise = mapOf("alice" to -150_000L, "bob" to 50_000L, "cara" to 100_000L),
+                idempotencyKey = "late-expense:one:reversal"
+            )
+        )
+        val summary = MonthlyRolloverManager.computeCycleSummary(
+            cycleId = "2026-12",
+            memberIds = listOf("alice", "bob", "cara"),
+            openingBalancesPaise = emptyMap(),
+            expenses = emptyList(),
+            settlements = emptyList(),
+            adjustments = adjustments
+        )
+        assertEquals(0L, summary.closingZeroSumPaise)
+        assertEquals(0L, summary.closingBalancesPaise.values.sum())
+        assertEquals(0L, summary.closingBalancesPaise["alice"])
+        assertEquals(0L, summary.closingBalancesPaise["bob"])
+        assertEquals(0L, summary.closingBalancesPaise["cara"])
+    }
+
+    @Test
     fun `cycle ID navigation handles year rollover cleanly`() {
         assertEquals("2027-01", MonthlyRolloverManager.nextCycleId("2026-12"))
         assertEquals("2026-02", MonthlyRolloverManager.nextCycleId("2026-01"))
