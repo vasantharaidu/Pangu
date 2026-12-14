@@ -18,14 +18,28 @@ import com.google.android.play.core.install.model.AppUpdateType
 import com.google.android.play.core.install.model.InstallErrorCode
 import com.google.android.play.core.install.model.InstallStatus
 import com.google.android.play.core.install.model.UpdateAvailability
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import org.json.JSONObject
+import java.net.HttpURLConnection
+import java.net.URL
 
 sealed interface PlayUpdateUiState {
     data object Idle : PlayUpdateUiState
     data object Checking : PlayUpdateUiState
     data object UpToDate : PlayUpdateUiState
+    data class GitHubUpdateAvailable(
+        val availableVersionName: String,
+        val releaseUrl: String
+    ) : PlayUpdateUiState
+    data object GitHubUpToDate : PlayUpdateUiState
     data class UpdateAvailable(
         val availableVersionCode: Int,
         val isImmediateRecommended: Boolean
@@ -48,6 +62,7 @@ class PanguPlayUpdateController(
 ) {
     private val appContext = context.applicationContext
     private val appUpdateManager: AppUpdateManager = AppUpdateManagerFactory.create(appContext)
+    private val updateScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
     private val _uiState = MutableStateFlow<PlayUpdateUiState>(PlayUpdateUiState.Idle)
     val uiState: StateFlow<PlayUpdateUiState> = _uiState.asStateFlow()
@@ -132,16 +147,14 @@ class PanguPlayUpdateController(
             }
             .addOnFailureListener { error ->
                 Log.w(TAG, "Play in-app update check unavailable: ${error.message}")
-                if (userInitiated) {
-                    val friendly = when ((error as? InstallException)?.errorCode) {
-                        InstallErrorCode.ERROR_APP_NOT_OWNED ->
-                            "Installed outside Google Play. Once published on Play Store, in-app updates work automatically."
-                        InstallErrorCode.ERROR_PLAY_STORE_NOT_FOUND ->
-                            "Google Play Store is not available on this device."
-                        else ->
-                            "Unable to reach Google Play right now. Check your connection or open Play Store."
+                when ((error as? InstallException)?.errorCode) {
+                    InstallErrorCode.ERROR_APP_NOT_OWNED,
+                    InstallErrorCode.ERROR_PLAY_STORE_NOT_FOUND -> checkGitHubRelease()
+                    else -> if (userInitiated) {
+                        _uiState.value = PlayUpdateUiState.InfoMessage(
+                            "Google Play update check is unavailable. Check your connection and try again."
+                        )
                     }
-                    _uiState.value = PlayUpdateUiState.InfoMessage(friendly)
                 }
             }
     }
@@ -185,6 +198,73 @@ class PanguPlayUpdateController(
         }
     }
 
+    fun openGitHubRelease(context: Context, releaseUrl: String = GITHUB_RELEASES_URL) {
+        val intent = Intent(Intent.ACTION_VIEW, Uri.parse(releaseUrl)).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        runCatching { context.startActivity(intent) }
+            .onFailure { _uiState.value = PlayUpdateUiState.InfoMessage("Could not open the Pangu release page.") }
+    }
+
+    private fun checkGitHubRelease() {
+        _uiState.value = PlayUpdateUiState.Checking
+        updateScope.launch {
+            runCatching {
+                withContext(Dispatchers.IO) {
+                    val connection = (URL(GITHUB_LATEST_RELEASE_API).openConnection() as HttpURLConnection).apply {
+                        requestMethod = "GET"
+                        connectTimeout = 8000
+                        readTimeout = 8000
+                        setRequestProperty("Accept", "application/vnd.github+json")
+                        setRequestProperty("User-Agent", "Pangu-Android")
+                    }
+                    try {
+                        if (connection.responseCode != HttpURLConnection.HTTP_OK) {
+                            throw IllegalStateException("GitHub release lookup returned HTTP ${connection.responseCode}")
+                        }
+                        val release = JSONObject(connection.inputStream.bufferedReader().use { it.readText() })
+                        val tag = release.optString("tag_name").removePrefix("v").removePrefix("V")
+                        val releaseUrl = release.optString("html_url", GITHUB_RELEASES_URL)
+                        val assets = release.optJSONArray("assets")
+                        val hasApk = assets != null && (0 until assets.length()).any {
+                            assets.optJSONObject(it)?.optString("name")?.endsWith(".apk", ignoreCase = true) == true
+                        }
+                        if (tag.isBlank() || !hasApk) {
+                            throw IllegalStateException("No APK asset is published in the latest Pangu release.")
+                        }
+                        Triple(tag, releaseUrl, compareVersions(tag, BuildConfig.VERSION_NAME) > 0)
+                    } finally {
+                        connection.disconnect()
+                    }
+                }
+            }.onSuccess { (tag, url, newer) ->
+                _uiState.value = if (newer) {
+                    PlayUpdateUiState.GitHubUpdateAvailable(tag, url)
+                } else {
+                    PlayUpdateUiState.GitHubUpToDate
+                }
+            }.onFailure { error ->
+                Log.w(TAG, "GitHub APK update check failed: ${error.message}")
+                _uiState.value = PlayUpdateUiState.InfoMessage(
+                    error.message?.takeIf { it.contains("No APK asset") }
+                        ?: "Could not check GitHub for updates. Please try again later."
+                )
+            }
+        }
+    }
+
+    private fun compareVersions(remote: String, current: String): Int {
+        fun parts(value: String) = value.substringBefore('-').split('.')
+            .map { it.toIntOrNull() ?: 0 }
+        val left = parts(remote)
+        val right = parts(current)
+        for (index in 0 until maxOf(left.size, right.size)) {
+            val diff = (left.getOrElse(index) { 0 }).compareTo(right.getOrElse(index) { 0 })
+            if (diff != 0) return diff
+        }
+        return 0
+    }
+
     fun openPlayStoreListing(context: Context) {
         val packageName = BuildConfig.APPLICATION_ID
         val marketIntent = Intent(Intent.ACTION_VIEW, Uri.parse("market://details?id=$packageName")).apply {
@@ -205,6 +285,7 @@ class PanguPlayUpdateController(
 
     fun release() {
         unregisterListener()
+        updateScope.cancel()
     }
 
     private fun launchUpdateFlow(info: AppUpdateInfo, immediate: Boolean) {
@@ -244,6 +325,8 @@ class PanguPlayUpdateController(
 
     companion object {
         private const val TAG = "PanguPlayUpdate"
+        private const val GITHUB_LATEST_RELEASE_API = "https://api.github.com/repos/vasantharaidu/Pangu-Downloads/releases/latest"
+        private const val GITHUB_RELEASES_URL = "https://github.com/vasantharaidu/Pangu-Downloads/releases/latest"
         private const val IMMEDIATE_PRIORITY_THRESHOLD = 4
         private const val IMMEDIATE_STALENESS_DAYS = 7
     }
