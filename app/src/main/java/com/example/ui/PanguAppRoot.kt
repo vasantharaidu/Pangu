@@ -94,6 +94,8 @@ private val BOTTOM_TABS = listOf(
 @Composable
 fun PanguAppRoot(
     playUpdateState: PlayUpdateUiState = PlayUpdateUiState.Idle,
+    pendingInviteLink: String? = null,
+    onInviteHandled: () -> Unit = {},
     onCheckPlayUpdate: () -> Unit = {},
     onStartPlayUpdate: () -> Unit = {},
     onCompletePlayUpdate: () -> Unit = {},
@@ -138,6 +140,8 @@ fun PanguAppRoot(
                         currentUserId = uid,
                         userDisplayName = user.displayName ?: "Member",
                         userEmail = user.email ?: "",
+                        pendingInviteLink = pendingInviteLink,
+                        onInviteHandled = onInviteHandled,
                         playUpdateState = playUpdateState,
                         onCheckPlayUpdate = onCheckPlayUpdate,
                         onStartPlayUpdate = onStartPlayUpdate,
@@ -217,6 +221,8 @@ private fun AuthenticatedPanguShell(
     currentUserId: String,
     userDisplayName: String,
     userEmail: String,
+    pendingInviteLink: String?,
+    onInviteHandled: () -> Unit,
     playUpdateState: PlayUpdateUiState,
     onCheckPlayUpdate: () -> Unit,
     onStartPlayUpdate: () -> Unit,
@@ -265,6 +271,25 @@ private fun AuthenticatedPanguShell(
     LaunchedEffect(viewModel) {
         viewModel.snackbarMessages.collect { msg ->
             snackbarHostState.showSnackbar(msg)
+        }
+    }
+
+    LaunchedEffect(pendingInviteLink, currentUserId) {
+        val rawLink = pendingInviteLink
+        if (!rawLink.isNullOrBlank()) {
+            val inviteUri = runCatching { android.net.Uri.parse(rawLink) }.getOrNull()
+            val groupId = inviteUri?.getQueryParameter("groupId")
+            val token = inviteUri?.getQueryParameter("token")
+            if (inviteUri?.scheme == "pangu" && inviteUri.host == "join" &&
+                !groupId.isNullOrBlank() && !token.isNullOrBlank()
+            ) {
+                viewModel.joinGroupByInvitation(groupId, token) {
+                    onInviteHandled()
+                }
+            } else {
+                viewModel.emitMessage("This Pangu invitation link is not valid.")
+                onInviteHandled()
+            }
         }
     }
 
