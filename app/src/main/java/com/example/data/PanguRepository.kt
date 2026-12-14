@@ -787,6 +787,9 @@ class PanguRepository(
             require(newSplitsPaise.values.sum() == newAmountPaise) { "Split shares must equal total amount." }
 
             val auditRef = groupRef.collection("audit_logs").document()
+            val reversalAdjustmentRef = groupRef.collection("adjustments").document()
+            val replacementAdjustmentRef = groupRef.collection("adjustments").document()
+            val adjustmentMessageRef = groupRef.collection("messages").document()
 
             trackWrite("TX_CORRECT_EXPENSE", expenseRef.path, cleanTitle) {
                 db.runTransaction { tx ->
@@ -845,6 +848,64 @@ class PanguRepository(
                         "updatedAt" to FieldValue.serverTimestamp()
                     )
                 )
+                if (existingExpense.isLateEntry) {
+                    val originalCycleId = existingExpense.originalCycleId.ifBlank { existingExpense.cycleId }
+                    val oldDeltas = expenseMemberDeltas(
+                        existingExpense.amountPaise,
+                        existingExpense.paidByMemberId,
+                        existingExpense.parsedSplitsPaise()
+                    )
+                    val newDeltas = expenseMemberDeltas(
+                        newAmountPaise,
+                        newPaidByMemberId,
+                        newSplitsPaise
+                    )
+                    tx.set(reversalAdjustmentRef, mapOf(
+                        "groupId" to groupId,
+                        "cycleId" to existingExpense.cycleId,
+                        "originalCycleId" to originalCycleId,
+                        "type" to "EXPENSE_REVERSAL",
+                        "sourceExpenseId" to expenseId,
+                        "amountPaise" to -existingExpense.amountPaise,
+                        "memberDeltasPaise" to oldDeltas.mapValues { -it.value },
+                        "idempotencyKey" to "late-expense-reversal:$expenseId:${auditRef.id}",
+                        "reason" to "Reverse previous late-expense values: $cleanReason",
+                        "createdBy" to uid,
+                        "memberUids" to group.memberUids,
+                        "createdAt" to FieldValue.serverTimestamp()
+                    ))
+                    tx.set(replacementAdjustmentRef, mapOf(
+                        "groupId" to groupId,
+                        "cycleId" to existingExpense.cycleId,
+                        "originalCycleId" to originalCycleId,
+                        "type" to "LATE_EXPENSE",
+                        "sourceExpenseId" to expenseId,
+                        "amountPaise" to newAmountPaise,
+                        "memberDeltasPaise" to newDeltas,
+                        "idempotencyKey" to "late-expense-revision:$expenseId:${auditRef.id}",
+                        "reason" to "Replacement values after late-expense correction: $cleanReason",
+                        "createdBy" to uid,
+                        "memberUids" to group.memberUids,
+                        "createdAt" to FieldValue.serverTimestamp()
+                    ))
+                    tx.set(adjustmentMessageRef, mapOf(
+                        "groupId" to groupId,
+                        "cycleId" to existingExpense.cycleId,
+                        "type" to "LATE_EXPENSE_ADJUSTMENT",
+                        "senderId" to uid,
+                        "senderName" to actorName,
+                        "body" to "Late expense \"${existingExpense.title}\" was corrected. The original ledger entry was reversed and a replacement adjustment was posted.",
+                        "metadata" to mapOf(
+                            "expenseId" to expenseId,
+                            "reversalAdjustmentId" to reversalAdjustmentRef.id,
+                            "replacementAdjustmentId" to replacementAdjustmentRef.id,
+                            "originalCycleId" to originalCycleId
+                        ),
+                        "memberUids" to group.memberUids,
+                        "createdAt" to FieldValue.serverTimestamp()
+                    ))
+                }
+
                 tx.update(
                     groupRef,
                     mapOf(
