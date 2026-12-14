@@ -127,8 +127,8 @@ fun PanguAppRoot(
             }
 
             val user = currentUser
-            if (user == null) {
-                AuthScreen(                    onAuthSuccess = { signedInUser: FirebaseUser -> currentUser = signedInUser }
+            if (user == null) {                AuthScreen(
+                    onAuthSuccess = { signedInUser: FirebaseUser -> currentUser = signedInUser }
                 )
             } else {
                 val uid = user.uid
