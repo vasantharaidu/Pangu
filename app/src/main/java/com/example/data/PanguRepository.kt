@@ -21,6 +21,7 @@ import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.auth
 import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.FieldValue
+import com.google.firebase.firestore.FieldPath
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.FirebaseFirestoreException
 import com.google.firebase.firestore.snapshots
@@ -38,6 +39,8 @@ import kotlinx.coroutines.flow.onCompletion
 import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.tasks.await
 import java.util.UUID
+import java.security.SecureRandom
+import java.util.Base64
 
 /**
  * Cloud Firestore repository for Pangu (பங்கு).
@@ -546,6 +549,123 @@ class PanguRepository(
             throw e
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.UPDATE, groupRef.path)
+            Result.failure(e)
+        }
+    }
+
+    /**
+     * Returns the active reusable invitation token for a group, creating one when absent.
+     * The token is a high-entropy random Firestore document ID and can be revoked by a member.
+     */
+    suspend fun getOrCreateGroupInvitation(groupId: String): Result<String> {
+        val groupRef = db.collection("groups").document(groupId)
+        val invitations = groupRef.collection("invitations")
+        return try {
+            requireUserId()
+            val existing = invitations.whereEqualTo("active", true).limit(1).get().await()
+            val reusable = existing.documents.firstOrNull()
+            if (reusable != null) {
+                Result.success(reusable.id)
+            } else {
+                val randomBytes = ByteArray(32).also { SecureRandom().nextBytes(it) }
+                val token = Base64.getUrlEncoder().withoutPadding().encodeToString(randomBytes)
+                invitations.document(token).set(
+                    mapOf(
+                        "groupId" to groupId,
+                        "createdBy" to requireUserId(),
+                        "active" to true,
+                        "createdAt" to FieldValue.serverTimestamp(),
+                        "expiresAt" to null
+                    )
+                ).await()
+                Result.success(token)
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, groupRef.path)
+            Result.failure(e)
+        }
+    }
+
+    /**
+     * Joins through a reusable invitation using one atomic batch:
+     * create the authenticated user's join request and add their UID/member/balance fields.
+     */
+    suspend fun joinGroupByInvitation(groupId: String, token: String): Result<Unit> {
+        val user = auth.currentUser
+            ?: return Result.failure(IllegalStateException("Sign in with Google before joining a group."))
+        val groupRef = db.collection("groups").document(groupId)
+        return try {
+            user.reload().await()
+            user.getIdToken(true).await()
+            check(user.isEmailVerified && !user.email.isNullOrBlank()) {
+                "A verified Google email is required to join a group."
+            }
+            val uid = user.uid
+            val email = user.email.orEmpty()
+            val profile = db.collection("users").document(uid).get().await()
+                .toObject(UserProfile::class.java)
+            val displayName = profile?.displayName?.takeIf { it.isNotBlank() }
+                ?: user.displayName?.takeIf { it.isNotBlank() }
+                ?: email.substringBefore("@").ifBlank { "Member" }
+            val member = GroupMember(
+                memberId = uid,
+                name = displayName.take(60),
+                phone = profile?.phone.orEmpty().take(20),
+                upiId = profile?.upiId.orEmpty().take(120),
+                uid = uid,
+                active = true,
+                email = email
+            )
+            val joinRequest = groupRef.collection("joinRequests").document(uid)
+            val invitation = groupRef.collection("invitations").document(token)
+            val invitationSnapshot = invitation.get().await()
+            check(invitationSnapshot.exists() && invitationSnapshot.getBoolean("active") == true) {
+                "This group invitation is invalid or has been revoked."
+            }
+
+            val batch = db.batch()
+            batch.set(
+                joinRequest,
+                mapOf(
+                    "uid" to uid,
+                    "groupId" to groupId,
+                    "inviteId" to token,
+                    "displayName" to member.name,
+                    "email" to email,
+                    "phone" to member.phone,
+                    "upiId" to member.upiId
+                )
+            )
+            batch.update(
+                groupRef,
+                FieldPath.of("memberUids"), FieldValue.arrayUnion(uid),
+                FieldPath.of("members", uid), member.toMap(),
+                FieldPath.of("memberBalancesPaise", uid), 0L,
+                FieldPath.of("updatedAt"), FieldValue.serverTimestamp()
+            )
+            batch.commit().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, groupRef.path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun revokeGroupInvitation(groupId: String, token: String): Result<Unit> {
+        val inviteRef = db.collection("groups").document(groupId)
+            .collection("invitations").document(token)
+        return try {
+            requireUserId()
+            inviteRef.update("active", false).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, inviteRef.path)
             Result.failure(e)
         }
     }
