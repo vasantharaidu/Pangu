@@ -4,6 +4,7 @@ import android.content.Context
 import com.example.data.model.ActivityAuditLog
 import com.example.data.model.AuditActionType
 import com.example.data.model.GroupMember
+import com.example.data.model.MemberDocumentMigrationReport
 import com.example.data.model.GroupMessage
 import com.example.data.model.PanguExpense
 import com.example.data.model.PanguGroup
