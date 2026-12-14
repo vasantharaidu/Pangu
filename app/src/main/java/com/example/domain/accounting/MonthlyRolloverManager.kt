@@ -58,6 +58,11 @@ object MonthlyRolloverManager {
         "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"
     )
 
+    fun cycleIdFromEpochMillis(epochMillis: Long): String {
+        val calendar = Calendar.getInstance().apply { timeInMillis = epochMillis }
+        return currentCycleId(calendar)
+    }
+
     fun currentCycleId(calendar: Calendar = Calendar.getInstance()): String {
         val year = calendar.get(Calendar.YEAR)
         val month = calendar.get(Calendar.MONTH) + 1
