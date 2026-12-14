@@ -230,7 +230,8 @@ private fun AuthenticatedPanguShell(
     onCheckPlayUpdate: () -> Unit,
     onStartPlayUpdate: () -> Unit,
     onCompletePlayUpdate: () -> Unit,
-    onOpenPlayStore: () -> Unit
+    onOpenPlayStore: () -> Unit,
+    onOpenGitHubRelease: (String) -> Unit
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
