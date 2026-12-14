@@ -11,6 +11,7 @@ import com.example.data.model.GroupMember
 import com.example.data.model.GroupMessage
 import com.example.data.model.PanguExpense
 import com.example.data.model.PanguGroup
+import com.example.data.model.PanguLedgerAdjustment
 import com.example.data.model.PanguSettlement
 import com.example.data.model.UserProfile
 import com.example.domain.accounting.MonthlyCycleSummary
@@ -54,6 +55,8 @@ data class GroupDetailState(
     val cycleExpenses: List<PanguExpense>,
     val settlements: List<PanguSettlement>,
     val cycleSettlements: List<PanguSettlement>,
+    val adjustments: List<PanguLedgerAdjustment>,
+    val cycleAdjustments: List<PanguLedgerAdjustment>,
     val messages: List<GroupMessage>,
     val auditLogs: List<ActivityAuditLog>,
     val cycleSummary: MonthlyCycleSummary,
@@ -119,6 +122,7 @@ class PanguMainViewModel(
                     repository.observeGroup(groupId),
                     repository.observeExpenses(groupId, currentUserId),
                     repository.observeSettlements(groupId, currentUserId),
+                    repository.observeAdjustments(groupId, currentUserId),
                     repository.observeMessages(groupId, currentUserId),
                     repository.observeGroupAuditLogs(groupId, currentUserId),
                     _selectedCycleOverride
@@ -129,17 +133,20 @@ class PanguMainViewModel(
                     @Suppress("UNCHECKED_CAST")
                     val settlements = array[2] as List<PanguSettlement>
                     @Suppress("UNCHECKED_CAST")
-                    val messages = array[3] as List<GroupMessage>
+                    val adjustments = array[3] as List<PanguLedgerAdjustment>
                     @Suppress("UNCHECKED_CAST")
-                    val auditLogs = array[4] as List<ActivityAuditLog>
-                    val cycleOverride = array[5] as String?
+                    val messages = array[4] as List<GroupMessage>
+                    @Suppress("UNCHECKED_CAST")
+                    val auditLogs = array[5] as List<ActivityAuditLog>
+                    val cycleOverride = array[6] as String?
 
                     if (group == null) {
                         return@combine UiState.Success(null)
                     }
 
                     val availableCycles = (group.closedCycles + group.activeCycleId +
-                        expenses.map { it.cycleId } + settlements.map { it.cycleId })
+                        expenses.map { it.cycleId } + settlements.map { it.cycleId } +
+                        adjustments.flatMap { listOf(it.cycleId, it.originalCycleId) })
                         .filter { it.matches(Regex("^\\d{4}-\\d{2}$")) }
                         .distinct()
                         .sortedDescending()
@@ -153,7 +160,8 @@ class PanguMainViewModel(
                         memberIds = group.members.keys,
                         openingBalancesPaise = openingForCycle,
                         expenses = expenses.map { it.toLedgerEntry() },
-                        settlements = settlements.map { it.toLedgerEntry() }
+                        settlements = settlements.map { it.toLedgerEntry() },
+                        adjustments = adjustments.map { it.toLedgerEntry() }
                     )
 
                     val debts = SettlementEngine.simplifyDebts(summary.closingBalancesPaise)
@@ -173,6 +181,8 @@ class PanguMainViewModel(
                             cycleExpenses = expenses.filter { it.cycleId == viewingCycle },
                             settlements = settlements,
                             cycleSettlements = settlements.filter { it.cycleId == viewingCycle },
+                            adjustments = adjustments,
+                            cycleAdjustments = adjustments.filter { it.cycleId == viewingCycle },
                             messages = messages,
                             auditLogs = auditLogs,
                             cycleSummary = summary,
@@ -234,6 +244,7 @@ class PanguMainViewModel(
                 cycleId = detail.group.activeCycleId,
                 expenses = detail.expenses,
                 settlements = detail.settlements,
+                adjustments = detail.adjustments,
                 isAutoRollover = true
             )
             result.onSuccess { summary ->
@@ -255,6 +266,7 @@ class PanguMainViewModel(
                 cycleId = detail.group.activeCycleId,
                 expenses = detail.expenses,
                 settlements = detail.settlements,
+                adjustments = detail.adjustments,
                 isAutoRollover = false
             )
             res.onSuccess { summary ->
@@ -306,7 +318,8 @@ class PanguMainViewModel(
         paidByMemberId: String,
         splitType: String,
         splitsPaise: Map<String, Long>,
-        notes: String
+        notes: String,
+        expenseDateMillis: Long? = null
     ) {
         runMutation("Added expense \"$title\"") {
             repository.createExpense(
@@ -317,7 +330,8 @@ class PanguMainViewModel(
                 paidByMemberId = paidByMemberId,
                 splitType = splitType,
                 splitsPaise = splitsPaise,
-                notes = notes
+                notes = notes,
+                expenseDateMillis = expenseDateMillis
             ).map { }
         }
     }
