@@ -623,11 +623,6 @@ class PanguRepository(
             check(invitationSnapshot.exists() && invitationSnapshot.getBoolean("active") == true) {
                 "This group invitation is invalid or has been revoked."
             }
-            val currentGroup = groupRef.get().await()
-            check(currentGroup.exists()) { "This group no longer exists." }
-            val existingUids = currentGroup.get("memberUids") as? List<*> ?: emptyList<Any>()
-            check(uid !in existingUids) { "You are already a member of this group." }
-
             val batch = db.batch()
             batch.set(
                 joinRequest,
