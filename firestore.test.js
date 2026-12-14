@@ -155,6 +155,53 @@ test("Groups enforce memberUids query alignment and block outsiders", async () =
   );
 });
 
+test("Group roster updates allow additions but reject changes to existing member identity", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const groupRef = aliceDb.collection("groups").doc("grp_roster_guard");
+  const payload = validGroupPayload();
+  await assertSucceeds(groupRef.set(payload));
+
+  const addedMember = {
+    memberId: "mem_new_001",
+    name: "Meera",
+    phone: "9876500000",
+    upiId: "meera@upi",
+    uid: "",
+    active: true,
+  };
+  await assertSucceeds(groupRef.update({
+    members: { ...payload.members, mem_new_001: addedMember },
+    memberBalancesPaise: { ...payload.memberBalancesPaise, mem_new_001: 0 },
+    updatedAt: pastDate(1000),
+  }));
+
+  const afterAddition = { ...payload.members, mem_new_001: addedMember };
+  await assertFails(groupRef.update({
+    members: {
+      ...afterAddition,
+      [BOB_UID]: { ...payload.members[BOB_UID], upiId: "attacker@upi" },
+    },
+    updatedAt: pastDate(500),
+  }));
+
+  // A non-admin member is subject to the same identity protection.
+  await assertFails(bobDb.collection("groups").doc("grp_roster_guard").update({
+    members: {
+      ...afterAddition,
+      [ALICE_UID]: { ...payload.members[ALICE_UID], name: "Impersonated" },
+    },
+    updatedAt: pastDate(400),
+  }));
+
+  // Removing an existing member through the roster path is also rejected.
+  const { [BOB_UID]: removedBob, ...withoutBob } = afterAddition;
+  await assertFails(groupRef.update({
+    members: withoutBob,
+    updatedAt: pastDate(300),
+  }));
+});
+
 test("All active group members can create & correct expenses; audit logs are strictly immutable", async () => {
   const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
   const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
