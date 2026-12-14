@@ -227,7 +227,10 @@ class PanguPlayUpdateController(
                         val releaseUrl = release.optString("html_url", GITHUB_RELEASES_URL)
                         val assets = release.optJSONArray("assets")
                         val hasApk = assets != null && (0 until assets.length()).any {
-                            assets.optJSONObject(it)?.optString("name")?.let { name ->\n                                name.endsWith(".apk", ignoreCase = true) ||\n                                    (name.endsWith(".zip", ignoreCase = true) && name.contains("apk", ignoreCase = true))\n                            } == true
+                            assets.optJSONObject(it)?.optString("name")?.let { name ->
+                                name.endsWith(".apk", ignoreCase = true) ||
+                                    (name.endsWith(".zip", ignoreCase = true) && name.contains("apk", ignoreCase = true))
+                            } == true
                         }
                         if (tag.isBlank() || !hasApk) {
                             throw IllegalStateException("No APK or APK package is published in the latest Pangu release.")
@@ -246,7 +249,7 @@ class PanguPlayUpdateController(
             }.onFailure { error ->
                 Log.w(TAG, "GitHub APK update check failed: ${error.message}")
                 _uiState.value = PlayUpdateUiState.InfoMessage(
-                    error.message?.takeIf { it.contains("No APK asset") }
+                    error.message?.takeIf { it.contains("No APK", ignoreCase = true) }
                         ?: "Could not check GitHub for updates. Please try again later."
                 )
             }
