@@ -217,6 +217,19 @@ service cloud.firestore {
                          'selectedTheme', 'selectedLayout', 'updatedAt'
                        ]);
 
+      match /fcm_tokens/{tokenId} {
+        allow get, list: if false;
+        allow create, update: if isSignedIn() &&
+                                 request.auth.uid == userId &&
+                                 request.resource.data.keys().hasOnly(['token', 'platform', 'updatedAt']) &&
+                                 request.resource.data.token is string &&
+                                 request.resource.data.token.size() >= 20 &&
+                                 request.resource.data.token.size() <= 4096 &&
+                                 request.resource.data.platform == 'ANDROID' &&
+                                 request.resource.data.updatedAt == request.time;
+        allow delete: if isSignedIn() && request.auth.uid == userId;
+      }
+
       allow delete: if isSignedIn() && isValidId(userId) && request.auth.uid == userId;
     }
 
