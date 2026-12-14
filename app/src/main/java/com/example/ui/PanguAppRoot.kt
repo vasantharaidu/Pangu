@@ -375,16 +375,17 @@ private fun AuthenticatedPanguShell(
                             onAddMember = { name, phone, upi ->
                                 viewModel.addMember(detail.group.id, name, phone, upi)
                             },
-                            onShareGroup = {
-                                viewModel.createOrReuseGroupInvitation(detail.group.id) { token ->
-                                    val shareText = PanguIntentHelper.buildGroupInvitationText(
-                                        detail.group.name,
-                                        detail.group.id,
-                                        token
-                                    )
-                                    if (!PanguIntentHelper.launchShareText(context, "Share group invitation", shareText)) {
-                                        viewModel.emitMessage("No app is available to share this invitation.")
-                                    }
+                            onCreateGroupInvitation = { onCreated ->
+                                viewModel.createOrReuseGroupInvitation(detail.group.id, onCreated)
+                            },
+                            onShareGroup = { token ->
+                                val shareText = PanguIntentHelper.buildGroupInvitationText(
+                                    detail.group.name,
+                                    detail.group.id,
+                                    token
+                                )
+                                if (!PanguIntentHelper.launchShareText(context, "Share group invitation", shareText)) {
+                                    viewModel.emitMessage("No app is available to share this invitation.")
                                 }
                             },
                             onShareApp = {
