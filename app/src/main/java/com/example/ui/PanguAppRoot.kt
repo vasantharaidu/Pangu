@@ -149,8 +149,17 @@ fun PanguAppRoot(
     }
 }
 
+@Suppress("DiscouragedApi")
 @Composable
 private fun FirebaseConfigMissingScreen() {
+    val context = LocalContext.current
+    val hasGoogleAppId = remember(context) {
+        context.resources.getIdentifier("google_app_id", "string", context.packageName) != 0
+    }
+    val hasWebClientId = remember(context) {
+        context.resources.getIdentifier("default_web_client_id", "string", context.packageName) != 0
+    }
+
     Surface(
         modifier = Modifier.fillMaxSize(),
         color = MaterialTheme.colorScheme.background
@@ -189,6 +198,12 @@ private fun FirebaseConfigMissingScreen() {
                         text = "To run Pangu with Google Sign-In and Cloud Sync:\n• Export the APK directly from Google AI Studio, or\n• Add GOOGLE_SERVICES_JSON_BASE64 and DEBUG_KEYSTORE_BASE64 to GitHub Actions Secrets and rebuild.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Text(
+                        text = "Diagnostics: pkg=${context.packageName} • google_app_id=$hasGoogleAppId • web_client_id=$hasWebClientId",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.outline,
+                        textAlign = TextAlign.Center
                     )
                 }
             }

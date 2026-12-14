@@ -53,15 +53,32 @@ jobs:
           GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
           GOOGLE_SERVICES_JSON_BASE64: ${{ secrets.GOOGLE_SERVICES_JSON_BASE64 }}
         run: |
-          RAW="${GOOGLE_SERVICES_JSON:-$GOOGLE_SERVICES_JSON_BASE64}"
-          if [ -n "$RAW" ]; then
-            TRIMMED="$(printf '%s' "$RAW" | sed 's/^[[:space:]]*//')"
-            if [[ "$TRIMMED" == \{* ]]; then
-              printf '%s' "$RAW" > app/google-services.json
-            else
-              printf '%s' "$RAW" | tr -d '\r\n ' | base64 -d > app/google-services.json
-            fi
-          fi
+          python3 - <<'PY'
+          import base64, json, os, sys
+
+          raw = (os.environ.get("GOOGLE_SERVICES_JSON") or os.environ.get("GOOGLE_SERVICES_JSON_BASE64") or "").strip()
+          if not raw:
+              print("::warning::Neither GOOGLE_SERVICES_JSON nor GOOGLE_SERVICES_JSON_BASE64 secret is set; APK will build without Firebase config.")
+              sys.exit(0)
+
+          if raw.startswith("{"):
+              content = raw
+          else:
+              cleaned = "".join(raw.split())
+              content = base64.b64decode(cleaned).decode("utf-8")
+
+          parsed = json.loads(content)
+          pkg_names = [
+              c.get("client_info", {}).get("android_client_info", {}).get("package_name")
+              for c in parsed.get("client", [])
+          ]
+          with open("app/google-services.json", "w", encoding="utf-8") as f:
+              f.write(content)
+          print(f"Restored app/google-services.json ({len(content)} bytes) for packages: {pkg_names}")
+          if "com.aistudio.pangu.kmxqvr" not in pkg_names:
+              print("::error::google-services.json does not include package com.aistudio.pangu.kmxqvr!")
+              sys.exit(1)
+          PY
 
       - name: Make gradlew executable
         run: chmod +x gradlew
