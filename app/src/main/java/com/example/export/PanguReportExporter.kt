@@ -78,7 +78,7 @@ object PanguReportExporter {
             typeface = android.graphics.Typeface.create("sans-serif", android.graphics.Typeface.BOLD)
         }
         var pageNumber = 0
-        var page: PdfDocument.Page
+        lateinit var page: PdfDocument.Page
         var y = 0f
 
         fun beginPage() {
