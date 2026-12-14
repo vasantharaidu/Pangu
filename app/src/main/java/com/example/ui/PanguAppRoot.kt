@@ -100,7 +100,8 @@ fun PanguAppRoot(
     onCheckPlayUpdate: () -> Unit = {},
     onStartPlayUpdate: () -> Unit = {},
     onCompletePlayUpdate: () -> Unit = {},
-    onOpenPlayStore: () -> Unit = {}
+    onOpenPlayStore: () -> Unit = {},
+    onOpenGitHubRelease: (String) -> Unit = {}
 ) {
     val context = LocalContext.current
     val prefsRepo = remember(context) { PanguPreferencesRepository(context) }
@@ -147,7 +148,8 @@ fun PanguAppRoot(
                         onCheckPlayUpdate = onCheckPlayUpdate,
                         onStartPlayUpdate = onStartPlayUpdate,
                         onCompletePlayUpdate = onCompletePlayUpdate,
-                        onOpenPlayStore = onOpenPlayStore
+                        onOpenPlayStore = onOpenPlayStore,
+                        onOpenGitHubRelease = onOpenGitHubRelease
                     )
                 }
             }
@@ -480,6 +482,7 @@ private fun AuthenticatedPanguShell(
                         onStartPlayUpdate = onStartPlayUpdate,
                         onCompletePlayUpdate = onCompletePlayUpdate,
                         onOpenPlayStore = onOpenPlayStore,
+                        onOpenGitHubRelease = onOpenGitHubRelease,
                         onSignOut = {
                             signOutPangu(credentialManager, scope)
                         }
