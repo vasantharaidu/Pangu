@@ -310,7 +310,15 @@ service cloud.firestore {
                          isValidExpense(incoming(), groupId) &&
                          (request.auth.uid in existing().memberUids) &&
                          incoming().groupId == existing().groupId &&
-                         incoming().cycleId == existing().cycleId &&
+                         (
+                           incoming().cycleId == existing().cycleId ||
+                           (
+                             existing().cycleId in get(/databases/$(database)/documents/groups/$(groupId)).data.closedCycles &&
+                             incoming().cycleId == get(/databases/$(database)/documents/groups/$(groupId)).data.activeCycleId &&
+                             incoming().originalCycleId == existing().cycleId &&
+                             incoming().isLateEntry == true
+                           )
+                         ) &&
                          incoming().createdBy == existing().createdBy &&
                          incoming().createdAt == existing().createdAt &&
                          incoming().updatedBy == request.auth.uid &&
@@ -318,7 +326,8 @@ service cloud.firestore {
                          incoming().diff(existing()).affectedKeys().hasOnly([
                            'title', 'category', 'amountPaise', 'paidByMemberId',
                            'splitType', 'splitsPaise', 'notes', 'deleted',
-                           'updatedBy', 'updatedAt', 'memberUids'
+                           'updatedBy', 'updatedAt', 'memberUids',
+                           'cycleId', 'originalCycleId', 'isLateEntry'
                          ]) &&
                          isGroupMemberAfter(groupId);
 
