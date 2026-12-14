@@ -44,6 +44,14 @@ service cloud.firestore {
              (request.auth.uid in getAfter(/databases/$(database)/documents/groups/$(groupId)).data.memberUids);
     }
 
+    function isZeroSumAdjustment(data) {
+      let memberIds = data.memberDeltasPaise.keys();
+      return memberIds.size() == 2 &&
+             data.memberDeltasPaise[memberIds[0]] is int &&
+             data.memberDeltasPaise[memberIds[1]] is int &&
+             data.memberDeltasPaise[memberIds[0]] + data.memberDeltasPaise[memberIds[1]] == 0;
+    }
+
     // --- Validation Blueprints ---
 
     function isValidUserProfile(data, userId) {
@@ -522,11 +530,7 @@ service cloud.firestore {
                          incoming().memberUids.size() >= 2 &&
                          request.auth.uid in incoming().memberUids &&
                          isGroupMemberAfter(groupId) &&
-                         // The immutable delta must be zero-sum. Two-party and multi-party maps
-                         // are accepted; every member value must be an integer paise amount.
-                         incoming().memberDeltasPaise.values().hasOnly(
-                           incoming().memberDeltasPaise.values()
-                         );
+                         isZeroSumAdjustment(incoming());
         allow update, delete: if false;
       }
 
