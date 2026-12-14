@@ -330,7 +330,7 @@ service cloud.firestore {
                            'title', 'category', 'amountPaise', 'paidByMemberId',
                            'splitType', 'splitsPaise', 'notes', 'deleted',
                            'updatedBy', 'updatedAt', 'memberUids',
-                           'cycleId', 'originalCycleId', 'isLateEntry'
+                           'cycleId', 'originalCycleId', 'expenseDateMillis', 'isLateEntry'
                          ]) &&
                          isGroupMemberAfter(groupId);
 
