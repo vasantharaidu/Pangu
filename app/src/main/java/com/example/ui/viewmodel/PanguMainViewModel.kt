@@ -133,7 +133,6 @@ class PanguMainViewModel(
                     @Suppress("UNCHECKED_CAST")
                     val settlements = array[2] as List<PanguSettlement>
                     @Suppress("UNCHECKED_CAST")
-                    @Suppress("UNCHECKED_CAST")
                     val adjustments = array[3] as List<PanguLedgerAdjustment>
                     @Suppress("UNCHECKED_CAST")
                     val messages = array[4] as List<GroupMessage>
