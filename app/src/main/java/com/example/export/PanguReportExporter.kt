@@ -514,7 +514,34 @@ object PanguReportExporter {
         append("""<pageMargins left="0.25" right="0.25" top="0.5" bottom="0.5" header="0.2" footer="0.2"/></worksheet>""")
     }
 
- fun ZipOutputStream.writeEntry(path: String, content: String) {
+    internal fun buildXlsx(rows: List<List<String>>): ByteArray {
+        val out = java.io.ByteArrayOutputStream()
+        ZipOutputStream(out).use { zip ->
+            zip.writeEntry("[Content_Types].xml", """<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/></Types>""")
+            zip.writeEntry("_rels/.rels", """<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>""")
+            zip.writeEntry("xl/workbook.xml", """<?xml version="1.0" encoding="UTF-8" standalone="yes"?><workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="Pangu Report" sheetId="1" r:id="rId1"/></sheets></workbook>""")
+            zip.writeEntry("xl/_rels/workbook.xml.rels", """<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/></Relationships>""")
+            zip.writeEntry("xl/worksheets/sheet1.xml", buildWorksheetXml(rows))
+        }
+        return out.toByteArray()
+    }
+
+    private fun buildWorksheetXml(rows: List<List<String>>): String = buildString {
+        append("""<?xml version="1.0" encoding="UTF-8" standalone="yes"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>""")
+        rows.forEachIndexed { ri, row ->
+            val rn = ri + 1
+            append("""<row r="$rn">""")
+            row.forEachIndexed { ci, value ->
+                val ref = columnName(ci + 1) + rn
+                if (value.matches(Regex("-?(0|[1-9][0-9]*)(\\.[0-9]+)?"))) append("""<c r="$ref"><v>$value</v></c>""")
+                else append("""<c r="$ref" t="inlineStr"><is><t xml:space="preserve">${xmlEscape(value)}</t></is></c>""")
+            }
+            append("</row>")
+        }
+        append("</sheetData></worksheet>")
+    }
+
+ private fun ZipOutputStream.writeEntry(path: String, content: String) {
         putNextEntry(ZipEntry(path))
         write(content.toByteArray(Charsets.UTF_8))
         closeEntry()
