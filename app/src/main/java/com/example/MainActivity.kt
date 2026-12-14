@@ -50,7 +50,8 @@ class MainActivity : ComponentActivity() {
                 onCheckPlayUpdate = { playUpdateController?.checkForUpdate(userInitiated = true) },
                 onStartPlayUpdate = { playUpdateController?.startAvailableUpdate() },
                 onCompletePlayUpdate = { playUpdateController?.completeDownloadedUpdate() },
-                onOpenPlayStore = { playUpdateController?.openPlayStoreListing(this) }
+                onOpenPlayStore = { playUpdateController?.openPlayStoreListing(this) },
+                onOpenGitHubRelease = { url -> playUpdateController?.openGitHubRelease(this, url) }
             )
         }
     }
