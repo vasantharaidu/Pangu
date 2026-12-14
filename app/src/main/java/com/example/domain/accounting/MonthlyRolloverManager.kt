@@ -144,8 +144,12 @@ object MonthlyRolloverManager {
         // were posted, never by rewriting a previously closed cycle.
         val cycleAdjustments = adjustments.filter { it.cycleId == cycleId }
         val adjustmentMap = mutableMapOf<String, Long>()
+        val seenAdjustmentKeys = mutableSetOf<String>()
         var totalAdjustments = 0L
         for (adjustment in cycleAdjustments) {
+            require(seenAdjustmentKeys.add(adjustment.idempotencyKey)) {
+                "Duplicate adjustment idempotency key: ${adjustment.idempotencyKey}"
+            }
             require(adjustment.idempotencyKey.isNotBlank()) {
                 "Adjustment ${adjustment.id} must have an idempotency key"
             }
