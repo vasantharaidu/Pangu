@@ -17,6 +17,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 class MainActivity : ComponentActivity() {
     private var playUpdateController: PanguPlayUpdateController? = null
     private val fallbackUpdateState = MutableStateFlow<PlayUpdateUiState>(PlayUpdateUiState.Idle)
+    private val pendingInviteLink = MutableStateFlow<String?>(null)
 
     @SuppressLint("InvalidFragmentVersionForActivityResult")
     private val playUpdateLauncher = registerForActivityResult(
@@ -27,6 +28,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        pendingInviteLink.value = intent?.dataString
         enableEdgeToEdge()
 
         playUpdateController = runCatching {
@@ -40,8 +42,11 @@ class MainActivity : ComponentActivity() {
         setContent {
             val stateFlow = playUpdateController?.uiState ?: fallbackUpdateState
             val playUpdateState by stateFlow.collectAsStateWithLifecycle()
+            val inviteLink by pendingInviteLink.collectAsStateWithLifecycle()
             PanguAppRoot(
                 playUpdateState = playUpdateState,
+                pendingInviteLink = inviteLink,
+                onInviteHandled = { pendingInviteLink.value = null },
                 onCheckPlayUpdate = { playUpdateController?.checkForUpdate(userInitiated = true) },
                 onStartPlayUpdate = { playUpdateController?.startAvailableUpdate() },
                 onCompletePlayUpdate = { playUpdateController?.completeDownloadedUpdate() },
