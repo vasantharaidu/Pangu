@@ -574,7 +574,7 @@ fun ProfileTabScreen(
                         }
                         is PlayUpdateUiState.GitHubUpdateAvailable -> {
                             Text(
-                                text = "Pangu ${playUpdateState.availableVersionName} is available. Open the official release page to download the APK.",
+                                text = "Pangu ${playUpdateState.availableVersionName} is available. Open the official release page to download the APK package.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.primary,
                                 fontWeight = FontWeight.SemiBold
@@ -637,7 +637,7 @@ fun ProfileTabScreen(
                                 Button(
                                     onClick = { onOpenGitHubRelease(playUpdateState.releaseUrl) },
                                     modifier = Modifier.weight(1f).testTag("github_update_open_button")
-                                ) { Text("Download APK") }
+                                ) { Text("Get Update") }
                             }
                             is PlayUpdateUiState.DownloadedReadyToInstall -> {
                                 Button(
