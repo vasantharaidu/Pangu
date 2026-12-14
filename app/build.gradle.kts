@@ -3,16 +3,16 @@ import java.io.File
 import java.util.Properties
 import java.util.Base64
 
-val panguVersion = Properties().apply {
-  rootProject.file("version.properties").inputStream().use(::load)
-}
-
 plugins {
   alias(libs.plugins.android.application)
   alias(libs.plugins.kotlin.compose)
   alias(libs.plugins.google.devtools.ksp)
   alias(libs.plugins.secrets)
   alias(libs.plugins.google.services)
+}
+
+val panguVersion = Properties().apply {
+  rootProject.file("version.properties").inputStream().use(::load)
 }
 
 android {
