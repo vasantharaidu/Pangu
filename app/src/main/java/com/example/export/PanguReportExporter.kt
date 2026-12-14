@@ -457,19 +457,19 @@ object PanguReportExporter {
             zip.writeEntry("[Content_Types].xml", buildString {
                 append("""<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/>""")
                 append("""<Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>""")
-                sheets.indices.forEach { i -> append("""<Override PartName="/xl/worksheets/sheet\${i + 1}.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>""") }
+                sheets.indices.forEach { i -> append("""<Override PartName="/xl/worksheets/sheet${i + 1}.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>""") }
                 append("</Types>")
             })
             zip.writeEntry("_rels/.rels", """<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>""")
             zip.writeEntry("xl/workbook.xml", buildString {
                 append("""<?xml version="1.0" encoding="UTF-8" standalone="yes"?><workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets>""")
-                sheets.forEachIndexed { i, sh -> append("""<sheet name="\${xmlEscape(sh.name)}" sheetId="\${i + 1}" r:id="rId\${i + 1}"/>""") }
+                sheets.forEachIndexed { i, sh -> append("""<sheet name="${xmlEscape(sh.name)}" sheetId="${i + 1}" r:id="rId${i + 1}"/>""") }
                 append("</sheets></workbook>")
             })
             zip.writeEntry("xl/_rels/workbook.xml.rels", buildString {
                 append("""<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">""")
-                sheets.indices.forEach { i -> append("""<Relationship Id="rId\${i + 1}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet\${i + 1}.xml"/>""") }
-                append("""<Relationship Id="rId\${sheets.size + 1}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/></Relationships>""")
+                sheets.indices.forEach { i -> append("""<Relationship Id="rId${i + 1}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet${i + 1}.xml"/>""") }
+                append("""<Relationship Id="rId${sheets.size + 1}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/></Relationships>""")
             })
             zip.writeEntry("xl/styles.xml", """
                 <?xml version="1.0" encoding="UTF-8" standalone="yes"?>
@@ -483,7 +483,7 @@ object PanguReportExporter {
                   <cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>
                 </styleSheet>
             """.trimIndent())
-            sheets.forEachIndexed { i, sh -> zip.writeEntry("xl/worksheets/sheet\${i + 1}.xml", buildWorksheetXml(sh)) }
+            sheets.forEachIndexed { i, sh -> zip.writeEntry("xl/worksheets/sheet${i + 1}.xml", buildWorksheetXml(sh)) }
         }
         return out.toByteArray()
     }
@@ -494,7 +494,7 @@ object PanguReportExporter {
         append("<cols>")
         repeat(count) { i ->
             val width = (sheet.rows.maxOfOrNull { it.getOrNull(i)?.value?.length ?: 0 } ?: 14).coerceIn(12, 42)
-            append("""<col min="\${i + 1}" max="\${i + 1}" width="$width" customWidth="1"/>""")
+            append("""<col min="${i + 1}" max="${i + 1}" width="$width" customWidth="1"/>""")
         }
         append("</cols><sheetData>")
         sheet.rows.forEachIndexed { ri, row ->
@@ -503,14 +503,14 @@ object PanguReportExporter {
             append("""<row r="$rn" ht="$height" customHeight="1">""")
             row.forEachIndexed { ci, cell ->
                 val ref = columnName(ci + 1) + rn
-                if (cell.numeric) append("""<c r="$ref" s="\${cell.style}"><v>\${cell.value}</v></c>""")
-                else append("""<c r="$ref" s="\${cell.style}" t="inlineStr"><is><t xml:space="preserve">\${xmlEscape(cell.value)}</t></is></c>""")
+                if (cell.numeric) append("""<c r="$ref" s="${cell.style}"><v>${cell.value}</v></c>""")
+                else append("""<c r="$ref" s="${cell.style}" t="inlineStr"><is><t xml:space="preserve">${xmlEscape(cell.value)}</t></is></c>""")
             }
             append("</row>")
         }
         append("</sheetData>")
         val hr = sheet.rows.indexOfFirst { row -> row.any { it.style == 3 } }
-        if (hr >= 0 && sheet.rows.size > hr + 1) append("""<autoFilter ref="A\${hr + 1}:\${columnName(count)}\${sheet.rows.size}"/>""")
+        if (hr >= 0 && sheet.rows.size > hr + 1) append("""<autoFilter ref="A${hr + 1}:${columnName(count)}${sheet.rows.size}"/>""")
         append("""<pageMargins left="0.25" right="0.25" top="0.5" bottom="0.5" header="0.2" footer="0.2"/></worksheet>""")
     }
 
