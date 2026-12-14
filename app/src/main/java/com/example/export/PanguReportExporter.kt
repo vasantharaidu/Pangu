@@ -17,6 +17,8 @@ import com.example.ui.viewmodel.GroupDetailState
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import java.util.zip.ZipEntry
+import java.util.zip.ZipOutputStream
 
 /**
  * Free on-device exports. CSV is UTF-8 with BOM and opens directly in Excel.
@@ -31,6 +33,16 @@ object PanguReportExporter {
             fileName = fileBaseName(detail) + ".csv",
             mimeType = "text/csv",
             bytes = ("\uFEFF" + csv).toByteArray(Charsets.UTF_8)
+        )
+    }
+
+    fun exportExcelXlsx(context: Context, detail: GroupDetailState): Uri {
+        val bytes = buildXlsx(buildRows(detail))
+        return saveToDownloads(
+            context = context,
+            fileName = fileBaseName(detail) + ".xlsx",
+            mimeType = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            bytes = bytes
         )
     }
 
@@ -97,6 +109,9 @@ object PanguReportExporter {
     }
 
     internal fun buildCsv(detail: GroupDetailState): String =
+        buildRows(detail).joinToString("\n") { row -> row.joinToString(",") { csvEscape(it) } }
+
+    private fun buildRows(detail: GroupDetailState): List<List<String>> =
         buildList {
             add(listOf("Pangu Financial Report"))
             add(listOf("Group", detail.group.name))
@@ -164,7 +179,87 @@ object PanguReportExporter {
                     log.afterState.entries.joinToString("; ") { "${it.key}=${it.value}" }
                 ))
             }
-        }.joinToString("\n") { row -> row.joinToString(",") { csvEscape(it) } }
+        }
+
+    internal fun buildXlsx(rows: List<List<String>>): ByteArray {
+        val output = java.io.ByteArrayOutputStream()
+        ZipOutputStream(output).use { zip ->
+            zip.writeEntry("[Content_Types].xml", """
+                <?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+                <Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
+                  <Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
+                  <Default Extension="xml" ContentType="application/xml"/>
+                  <Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>
+                  <Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>
+                </Types>
+            """.trimIndent())
+            zip.writeEntry("_rels/.rels", """
+                <?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+                <Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+                  <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/>
+                </Relationships>
+            """.trimIndent())
+            zip.writeEntry("xl/workbook.xml", """
+                <?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+                <workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
+                  <sheets><sheet name="Pangu Report" sheetId="1" r:id="rId1"/></sheets>
+                </workbook>
+            """.trimIndent())
+            zip.writeEntry("xl/_rels/workbook.xml.rels", """
+                <?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+                <Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+                  <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/>
+                </Relationships>
+            """.trimIndent())
+            zip.writeEntry("xl/worksheets/sheet1.xml", buildWorksheetXml(rows))
+        }
+        return output.toByteArray()
+    }
+
+    private fun buildWorksheetXml(rows: List<List<String>>): String = buildString {
+        append("""<?xml version="1.0" encoding="UTF-8" standalone="yes"?>""")
+        append("""<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>""")
+        rows.forEachIndexed { rowIndex, row ->
+            val rowNumber = rowIndex + 1
+            append("<row r=\"$rowNumber\">")
+            row.forEachIndexed { columnIndex, value ->
+                val cell = columnName(columnIndex + 1) + rowNumber
+                if (value.matches(Regex("-?(0|[1-9][0-9]*)(\\.[0-9]+)?"))) {
+                    append("<c r=\"$cell\"><v>$value</v></c>")
+                } else {
+                    append("<c r=\"$cell\" t=\"inlineStr\"><is><t xml:space=\"preserve\">")
+                    append(xmlEscape(value))
+                    append("</t></is></c>")
+                }
+            }
+            append("</row>")
+        }
+        append("</sheetData></worksheet>")
+    }
+
+    private fun ZipOutputStream.writeEntry(path: String, content: String) {
+        putNextEntry(ZipEntry(path))
+        write(content.toByteArray(Charsets.UTF_8))
+        closeEntry()
+    }
+
+    private fun columnName(index: Int): String {
+        var value = index
+        val result = StringBuilder()
+        while (value > 0) {
+            value--
+            result.append(('A'.code + (value % 26)).toChar())
+            value /= 26
+        }
+        return result.reverse().toString()
+    }
+
+    private fun xmlEscape(value: String): String = value
+        .replace("&", "&amp;")
+        .replace("<", "&lt;")
+        .replace(">", "&gt;")
+        .replace("\"", "&quot;")
+        .replace("'", "&apos;")
 
     private fun buildReportLines(detail: GroupDetailState): List<String> = buildList {
         add("MONTHLY MEMBER BALANCES")

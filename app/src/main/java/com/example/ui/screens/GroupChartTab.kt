@@ -84,15 +84,15 @@ fun GroupChartTab(detail: GroupDetailState) {
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         OutlinedButton(
                             onClick = {
-                                runCatching { PanguReportExporter.exportExcelCsv(context, detail) }
+                                runCatching { PanguReportExporter.exportExcelXlsx(context, detail) }
                                     .onSuccess {
-                                        Toast.makeText(context, "Excel-compatible CSV saved to Downloads/Pangu", Toast.LENGTH_LONG).show()
+                                        Toast.makeText(context, "Excel workbook saved to Downloads/Pangu", Toast.LENGTH_LONG).show()
                                     }
                                     .onFailure {
                                         Toast.makeText(context, it.message ?: "CSV export failed", Toast.LENGTH_LONG).show()
                                     }
                             },
-                            content = { Text("Excel CSV") }
+                            content = { Text("Excel (.xlsx)") }
                         )
                         OutlinedButton(
                             onClick = {
