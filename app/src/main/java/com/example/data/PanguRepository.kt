@@ -480,6 +480,75 @@ class PanguRepository(
         }
     }
 
+    /**
+     * Copies legacy embedded member records into groups/{groupId}/members/{memberId}.
+     *
+     * Dry-run is the default. Existing documents are never overwritten: exact matches are
+     * counted as already migrated and mismatches are returned as conflicts for manual review.
+     * The operation preserves IDs and does not change group balances or accounting records.
+     */
+    suspend fun backfillGroupMemberDocuments(
+        groupId: String,
+        dryRun: Boolean = true
+    ): Result<MemberDocumentMigrationReport> {
+        val groupRef = db.collection("groups").document(groupId)
+        return try {
+            requireUserId()
+            val groupSnapshot = groupRef.get().await()
+            check(groupSnapshot.exists()) { "Group not found." }
+
+            @Suppress("UNCHECKED_CAST")
+            val legacyMembers = groupSnapshot.get("members") as? Map<String, Map<String, Any>>
+                ?: emptyMap()
+            check(legacyMembers.isNotEmpty()) { "No legacy member records found." }
+            check(legacyMembers.size <= 50) { "Group exceeds the supported 50-member migration limit." }
+
+            val memberCollection = groupRef.collection("members")
+            val missing = mutableListOf<Pair<String, Map<String, Any>>>()
+            val conflicts = mutableListOf<String>()
+            var alreadyMigrated = 0
+
+            for ((memberId, legacyData) in legacyMembers) {
+                if (memberId.isBlank() || !memberId.matches(Regex("^[a-zA-Z0-9_-]{1,128}$"))) {
+                    conflicts += "$memberId: invalid member document ID"
+                    continue
+                }
+                val existingSnapshot = memberCollection.document(memberId).get().await()
+                if (!existingSnapshot.exists()) {
+                    missing += memberId to legacyData
+                } else if (existingSnapshot.data == legacyData) {
+                    alreadyMigrated++
+                } else {
+                    conflicts += "$memberId: existing document differs from legacy record"
+                }
+            }
+
+            if (!dryRun && conflicts.isEmpty() && missing.isNotEmpty()) {
+                val batch = db.batch()
+                missing.forEach { (memberId, memberData) ->
+                    batch.set(memberCollection.document(memberId), memberData)
+                }
+                batch.commit().await()
+            }
+
+            Result.success(
+                MemberDocumentMigrationReport(
+                    groupId = groupId,
+                    dryRun = dryRun,
+                    totalLegacyMembers = legacyMembers.size,
+                    createdOrReadyToCreate = missing.size,
+                    alreadyMigrated = alreadyMigrated,
+                    conflicts = conflicts
+                )
+            )
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, groupRef.path)
+            Result.failure(e)
+        }
+    }
+
     suspend fun addGroupMember(
         groupId: String,
         name: String,
