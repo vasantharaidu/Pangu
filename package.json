@@ -1,0 +1,14 @@
+{
+  "name": "pangu-firestore-rules-tests",
+  "private": true,
+  "version": "1.0.0",
+  "description": "Isolated Firestore Security Rules tests for Pangu",
+  "scripts": {
+    "test:rules": "firebase emulators:exec --only firestore --project demo-pangu-rules \"node --test firestore.test.js\""
+  },
+  "devDependencies": {
+    "@firebase/rules-unit-testing": "4.0.1",
+    "firebase": "11.0.2",
+    "firebase-tools": "14.7.0"
+  }
+}
