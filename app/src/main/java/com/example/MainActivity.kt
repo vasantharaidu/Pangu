@@ -1,6 +1,7 @@
 package com.example
 
 import android.annotation.SuppressLint
+import android.content.Intent
 import android.os.Bundle
 import android.util.Log
 import androidx.activity.ComponentActivity
@@ -12,11 +13,13 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.ui.PanguAppRoot
 import com.example.update.PanguPlayUpdateController
 import com.example.update.PlayUpdateUiState
+import com.example.util.PanguDeepLink
 import kotlinx.coroutines.flow.MutableStateFlow
 
 class MainActivity : ComponentActivity() {
     private var playUpdateController: PanguPlayUpdateController? = null
     private val fallbackUpdateState = MutableStateFlow<PlayUpdateUiState>(PlayUpdateUiState.Idle)
+    private val pendingGroupId = MutableStateFlow<String?>(null)
 
     @SuppressLint("InvalidFragmentVersionForActivityResult")
     private val playUpdateLauncher = registerForActivityResult(
@@ -28,6 +31,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        pendingGroupId.value = PanguDeepLink.groupIdFrom(intent?.dataString)
 
         playUpdateController = runCatching {
             PanguPlayUpdateController(this, playUpdateLauncher).also {
@@ -39,15 +43,24 @@ class MainActivity : ComponentActivity() {
 
         setContent {
             val stateFlow = playUpdateController?.uiState ?: fallbackUpdateState
+            val requestedGroupId by pendingGroupId.collectAsStateWithLifecycle()
             val playUpdateState by stateFlow.collectAsStateWithLifecycle()
             PanguAppRoot(
                 playUpdateState = playUpdateState,
+                pendingGroupId = requestedGroupId,
+                onGroupLinkHandled = { pendingGroupId.value = null },
                 onCheckPlayUpdate = { playUpdateController?.checkForUpdate(userInitiated = true) },
                 onStartPlayUpdate = { playUpdateController?.startAvailableUpdate() },
                 onCompletePlayUpdate = { playUpdateController?.completeDownloadedUpdate() },
                 onOpenPlayStore = { playUpdateController?.openPlayStoreListing(this) }
             )
         }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        pendingGroupId.value = PanguDeepLink.groupIdFrom(intent.dataString)
     }
 
     override fun onResume() {
