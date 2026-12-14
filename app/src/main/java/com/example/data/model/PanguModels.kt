@@ -50,7 +50,8 @@ data class GroupMember(
     val phone: String = "",
     val upiId: String = "",
     val uid: String = "",
-    val active: Boolean = true
+    val active: Boolean = true,
+    val email: String = ""
 ) {
     fun toMap(): Map<String, Any> = mapOf(
         "memberId" to memberId,
@@ -58,7 +59,8 @@ data class GroupMember(
         "phone" to phone,
         "upiId" to upiId,
         "uid" to uid,
-        "active" to active
+        "active" to active,
+        "email" to email
     )
 
     companion object {
@@ -70,7 +72,8 @@ data class GroupMember(
                 phone = raw["phone"] as? String ?: "",
                 upiId = raw["upiId"] as? String ?: "",
                 uid = raw["uid"] as? String ?: "",
-                active = raw["active"] as? Boolean ?: true
+                active = raw["active"] as? Boolean ?: true,
+                email = raw["email"] as? String ?: ""
             )
         }
     }
