@@ -292,6 +292,32 @@ class PanguMainViewModel(
         }
     }
 
+    fun createOrReuseGroupInvitation(groupId: String, onCreated: (String) -> Unit) {
+        viewModelScope.launch {
+            _isBusy.value = true
+            val result = repository.getOrCreateGroupInvitation(groupId)
+            _isBusy.value = false
+            result.onSuccess(onCreated).onFailure { error ->
+                emitMessage(error.message ?: "Could not create group invitation.")
+            }
+        }
+    }
+
+    fun joinGroupByInvitation(groupId: String, token: String, onHandled: () -> Unit) {
+        viewModelScope.launch {
+            _isBusy.value = true
+            val result = repository.joinGroupByInvitation(groupId, token)
+            _isBusy.value = false
+            result.onSuccess {
+                emitMessage("You joined the group successfully.")
+                openGroup(groupId)
+            }.onFailure { error ->
+                emitMessage(error.message ?: "Could not join this group.")
+            }
+            onHandled()
+        }
+    }
+
     fun addMember(groupId: String, name: String, phone: String, upiId: String) {
         runMutation("Added $name to group") {
             repository.addGroupMember(groupId, name, phone, upiId)
