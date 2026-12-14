@@ -329,6 +329,41 @@ test("Variable UPI settlements enforce PENDING_CONFIRMATION first and variance m
     aliceDb.collection("groups").doc("grp_adyar").collection("settlements").doc("stl_1").delete()
   );
 
+  // Add an expense in the month before it is closed.
+  await assertSucceeds(
+    aliceDb.collection("groups").doc("grp_adyar").collection("expenses").doc("exp_closed_month").set({
+      groupId: "grp_adyar",
+      cycleId: "2026-12",
+      title: "November grocery receipt",
+      category: "Groceries",
+      amountPaise: 150000,
+      paidByMemberId: ALICE_UID,
+      splitType: "EQUAL",
+      splitsPaise: { [ALICE_UID]: 75000, [BOB_UID]: 75000 },
+      notes: "Entered on time",
+      deleted: false,
+      createdBy: ALICE_UID,
+      updatedBy: ALICE_UID,
+      memberUids: [ALICE_UID, BOB_UID],
+      createdAt: created,
+      updatedAt: created,
+    })
+  );
+
+  // Monthly rollover update on group succeeds with CARRY_FORWARD chat card
+  await assertSucceeds(
+    aliceDb.collection("groups").doc("grp_adyar").update({
+      activeCycleId: "2027-01",
+      closedCycles: ["2026-12"],
+      openingBalancesByCycle: {
+        "2026-12": {},
+        "2027-01": { [ALICE_UID]: 10000, [BOB_UID]: -10000 },
+      },
+      memberBalancesPaise: { [ALICE_UID]: 10000, [BOB_UID]: -10000 },
+      updatedAt: pastDate(500),
+    })
+  );
+
   // A settled-month expense cannot be edited in place.
   const closedExpenseRef = aliceDb.collection("groups").doc("grp_adyar").collection("expenses").doc("exp_closed_month");
   await assertFails(closedExpenseRef.update({
@@ -366,41 +401,6 @@ test("Variable UPI settlements enforce PENDING_CONFIRMATION first and variance m
   }));
   await assertFails(adjustmentRef.update({ amountPaise: 100000 }));
   await assertFails(adjustmentRef.delete());
-
-  // Add an expense in the month before it is closed.
-  await assertSucceeds(
-    aliceDb.collection("groups").doc("grp_adyar").collection("expenses").doc("exp_closed_month").set({
-      groupId: "grp_adyar",
-      cycleId: "2026-12",
-      title: "November grocery receipt",
-      category: "Groceries",
-      amountPaise: 150000,
-      paidByMemberId: ALICE_UID,
-      splitType: "EQUAL",
-      splitsPaise: { [ALICE_UID]: 75000, [BOB_UID]: 75000 },
-      notes: "Entered on time",
-      deleted: false,
-      createdBy: ALICE_UID,
-      updatedBy: ALICE_UID,
-      memberUids: [ALICE_UID, BOB_UID],
-      createdAt: created,
-      updatedAt: created,
-    })
-  );
-
-  // Monthly rollover update on group succeeds with CARRY_FORWARD chat card
-  await assertSucceeds(
-    aliceDb.collection("groups").doc("grp_adyar").update({
-      activeCycleId: "2027-01",
-      closedCycles: ["2026-12"],
-      openingBalancesByCycle: {
-        "2026-12": {},
-        "2027-01": { [ALICE_UID]: 10000, [BOB_UID]: -10000 },
-      },
-      memberBalancesPaise: { [ALICE_UID]: 10000, [BOB_UID]: -10000 },
-      updatedAt: pastDate(500),
-    })
-  );
 
   await assertSucceeds(
     aliceDb.collection("groups").doc("grp_adyar").collection("messages").doc("msg_cf_1").set({
