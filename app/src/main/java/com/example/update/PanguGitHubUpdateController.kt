@@ -53,6 +53,7 @@ class PanguGitHubUpdateController(private val activity: ComponentActivity) {
 
     fun checkForUpdate() {
         if (isInstalledFromGooglePlay()) return
+        if (resumeExistingDownload()) return
 
         activity.lifecycleScope.launch {
             val release = withContext(Dispatchers.IO) {
@@ -149,6 +150,32 @@ class PanguGitHubUpdateController(private val activity: ComponentActivity) {
             Toast.makeText(activity, "Pangu update download started", Toast.LENGTH_LONG).show()
         }.onFailure {
             Toast.makeText(activity, "Unable to start Pangu update download", Toast.LENGTH_LONG).show()
+        }
+    }
+
+    private fun resumeExistingDownload(): Boolean {
+        val downloadId = activeDownloadId
+        if (downloadId < 0L) return false
+        val query = DownloadManager.Query().setFilterById(downloadId)
+        val cursor = runCatching { downloadManager.query(query) }.getOrNull() ?: return false
+        cursor.use {
+            if (!it.moveToFirst()) {
+                activeDownloadId = -1L
+                return false
+            }
+            return when (it.getInt(it.getColumnIndexOrThrow(DownloadManager.COLUMN_STATUS))) {
+                DownloadManager.STATUS_PENDING,
+                DownloadManager.STATUS_RUNNING,
+                DownloadManager.STATUS_PAUSED -> true
+                DownloadManager.STATUS_SUCCESSFUL -> {
+                    handleDownloadCompletion(downloadId)
+                    true
+                }
+                else -> {
+                    activeDownloadId = -1L
+                    false
+                }
+            }
         }
     }
 
