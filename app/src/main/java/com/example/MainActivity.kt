@@ -13,11 +13,13 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.ui.PanguAppRoot
 import com.example.update.PanguPlayUpdateController
 import com.example.update.PlayUpdateUiState
+import com.example.update.PanguGitHubUpdateController
 import com.example.util.PanguDeepLink
 import kotlinx.coroutines.flow.MutableStateFlow
 
 class MainActivity : ComponentActivity() {
     private var playUpdateController: PanguPlayUpdateController? = null
+    private var githubUpdateController: PanguGitHubUpdateController? = null
     private val fallbackUpdateState = MutableStateFlow<PlayUpdateUiState>(PlayUpdateUiState.Idle)
     private val pendingGroupId = MutableStateFlow<String?>(null)
 
@@ -39,6 +41,12 @@ class MainActivity : ComponentActivity() {
             }
         }.onFailure { err ->
             Log.w("MainActivity", "Play In-App Update controller unavailable: ${err.message}")
+        }.getOrNull()
+
+        githubUpdateController = runCatching {
+            PanguGitHubUpdateController(this).also { it.checkForUpdate() }
+        }.onFailure { err ->
+            Log.w("MainActivity", "GitHub APK updater unavailable: ${err.message}")
         }.getOrNull()
 
         setContent {
@@ -66,10 +74,12 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         runCatching { playUpdateController?.onResume() }
+        runCatching { githubUpdateController?.onResume() }
     }
 
     override fun onDestroy() {
         runCatching { playUpdateController?.release() }
+        runCatching { githubUpdateController?.release() }
         super.onDestroy()
     }
 }
