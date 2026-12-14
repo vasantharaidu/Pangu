@@ -31,6 +31,8 @@ import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Payment
 import androidx.compose.material.icons.rounded.PersonAdd
 import androidx.compose.material.icons.rounded.ReceiptLong
+import androidx.compose.material.icons.rounded.Share
+import androidx.compose.material.icons.rounded.Android
 import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -111,6 +113,8 @@ fun GroupDetailScreen(
     onCorrectSettlement: (settlementId: String, newPaidPaise: Long, reason: String) -> Unit,
     onCancelSettlement: (settlementId: String, reason: String) -> Unit,
     onAddMember: (name: String, phone: String, upiId: String) -> Unit,
+    onShareGroup: () -> Unit,
+    onShareApp: () -> Unit,
     onSendMessage: (body: String) -> Unit
 ) {
     BackHandler(onBack = onBack)
@@ -159,6 +163,14 @@ fun GroupDetailScreen(
                         modifier = Modifier.testTag("group_detail_back_button")
                     ) {
                         Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back to groups")
+                    }
+                },
+                actions = {
+                    IconButton(onClick = onShareGroup) {
+                        Icon(Icons.Rounded.Share, contentDescription = "Share group invitation")
+                    }
+                    IconButton(onClick = onShareApp) {
+                        Icon(Icons.Rounded.Android, contentDescription = "Share Pangu app")
                     }
                 }
             )
