@@ -106,7 +106,8 @@ fun onGoogleSignInClicked(
     onAuthSuccess: (FirebaseUser) -> Unit,
     onAuthError: (String) -> Unit,
     scope: CoroutineScope,
-    onAuthCancelled: () -> Unit = {}
+    onAuthCancelled: () -> Unit = {},
+    onAuthProgress: (String) -> Unit = {}
 ) {
     val activity = context.findActivity() ?: run {
         onAuthError("Unable to launch Google Sign-In without an Activity context")
@@ -123,20 +124,26 @@ fun onGoogleSignInClicked(
 
     scope.launch {
         try {
+            onAuthProgress("Opening Google account picker…")
             val cred = credentialManager.getCredential(activity, request).credential
+            onAuthProgress("Google credential received: " + cred.type)
             if (cred is CustomCredential && cred.type == TYPE_GOOGLE_ID_TOKEN_CREDENTIAL) {
+                onAuthProgress("Google ID token received; contacting Firebase…")
                 val token = GoogleIdTokenCredential.createFrom(cred.data).idToken
+                onAuthProgress("Firebase sign-in request started…")
                 val authResult = Firebase.auth.signInWithCredential(
                     GoogleAuthProvider.getCredential(token, null)
                 ).await()
                 val signedInUser = authResult.user
                     ?: throw IllegalStateException("Firebase sign-in completed without a user")
+                onAuthProgress("Firebase accepted sign-in; opening Pangu…")
                 onAuthSuccess(signedInUser)
             } else {
-                onAuthError("Unexpected credential type received")
+                onAuthError("Unexpected credential type received: " + cred.type)
             }
         } catch (e: GetCredentialCancellationException) {
             Log.w("Auth", "Google Sign-In flow cancelled or dismissed: ${e.message}", e)
+            onAuthProgress("Google credential flow was cancelled.")
             onAuthCancelled()
         } catch (e: CancellationException) {
             throw e
