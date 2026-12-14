@@ -231,11 +231,11 @@ test("Reusable group invitation allows verified members to join and rejects inva
     expiresAt: null,
   }));
 
+  let currentGroup = payload;
   async function join(db, uid, displayName, email) {
     const ref = db.collection("groups").doc("grp_invite_reusable");
     const joinRef = ref.collection("joinRequests").doc(uid);
-    const groupSnap = await db.collection("groups").doc("grp_invite_reusable").get();
-    const group = groupSnap.data();
+    const group = currentGroup;
     const member = {
       memberId: uid,
       name: displayName,
@@ -262,6 +262,12 @@ test("Reusable group invitation allows verified members to join and rejects inva
       updatedAt: new Date(),
     });
     await assertSucceeds(batch.commit());
+    currentGroup = {
+      ...group,
+      memberUids: [...group.memberUids, uid],
+      members: { ...group.members, [uid]: member },
+      memberBalancesPaise: { ...group.memberBalancesPaise, [uid]: 0 },
+    };
   }
 
   // The same link is reusable for more than one authenticated invitee.
