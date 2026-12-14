@@ -1,0 +1,31 @@
+name: Firestore Rules Tests (Pangu)
+
+on:
+  push:
+    branches: ["**"]
+    paths:
+      - "firestore.rules"
+      - "firestore.test.js"
+      - "firebase.json"
+      - ".github/workflows/firestore-rules-ci.yml"
+  pull_request:
+    branches: ["**"]
+    paths:
+      - "firestore.rules"
+      - "firestore.test.js"
+      - "firebase.json"
+      - ".github/workflows/firestore-rules-ci.yml"
+  workflow_dispatch:
+
+jobs:
+  firestore-rules:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+      - name: Install Firebase test dependencies
+        run: npm install --no-save firebase@^11 @firebase/rules-unit-testing@^4 firebase-tools@^14
+      - name: Run Firestore emulator security tests
+        run: npx firebase emulators:exec --only firestore --project demo-no-project "node --test firestore.test.js"

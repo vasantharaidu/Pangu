@@ -7,6 +7,7 @@ import com.example.data.model.GroupMember
 import com.example.data.model.GroupMessage
 import com.example.data.model.PanguExpense
 import com.example.data.model.PanguGroup
+import com.example.data.model.PanguLedgerAdjustment
 import com.example.data.model.PanguSettlement
 import com.example.data.model.UserProfile
 import com.example.domain.accounting.MonthlyCycleSummary
@@ -58,6 +59,21 @@ class PanguRepository(
         auth.currentUser?.displayName?.takeIf { it.isNotBlank() }
             ?: auth.currentUser?.email?.substringBefore("@")
             ?: "Member"
+
+    private fun expenseMemberDeltas(
+        amountPaise: Long,
+        paidByMemberId: String,
+        splitsPaise: Map<String, Long>
+    ): Map<String, Long> {
+        val deltas = mutableMapOf<String, Long>()
+        deltas[paidByMemberId] = (deltas[paidByMemberId] ?: 0L) + amountPaise
+        splitsPaise.forEach { (memberId, share) ->
+            deltas[memberId] = (deltas[memberId] ?: 0L) - share
+        }
+        val normalized = deltas.filterValues { it != 0L }
+        require(normalized.values.sum() == 0L) { "Expense adjustment must satisfy zero-sum invariant." }
+        return normalized
+    }
 
     // --- User Profile ---
 
@@ -311,6 +327,36 @@ class PanguRepository(
         )
     }
 
+    fun observeAdjustments(groupId: String, userId: String): Flow<List<PanguLedgerAdjustment>> = flow {
+        val uid = requireUserId()
+        check(uid == userId)
+        val path = "groups/$groupId/adjustments"
+        val listenerKey = "adjustments:$groupId"
+        emitAll(
+            db.collection("groups").document(groupId).collection("adjustments")
+                .whereArrayContains("memberUids", uid)
+                .snapshots()
+                .onStart { PanguDiagnosticsTracker.onListenerStarted(listenerKey, path) }
+                .map { snap ->
+                    PanguDiagnosticsTracker.onListenerSnapshot(
+                        key = listenerKey,
+                        path = path,
+                        documentCount = snap.size(),
+                        fromCache = snap.metadata.isFromCache,
+                        hasPendingWrites = snap.metadata.hasPendingWrites()
+                    )
+                    snap.toObjects(PanguLedgerAdjustment::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                        .sortedByDescending { it.createdAt ?: Timestamp(0, 0) }
+                }
+                .catch { error ->
+                    PanguDiagnosticsTracker.onListenerError(listenerKey, path, error.message ?: "Error")
+                    logStreamErrorIfAuthenticated(error, uid, OperationType.LIST, path)
+                    throw error
+                }
+                .onCompletion { PanguDiagnosticsTracker.onListenerClosed(listenerKey) }
+        )
+    }
+
     fun observeMessages(groupId: String, userId: String): Flow<List<GroupMessage>> = flow {
         val uid = requireUserId()
         check(uid == userId)
@@ -538,7 +584,8 @@ class PanguRepository(
         paidByMemberId: String,
         splitType: String,
         splitsPaise: Map<String, Long>,
-        notes: String
+        notes: String,
+        expenseDateMillis: Long? = null
     ): Result<String> {
         val groupRef = db.collection("groups").document(groupId)
         return try {
@@ -551,26 +598,43 @@ class PanguRepository(
 
             val expenseRef = groupRef.collection("expenses").document()
             val auditRef = groupRef.collection("audit_logs").document()
+            val adjustmentAuditRef = groupRef.collection("audit_logs").document()
             val msgRef = groupRef.collection("messages").document()
+            val adjustmentRef = groupRef.collection("adjustments").document()
+            val selectedExpenseDate = expenseDateMillis ?: System.currentTimeMillis()
 
             val writeId = PanguDiagnosticsTracker.recordWriteStart("TX_CREATE_EXPENSE", "${groupRef.path}/expenses")
             try {
                 db.runTransaction { tx ->
                     val group = tx.get(groupRef).toObject(PanguGroup::class.java)
                         ?: throw IllegalStateException("Group not found")
+                    val originalCycleId = MonthlyRolloverManager.cycleIdFromEpochMillis(selectedExpenseDate)
+                    val cycleComparison = MonthlyRolloverManager.compareCycles(originalCycleId, group.activeCycleId)
+                    require(cycleComparison <= 0) { "Expense date cannot be in a future accounting month." }
+                    val isLateEntry = originalCycleId != group.activeCycleId
+                    require(!isLateEntry || originalCycleId in group.closedCycles) {
+                        "Close the original month before adding a late expense."
+                    }
                     val cycleId = group.activeCycleId
                     val memberNames = group.memberNamesMap()
                     val updatedBalances = group.parsedMemberBalances().toMutableMap()
-
-                    updatedBalances[paidByMemberId] = (updatedBalances[paidByMemberId] ?: 0L) + amountPaise
+                    val memberDeltas = mutableMapOf<String, Long>()
+                    memberDeltas[paidByMemberId] = (memberDeltas[paidByMemberId] ?: 0L) + amountPaise
                     splitsPaise.forEach { (mId, share) ->
-                        updatedBalances[mId] = (updatedBalances[mId] ?: 0L) - share
+                        memberDeltas[mId] = (memberDeltas[mId] ?: 0L) - share
                     }
+                    memberDeltas.filterValues { it != 0L }.forEach { (mId, delta) ->
+                        updatedBalances[mId] = (updatedBalances[mId] ?: 0L) + delta
+                    }
+                    check(memberDeltas.values.sum() == 0L) { "Expense adjustment must satisfy zero-sum invariant." }
                     check(updatedBalances.values.sum() == 0L) { "Zero-sum invariant failed after expense creation." }
 
                     val expensePayload = mapOf(
                         "groupId" to groupId,
                         "cycleId" to cycleId,
+                        "originalCycleId" to originalCycleId,
+                        "expenseDateMillis" to selectedExpenseDate,
+                        "isLateEntry" to isLateEntry,
                         "title" to cleanTitle,
                         "category" to category.take(40),
                         "amountPaise" to amountPaise,
@@ -592,7 +656,10 @@ class PanguRepository(
                         "category" to category,
                         "paidBy" to (memberNames[paidByMemberId] ?: paidByMemberId),
                         "splitType" to splitType,
-                        "cycleId" to cycleId
+                        "cycleId" to cycleId,
+                        "originalCycleId" to originalCycleId,
+                        "expenseDateMillis" to selectedExpenseDate.toString(),
+                        "isLateEntry" to isLateEntry.toString()
                     )
 
                     val auditPayload = buildAuditPayload(
@@ -612,16 +679,61 @@ class PanguRepository(
                     val chatPayload = mapOf(
                         "groupId" to groupId,
                         "cycleId" to cycleId,
-                        "type" to "EXPENSE_UPDATE",
+                        "type" to if (isLateEntry) "LATE_EXPENSE_ADJUSTMENT" else "EXPENSE_UPDATE",
                         "senderId" to uid,
                         "senderName" to actorName,
-                        "body" to "Added \"$cleanTitle\" (${PaiseFormatter.formatInr(amountPaise)}) paid by ${memberNames[paidByMemberId] ?: paidByMemberId}",
-                        "metadata" to mapOf("expenseId" to expenseRef.id, "amount" to PaiseFormatter.formatInr(amountPaise)),
+                        "body" to if (isLateEntry) {
+                            "Late expense \"$cleanTitle\" (${PaiseFormatter.formatInr(amountPaise)}) from ${MonthlyRolloverManager.formatCycleLabel(originalCycleId)} was carried into ${MonthlyRolloverManager.formatCycleLabel(cycleId)}."
+                        } else {
+                            "Added \"$cleanTitle\" (${PaiseFormatter.formatInr(amountPaise)}) paid by ${memberNames[paidByMemberId] ?: paidByMemberId}"
+                        },
+                        "metadata" to mapOf(
+                            "expenseId" to expenseRef.id,
+                            "amount" to PaiseFormatter.formatInr(amountPaise),
+                            "originalCycleId" to originalCycleId,
+                            "postedCycleId" to cycleId,
+                            "isLateEntry" to isLateEntry
+                        ),
                         "memberUids" to group.memberUids,
                         "createdAt" to FieldValue.serverTimestamp()
                     )
 
                     tx.set(expenseRef, expensePayload)
+                    if (isLateEntry) {
+                        tx.set(adjustmentRef, mapOf(
+                            "groupId" to groupId,
+                            "cycleId" to cycleId,
+                            "originalCycleId" to originalCycleId,
+                            "type" to "LATE_EXPENSE",
+                            "sourceExpenseId" to expenseRef.id,
+                            "amountPaise" to amountPaise,
+                            "memberDeltasPaise" to memberDeltas,
+                            "idempotencyKey" to "late-expense:${expenseRef.id}",
+                            "reason" to "Expense dated ${MonthlyRolloverManager.formatCycleLabel(originalCycleId)} entered after settlement",
+                            "createdBy" to uid,
+                            "memberUids" to group.memberUids,
+                            "createdAt" to FieldValue.serverTimestamp()
+                        ))
+                        tx.set(adjustmentAuditRef, buildAuditPayload(
+                            groupId = groupId,
+                            cycleId = cycleId,
+                            actionType = AuditActionType.EXPENSE_CREATED,
+                            targetId = adjustmentRef.id,
+                            targetLabel = "Late expense adjustment: $cleanTitle",
+                            actorId = uid,
+                            actorName = actorName,
+                            reason = "Late entry from ${MonthlyRolloverManager.formatCycleLabel(originalCycleId)}; posted to ${MonthlyRolloverManager.formatCycleLabel(cycleId)}",
+                            beforeState = emptyMap(),
+                            afterState = mapOf(
+                                "sourceExpenseId" to expenseRef.id,
+                                "originalCycleId" to originalCycleId,
+                                "postedCycleId" to cycleId,
+                                "amountPaise" to amountPaise.toString(),
+                                "memberDeltasPaise" to memberDeltas.entries.joinToString { "${it.key}:${it.value}" }
+                            ),
+                            memberUids = group.memberUids
+                        ))
+                    }
                     tx.update(
                         groupRef,
                         mapOf(
@@ -675,6 +787,10 @@ class PanguRepository(
             require(newSplitsPaise.values.sum() == newAmountPaise) { "Split shares must equal total amount." }
 
             val auditRef = groupRef.collection("audit_logs").document()
+            val reversalAdjustmentRef = groupRef.collection("adjustments").document()
+            val replacementAdjustmentRef = groupRef.collection("adjustments").document()
+            val adjustmentMessageRef = groupRef.collection("messages").document()
+            val expenseMessageRef = groupRef.collection("messages").document()
 
             trackWrite("TX_CORRECT_EXPENSE", expenseRef.path, cleanTitle) {
                 db.runTransaction { tx ->
@@ -683,12 +799,20 @@ class PanguRepository(
                     val existingExpense = tx.get(expenseRef).toObject(PanguExpense::class.java)
                         ?: throw IllegalStateException("Expense not found")
                 require(!existingExpense.deleted) { "Cannot correct a deleted expense." }
+                require(
+                    existingExpense.cycleId == group.activeCycleId ||
+                        existingExpense.cycleId in group.closedCycles ||
+                        existingExpense.isLateEntry
+                ) { "Expense is not part of an open or settled accounting cycle." }
+                val needsLateAdjustment = existingExpense.isLateEntry || existingExpense.cycleId in group.closedCycles
+                val originalCycleId = existingExpense.originalCycleId.ifBlank { existingExpense.cycleId }
+                val postedCycleId = if (needsLateAdjustment) group.activeCycleId else existingExpense.cycleId
 
                 val memberNames = group.memberNamesMap()
                 val updatedBalances = group.parsedMemberBalances().toMutableMap()
 
-                // Adjust live balances if the expense belongs to the currently active cycle
-                if (existingExpense.cycleId == group.activeCycleId) {
+                // Closed-cycle corrections are posted into the active cycle as separate adjustments.
+                if (postedCycleId == group.activeCycleId) {
                     // Reverse old
                     updatedBalances[existingExpense.paidByMemberId] =
                         (updatedBalances[existingExpense.paidByMemberId] ?: 0L) - existingExpense.amountPaise
@@ -722,6 +846,12 @@ class PanguRepository(
                 tx.update(
                     expenseRef,
                     mapOf(
+                        "cycleId" to postedCycleId,
+                        "originalCycleId" to originalCycleId,
+                        "expenseDateMillis" to (existingExpense.expenseDateMillis
+                            ?: existingExpense.createdAt?.toDate()?.time
+                            ?: System.currentTimeMillis()),
+                        "isLateEntry" to needsLateAdjustment,
                         "title" to cleanTitle,
                         "category" to newCategory.take(40),
                         "amountPaise" to newAmountPaise,
@@ -733,6 +863,63 @@ class PanguRepository(
                         "updatedAt" to FieldValue.serverTimestamp()
                     )
                 )
+                if (needsLateAdjustment) {
+                    val oldDeltas = expenseMemberDeltas(
+                        existingExpense.amountPaise,
+                        existingExpense.paidByMemberId,
+                        existingExpense.parsedSplitsPaise()
+                    )
+                    val newDeltas = expenseMemberDeltas(
+                        newAmountPaise,
+                        newPaidByMemberId,
+                        newSplitsPaise
+                    )
+                    tx.set(reversalAdjustmentRef, mapOf(
+                        "groupId" to groupId,
+                        "cycleId" to postedCycleId,
+                        "originalCycleId" to originalCycleId,
+                        "type" to "EXPENSE_REVERSAL",
+                        "sourceExpenseId" to expenseId,
+                        "amountPaise" to -existingExpense.amountPaise,
+                        "memberDeltasPaise" to oldDeltas.mapValues { -it.value },
+                        "idempotencyKey" to "late-expense-reversal:$expenseId:${auditRef.id}",
+                        "reason" to "Reverse previous late-expense values: $cleanReason",
+                        "createdBy" to uid,
+                        "memberUids" to group.memberUids,
+                        "createdAt" to FieldValue.serverTimestamp()
+                    ))
+                    tx.set(replacementAdjustmentRef, mapOf(
+                        "groupId" to groupId,
+                        "cycleId" to postedCycleId,
+                        "originalCycleId" to originalCycleId,
+                        "type" to "LATE_EXPENSE",
+                        "sourceExpenseId" to expenseId,
+                        "amountPaise" to newAmountPaise,
+                        "memberDeltasPaise" to newDeltas,
+                        "idempotencyKey" to "late-expense-revision:$expenseId:${auditRef.id}",
+                        "reason" to "Replacement values after late-expense correction: $cleanReason",
+                        "createdBy" to uid,
+                        "memberUids" to group.memberUids,
+                        "createdAt" to FieldValue.serverTimestamp()
+                    ))
+                    tx.set(adjustmentMessageRef, mapOf(
+                        "groupId" to groupId,
+                        "cycleId" to postedCycleId,
+                        "type" to "LATE_EXPENSE_ADJUSTMENT",
+                        "senderId" to uid,
+                        "senderName" to actorName,
+                        "body" to "Late expense \"${existingExpense.title}\" was corrected. The original ledger entry was reversed and a replacement adjustment was posted.",
+                        "metadata" to mapOf(
+                            "expenseId" to expenseId,
+                            "reversalAdjustmentId" to reversalAdjustmentRef.id,
+                            "replacementAdjustmentId" to replacementAdjustmentRef.id,
+                            "originalCycleId" to originalCycleId
+                        ),
+                        "memberUids" to group.memberUids,
+                        "createdAt" to FieldValue.serverTimestamp()
+                    ))
+                }
+
                 tx.update(
                     groupRef,
                     mapOf(
@@ -744,7 +931,7 @@ class PanguRepository(
                     auditRef,
                     buildAuditPayload(
                         groupId = groupId,
-                        cycleId = existingExpense.cycleId,
+                        cycleId = postedCycleId,
                         actionType = AuditActionType.EXPENSE_CORRECTED,
                         targetId = expenseId,
                         targetLabel = cleanTitle,
@@ -756,6 +943,19 @@ class PanguRepository(
                         memberUids = group.memberUids
                     )
                 )
+                if (!existingExpense.isLateEntry) {
+                    tx.set(expenseMessageRef, mapOf(
+                        "groupId" to groupId,
+                        "cycleId" to postedCycleId,
+                        "type" to "EXPENSE_UPDATE",
+                        "senderId" to uid,
+                        "senderName" to actorName,
+                        "body" to "Expense \"$cleanTitle\" was corrected: ${PaiseFormatter.formatInr(existingExpense.amountPaise)} → ${PaiseFormatter.formatInr(newAmountPaise)}.",
+                        "metadata" to mapOf("expenseId" to expenseId, "action" to "CORRECTED"),
+                        "memberUids" to group.memberUids,
+                        "createdAt" to FieldValue.serverTimestamp()
+                    ))
+                }
                 }.await()
             }
             Result.success(Unit)
@@ -779,6 +979,8 @@ class PanguRepository(
             val actorName = currentActorName()
             val cleanReason = reason.trim().ifBlank { "Removed expense entry" }.take(300)
             val auditRef = groupRef.collection("audit_logs").document()
+            val reversalAdjustmentRef = groupRef.collection("adjustments").document()
+            val adjustmentMessageRef = groupRef.collection("messages").document()
 
             trackWrite("TX_DELETE_EXPENSE", expenseRef.path, cleanReason) {
                 db.runTransaction { tx ->
@@ -787,10 +989,18 @@ class PanguRepository(
                     val existingExpense = tx.get(expenseRef).toObject(PanguExpense::class.java)
                         ?: throw IllegalStateException("Expense not found")
                 if (existingExpense.deleted) return@runTransaction
+                require(
+                    existingExpense.cycleId == group.activeCycleId ||
+                        existingExpense.cycleId in group.closedCycles ||
+                        existingExpense.isLateEntry
+                ) { "Expense is not part of an open or settled accounting cycle." }
+                val needsLateAdjustment = existingExpense.isLateEntry || existingExpense.cycleId in group.closedCycles
+                val originalCycleId = existingExpense.originalCycleId.ifBlank { existingExpense.cycleId }
+                val postedCycleId = if (needsLateAdjustment) group.activeCycleId else existingExpense.cycleId
 
                 val memberNames = group.memberNamesMap()
                 val updatedBalances = group.parsedMemberBalances().toMutableMap()
-                if (existingExpense.cycleId == group.activeCycleId) {
+                if (postedCycleId == group.activeCycleId) {
                     updatedBalances[existingExpense.paidByMemberId] =
                         (updatedBalances[existingExpense.paidByMemberId] ?: 0L) - existingExpense.amountPaise
                     existingExpense.parsedSplitsPaise().forEach { (mId, share) ->
@@ -799,9 +1009,64 @@ class PanguRepository(
                     check(updatedBalances.values.sum() == 0L) { "Zero-sum invariant failed after expense delete." }
                 }
 
+                if (needsLateAdjustment) {
+                    val oldDeltas = expenseMemberDeltas(
+                        existingExpense.amountPaise,
+                        existingExpense.paidByMemberId,
+                        existingExpense.parsedSplitsPaise()
+                    )
+                    tx.set(reversalAdjustmentRef, mapOf(
+                        "groupId" to groupId,
+                        "cycleId" to postedCycleId,
+                        "originalCycleId" to originalCycleId,
+                        "type" to "EXPENSE_REVERSAL",
+                        "sourceExpenseId" to expenseId,
+                        "amountPaise" to -existingExpense.amountPaise,
+                        "memberDeltasPaise" to oldDeltas.mapValues { -it.value },
+                        "idempotencyKey" to "late-expense-delete:$expenseId:${auditRef.id}",
+                        "reason" to "Reverse deleted late expense: $cleanReason",
+                        "createdBy" to uid,
+                        "memberUids" to group.memberUids,
+                        "createdAt" to FieldValue.serverTimestamp()
+                    ))
+                    tx.set(adjustmentMessageRef, mapOf(
+                        "groupId" to groupId,
+                        "cycleId" to postedCycleId,
+                        "type" to "LATE_EXPENSE_ADJUSTMENT",
+                        "senderId" to uid,
+                        "senderName" to actorName,
+                        "body" to "Late expense \"${existingExpense.title}\" was deleted. A separate reversal adjustment was posted; prior settlement remains unchanged.",
+                        "metadata" to mapOf(
+                            "expenseId" to expenseId,
+                            "reversalAdjustmentId" to reversalAdjustmentRef.id,
+                            "originalCycleId" to originalCycleId
+                        ),
+                        "memberUids" to group.memberUids,
+                        "createdAt" to FieldValue.serverTimestamp()
+                    ))
+                } else {
+                    tx.set(adjustmentMessageRef, mapOf(
+                        "groupId" to groupId,
+                        "cycleId" to existingExpense.cycleId,
+                        "type" to "EXPENSE_UPDATE",
+                        "senderId" to uid,
+                        "senderName" to actorName,
+                        "body" to "Expense \"${existingExpense.title}\" (${PaiseFormatter.formatInr(existingExpense.amountPaise)}) was removed.",
+                        "metadata" to mapOf("expenseId" to expenseId, "action" to "DELETED"),
+                        "memberUids" to group.memberUids,
+                        "createdAt" to FieldValue.serverTimestamp()
+                    ))
+                }
+
                 tx.update(
                     expenseRef,
                     mapOf(
+                        "cycleId" to postedCycleId,
+                        "originalCycleId" to originalCycleId,
+                        "expenseDateMillis" to (existingExpense.expenseDateMillis
+                            ?: existingExpense.createdAt?.toDate()?.time
+                            ?: System.currentTimeMillis()),
+                        "isLateEntry" to needsLateAdjustment,
                         "deleted" to true,
                         "updatedBy" to uid,
                         "updatedAt" to FieldValue.serverTimestamp()
@@ -818,7 +1083,7 @@ class PanguRepository(
                     auditRef,
                     buildAuditPayload(
                         groupId = groupId,
-                        cycleId = existingExpense.cycleId,
+                        cycleId = postedCycleId,
                         actionType = AuditActionType.EXPENSE_DELETED,
                         targetId = expenseId,
                         targetLabel = existingExpense.title,
@@ -877,6 +1142,7 @@ class PanguRepository(
 
             val settlementRef = groupRef.collection("settlements").document()
             val auditRef = groupRef.collection("audit_logs").document()
+            val msgRef = groupRef.collection("messages").document()
 
             trackWrite("TX_INIT_SETTLEMENT", settlementRef.path, cleanTxnId) {
                 db.runTransaction { tx ->
@@ -932,6 +1198,17 @@ class PanguRepository(
                         memberUids = group.memberUids
                     )
                 )
+                tx.set(msgRef, mapOf(
+                    "groupId" to groupId,
+                    "cycleId" to group.activeCycleId,
+                    "type" to "SETTLEMENT_UPDATE",
+                    "senderId" to uid,
+                    "senderName" to actorName,
+                    "body" to "$fromName initiated a settlement of ${PaiseFormatter.formatInr(actualPaidPaise)} to $toName. Awaiting confirmation.",
+                    "metadata" to mapOf("settlementId" to settlementRef.id, "status" to "PENDING_CONFIRMATION"),
+                    "memberUids" to group.memberUids,
+                    "createdAt" to FieldValue.serverTimestamp()
+                ))
                 }.await()
             }
 
@@ -1074,6 +1351,11 @@ class PanguRepository(
     /**
      * All-member correction of an existing settlement's paid amount or note.
      */
+    /**
+     * Append-only correction for a confirmed settlement.
+     * The original settlement document is never updated. The delta is posted to the
+     * active cycle when its original cycle is closed, otherwise to its original cycle.
+     */
     suspend fun correctSettlement(
         groupId: String,
         settlementId: String,
@@ -1088,70 +1370,97 @@ class PanguRepository(
             val cleanReason = reason.trim()
             require(cleanReason.isNotEmpty() && cleanReason.length <= 300) { "Reason is required." }
             require(newActualPaidPaise > 0L) { "Amount must be positive." }
+            val adjustmentRef = groupRef.collection("adjustments").document()
             val auditRef = groupRef.collection("audit_logs").document()
+            val msgRef = groupRef.collection("messages").document()
 
-            trackWrite("TX_CORRECT_SETTLEMENT", settlementRef.path, cleanReason) {
+            trackWrite("TX_CORRECT_SETTLEMENT_APPEND_ADJUSTMENT", settlementRef.path, cleanReason) {
                 db.runTransaction { tx ->
                     val group = tx.get(groupRef).toObject(PanguGroup::class.java)
                         ?: throw IllegalStateException("Group not found")
-                val settlement = tx.get(settlementRef).toObject(PanguSettlement::class.java)
-                    ?: throw IllegalStateException("Settlement not found")
-                require(settlement.parsedStatus() != SettlementStatus.CANCELLED) { "Cannot edit a cancelled settlement." }
+                    val settlement = tx.get(settlementRef).toObject(PanguSettlement::class.java)
+                        ?: throw IllegalStateException("Settlement not found")
+                    require(settlement.parsedStatus() == SettlementStatus.CONFIRMED) {
+                        "Only confirmed settlements can be corrected. Confirm pending payments first."
+                    }
+                    require(settlement.fromMemberId != settlement.toMemberId) {
+                        "Settlement payer and recipient must be different."
+                    }
 
-                val variance = SettlementEngine.computeSettlementVariance(settlement.expectedAmountPaise, newActualPaidPaise)
-                val updatedBalances = group.parsedMemberBalances().toMutableMap()
-
-                if (settlement.parsedStatus() == SettlementStatus.CONFIRMED && settlement.cycleId == group.activeCycleId) {
                     val delta = newActualPaidPaise - settlement.actualPaidPaise
-                    updatedBalances[settlement.fromMemberId] = (updatedBalances[settlement.fromMemberId] ?: 0L) + delta
-                    updatedBalances[settlement.toMemberId] = (updatedBalances[settlement.toMemberId] ?: 0L) - delta
-                    check(updatedBalances.values.sum() == 0L) { "Zero-sum invariant failed after settlement correction." }
-                }
-
-                val memberNames = group.memberNamesMap()
-                val label = "${memberNames[settlement.fromMemberId] ?: settlement.fromMemberId} → ${memberNames[settlement.toMemberId] ?: settlement.toMemberId}"
-
-                tx.update(
-                    settlementRef,
-                    mapOf(
-                        "actualPaidPaise" to newActualPaidPaise,
-                        "variancePaise" to variance.variancePaise,
-                        "varianceType" to variance.varianceType.name,
-                        "note" to cleanReason.take(240),
-                        "updatedAt" to FieldValue.serverTimestamp()
+                    require(delta != 0L) { "The corrected amount is unchanged." }
+                    val targetCycleId = if (settlement.cycleId in group.closedCycles) {
+                        group.activeCycleId
+                    } else settlement.cycleId
+                    val signedDeltas = mapOf(
+                        settlement.fromMemberId to delta,
+                        settlement.toMemberId to -delta
                     )
-                )
-                tx.update(
-                    groupRef,
-                    mapOf(
-                        "memberBalancesPaise" to updatedBalances,
-                        "updatedAt" to FieldValue.serverTimestamp()
-                    )
-                )
-                tx.set(
-                    auditRef,
-                    buildAuditPayload(
+                    check(signedDeltas.values.sum() == 0L) { "Adjustment must be zero-sum." }
+
+                    // Read-only update to current aggregate balances. Historical settlement remains untouched.
+                    val updatedBalances = group.parsedMemberBalances().toMutableMap()
+                    if (targetCycleId == group.activeCycleId) {
+                        updatedBalances[settlement.fromMemberId] =
+                            (updatedBalances[settlement.fromMemberId] ?: 0L) + delta
+                        updatedBalances[settlement.toMemberId] =
+                            (updatedBalances[settlement.toMemberId] ?: 0L) - delta
+                        check(updatedBalances.values.sum() == 0L) {
+                            "Zero-sum invariant failed after settlement adjustment."
+                        }
+                    }
+
+                    tx.set(adjustmentRef, mapOf(
+                        "groupId" to groupId,
+                        "cycleId" to targetCycleId,
+                        "originalCycleId" to settlement.cycleId,
+                        "type" to "SETTLEMENT_CORRECTION",
+                        "sourceSettlementId" to settlementId,
+                        "amountPaise" to delta,
+                        "memberDeltasPaise" to signedDeltas,
+                        "idempotencyKey" to "settlement-correction:$settlementId:${adjustmentRef.id}",
+                        "reason" to cleanReason,
+                        "createdBy" to uid,
+                        "memberUids" to group.memberUids,
+                        "createdAt" to FieldValue.serverTimestamp()
+                    ))
+                    if (targetCycleId == group.activeCycleId) {
+                        tx.update(groupRef, mapOf(
+                            "memberBalancesPaise" to updatedBalances,
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        ))
+                    }
+                    tx.set(auditRef, buildAuditPayload(
                         groupId = groupId,
-                        cycleId = settlement.cycleId,
+                        cycleId = targetCycleId,
                         actionType = AuditActionType.SETTLEMENT_UPDATED,
                         targetId = settlementId,
-                        targetLabel = label,
+                        targetLabel = "Settlement correction",
                         actorId = uid,
                         actorName = actorName,
                         reason = cleanReason,
                         beforeState = mapOf(
-                            "actualPaid" to PaiseFormatter.formatInr(settlement.actualPaidPaise),
-                            "variance" to settlement.varianceType,
-                            "status" to settlement.status
+                            "originalCycleId" to settlement.cycleId,
+                            "actualPaidPaise" to settlement.actualPaidPaise.toString()
                         ),
                         afterState = mapOf(
-                            "actualPaid" to PaiseFormatter.formatInr(newActualPaidPaise),
-                            "variance" to variance.varianceType.name,
-                            "status" to settlement.status
+                            "adjustmentPaise" to delta.toString(),
+                            "newEffectivePaidPaise" to newActualPaidPaise.toString(),
+                            "postedCycleId" to targetCycleId
                         ),
                         memberUids = group.memberUids
-                    )
-                )
+                    ))
+                    tx.set(msgRef, mapOf(
+                        "groupId" to groupId,
+                        "cycleId" to targetCycleId,
+                        "type" to "SETTLEMENT_ADJUSTMENT",
+                        "senderId" to uid,
+                        "senderName" to actorName,
+                        "body" to "A settlement correction of ${PaiseFormatter.formatInr(kotlin.math.abs(delta))} was posted as a separate adjustment. Original settlement remains unchanged.",
+                        "metadata" to mapOf("settlementId" to settlementId, "adjustmentId" to adjustmentRef.id),
+                        "memberUids" to group.memberUids,
+                        "createdAt" to FieldValue.serverTimestamp()
+                    ))
                 }.await()
             }
             Result.success(Unit)
@@ -1175,6 +1484,7 @@ class PanguRepository(
             val actorName = currentActorName()
             val cleanReason = reason.trim().ifBlank { "Cancelled pending UPI settlement" }.take(240)
             val auditRef = groupRef.collection("audit_logs").document()
+            val msgRef = groupRef.collection("messages").document()
 
             trackWrite("TX_CANCEL_SETTLEMENT", settlementRef.path, cleanReason) {
                 db.runTransaction { tx ->
@@ -1212,6 +1522,17 @@ class PanguRepository(
                         memberUids = group.memberUids
                     )
                 )
+                tx.set(msgRef, mapOf(
+                    "groupId" to groupId,
+                    "cycleId" to settlement.cycleId,
+                    "type" to "SETTLEMENT_UPDATE",
+                    "senderId" to uid,
+                    "senderName" to actorName,
+                    "body" to "Pending settlement from ${memberNames[settlement.fromMemberId] ?: settlement.fromMemberId} to ${memberNames[settlement.toMemberId] ?: settlement.toMemberId} was cancelled.",
+                    "metadata" to mapOf("settlementId" to settlementId, "status" to "CANCELLED"),
+                    "memberUids" to group.memberUids,
+                    "createdAt" to FieldValue.serverTimestamp()
+                ))
                 }.await()
             }
             Result.success(Unit)
@@ -1230,6 +1551,7 @@ class PanguRepository(
         cycleId: String,
         expenses: List<PanguExpense>,
         settlements: List<PanguSettlement>,
+        adjustments: List<PanguLedgerAdjustment> = emptyList(),
         isAutoRollover: Boolean = false
     ): Result<MonthlyCycleSummary> {
         val groupRef = db.collection("groups").document(groupId)
@@ -1256,7 +1578,8 @@ class PanguRepository(
                     memberIds = memberIds,
                     openingBalancesPaise = openingBalances,
                     expenses = expenses.map { it.toLedgerEntry() },
-                    settlements = settlements.map { it.toLedgerEntry() }
+                    settlements = settlements.map { it.toLedgerEntry() },
+                    adjustments = adjustments.map { it.toLedgerEntry() }
                 )
 
                 val memberNames = group.memberNamesMap()

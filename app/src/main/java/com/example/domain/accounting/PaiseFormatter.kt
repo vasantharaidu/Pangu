@@ -85,6 +85,44 @@ object PaiseFormatter {
         }
     }
 
+    /**
+     * Splits an amount using exact decimal percentages. Percentages must total exactly 100.
+     * Fractional paise are distributed by largest remainder so the final shares always sum
+     * to the original integer-paise amount.
+     */
+    fun splitByPercentages(
+        totalPaise: Long,
+        percentages: Map<String, BigDecimal>
+    ): Map<String, Long> {
+        require(totalPaise > 0L) { "Amount must be positive" }
+        require(percentages.isNotEmpty()) { "At least one member required" }
+        val normalized = percentages.filterValues { it > BigDecimal.ZERO }.toSortedMap()
+        require(normalized.size == percentages.size) { "Percentages must be positive" }
+        val totalPercent = normalized.values.fold(BigDecimal.ZERO, BigDecimal::add)
+        require(totalPercent.compareTo(BigDecimal("100")) == 0) {
+            "Member percentages must total exactly 100.00%"
+        }
+
+        data class Share(val memberId: String, val basePaise: Long, val remainder: BigDecimal)
+        val hundred = BigDecimal("100")
+        val shares = normalized.map { (memberId, percent) ->
+            val exact = BigDecimal.valueOf(totalPaise).multiply(percent).divide(hundred, 12, RoundingMode.DOWN)
+            val base = exact.setScale(0, RoundingMode.DOWN).longValueExact()
+            Share(memberId, base, exact.subtract(BigDecimal.valueOf(base)))
+        }
+        val remaining = totalPaise - shares.sumOf { it.basePaise }
+        require(remaining >= 0L && remaining <= shares.size.toLong()) {
+            "Percentage rounding remainder is outside the expected range."
+        }
+        val remainderRecipients = shares.sortedWith(
+            compareByDescending<Share> { it.remainder }.thenBy { it.memberId }
+        ).take(remaining.toInt()).map { it.memberId }.toSet()
+
+        return shares.associate { share ->
+            share.memberId to (share.basePaise + if (share.memberId in remainderRecipients) 1L else 0L)
+        }
+    }
+
     private fun formatIndianGrouping(rupees: Long): String {
         val s = rupees.toString()
         if (s.length <= 3) return s
