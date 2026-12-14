@@ -22,6 +22,14 @@
           }
         },
         {
+          "client_id": "522563862826-kkun82crh4ova8er0fcb011hs8m6lu6k.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "com.aistudio.pangu.kmxqvr",
+            "certificate_hash": "c52ff46ab7a6f501ccc71a2772dff37b15456db7"
+          }
+        },
+        {
           "client_id": "522563862826-fl2e6mg3in43he1l8stvvdfemdnfekcf.apps.googleusercontent.com",
           "client_type": 3
         }
