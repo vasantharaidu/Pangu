@@ -799,12 +799,20 @@ class PanguRepository(
                     val existingExpense = tx.get(expenseRef).toObject(PanguExpense::class.java)
                         ?: throw IllegalStateException("Expense not found")
                 require(!existingExpense.deleted) { "Cannot correct a deleted expense." }
+                require(
+                    existingExpense.cycleId == group.activeCycleId ||
+                        existingExpense.cycleId in group.closedCycles ||
+                        existingExpense.isLateEntry
+                ) { "Expense is not part of an open or settled accounting cycle." }
+                val needsLateAdjustment = existingExpense.isLateEntry || existingExpense.cycleId in group.closedCycles
+                val originalCycleId = existingExpense.originalCycleId.ifBlank { existingExpense.cycleId }
+                val postedCycleId = if (needsLateAdjustment) group.activeCycleId else existingExpense.cycleId
 
                 val memberNames = group.memberNamesMap()
                 val updatedBalances = group.parsedMemberBalances().toMutableMap()
 
-                // Adjust live balances if the expense belongs to the currently active cycle
-                if (existingExpense.cycleId == group.activeCycleId) {
+                // Closed-cycle corrections are posted into the active cycle as separate adjustments.
+                if (postedCycleId == group.activeCycleId) {
                     // Reverse old
                     updatedBalances[existingExpense.paidByMemberId] =
                         (updatedBalances[existingExpense.paidByMemberId] ?: 0L) - existingExpense.amountPaise
@@ -838,6 +846,9 @@ class PanguRepository(
                 tx.update(
                     expenseRef,
                     mapOf(
+                        "cycleId" to postedCycleId,
+                        "originalCycleId" to originalCycleId,
+                        "isLateEntry" to needsLateAdjustment,
                         "title" to cleanTitle,
                         "category" to newCategory.take(40),
                         "amountPaise" to newAmountPaise,
@@ -849,8 +860,7 @@ class PanguRepository(
                         "updatedAt" to FieldValue.serverTimestamp()
                     )
                 )
-                if (existingExpense.isLateEntry) {
-                    val originalCycleId = existingExpense.originalCycleId.ifBlank { existingExpense.cycleId }
+                if (needsLateAdjustment) {
                     val oldDeltas = expenseMemberDeltas(
                         existingExpense.amountPaise,
                         existingExpense.paidByMemberId,
@@ -863,7 +873,7 @@ class PanguRepository(
                     )
                     tx.set(reversalAdjustmentRef, mapOf(
                         "groupId" to groupId,
-                        "cycleId" to existingExpense.cycleId,
+                        "cycleId" to postedCycleId,
                         "originalCycleId" to originalCycleId,
                         "type" to "EXPENSE_REVERSAL",
                         "sourceExpenseId" to expenseId,
@@ -877,7 +887,7 @@ class PanguRepository(
                     ))
                     tx.set(replacementAdjustmentRef, mapOf(
                         "groupId" to groupId,
-                        "cycleId" to existingExpense.cycleId,
+                        "cycleId" to postedCycleId,
                         "originalCycleId" to originalCycleId,
                         "type" to "LATE_EXPENSE",
                         "sourceExpenseId" to expenseId,
@@ -891,7 +901,7 @@ class PanguRepository(
                     ))
                     tx.set(adjustmentMessageRef, mapOf(
                         "groupId" to groupId,
-                        "cycleId" to existingExpense.cycleId,
+                        "cycleId" to postedCycleId,
                         "type" to "LATE_EXPENSE_ADJUSTMENT",
                         "senderId" to uid,
                         "senderName" to actorName,
@@ -918,7 +928,7 @@ class PanguRepository(
                     auditRef,
                     buildAuditPayload(
                         groupId = groupId,
-                        cycleId = existingExpense.cycleId,
+                        cycleId = postedCycleId,
                         actionType = AuditActionType.EXPENSE_CORRECTED,
                         targetId = expenseId,
                         targetLabel = cleanTitle,
@@ -933,7 +943,7 @@ class PanguRepository(
                 if (!existingExpense.isLateEntry) {
                     tx.set(expenseMessageRef, mapOf(
                         "groupId" to groupId,
-                        "cycleId" to existingExpense.cycleId,
+                        "cycleId" to postedCycleId,
                         "type" to "EXPENSE_UPDATE",
                         "senderId" to uid,
                         "senderName" to actorName,
@@ -976,10 +986,18 @@ class PanguRepository(
                     val existingExpense = tx.get(expenseRef).toObject(PanguExpense::class.java)
                         ?: throw IllegalStateException("Expense not found")
                 if (existingExpense.deleted) return@runTransaction
+                require(
+                    existingExpense.cycleId == group.activeCycleId ||
+                        existingExpense.cycleId in group.closedCycles ||
+                        existingExpense.isLateEntry
+                ) { "Expense is not part of an open or settled accounting cycle." }
+                val needsLateAdjustment = existingExpense.isLateEntry || existingExpense.cycleId in group.closedCycles
+                val originalCycleId = existingExpense.originalCycleId.ifBlank { existingExpense.cycleId }
+                val postedCycleId = if (needsLateAdjustment) group.activeCycleId else existingExpense.cycleId
 
                 val memberNames = group.memberNamesMap()
                 val updatedBalances = group.parsedMemberBalances().toMutableMap()
-                if (existingExpense.cycleId == group.activeCycleId) {
+                if (postedCycleId == group.activeCycleId) {
                     updatedBalances[existingExpense.paidByMemberId] =
                         (updatedBalances[existingExpense.paidByMemberId] ?: 0L) - existingExpense.amountPaise
                     existingExpense.parsedSplitsPaise().forEach { (mId, share) ->
@@ -988,8 +1006,7 @@ class PanguRepository(
                     check(updatedBalances.values.sum() == 0L) { "Zero-sum invariant failed after expense delete." }
                 }
 
-                if (existingExpense.isLateEntry) {
-                    val originalCycleId = existingExpense.originalCycleId.ifBlank { existingExpense.cycleId }
+                if (needsLateAdjustment) {
                     val oldDeltas = expenseMemberDeltas(
                         existingExpense.amountPaise,
                         existingExpense.paidByMemberId,
@@ -997,7 +1014,7 @@ class PanguRepository(
                     )
                     tx.set(reversalAdjustmentRef, mapOf(
                         "groupId" to groupId,
-                        "cycleId" to existingExpense.cycleId,
+                        "cycleId" to postedCycleId,
                         "originalCycleId" to originalCycleId,
                         "type" to "EXPENSE_REVERSAL",
                         "sourceExpenseId" to expenseId,
@@ -1011,7 +1028,7 @@ class PanguRepository(
                     ))
                     tx.set(adjustmentMessageRef, mapOf(
                         "groupId" to groupId,
-                        "cycleId" to existingExpense.cycleId,
+                        "cycleId" to postedCycleId,
                         "type" to "LATE_EXPENSE_ADJUSTMENT",
                         "senderId" to uid,
                         "senderName" to actorName,
@@ -1041,6 +1058,9 @@ class PanguRepository(
                 tx.update(
                     expenseRef,
                     mapOf(
+                        "cycleId" to postedCycleId,
+                        "originalCycleId" to originalCycleId,
+                        "isLateEntry" to needsLateAdjustment,
                         "deleted" to true,
                         "updatedBy" to uid,
                         "updatedAt" to FieldValue.serverTimestamp()
@@ -1057,7 +1077,7 @@ class PanguRepository(
                     auditRef,
                     buildAuditPayload(
                         groupId = groupId,
-                        cycleId = existingExpense.cycleId,
+                        cycleId = postedCycleId,
                         actionType = AuditActionType.EXPENSE_DELETED,
                         targetId = expenseId,
                         targetLabel = existingExpense.title,
