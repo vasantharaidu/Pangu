@@ -234,9 +234,9 @@ fun AuthScreen(
                     onGoogleSignInClicked(
                         context = context,
                         credentialManager = credentialManager,
-                        onAuthSuccess = {
+                        onAuthSuccess = { signedInUser ->
                             isLoading = false
-                            onAuthSuccess()
+                            onAuthSuccess(signedInUser)
                         },
                         onAuthError = { msg ->
                             isLoading = false
