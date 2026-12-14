@@ -260,7 +260,30 @@ service cloud.firestore {
 
       allow delete: if isSignedIn() && isValidId(groupId) && existing().createdBy == request.auth.uid;
 
-      // 2a. Expenses Subcollection (All active members can create & correct)
+      // 2a. Member documents (migration compatibility layer).
+      // Existing group members may mirror only an exact embedded member record.
+      // Client updates/deletes are intentionally disabled during the migration.
+      match /members/{memberId} {
+        function parentGroup() {
+          return get(/databases/$(database)/documents/groups/$(groupId));
+        }
+
+        allow get, list: if isSignedIn() &&
+                            isValidId(groupId) &&
+                            (request.auth.uid in parentGroup().data.memberUids);
+
+        allow create: if isSignedIn() &&
+                         isValidId(groupId) &&
+                         isValidId(memberId) &&
+                         (request.auth.uid in parentGroup().data.memberUids) &&
+                         (memberId in parentGroup().data.members.keys()) &&
+                         incoming().memberId == memberId &&
+                         incoming() == parentGroup().data.members[memberId];
+
+        allow update, delete: if false;
+      }
+
+      // 2b. Expenses Subcollection (All active members can create & correct)
       match /expenses/{expenseId} {
         allow get: if isSignedIn() && isValidId(groupId) && isValidId(expenseId) &&
                       (request.auth.uid in existing().memberUids);
