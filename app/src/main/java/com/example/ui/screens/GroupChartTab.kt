@@ -274,7 +274,7 @@ fun GroupChartTab(detail: GroupDetailState) {
                         color = MaterialTheme.colorScheme.primary
                     )
                     Text(
-                        text = "closing = opening + paid - share + settlementsPaid - settlementsReceived",
+                        text = "closing = opening + paid - share + settlementsPaid - settlementsReceived + adjustments",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -287,6 +287,16 @@ fun GroupChartTab(detail: GroupDetailState) {
                             text = PaiseFormatter.formatInr(detail.cycleSummary.openingZeroSumPaise),
                             style = MaterialTheme.typography.labelLarge,
                             color = PanguCreditGreen
+                        )
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text("Adjustments Posted", style = MaterialTheme.typography.bodySmall)
+                        PanguAmountText(
+                            text = PaiseFormatter.formatInr(detail.cycleSummary.totalAdjustmentsPaise),
+                            style = MaterialTheme.typography.labelLarge
                         )
                     }
                     Row(
