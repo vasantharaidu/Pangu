@@ -952,6 +952,8 @@ class PanguRepository(
             val actorName = currentActorName()
             val cleanReason = reason.trim().ifBlank { "Removed expense entry" }.take(300)
             val auditRef = groupRef.collection("audit_logs").document()
+            val reversalAdjustmentRef = groupRef.collection("adjustments").document()
+            val adjustmentMessageRef = groupRef.collection("messages").document()
 
             trackWrite("TX_DELETE_EXPENSE", expenseRef.path, cleanReason) {
                 db.runTransaction { tx ->
@@ -970,6 +972,44 @@ class PanguRepository(
                         updatedBalances[mId] = (updatedBalances[mId] ?: 0L) + share
                     }
                     check(updatedBalances.values.sum() == 0L) { "Zero-sum invariant failed after expense delete." }
+                }
+
+                if (existingExpense.isLateEntry) {
+                    val originalCycleId = existingExpense.originalCycleId.ifBlank { existingExpense.cycleId }
+                    val oldDeltas = expenseMemberDeltas(
+                        existingExpense.amountPaise,
+                        existingExpense.paidByMemberId,
+                        existingExpense.parsedSplitsPaise()
+                    )
+                    tx.set(reversalAdjustmentRef, mapOf(
+                        "groupId" to groupId,
+                        "cycleId" to existingExpense.cycleId,
+                        "originalCycleId" to originalCycleId,
+                        "type" to "EXPENSE_REVERSAL",
+                        "sourceExpenseId" to expenseId,
+                        "amountPaise" to -existingExpense.amountPaise,
+                        "memberDeltasPaise" to oldDeltas.mapValues { -it.value },
+                        "idempotencyKey" to "late-expense-delete:$expenseId:${auditRef.id}",
+                        "reason" to "Reverse deleted late expense: $cleanReason",
+                        "createdBy" to uid,
+                        "memberUids" to group.memberUids,
+                        "createdAt" to FieldValue.serverTimestamp()
+                    ))
+                    tx.set(adjustmentMessageRef, mapOf(
+                        "groupId" to groupId,
+                        "cycleId" to existingExpense.cycleId,
+                        "type" to "LATE_EXPENSE_ADJUSTMENT",
+                        "senderId" to uid,
+                        "senderName" to actorName,
+                        "body" to "Late expense \"${existingExpense.title}\" was deleted. A separate reversal adjustment was posted; prior settlement remains unchanged.",
+                        "metadata" to mapOf(
+                            "expenseId" to expenseId,
+                            "reversalAdjustmentId" to reversalAdjustmentRef.id,
+                            "originalCycleId" to originalCycleId
+                        ),
+                        "memberUids" to group.memberUids,
+                        "createdAt" to FieldValue.serverTimestamp()
+                    ))
                 }
 
                 tx.update(
