@@ -401,7 +401,8 @@ service cloud.firestore {
                          incoming().type in ['LATE_EXPENSE', 'EXPENSE_REVERSAL', 'SETTLEMENT_CORRECTION', 'MANUAL_ADJUSTMENT'] &&
                          incoming().amountPaise is int && incoming().amountPaise != 0 &&
                          incoming().memberDeltasPaise is map &&
-                         incoming().memberDeltasPaise.keys().size() == 2 &&
+                         incoming().memberDeltasPaise.keys().size() >= 1 &&
+                         incoming().memberDeltasPaise.keys().size() <= 50 &&
                          incoming().idempotencyKey is string && incoming().idempotencyKey.size() > 8 &&
                          incoming().reason is string && incoming().reason.size() > 0 &&
                          incoming().reason.size() <= 300 &&
