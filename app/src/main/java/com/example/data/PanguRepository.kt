@@ -60,6 +60,21 @@ class PanguRepository(
             ?: auth.currentUser?.email?.substringBefore("@")
             ?: "Member"
 
+    private fun expenseMemberDeltas(
+        amountPaise: Long,
+        paidByMemberId: String,
+        splitsPaise: Map<String, Long>
+    ): Map<String, Long> {
+        val deltas = mutableMapOf<String, Long>()
+        deltas[paidByMemberId] = (deltas[paidByMemberId] ?: 0L) + amountPaise
+        splitsPaise.forEach { (memberId, share) ->
+            deltas[memberId] = (deltas[memberId] ?: 0L) - share
+        }
+        val normalized = deltas.filterValues { it != 0L }
+        require(normalized.values.sum() == 0L) { "Expense adjustment must satisfy zero-sum invariant." }
+        return normalized
+    }
+
     // --- User Profile ---
 
     fun observeUserProfile(userId: String): Flow<UserProfile?> = flow {
