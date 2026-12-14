@@ -569,7 +569,8 @@ class PanguRepository(
         paidByMemberId: String,
         splitType: String,
         splitsPaise: Map<String, Long>,
-        notes: String
+        notes: String,
+        expenseDateMillis: Long? = null
     ): Result<String> {
         val groupRef = db.collection("groups").document(groupId)
         return try {
@@ -582,26 +583,43 @@ class PanguRepository(
 
             val expenseRef = groupRef.collection("expenses").document()
             val auditRef = groupRef.collection("audit_logs").document()
+            val adjustmentAuditRef = groupRef.collection("audit_logs").document()
             val msgRef = groupRef.collection("messages").document()
+            val adjustmentRef = groupRef.collection("adjustments").document()
+            val selectedExpenseDate = expenseDateMillis ?: System.currentTimeMillis()
 
             val writeId = PanguDiagnosticsTracker.recordWriteStart("TX_CREATE_EXPENSE", "${groupRef.path}/expenses")
             try {
                 db.runTransaction { tx ->
                     val group = tx.get(groupRef).toObject(PanguGroup::class.java)
                         ?: throw IllegalStateException("Group not found")
+                    val originalCycleId = MonthlyRolloverManager.cycleIdFromEpochMillis(selectedExpenseDate)
+                    val cycleComparison = MonthlyRolloverManager.compareCycles(originalCycleId, group.activeCycleId)
+                    require(cycleComparison <= 0) { "Expense date cannot be in a future accounting month." }
+                    val isLateEntry = originalCycleId != group.activeCycleId
+                    require(!isLateEntry || originalCycleId in group.closedCycles) {
+                        "Close the original month before adding a late expense."
+                    }
                     val cycleId = group.activeCycleId
                     val memberNames = group.memberNamesMap()
                     val updatedBalances = group.parsedMemberBalances().toMutableMap()
-
-                    updatedBalances[paidByMemberId] = (updatedBalances[paidByMemberId] ?: 0L) + amountPaise
+                    val memberDeltas = mutableMapOf<String, Long>()
+                    memberDeltas[paidByMemberId] = (memberDeltas[paidByMemberId] ?: 0L) + amountPaise
                     splitsPaise.forEach { (mId, share) ->
-                        updatedBalances[mId] = (updatedBalances[mId] ?: 0L) - share
+                        memberDeltas[mId] = (memberDeltas[mId] ?: 0L) - share
                     }
+                    memberDeltas.filterValues { it != 0L }.forEach { (mId, delta) ->
+                        updatedBalances[mId] = (updatedBalances[mId] ?: 0L) + delta
+                    }
+                    check(memberDeltas.values.sum() == 0L) { "Expense adjustment must satisfy zero-sum invariant." }
                     check(updatedBalances.values.sum() == 0L) { "Zero-sum invariant failed after expense creation." }
 
                     val expensePayload = mapOf(
                         "groupId" to groupId,
                         "cycleId" to cycleId,
+                        "originalCycleId" to originalCycleId,
+                        "expenseDateMillis" to selectedExpenseDate,
+                        "isLateEntry" to isLateEntry,
                         "title" to cleanTitle,
                         "category" to category.take(40),
                         "amountPaise" to amountPaise,
@@ -623,7 +641,10 @@ class PanguRepository(
                         "category" to category,
                         "paidBy" to (memberNames[paidByMemberId] ?: paidByMemberId),
                         "splitType" to splitType,
-                        "cycleId" to cycleId
+                        "cycleId" to cycleId,
+                        "originalCycleId" to originalCycleId,
+                        "expenseDateMillis" to selectedExpenseDate,
+                        "isLateEntry" to isLateEntry
                     )
 
                     val auditPayload = buildAuditPayload(
@@ -643,16 +664,61 @@ class PanguRepository(
                     val chatPayload = mapOf(
                         "groupId" to groupId,
                         "cycleId" to cycleId,
-                        "type" to "EXPENSE_UPDATE",
+                        "type" to if (isLateEntry) "LATE_EXPENSE_ADJUSTMENT" else "EXPENSE_UPDATE",
                         "senderId" to uid,
                         "senderName" to actorName,
-                        "body" to "Added \"$cleanTitle\" (${PaiseFormatter.formatInr(amountPaise)}) paid by ${memberNames[paidByMemberId] ?: paidByMemberId}",
-                        "metadata" to mapOf("expenseId" to expenseRef.id, "amount" to PaiseFormatter.formatInr(amountPaise)),
+                        "body" to if (isLateEntry) {
+                            "Late expense \"$cleanTitle\" (${PaiseFormatter.formatInr(amountPaise)}) from ${MonthlyRolloverManager.formatCycleLabel(originalCycleId)} was carried into ${MonthlyRolloverManager.formatCycleLabel(cycleId)}."
+                        } else {
+                            "Added \"$cleanTitle\" (${PaiseFormatter.formatInr(amountPaise)}) paid by ${memberNames[paidByMemberId] ?: paidByMemberId}"
+                        },
+                        "metadata" to mapOf(
+                            "expenseId" to expenseRef.id,
+                            "amount" to PaiseFormatter.formatInr(amountPaise),
+                            "originalCycleId" to originalCycleId,
+                            "postedCycleId" to cycleId,
+                            "isLateEntry" to isLateEntry
+                        ),
                         "memberUids" to group.memberUids,
                         "createdAt" to FieldValue.serverTimestamp()
                     )
 
                     tx.set(expenseRef, expensePayload)
+                    if (isLateEntry) {
+                        tx.set(adjustmentRef, mapOf(
+                            "groupId" to groupId,
+                            "cycleId" to cycleId,
+                            "originalCycleId" to originalCycleId,
+                            "type" to "LATE_EXPENSE",
+                            "sourceExpenseId" to expenseRef.id,
+                            "amountPaise" to amountPaise,
+                            "memberDeltasPaise" to memberDeltas,
+                            "idempotencyKey" to "late-expense:${expenseRef.id}",
+                            "reason" to "Expense dated ${MonthlyRolloverManager.formatCycleLabel(originalCycleId)} entered after settlement",
+                            "createdBy" to uid,
+                            "memberUids" to group.memberUids,
+                            "createdAt" to FieldValue.serverTimestamp()
+                        ))
+                        tx.set(adjustmentAuditRef, buildAuditPayload(
+                            groupId = groupId,
+                            cycleId = cycleId,
+                            actionType = AuditActionType.EXPENSE_CREATED,
+                            targetId = adjustmentRef.id,
+                            targetLabel = "Late expense adjustment: $cleanTitle",
+                            actorId = uid,
+                            actorName = actorName,
+                            reason = "Late entry from ${MonthlyRolloverManager.formatCycleLabel(originalCycleId)}; posted to ${MonthlyRolloverManager.formatCycleLabel(cycleId)}",
+                            beforeState = emptyMap(),
+                            afterState = mapOf(
+                                "sourceExpenseId" to expenseRef.id,
+                                "originalCycleId" to originalCycleId,
+                                "postedCycleId" to cycleId,
+                                "amountPaise" to amountPaise.toString(),
+                                "memberDeltasPaise" to memberDeltas.mapValues { it.value.toString() }
+                            ),
+                            memberUids = group.memberUids
+                        ))
+                    }
                     tx.update(
                         groupRef,
                         mapOf(
