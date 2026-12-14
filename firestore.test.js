@@ -202,6 +202,134 @@ test("Group roster updates allow additions but reject changes to existing member
   }));
 });
 
+test("Reusable group invitation allows verified members to join and rejects invalid tokens", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID, {
+    email: "ananya@example.com",
+    email_verified: true,
+    name: "Ananya",
+  }).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID, {
+    email: "karthik@example.com",
+    email_verified: true,
+    name: "Karthik",
+  }).firestore();
+  const charlieDb = testEnv.authenticatedContext(CHARLIE_UID, {
+    email: "charlie@example.com",
+    email_verified: true,
+    name: "Charlie",
+  }).firestore();
+  const groupRef = aliceDb.collection("groups").doc("grp_invite_reusable");
+  const payload = validGroupPayload([ALICE_UID], ALICE_UID);
+  await assertSucceeds(groupRef.set(payload));
+
+  const inviteId = "invite_secret_token_001";
+  await assertSucceeds(groupRef.collection("invitations").doc(inviteId).set({
+    groupId: "grp_invite_reusable",
+    createdBy: ALICE_UID,
+    active: true,
+    createdAt: pastDate(1000),
+    expiresAt: null,
+  }));
+
+  async function join(db, uid, displayName, email) {
+    const ref = db.collection("groups").doc("grp_invite_reusable");
+    const joinRef = ref.collection("joinRequests").doc(uid);
+    const groupSnap = await db.collection("groups").doc("grp_invite_reusable").get();
+    const group = groupSnap.data();
+    const member = {
+      memberId: uid,
+      name: displayName,
+      email,
+      phone: "",
+      upiId: "",
+      uid,
+      active: true,
+    };
+    const batch = db.batch();
+    batch.set(joinRef, {
+      uid,
+      groupId: "grp_invite_reusable",
+      inviteId,
+      displayName,
+      email,
+      phone: "",
+      upiId: "",
+    });
+    batch.update(ref, {
+      memberUids: [...group.memberUids, uid],
+      members: { ...group.members, [uid]: member },
+      memberBalancesPaise: { ...group.memberBalancesPaise, [uid]: 0 },
+      updatedAt: new Date(),
+    });
+    await assertSucceeds(batch.commit());
+  }
+
+  // The same link is reusable for more than one authenticated invitee.
+  await join(bobDb, BOB_UID, "Karthik", "karthik@example.com");
+  await join(charlieDb, CHARLIE_UID, "Charlie", "charlie@example.com");
+
+  // An unauthenticated user cannot read the invitation.
+  const unauthDb = testEnv.unauthenticatedContext().firestore();
+  await assertFails(unauthDb.collection("groups").doc("grp_invite_reusable")
+    .collection("invitations").doc(inviteId).get());
+
+  // Revoke the link: a further join request is rejected.
+  await assertSucceeds(groupRef.collection("invitations").doc(inviteId).update({ active: false }));
+  const outsiderDb = testEnv.authenticatedContext("outsider_uid", {
+    email: "outsider@example.com",
+    email_verified: true,
+    name: "Outsider",
+  }).firestore();
+  const invalidJoin = outsiderDb.collection("groups").doc("grp_invite_reusable")
+    .collection("joinRequests").doc("outsider_uid");
+  await assertFails(invalidJoin.set({
+    uid: "outsider_uid",
+    groupId: "grp_invite_reusable",
+    inviteId,
+    displayName: "Outsider",
+    email: "outsider@example.com",
+    phone: "",
+    upiId: "",
+  }));
+});
+
+test("Invitation join cannot forge a different email or join without a verified email", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const charlieDb = testEnv.authenticatedContext(CHARLIE_UID, {
+    email: "charlie@example.com",
+    email_verified: false,
+    name: "Charlie",
+  }).firestore();
+  const groupRef = aliceDb.collection("groups").doc("grp_invite_unverified");
+  await assertSucceeds(groupRef.set(validGroupPayload([ALICE_UID], ALICE_UID)));
+  await assertSucceeds(groupRef.collection("invitations").doc("invite_secret_002").set({
+    groupId: "grp_invite_unverified",
+    createdBy: ALICE_UID,
+    active: true,
+    createdAt: pastDate(1000),
+    expiresAt: null,
+  }));
+  await assertFails(groupRef.collection("joinRequests").doc(CHARLIE_UID).set({
+    uid: CHARLIE_UID,
+    groupId: "grp_invite_unverified",
+    inviteId: "invite_secret_002",
+    displayName: "Charlie",
+    email: "forged@example.com",
+    phone: "",
+    upiId: "",
+  }));
+  await assertFails(charlieDb.collection("groups").doc("grp_invite_unverified")
+    .collection("joinRequests").doc(CHARLIE_UID).set({
+      uid: CHARLIE_UID,
+      groupId: "grp_invite_unverified",
+      inviteId: "invite_secret_002",
+      displayName: "Charlie",
+      email: "charlie@example.com",
+      phone: "",
+      upiId: "",
+    }));
+});
+
 test("All active group members can create & correct expenses; audit logs are strictly immutable", async () => {
   const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
   const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
