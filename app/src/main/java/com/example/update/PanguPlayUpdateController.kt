@@ -227,10 +227,10 @@ class PanguPlayUpdateController(
                         val releaseUrl = release.optString("html_url", GITHUB_RELEASES_URL)
                         val assets = release.optJSONArray("assets")
                         val hasApk = assets != null && (0 until assets.length()).any {
-                            assets.optJSONObject(it)?.optString("name")?.endsWith(".apk", ignoreCase = true) == true
+                            assets.optJSONObject(it)?.optString("name")?.let { name ->\n                                name.endsWith(".apk", ignoreCase = true) ||\n                                    (name.endsWith(".zip", ignoreCase = true) && name.contains("apk", ignoreCase = true))\n                            } == true
                         }
                         if (tag.isBlank() || !hasApk) {
-                            throw IllegalStateException("No APK asset is published in the latest Pangu release.")
+                            throw IllegalStateException("No APK or APK package is published in the latest Pangu release.")
                         }
                         Triple(tag, releaseUrl, compareVersions(tag, BuildConfig.VERSION_NAME) > 0)
                     } finally {
