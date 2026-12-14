@@ -961,6 +961,13 @@ private fun GroupMembersTab(
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
+                            if (member.email.isNotBlank()) {
+                                Text(
+                                    text = member.email,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
                         }
                         PanguAmountText(
                             text = PaiseFormatter.formatInr(closing, showPlusSign = true),
