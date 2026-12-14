@@ -551,7 +551,7 @@ fun ProfileTabScreen(
                     when (playUpdateState) {
                         is PlayUpdateUiState.Idle -> {
                             Text(
-                                text = "Pangu checks Google Play for Play Store installs and GitHub releases for APK installs. Your groups and sign-in remain on your device/account.",
+                                text = "Pangu checks Google Play for Play Store installs and GitHub releases for APK installs. Android confirms APK installation; existing data is preserved when the release uses the same signing certificate.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -562,7 +562,7 @@ fun ProfileTabScreen(
                                 horizontalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
                                 CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
-                                Text("Checking Google Play Store…", style = MaterialTheme.typography.bodySmall)
+                                Text("Checking Google Play and GitHub releases…", style = MaterialTheme.typography.bodySmall)
                             }
                         }
                         is PlayUpdateUiState.UpToDate -> {
