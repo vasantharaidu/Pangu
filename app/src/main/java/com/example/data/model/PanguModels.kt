@@ -104,6 +104,9 @@ data class PanguExpense(
     @DocumentId val id: String = "",
     val groupId: String = "",
     val cycleId: String = "",
+    val originalCycleId: String = "",
+    val expenseDateMillis: Long? = null,
+    val isLateEntry: Boolean = false,
     val title: String = "",
     val category: String = "Groceries",
     val amountPaise: Long = 0L,
@@ -127,7 +130,7 @@ data class PanguExpense(
         amountPaise = amountPaise,
         paidByMemberId = paidByMemberId,
         splitsPaise = parsedSplitsPaise(),
-        deleted = deleted
+        deleted = deleted || isLateEntry
     )
 }
 
