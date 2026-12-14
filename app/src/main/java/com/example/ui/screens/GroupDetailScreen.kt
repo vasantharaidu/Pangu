@@ -105,7 +105,7 @@ fun GroupDetailScreen(
     onSelectCycle: (String) -> Unit,
     onTriggerAutoRollover: (GroupDetailState) -> Unit,
     onManualCloseMonth: (GroupDetailState) -> Unit,
-    onCreateExpense: (title: String, category: String, amountPaise: Long, paidBy: String, splitType: String, splits: Map<String, Long>, notes: String) -> Unit,
+    onCreateExpense: (title: String, category: String, amountPaise: Long, paidBy: String, splitType: String, splits: Map<String, Long>, notes: String, expenseDateMillis: Long) -> Unit,
     onCorrectExpense: (expenseId: String, title: String, category: String, amountPaise: Long, paidBy: String, splitType: String, splits: Map<String, Long>, notes: String, reason: String) -> Unit,
     onDeleteExpense: (expenseId: String, reason: String) -> Unit,
     onInitiateSettlement: (fromId: String, toId: String, expectedPaise: Long, actualPaise: Long, method: String, upiId: String, txnId: String, note: String) -> Unit,
@@ -270,8 +270,8 @@ fun GroupDetailScreen(
             existingExpense = null,
             defaultPaidByMemberId = currentUserId,
             onDismiss = { showAddExpenseSheet = false },
-            onSave = { title, cat, paise, paidBy, splitType, splits, notes, _ ->
-                onCreateExpense(title, cat, paise, paidBy, splitType, splits, notes)
+            onSave = { title, cat, paise, paidBy, splitType, splits, notes, _, expenseDateMillis ->
+                onCreateExpense(title, cat, paise, paidBy, splitType, splits, notes, expenseDateMillis)
                 showAddExpenseSheet = false
             }
         )
@@ -285,7 +285,7 @@ fun GroupDetailScreen(
             existingExpense = targetEditExpense,
             defaultPaidByMemberId = targetEditExpense.paidByMemberId,
             onDismiss = { editingExpense = null },
-            onSave = { title, cat, paise, paidBy, splitType, splits, notes, reason ->
+            onSave = { title, cat, paise, paidBy, splitType, splits, notes, reason, _ ->
                 onCorrectExpense(targetEditExpense.id, title, cat, paise, paidBy, splitType, splits, notes, reason)
                 editingExpense = null
             }
