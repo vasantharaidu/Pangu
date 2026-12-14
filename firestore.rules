@@ -354,7 +354,10 @@ service cloud.firestore {
       match /invitations/{inviteId} {
         allow get: if isSignedIn() &&
                       isValidId(groupId) &&
-                      isActiveInvitation(groupId, inviteId);
+                      resource.data.groupId == groupId &&
+                      resource.data.active == true &&
+                      (resource.data.get('expiresAt', null) == null ||
+                       resource.data.expiresAt > request.time);
         allow list: if isSignedIn() &&
                        isValidId(groupId) &&
                        (request.auth.uid in get(/databases/$(database)/documents/groups/$(groupId)).data.memberUids);
