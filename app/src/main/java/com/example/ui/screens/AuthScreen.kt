@@ -264,6 +264,10 @@ fun AuthScreen(
                         scope = scope,
                         onAuthCancelled = {
                             isLoading = false
+                            diagnosticStatus = "Google credential flow was cancelled."
+                        },
+                        onAuthProgress = { stage ->
+                            diagnosticStatus = stage
                         }
                     )
                 },
