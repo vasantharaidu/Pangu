@@ -633,8 +633,8 @@ class PanguRepository(
                         "groupId" to groupId,
                         "cycleId" to cycleId,
                         "originalCycleId" to originalCycleId,
-                        "expenseDateMillis" to selectedExpenseDate,
-                        "isLateEntry" to isLateEntry,
+                        "expenseDateMillis" to selectedExpenseDate.toString(),
+                        "isLateEntry" to isLateEntry.toString(),
                         "title" to cleanTitle,
                         "category" to category.take(40),
                         "amountPaise" to amountPaise,
@@ -729,7 +729,7 @@ class PanguRepository(
                                 "originalCycleId" to originalCycleId,
                                 "postedCycleId" to cycleId,
                                 "amountPaise" to amountPaise.toString(),
-                                "memberDeltasPaise" to memberDeltas.mapValues { it.value.toString() }
+                                "memberDeltasPaise" to memberDeltas.entries.joinToString { "${it.key}:${it.value}" }
                             ),
                             memberUids = group.memberUids
                         ))
