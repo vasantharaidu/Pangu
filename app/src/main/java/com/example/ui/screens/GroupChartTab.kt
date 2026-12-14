@@ -90,8 +90,9 @@ fun GroupChartTab(detail: GroupDetailState) {
                                     .onFailure {
                                         Toast.makeText(context, it.message ?: "CSV export failed", Toast.LENGTH_LONG).show()
                                     }
-                            }
-                        ) { Text("Excel CSV") }
+                            },
+                            content = { Text("Excel CSV") }
+                        )
                         OutlinedButton(
                             onClick = {
                                 runCatching { PanguReportExporter.exportPdf(context, detail) }
@@ -101,8 +102,9 @@ fun GroupChartTab(detail: GroupDetailState) {
                                     .onFailure {
                                         Toast.makeText(context, it.message ?: "PDF export failed", Toast.LENGTH_LONG).show()
                                     }
-                            }
-                        ) { Text("PDF") }
+                            },
+                            content = { Text("PDF") }
+                        )
                     }
                 }
             }
