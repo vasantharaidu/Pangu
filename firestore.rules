@@ -61,6 +61,46 @@ service cloud.firestore {
              isValidTimestamp(data.updatedAt);
     }
 
+    function isActiveInvitation(groupId, inviteId) {
+      let invitePath = /databases/$(database)/documents/groups/$(groupId)/invitations/$(inviteId);
+      let inviteDoc = get(invitePath);
+      return exists(invitePath) &&
+             inviteDoc.data.groupId == groupId &&
+             inviteDoc.data.active == true &&
+             (inviteDoc.data.get('expiresAt', null) == null ||
+              inviteDoc.data.expiresAt > request.time);
+    }
+
+    function isInviteJoin(groupId) {
+      let joinPath = /databases/$(database)/documents/groups/$(groupId)/joinRequests/$(request.auth.uid);
+      let joinDoc = getAfter(joinPath);
+      let inviteId = joinDoc.data.inviteId;
+      let memberChanges = incoming().members.diff(existing().members).affectedKeys();
+      let balanceChanges = incoming().memberBalancesPaise.diff(existing().memberBalancesPaise).affectedKeys();
+      return existsAfter(joinPath) &&
+             joinDoc.data.uid == request.auth.uid &&
+             joinDoc.data.groupId == groupId &&
+             joinDoc.data.inviteId is string &&
+             isActiveInvitation(groupId, inviteId) &&
+             request.auth.uid in incoming().memberUids &&
+             !(request.auth.uid in existing().memberUids) &&
+             incoming().memberUids.size() == existing().memberUids.size() + 1 &&
+             incoming().memberUids.hasAll(existing().memberUids) &&
+             incoming().members.keys().hasAll(existing().members.keys()) &&
+             memberChanges.hasOnly([request.auth.uid]) &&
+             request.auth.uid in incoming().members &&
+             incoming().members[request.auth.uid].memberId == request.auth.uid &&
+             incoming().members[request.auth.uid].uid == request.auth.uid &&
+             incoming().members[request.auth.uid].name == joinDoc.data.displayName &&
+             incoming().members[request.auth.uid].email == joinDoc.data.email &&
+             incoming().members[request.auth.uid].phone == joinDoc.data.phone &&
+             incoming().members[request.auth.uid].upiId == joinDoc.data.upiId &&
+             incoming().members[request.auth.uid].active == true &&
+             balanceChanges.hasOnly([request.auth.uid]) &&
+             incoming().memberBalancesPaise[request.auth.uid] == 0 &&
+             incoming().openingBalancesByCycle == existing().openingBalancesByCycle;
+    }
+
     function isRosterAdditionOnly() {
       let memberChanges = incoming().members.diff(existing().members).affectedKeys();
       let balanceChanges = incoming().memberBalancesPaise.diff(existing().memberBalancesPaise).affectedKeys();
@@ -250,28 +290,37 @@ service cloud.firestore {
       allow update: if isSignedIn() &&
                        isValidId(groupId) &&
                        isValidGroup(incoming()) &&
-                       (request.auth.uid in existing().memberUids) &&
                        incoming().createdBy == existing().createdBy &&
                        incoming().createdAt == existing().createdAt &&
-                       incoming().currency == existing().currency && (
-                         // Action A: Ledger, Settlement, or Monthly Rollover update
-                         incoming().diff(existing()).affectedKeys().hasOnly([
-                           'memberBalancesPaise', 'processedTransactions', 'activeCycleId',
-                           'closedCycles', 'openingBalancesByCycle', 'updatedAt'
-                         ]) ||
-                         // Action B: Group metadata update (does not alter membership).
+                       incoming().currency == existing().currency &&
+                       (
                          (
-                           incoming().diff(existing()).affectedKeys().hasOnly([
-                             'name', 'description', 'updatedAt'
-                           ])
+                           request.auth.uid in existing().memberUids &&
+                           (
+                             // Action A: Ledger, Settlement, or Monthly Rollover update.
+                             incoming().diff(existing()).affectedKeys().hasOnly([
+                               'memberBalancesPaise', 'processedTransactions', 'activeCycleId',
+                               'closedCycles', 'openingBalancesByCycle', 'updatedAt'
+                             ]) ||
+                             // Action B: Group metadata update.
+                             incoming().diff(existing()).affectedKeys().hasOnly([
+                               'name', 'description', 'updatedAt'
+                             ]) ||
+                             // Action C: Add a manual member without changing existing identities.
+                             (
+                               incoming().diff(existing()).affectedKeys().hasOnly([
+                                 'members', 'memberBalancesPaise', 'updatedAt'
+                               ]) &&
+                               isRosterAdditionOnly()
+                             )
+                           )
                          ) ||
-                         // Action C: Existing members may add roster entries, but cannot
-                         // edit/remove existing identities or alter existing balances.
+                         // Action D: A verified signed-in invitee joins through an active reusable link.
                          (
                            incoming().diff(existing()).affectedKeys().hasOnly([
-                             'members', 'memberBalancesPaise', 'updatedAt'
+                             'memberUids', 'members', 'memberBalancesPaise', 'updatedAt'
                            ]) &&
-                           isRosterAdditionOnly()
+                           isInviteJoin(groupId)
                          )
                        );
 
@@ -298,6 +347,54 @@ service cloud.firestore {
                          incoming() == parentGroup().data.members[memberId];
 
         allow update, delete: if false;
+      }
+
+      // Reusable bearer invitations. The random document ID is the secret token.
+      // Only exact-token get is available to invitees; members can list active links.
+      match /invitations/{inviteId} {
+        allow get: if isSignedIn() &&
+                      isValidId(groupId) &&
+                      isActiveInvitation(groupId, inviteId);
+        allow list: if isSignedIn() &&
+                       isValidId(groupId) &&
+                       (request.auth.uid in get(/databases/$(database)/documents/groups/$(groupId)).data.memberUids);
+        allow create: if isSignedIn() &&
+                         isValidId(groupId) &&
+                         isValidId(inviteId) &&
+                         (request.auth.uid in get(/databases/$(database)/documents/groups/$(groupId)).data.memberUids) &&
+                         incoming().keys().hasOnly(['groupId', 'createdBy', 'active', 'createdAt', 'expiresAt']) &&
+                         incoming().groupId == groupId &&
+                         incoming().createdBy == request.auth.uid &&
+                         incoming().active == true;
+        allow update: if isSignedIn() &&
+                         (request.auth.uid in get(/databases/$(database)/documents/groups/$(groupId)).data.memberUids) &&
+                         existing().groupId == groupId &&
+                         existing().active == true &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['active']) &&
+                         incoming().active == false;
+        allow delete: if false;
+      }
+
+      // One immutable join request per authenticated UID and group.
+      // The group document update consumes it atomically using getAfter().
+      match /joinRequests/{uid} {
+        allow create: if isSignedIn() &&
+                         uid == request.auth.uid &&
+                         incoming().keys().hasOnly([
+                           'uid', 'groupId', 'inviteId', 'displayName', 'email', 'phone', 'upiId'
+                         ]) &&
+                         incoming().uid == request.auth.uid &&
+                         incoming().groupId == groupId &&
+                         isBoundedString(incoming().inviteId, 1, 128) &&
+                         isBoundedString(incoming().displayName, 1, 60) &&
+                         request.auth.token.email_verified == true &&
+                         incoming().email == request.auth.token.email &&
+                         isOptionalString(incoming(), 'phone', 20) &&
+                         isOptionalString(incoming(), 'upiId', 120) &&
+                         !(request.auth.uid in get(/databases/$(database)/documents/groups/$(groupId)).data.memberUids) &&
+                         isActiveInvitation(groupId, incoming().inviteId);
+        allow get: if isSignedIn() && uid == request.auth.uid;
+        allow list, update, delete: if false;
       }
 
       // 2b. Expenses Subcollection (All active members can create & correct)
