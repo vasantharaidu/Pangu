@@ -77,7 +77,9 @@ fun attemptAutoSignIn(
 
     scope.launch {
         try {
+            PanguDebugLog.record("AUTO_SIGN_IN", "Credential request started")
             val cred = credentialManager.getCredential(activity, request).credential
+            PanguDebugLog.record("AUTO_SIGN_IN", "Credential received: " + cred.type)
             if (cred is CustomCredential && cred.type == TYPE_GOOGLE_ID_TOKEN_CREDENTIAL) {
                 val token = GoogleIdTokenCredential.createFrom(cred.data).idToken
                 val authResult = Firebase.auth.signInWithCredential(
@@ -91,7 +93,8 @@ fun attemptAutoSignIn(
             }
         } catch (e: CancellationException) {
             throw e
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            PanguDebugLog.record("AUTO_SIGN_IN_ERROR", e.javaClass.simpleName + ": " + (e.message ?: "no message"))
             onUnauthenticated()
         }
     }
@@ -124,18 +127,24 @@ fun onGoogleSignInClicked(
 
     scope.launch {
         try {
+            PanguDebugLog.record("GOOGLE_SIGN_IN", "Interactive sign-in started")
             onAuthProgress("Opening Google account picker…")
+            PanguDebugLog.record("GOOGLE_SIGN_IN", "Opening Credential Manager account picker")
             val cred = credentialManager.getCredential(activity, request).credential
+            PanguDebugLog.record("GOOGLE_SIGN_IN", "Credential received: " + cred.type)
             onAuthProgress("Google credential received: " + cred.type)
             if (cred is CustomCredential && cred.type == TYPE_GOOGLE_ID_TOKEN_CREDENTIAL) {
+                PanguDebugLog.record("GOOGLE_SIGN_IN", "Google ID token credential parsed; token value omitted")
                 onAuthProgress("Google ID token received; contacting Firebase…")
                 val token = GoogleIdTokenCredential.createFrom(cred.data).idToken
+                PanguDebugLog.record("FIREBASE_AUTH", "signInWithCredential request started; credential value omitted")
                 onAuthProgress("Firebase sign-in request started…")
                 val authResult = Firebase.auth.signInWithCredential(
                     GoogleAuthProvider.getCredential(token, null)
                 ).await()
                 val signedInUser = authResult.user
                     ?: throw IllegalStateException("Firebase sign-in completed without a user")
+                PanguDebugLog.record("FIREBASE_AUTH", "Firebase sign-in succeeded")
                 onAuthProgress("Firebase accepted sign-in; opening Pangu…")
                 onAuthSuccess(signedInUser)
             } else {
@@ -143,6 +152,7 @@ fun onGoogleSignInClicked(
             }
         } catch (e: GetCredentialCancellationException) {
             Log.w("Auth", "Google Sign-In flow cancelled or dismissed: ${e.message}", e)
+            PanguDebugLog.record("GOOGLE_SIGN_IN_CANCELLED", e.javaClass.simpleName + ": " + (e.message ?: "no message"))
             onAuthCancelled()
             onAuthProgress(
                 "Credential cancellation: ${e.javaClass.simpleName}; " +
@@ -152,6 +162,7 @@ fun onGoogleSignInClicked(
             throw e
         } catch (e: Exception) {
             Log.e("Auth", "Google Sign-In failed", e)
+            PanguDebugLog.record("GOOGLE_SIGN_IN_ERROR", e.javaClass.simpleName + ": " + (e.message ?: "no message"))
             onAuthError(e.localizedMessage ?: "Sign in failed")
         }
     }
