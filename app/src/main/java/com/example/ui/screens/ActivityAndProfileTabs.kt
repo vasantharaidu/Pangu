@@ -306,7 +306,7 @@ fun ProfileTabScreen(
             }
         }
 
-        // 10-Theme PanguTheme System
+        // 12-Theme PanguTheme System (ColorOS 16 Liquid Glass + Classic Palettes)
         item {
             PanguCard(modifier = Modifier.fillMaxWidth()) {
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -314,7 +314,7 @@ fun ProfileTabScreen(
                         Icon(Icons.Rounded.Palette, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
                         Spacer(Modifier.width(8.dp))
                         Text(
-                            text = "10-Theme Pangu Palette",
+                            text = "Pangu Themes • Liquid Glass & Palettes",
                             style = MaterialTheme.typography.titleMedium
                         )
                     }

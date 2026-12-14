@@ -44,6 +44,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -58,6 +59,7 @@ import com.example.data.PanguFirestoreProvider
 import com.example.data.PanguPreferencesRepository
 import com.example.data.PanguRepository
 import com.example.ui.components.CreateGroupDialog
+import com.example.ui.components.PanguCard
 import com.example.ui.screens.ActivityTabScreen
 import com.example.ui.screens.AuthScreen
 import com.example.ui.screens.DeveloperDiagnosticsScreen
@@ -65,6 +67,11 @@ import com.example.ui.screens.GroupDetailScreen
 import com.example.ui.screens.GroupsTabScreen
 import com.example.ui.screens.HomeTabScreen
 import com.example.ui.screens.ProfileTabScreen
+import com.example.ui.theme.LiquidDockItem
+import com.example.ui.theme.LiquidGlassBackdrop
+import com.example.ui.theme.LiquidGlassBottomDock
+import com.example.ui.theme.LocalPanguLayout
+import com.example.ui.theme.LocalPanguTheme
 import com.example.ui.theme.PanguTheme
 import com.example.ui.viewmodel.PanguMainViewModel
 import com.example.ui.viewmodel.UiState
@@ -75,7 +82,6 @@ import com.example.worker.OverdueReminderWorker
 import com.google.firebase.Firebase
 import com.google.firebase.FirebaseApp
 import com.google.firebase.auth.FirebaseAuth
-import com.google.firebase.auth.FirebaseUser
 import com.google.firebase.auth.auth
 
 private data class PanguNavTab(
@@ -114,36 +120,38 @@ fun PanguAppRoot(
         theme = prefs.theme,
         layoutPreset = prefs.layoutPreset
     ) {
-        if (!firebaseReady) {
-            FirebaseConfigMissingScreen()
-        } else {
-            var currentUser by remember { mutableStateOf(Firebase.auth.currentUser) }
-            DisposableEffect(Unit) {
-                val listener = FirebaseAuth.AuthStateListener { auth ->
-                    currentUser = auth.currentUser
-                }
-                Firebase.auth.addAuthStateListener(listener)
-                onDispose { Firebase.auth.removeAuthStateListener(listener) }
-            }
-
-            val user = currentUser
-            if (user == null) {
-                AuthScreen(
-                    onAuthSuccess = { signedInUser: FirebaseUser -> currentUser = signedInUser }
-                )
+        LiquidGlassBackdrop {
+            if (!firebaseReady) {
+                FirebaseConfigMissingScreen()
             } else {
-                val uid = user.uid
-                key(uid) {
-                    AuthenticatedPanguShell(
-                        currentUserId = uid,
-                        userDisplayName = user.displayName ?: "Member",
-                        userEmail = user.email ?: "",
-                        playUpdateState = playUpdateState,
-                        onCheckPlayUpdate = onCheckPlayUpdate,
-                        onStartPlayUpdate = onStartPlayUpdate,
-                        onCompletePlayUpdate = onCompletePlayUpdate,
-                        onOpenPlayStore = onOpenPlayStore
+                var currentUser by remember { mutableStateOf(Firebase.auth.currentUser) }
+                DisposableEffect(Unit) {
+                    val listener = FirebaseAuth.AuthStateListener { auth ->
+                        currentUser = auth.currentUser
+                    }
+                    Firebase.auth.addAuthStateListener(listener)
+                    onDispose { Firebase.auth.removeAuthStateListener(listener) }
+                }
+
+                val user = currentUser
+                if (user == null) {
+                    AuthScreen(
+                        onAuthSuccess = { currentUser = Firebase.auth.currentUser }
                     )
+                } else {
+                    val uid = user.uid
+                    key(uid) {
+                        AuthenticatedPanguShell(
+                            currentUserId = uid,
+                            userDisplayName = user.displayName ?: "Member",
+                            userEmail = user.email ?: "",
+                            playUpdateState = playUpdateState,
+                            onCheckPlayUpdate = onCheckPlayUpdate,
+                            onStartPlayUpdate = onStartPlayUpdate,
+                            onCompletePlayUpdate = onCompletePlayUpdate,
+                            onOpenPlayStore = onOpenPlayStore
+                        )
+                    }
                 }
             }
         }
@@ -163,7 +171,7 @@ private fun FirebaseConfigMissingScreen() {
 
     Surface(
         modifier = Modifier.fillMaxSize(),
-        color = MaterialTheme.colorScheme.background
+        color = Color.Transparent
     ) {
         Box(
             modifier = Modifier
@@ -171,9 +179,9 @@ private fun FirebaseConfigMissingScreen() {
                 .padding(24.dp),
             contentAlignment = Alignment.Center
         ) {
-            Card(modifier = Modifier.fillMaxWidth()) {
+            PanguCard(modifier = Modifier.fillMaxWidth()) {
                 Column(
-                    modifier = Modifier.padding(24.dp),
+                    modifier = Modifier.padding(8.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
@@ -281,8 +289,14 @@ private fun AuthenticatedPanguShell(
         }
     }
 
+    val activeTheme = LocalPanguTheme.current
+    val activeLayout = LocalPanguLayout.current
+    val isGlassMode = activeLayout.isGlassStyle || activeTheme.isGlassTheme
+    val scaffoldContainer = if (isGlassMode) Color.Transparent else MaterialTheme.colorScheme.background
+
     if (showDiagnosticsScreen) {
         Scaffold(
+            containerColor = scaffoldContainer,
             snackbarHost = { SnackbarHost(snackbarHostState) }
         ) { _ ->
             DeveloperDiagnosticsScreen(
@@ -292,6 +306,7 @@ private fun AuthenticatedPanguShell(
         }
     } else if (selectedGroupId != null) {
         Scaffold(
+            containerColor = scaffoldContainer,
             snackbarHost = { SnackbarHost(snackbarHostState) }
         ) { _ ->
             when (val detailUi = groupDetailState) {
@@ -358,24 +373,43 @@ private fun AuthenticatedPanguShell(
             }
         }
     } else {
+        val dockItems = remember {
+            BOTTOM_TABS.map { tab ->
+                LiquidDockItem(
+                    label = tab.label,
+                    selectedIcon = tab.selectedIcon,
+                    unselectedIcon = tab.unselectedIcon,
+                    testTag = "bottom_tab_${tab.label.lowercase()}"
+                )
+            }
+        }
         Scaffold(
+            containerColor = scaffoldContainer,
             snackbarHost = { SnackbarHost(snackbarHostState) },
             bottomBar = {
-                NavigationBar {
-                    BOTTOM_TABS.forEachIndexed { idx, tab ->
-                        val selected = activeTabIndex == idx
-                        NavigationBarItem(
-                            selected = selected,
-                            onClick = { activeTabIndex = idx },
-                            icon = {
-                                Icon(
-                                    imageVector = if (selected) tab.selectedIcon else tab.unselectedIcon,
-                                    contentDescription = tab.label
-                                )
-                            },
-                            label = { Text(tab.label) },
-                            modifier = Modifier.testTag("bottom_tab_${tab.label.lowercase()}")
-                        )
+                if (isGlassMode) {
+                    LiquidGlassBottomDock(
+                        items = dockItems,
+                        selectedIndex = activeTabIndex,
+                        onSelect = { activeTabIndex = it }
+                    )
+                } else {
+                    NavigationBar {
+                        BOTTOM_TABS.forEachIndexed { idx, tab ->
+                            val selected = activeTabIndex == idx
+                            NavigationBarItem(
+                                selected = selected,
+                                onClick = { activeTabIndex = idx },
+                                icon = {
+                                    Icon(
+                                        imageVector = if (selected) tab.selectedIcon else tab.unselectedIcon,
+                                        contentDescription = tab.label
+                                    )
+                                },
+                                label = { Text(tab.label) },
+                                modifier = Modifier.testTag("bottom_tab_${tab.label.lowercase()}")
+                            )
+                        }
                     }
                 }
             }

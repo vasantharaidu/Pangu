@@ -17,8 +17,8 @@ import kotlinx.coroutines.flow.map
 private val Context.panguDataStore: DataStore<Preferences> by preferencesDataStore(name = "pangu_prefs")
 
 data class PanguUserPreferences(
-    val theme: PanguColorTheme = PanguColorTheme.PEACOCK_TEAL,
-    val layoutPreset: PanguLayoutPreset = PanguLayoutPreset.CLASSIC_LEDGER,
+    val theme: PanguColorTheme = PanguColorTheme.LIQUID_GLASS,
+    val layoutPreset: PanguLayoutPreset = PanguLayoutPreset.PILL_MODERN,
     val remindersEnabled: Boolean = true,
     val quietHoursEnabled: Boolean = true,
     val quietStartHour: Int = 22,

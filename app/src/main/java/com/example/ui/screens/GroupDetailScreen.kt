@@ -51,6 +51,7 @@ import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -78,6 +79,7 @@ import com.example.ui.components.PanguCard
 import com.example.ui.components.VariableSettlementSheet
 import com.example.ui.components.WhatsAppPreviewDialog
 import com.example.ui.theme.LocalPanguLayout
+import com.example.ui.theme.LocalPanguTheme
 import com.example.ui.theme.PanguAmountText
 import com.example.ui.theme.PanguCreditGreen
 import com.example.ui.theme.PanguCreditGreenContainer
@@ -135,10 +137,15 @@ fun GroupDetailScreen(
     val members = remember(detail.group.members) { detail.group.parsedMembers() }
     val membersById = remember(members) { members.associateBy { it.memberId } }
     val isViewingActiveCycle = detail.viewingCycleId == detail.group.activeCycleId
+    val isGlass = LocalPanguLayout.current.isGlassStyle || LocalPanguTheme.current.isGlassTheme
 
     Scaffold(
+        containerColor = if (isGlass) Color.Transparent else MaterialTheme.colorScheme.background,
         topBar = {
             TopAppBar(
+                colors = TopAppBarDefaults.topAppBarColors(
+                    containerColor = if (isGlass) Color.Transparent else MaterialTheme.colorScheme.surface
+                ),
                 title = {
                     Column {
                         Text(
@@ -189,6 +196,7 @@ fun GroupDetailScreen(
             // 5-Tab Group Details Strip: Overview, Activity, Member, Chat, Chart
             ScrollableTabRow(
                 selectedTabIndex = selectedTabIndex,
+                containerColor = if (isGlass) Color.Transparent else MaterialTheme.colorScheme.surface,
                 edgePadding = 12.dp
             ) {
                 GROUP_TABS.forEachIndexed { idx, title ->

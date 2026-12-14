@@ -21,20 +21,162 @@ enum class PanguColorTheme(
     val tamilSubtitle: String,
     val swatchPrimary: Color,
     val swatchAccent: Color,
-    val isDark: Boolean
+    val isDark: Boolean,
+    val isGlassTheme: Boolean,
+    val glassOrbColors: Triple<Color, Color, Color>
 ) {
-    PEACOCK_TEAL("Peacock Teal", "மயில் நீலம்", Color(0xFF0F3D3E), Color(0xFFF59E0B), false),
-    MARIGOLD_WARMTH("Marigold", "சாமந்தி", Color(0xFFB45309), Color(0xFF0F766E), false),
-    MALABAR_EMERALD("Malabar Jade", "மலபார் பச்சை", Color(0xFF065F46), Color(0xFFEA580C), false),
-    KANCHI_SILK("Kanchi Silk", "காஞ்சி பட்டு", Color(0xFF881337), Color(0xFFD97706), false),
-    INDIGO_LEDGER("Madras Indigo", "நீலக் கணக்கு", Color(0xFF1E3A8A), Color(0xFF0EA5E9), false),
-    CHOLA_BRONZE("Chola Bronze", "சோழ வெண்கலம்", Color(0xFF5C3D2E), Color(0xFFC27803), false),
-    LOTUS_ROSE("Lotus Rose", "தாமரை", Color(0xFF9D174D), Color(0xFF0D9488), false),
-    PAPER_MINIMAL("Ivory Ledger", "காகித ஏடு", Color(0xFF18181B), Color(0xFF059669), false),
-    DECCAN_SLATE("Deccan Slate", "இருள் தளம்", Color(0xFF34D399), Color(0xFFFBBF24), true),
-    MIDNIGHT_JADE("Midnight Jade", "இரவு பச்சை", Color(0xFF2DD4BF), Color(0xFFF59E0B), true);
+    LIQUID_GLASS(
+        displayName = "Liquid Glass",
+        tamilSubtitle = "திரவக் கண்ணாடி",
+        swatchPrimary = Color(0xFF0A66FF),
+        swatchAccent = Color(0xFF06B6D4),
+        isDark = false,
+        isGlassTheme = true,
+        glassOrbColors = Triple(Color(0xFF60A5FA), Color(0xFF2DD4BF), Color(0xFFA78BFA))
+    ),
+    AURORA_GLASS(
+        displayName = "Aurora Glass",
+        tamilSubtitle = "இருள் கண்ணாடி",
+        swatchPrimary = Color(0xFF38BDF8),
+        swatchAccent = Color(0xFF818CF8),
+        isDark = true,
+        isGlassTheme = true,
+        glassOrbColors = Triple(Color(0xFF0284C7), Color(0xFF6366F1), Color(0xFF14B8A6))
+    ),
+    PEACOCK_TEAL(
+        displayName = "Peacock Teal",
+        tamilSubtitle = "மயில் நீலம்",
+        swatchPrimary = Color(0xFF0F3D3E),
+        swatchAccent = Color(0xFFF59E0B),
+        isDark = false,
+        isGlassTheme = false,
+        glassOrbColors = Triple(Color(0xFF14B8A6), Color(0xFFF59E0B), Color(0xFF0F766E))
+    ),
+    MARIGOLD_WARMTH(
+        displayName = "Marigold",
+        tamilSubtitle = "சாமந்தி",
+        swatchPrimary = Color(0xFFB45309),
+        swatchAccent = Color(0xFF0F766E),
+        isDark = false,
+        isGlassTheme = false,
+        glassOrbColors = Triple(Color(0xFFF59E0B), Color(0xFF14B8A6), Color(0xFFFB923C))
+    ),
+    MALABAR_EMERALD(
+        displayName = "Malabar Jade",
+        tamilSubtitle = "மலபார் பச்சை",
+        swatchPrimary = Color(0xFF065F46),
+        swatchAccent = Color(0xFFEA580C),
+        isDark = false,
+        isGlassTheme = false,
+        glassOrbColors = Triple(Color(0xFF10B981), Color(0xFFF97316), Color(0xFF34D399))
+    ),
+    KANCHI_SILK(
+        displayName = "Kanchi Silk",
+        tamilSubtitle = "காஞ்சி பட்டு",
+        swatchPrimary = Color(0xFF881337),
+        swatchAccent = Color(0xFFD97706),
+        isDark = false,
+        isGlassTheme = false,
+        glassOrbColors = Triple(Color(0xFFF43F5E), Color(0xFFF59E0B), Color(0xFFEC4899))
+    ),
+    INDIGO_LEDGER(
+        displayName = "Madras Indigo",
+        tamilSubtitle = "நீலக் கணக்கு",
+        swatchPrimary = Color(0xFF1E3A8A),
+        swatchAccent = Color(0xFF0EA5E9),
+        isDark = false,
+        isGlassTheme = false,
+        glassOrbColors = Triple(Color(0xFF3B82F6), Color(0xFF06B6D4), Color(0xFF6366F1))
+    ),
+    CHOLA_BRONZE(
+        displayName = "Chola Bronze",
+        tamilSubtitle = "சோழ வெண்கலம்",
+        swatchPrimary = Color(0xFF5C3D2E),
+        swatchAccent = Color(0xFFC27803),
+        isDark = false,
+        isGlassTheme = false,
+        glassOrbColors = Triple(Color(0xFFD97706), Color(0xFFA16207), Color(0xFF78716C))
+    ),
+    LOTUS_ROSE(
+        displayName = "Lotus Rose",
+        tamilSubtitle = "தாமரை",
+        swatchPrimary = Color(0xFF9D174D),
+        swatchAccent = Color(0xFF0D9488),
+        isDark = false,
+        isGlassTheme = false,
+        glassOrbColors = Triple(Color(0xFFEC4899), Color(0xFF14B8A6), Color(0xFFF472B6))
+    ),
+    PAPER_MINIMAL(
+        displayName = "Ivory Ledger",
+        tamilSubtitle = "காகித ஏடு",
+        swatchPrimary = Color(0xFF18181B),
+        swatchAccent = Color(0xFF059669),
+        isDark = false,
+        isGlassTheme = false,
+        glassOrbColors = Triple(Color(0xFF94A3B8), Color(0xFF10B981), Color(0xFFCBD5E1))
+    ),
+    DECCAN_SLATE(
+        displayName = "Deccan Slate",
+        tamilSubtitle = "இருள் தளம்",
+        swatchPrimary = Color(0xFF34D399),
+        swatchAccent = Color(0xFFFBBF24),
+        isDark = true,
+        isGlassTheme = false,
+        glassOrbColors = Triple(Color(0xFF10B981), Color(0xFFF59E0B), Color(0xFF0EA5E9))
+    ),
+    MIDNIGHT_JADE(
+        displayName = "Midnight Jade",
+        tamilSubtitle = "இரவு பச்சை",
+        swatchPrimary = Color(0xFF2DD4BF),
+        swatchAccent = Color(0xFFF59E0B),
+        isDark = true,
+        isGlassTheme = false,
+        glassOrbColors = Triple(Color(0xFF14B8A6), Color(0xFF0EA5E9), Color(0xFFF59E0B))
+    );
 
     fun toColorScheme(): ColorScheme = when (this) {
+        LIQUID_GLASS -> lightColorScheme(
+            primary = Color(0xFF0A66FF),
+            onPrimary = Color(0xFFFFFFFF),
+            primaryContainer = Color(0xFFDCEBFF),
+            onPrimaryContainer = Color(0xFF002664),
+            secondary = Color(0xFF0891B2),
+            onSecondary = Color(0xFFFFFFFF),
+            secondaryContainer = Color(0xFFCFFAFE),
+            onSecondaryContainer = Color(0xFF083344),
+            tertiary = Color(0xFF6D28D9),
+            onTertiary = Color(0xFFFFFFFF),
+            background = Color(0xFFEEF4FC),
+            onBackground = Color(0xFF0B172A),
+            surface = Color(0xFFFFFFFF),
+            onSurface = Color(0xFF0B172A),
+            surfaceVariant = Color(0xFFE1ECF9),
+            onSurfaceVariant = Color(0xFF42556E),
+            outline = Color(0xFFBBD0EA),
+            error = PanguDeficitCoral,
+            errorContainer = PanguDeficitCoralContainer
+        )
+        AURORA_GLASS -> darkColorScheme(
+            primary = Color(0xFF38BDF8),
+            onPrimary = Color(0xFF022233),
+            primaryContainer = Color(0xFF0C3B5E),
+            onPrimaryContainer = Color(0xFFBAE6FD),
+            secondary = Color(0xFF818CF8),
+            onSecondary = Color(0xFF12153E),
+            secondaryContainer = Color(0xFF292E6B),
+            onSecondaryContainer = Color(0xFFE0E7FF),
+            tertiary = Color(0xFF2DD4BF),
+            onTertiary = Color(0xFF042F2E),
+            background = Color(0xFF070D17),
+            onBackground = Color(0xFFF0F6FF),
+            surface = Color(0xFF111C2D),
+            onSurface = Color(0xFFF0F6FF),
+            surfaceVariant = Color(0xFF1A2940),
+            onSurfaceVariant = Color(0xFF9DB4D0),
+            outline = Color(0xFF324866),
+            error = Color(0xFFF87171),
+            errorContainer = Color(0xFF5B1B1B)
+        )
         PEACOCK_TEAL -> lightColorScheme(
             primary = Color(0xFF0F3D3E),
             onPrimary = Color(0xFFFFFBEB),
@@ -213,6 +355,6 @@ enum class PanguColorTheme(
 
     companion object {
         fun fromNameOrDefault(name: String?): PanguColorTheme =
-            entries.firstOrNull { it.name == name } ?: PEACOCK_TEAL
+            entries.firstOrNull { it.name == name } ?: LIQUID_GLASS
     }
 }

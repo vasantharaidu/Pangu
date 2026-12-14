@@ -45,7 +45,9 @@ import com.example.data.model.ActivityAuditLog
 import com.example.data.model.AuditActionType
 import com.example.domain.accounting.MonthlyRolloverManager
 import com.example.ui.theme.JetBrainsMonoFamily
+import com.example.ui.theme.LiquidGlassSurface
 import com.example.ui.theme.LocalPanguLayout
+import com.example.ui.theme.LocalPanguTheme
 import com.example.ui.theme.PanguCreditGreen
 import com.example.ui.theme.PanguCreditGreenContainer
 import com.example.ui.theme.PanguDeficitCoral
@@ -66,7 +68,25 @@ fun PanguCard(
     content: @Composable () -> Unit
 ) {
     val layout = LocalPanguLayout.current
+    val theme = LocalPanguTheme.current
+    val isGlass = layout.isGlassStyle || theme.isGlassTheme
     val shape = RoundedCornerShape(layout.cardCornerRadius)
+
+    if (isGlass) {
+        val customTint = if (containerColor == MaterialTheme.colorScheme.surface) null else containerColor
+        LiquidGlassSurface(
+            modifier = modifier,
+            shape = shape,
+            tintColor = customTint,
+            elevation = if (layout.cardElevation > 0.dp) layout.cardElevation else 8.dp,
+            onClick = onClick,
+            contentPadding = layout.cardPadding
+        ) {
+            content()
+        }
+        return
+    }
+
     val border = if (layout.borderWidth > 0.dp) {
         BorderStroke(layout.borderWidth, MaterialTheme.colorScheme.outline.copy(alpha = 0.45f))
     } else null

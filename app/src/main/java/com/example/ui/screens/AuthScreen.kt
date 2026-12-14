@@ -1,7 +1,9 @@
 package com.example.ui.screens
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -34,9 +36,8 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -50,49 +51,46 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
-import android.content.Intent
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.credentials.CredentialManager
 import com.example.R
+import com.example.auth.attemptAutoSignIn
 import com.example.auth.onGoogleSignInClicked
-import com.example.auth.PanguDebugLog
-import com.google.firebase.Firebase
-import com.google.firebase.auth.FirebaseAuth
-import com.google.firebase.auth.FirebaseUser
-import com.google.firebase.auth.auth
+import com.example.ui.theme.LiquidGlassSurface
+import com.example.ui.theme.LocalPanguLayout
+import com.example.ui.theme.LocalPanguTheme
 
 @Composable
 fun AuthScreen(
-    onAuthSuccess: (FirebaseUser) -> Unit
+    onAuthSuccess: () -> Unit
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val credentialManager = remember(context) { CredentialManager.create(context) }
+    val theme = LocalPanguTheme.current
+    val layout = LocalPanguLayout.current
+    val isGlass = layout.isGlassStyle || theme.isGlassTheme
 
     var isLoading by remember { mutableStateOf(false) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
-    var diagnosticStatus by remember { mutableStateOf("Waiting for Firebase auth state…") }
 
-    DisposableEffect(Unit) {
-        PanguDebugLog.record("APP_SCREEN", "Authentication screen displayed")
-        val listener = FirebaseAuth.AuthStateListener { auth ->
-            val user = auth.currentUser
-            PanguDebugLog.record("FIREBASE_AUTH_STATE", if (user == null) "currentUser is null" else "currentUser is present")
-            diagnosticStatus = if (user == null) {
-                "Firebase currentUser: NULL (signed out)"
-            } else {
-                "Firebase currentUser: PRESENT (uid " + user.uid.take(8) + "…)"
-            }
-        }
-        Firebase.auth.addAuthStateListener(listener)
-        onDispose { Firebase.auth.removeAuthStateListener(listener) }
+    LaunchedEffect(Unit) {
+        attemptAutoSignIn(
+            context = context,
+            credentialManager = credentialManager,
+            onAuthSuccess = onAuthSuccess,
+            onUnauthenticated = { /* Wait for interactive button tap */ },
+            scope = scope
+        )
     }
 
-    Box(
-        modifier = Modifier
+    val rootModifier = if (isGlass) {
+        Modifier.fillMaxSize()
+    } else {
+        Modifier
             .fillMaxSize()
             .background(
                 Brush.verticalGradient(
@@ -104,7 +102,9 @@ fun AuthScreen(
                     endY = 950f
                 )
             )
-    ) {
+    }
+
+    Box(modifier = rootModifier) {
         Column(
             modifier = Modifier
                 .fillMaxSize()
@@ -118,11 +118,24 @@ fun AuthScreen(
         ) {
             Spacer(Modifier.height(12.dp))
 
-            // Tamil Brand Emblem + Banner
+            // Tamil Brand Emblem + Banner with ColorOS 16 specular glass rim
+            val bannerShape = RoundedCornerShape(28.dp)
             Card(
-                shape = RoundedCornerShape(26.dp),
-                colors = CardDefaults.cardColors(containerColor = Color(0xFF0F3D3E)),
-                elevation = CardDefaults.cardElevation(defaultElevation = 6.dp),
+                shape = bannerShape,
+                colors = CardDefaults.cardColors(containerColor = Color(0xFF0E293B)),
+                elevation = CardDefaults.cardElevation(defaultElevation = if (isGlass) 12.dp else 6.dp),
+                border = if (isGlass) {
+                    BorderStroke(
+                        1.4.dp,
+                        Brush.linearGradient(
+                            listOf(
+                                Color.White.copy(alpha = 0.85f),
+                                MaterialTheme.colorScheme.primary.copy(alpha = 0.40f),
+                                Color.White.copy(alpha = 0.25f)
+                            )
+                        )
+                    )
+                } else null,
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Box(modifier = Modifier.fillMaxWidth()) {
@@ -132,17 +145,17 @@ fun AuthScreen(
                         contentScale = ContentScale.Crop,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(180.dp)
+                            .height(188.dp)
                     )
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(180.dp)
+                            .height(188.dp)
                             .background(
                                 Brush.verticalGradient(
                                     colors = listOf(
-                                        Color(0x330F3D3E),
-                                        Color(0xE60F3D3E)
+                                        Color(0x2A0B2235),
+                                        Color(0xE80A1E2F)
                                     )
                                 )
                             )
@@ -150,7 +163,7 @@ fun AuthScreen(
                     Row(
                         modifier = Modifier
                             .align(Alignment.BottomStart)
-                            .padding(16.dp),
+                            .padding(18.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Image(
@@ -158,7 +171,12 @@ fun AuthScreen(
                             contentDescription = "Pangu Tamil logo",
                             modifier = Modifier
                                 .size(64.dp)
-                                .clip(RoundedCornerShape(16.dp))
+                                .clip(RoundedCornerShape(18.dp))
+                                .border(
+                                    width = 1.2.dp,
+                                    color = Color.White.copy(alpha = 0.55f),
+                                    shape = RoundedCornerShape(18.dp)
+                                )
                         )
                         Spacer(Modifier.width(14.dp))
                         Column {
@@ -171,7 +189,7 @@ fun AuthScreen(
                             Text(
                                 text = "Precision INR Group Accounting",
                                 style = MaterialTheme.typography.bodyMedium,
-                                color = Color(0xFFFDE68A)
+                                color = Color(0xFFBFE9FF)
                             )
                         }
                     }
@@ -180,42 +198,26 @@ fun AuthScreen(
 
             Spacer(Modifier.height(20.dp))
 
-            // Highlights Card
-            Surface(
-                shape = RoundedCornerShape(22.dp),
-                color = MaterialTheme.colorScheme.surface,
-                tonalElevation = 2.dp,
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Column(
-                    modifier = Modifier.padding(20.dp),
-                    verticalArrangement = Arrangement.spacedBy(14.dp)
+            // Frosted Liquid Glass Highlights Card
+            if (isGlass) {
+                LiquidGlassSurface(
+                    shape = RoundedCornerShape(26.dp),
+                    elevation = 10.dp,
+                    contentPadding = 20.dp,
+                    modifier = Modifier.fillMaxWidth()
                 ) {
-                    Text(
-                        text = "Built for transparent group finances",
-                        style = MaterialTheme.typography.titleLarge,
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
-                    AuthFeatureRow(
-                        icon = Icons.Rounded.AccountBalanceWallet,
-                        title = "Variable UPI & Excess/Deficit Math",
-                        subtitle = "Exact Long-paise ledger with pending vs confirmed separation."
-                    )
-                    AuthFeatureRow(
-                        icon = Icons.Rounded.Autorenew,
-                        title = "Monthly Carry-Forward Engine",
-                        subtitle = "Zero-sum verified YYYY-MM rollovers to next month."
-                    )
-                    AuthFeatureRow(
-                        icon = Icons.Rounded.NotificationsActive,
-                        title = "+91 WhatsApp Nudges & Auto-Reminders",
-                        subtitle = "Quiet-hour aware checks with 1-tap WhatsApp payment reminders."
-                    )
-                    AuthFeatureRow(
-                        icon = Icons.Rounded.HistoryEdu,
-                        title = "All-Member Corrections & Audit Trail",
-                        subtitle = "Immutable Before → After diffs on every change."
-                    )
+                    AuthHighlightsContent()
+                }
+            } else {
+                Surface(
+                    shape = RoundedCornerShape(22.dp),
+                    color = MaterialTheme.colorScheme.surface,
+                    tonalElevation = 2.dp,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Box(modifier = Modifier.padding(20.dp)) {
+                        AuthHighlightsContent()
+                    }
                 }
             }
 
@@ -223,7 +225,7 @@ fun AuthScreen(
 
             if (errorMessage != null) {
                 Surface(
-                    shape = RoundedCornerShape(14.dp),
+                    shape = RoundedCornerShape(16.dp),
                     color = MaterialTheme.colorScheme.errorContainer,
                     modifier = Modifier
                         .fillMaxWidth()
@@ -245,10 +247,9 @@ fun AuthScreen(
                     onGoogleSignInClicked(
                         context = context,
                         credentialManager = credentialManager,
-                        onAuthSuccess = { signedInUser ->
+                        onAuthSuccess = {
                             isLoading = false
-                            diagnosticStatus = "Firebase success callback received (uid " + signedInUser.uid.take(8) + "…)"
-                            onAuthSuccess(signedInUser)
+                            onAuthSuccess()
                         },
                         onAuthError = { msg ->
                             isLoading = false
@@ -256,19 +257,18 @@ fun AuthScreen(
                         },
                         scope = scope,
                         onAuthCancelled = {
-                            // Keep the detailed cancellation diagnostic supplied by onAuthProgress.
                             isLoading = false
-                        },
-                        onAuthProgress = { stage ->
-                            diagnosticStatus = stage
                         }
                     )
                 },
                 enabled = !isLoading,
-                shape = RoundedCornerShape(16.dp),
+                shape = RoundedCornerShape(if (isGlass) 28.dp else 16.dp),
                 colors = ButtonDefaults.buttonColors(
                     containerColor = MaterialTheme.colorScheme.primary,
                     contentColor = MaterialTheme.colorScheme.onPrimary
+                ),
+                elevation = ButtonDefaults.buttonElevation(
+                    defaultElevation = if (isGlass) 8.dp else 2.dp
                 ),
                 modifier = Modifier
                     .fillMaxWidth()
@@ -296,31 +296,43 @@ fun AuthScreen(
 
             Spacer(Modifier.height(12.dp))
             Text(
-                text = "DEBUG: $diagnosticStatus",
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-            TextButton(
-                onClick = {
-                    PanguDebugLog.record("LOG_EXPORT", "User requested diagnostic export")
-                    val sendIntent = Intent(Intent.ACTION_SEND).apply {
-                        type = "text/plain"
-                        putExtra(Intent.EXTRA_SUBJECT, "Pangu diagnostic logs")
-                        putExtra(Intent.EXTRA_TEXT, PanguDebugLog.exportText())
-                    }
-                    context.startActivity(Intent.createChooser(sendIntent, "Share Pangu diagnostic logs"))
-                },
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Text("Export Debug Logs")
-            }
-            Text(
                 text = "Synced securely with Cloud Firestore & offline cache",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
             Spacer(Modifier.height(16.dp))
         }
+    }
+}
+
+@Composable
+private fun AuthHighlightsContent() {
+    Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+        Text(
+            text = "Built for transparent group finances",
+            style = MaterialTheme.typography.titleLarge,
+            color = MaterialTheme.colorScheme.onSurface
+        )
+        AuthFeatureRow(
+            icon = Icons.Rounded.AccountBalanceWallet,
+            title = "Variable UPI & Excess/Deficit Math",
+            subtitle = "Exact Long-paise ledger with pending vs confirmed separation."
+        )
+        AuthFeatureRow(
+            icon = Icons.Rounded.Autorenew,
+            title = "Monthly Carry-Forward Engine",
+            subtitle = "Zero-sum verified YYYY-MM rollovers to next month."
+        )
+        AuthFeatureRow(
+            icon = Icons.Rounded.NotificationsActive,
+            title = "+91 WhatsApp Nudges & Auto-Reminders",
+            subtitle = "Quiet-hour aware checks with 1-tap WhatsApp payment reminders."
+        )
+        AuthFeatureRow(
+            icon = Icons.Rounded.HistoryEdu,
+            title = "All-Member Corrections & Audit Trail",
+            subtitle = "Immutable Before → After diffs on every change."
+        )
     }
 }
 

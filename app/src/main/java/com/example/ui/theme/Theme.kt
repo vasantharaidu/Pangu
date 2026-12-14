@@ -26,8 +26,19 @@ enum class PanguLayoutPreset(
     val cardPadding: Dp,
     val itemSpacing: Dp,
     val cardElevation: Dp,
-    val borderWidth: Dp
+    val borderWidth: Dp,
+    val isGlassStyle: Boolean = false
 ) {
+    PILL_MODERN(
+        displayName = "Liquid Glass (ColorOS 16)",
+        description = "Frosted luminous glass cards, specular rims & floating dock",
+        cardCornerRadius = 26.dp,
+        cardPadding = 16.dp,
+        itemSpacing = 12.dp,
+        cardElevation = 6.dp,
+        borderWidth = 1.2.dp,
+        isGlassStyle = true
+    ),
     CLASSIC_LEDGER(
         displayName = "Classic Ledger",
         description = "Balanced cards & crisp section rhythm",
@@ -55,15 +66,6 @@ enum class PanguLayoutPreset(
         cardElevation = 3.dp,
         borderWidth = 0.5.dp
     ),
-    PILL_MODERN(
-        displayName = "Pill Modern",
-        description = "Soft capsule containers & tactile chips",
-        cardCornerRadius = 28.dp,
-        cardPadding = 16.dp,
-        itemSpacing = 12.dp,
-        cardElevation = 2.dp,
-        borderWidth = 0.dp
-    ),
     SWISS_GRID(
         displayName = "Swiss Grid",
         description = "Sharp architectural borders, zero shadow",
@@ -76,17 +78,17 @@ enum class PanguLayoutPreset(
 
     companion object {
         fun fromNameOrDefault(name: String?): PanguLayoutPreset =
-            entries.firstOrNull { it.name == name } ?: CLASSIC_LEDGER
+            entries.firstOrNull { it.name == name } ?: PILL_MODERN
     }
 }
 
-val LocalPanguLayout = staticCompositionLocalOf { PanguLayoutPreset.CLASSIC_LEDGER }
-val LocalPanguTheme = staticCompositionLocalOf { PanguColorTheme.PEACOCK_TEAL }
+val LocalPanguLayout = staticCompositionLocalOf { PanguLayoutPreset.PILL_MODERN }
+val LocalPanguTheme = staticCompositionLocalOf { PanguColorTheme.LIQUID_GLASS }
 
 @Composable
 fun PanguTheme(
-    theme: PanguColorTheme = PanguColorTheme.PEACOCK_TEAL,
-    layoutPreset: PanguLayoutPreset = PanguLayoutPreset.CLASSIC_LEDGER,
+    theme: PanguColorTheme = PanguColorTheme.LIQUID_GLASS,
+    layoutPreset: PanguLayoutPreset = PanguLayoutPreset.PILL_MODERN,
     content: @Composable () -> Unit
 ) {
     val view = LocalView.current

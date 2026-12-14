@@ -109,8 +109,8 @@ class PanguRepository(
                     "notificationsEnabled" to true,
                     "quietStartHour" to 22,
                     "quietEndHour" to 8,
-                    "selectedTheme" to "PEACOCK_TEAL",
-                    "selectedLayout" to "CLASSIC_LEDGER",
+                    "selectedTheme" to "LIQUID_GLASS",
+                    "selectedLayout" to "PILL_MODERN",
                     "createdAt" to FieldValue.serverTimestamp(),
                     "updatedAt" to FieldValue.serverTimestamp()
                 )

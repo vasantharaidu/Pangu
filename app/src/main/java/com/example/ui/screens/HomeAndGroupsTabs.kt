@@ -1,7 +1,9 @@
 package com.example.ui.screens
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -41,6 +43,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
@@ -53,7 +58,9 @@ import com.example.data.model.PanguSettlement
 import com.example.domain.accounting.MonthlyRolloverManager
 import com.example.domain.accounting.PaiseFormatter
 import com.example.ui.components.PanguCard
+import com.example.ui.theme.LiquidGlassPill
 import com.example.ui.theme.LocalPanguLayout
+import com.example.ui.theme.LocalPanguTheme
 import com.example.ui.theme.PanguAmountText
 import com.example.ui.theme.PanguCreditGreen
 import com.example.ui.theme.PanguCreditGreenContainer
@@ -74,6 +81,8 @@ fun HomeTabScreen(
     onConfirmPendingSettlement: (groupId: String, settlementId: String) -> Unit
 ) {
     val layout = LocalPanguLayout.current
+    val theme = LocalPanguTheme.current
+    val isGlass = layout.isGlassStyle || theme.isGlassTheme
     val currentCycle = remember { MonthlyRolloverManager.currentCycleId() }
 
     val groups = (groupsState as? UiState.Success)?.data.orEmpty()
@@ -105,7 +114,7 @@ fun HomeTabScreen(
                         contentDescription = "Pangu Tamil logo",
                         modifier = Modifier
                             .size(44.dp)
-                            .clip(RoundedCornerShape(12.dp))
+                            .clip(RoundedCornerShape(14.dp))
                     )
                     Spacer(Modifier.width(12.dp))
                     Column {
@@ -122,93 +131,166 @@ fun HomeTabScreen(
                         )
                     }
                 }
-                Surface(
-                    shape = RoundedCornerShape(50),
-                    color = MaterialTheme.colorScheme.primaryContainer
-                ) {
-                    Text(
-                        text = MonthlyRolloverManager.formatCycleLabel(currentCycle),
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onPrimaryContainer,
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
-                    )
+                if (isGlass) {
+                    LiquidGlassPill {
+                        Text(
+                            text = MonthlyRolloverManager.formatCycleLabel(currentCycle),
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.primary,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                } else {
+                    Surface(
+                        shape = RoundedCornerShape(50),
+                        color = MaterialTheme.colorScheme.primaryContainer
+                    ) {
+                        Text(
+                            text = MonthlyRolloverManager.formatCycleLabel(currentCycle),
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onPrimaryContainer,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                        )
+                    }
                 }
             }
         }
 
-        // Hero Net Balance Card
+        // Hero Net Balance Card (ColorOS 16 Luminous Refractive Glass Card)
         item {
-            Surface(
-                shape = RoundedCornerShape(layout.cardCornerRadius + 4.dp),
-                color = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .background(
-                            Brush.linearGradient(
-                                colors = listOf(
-                                    MaterialTheme.colorScheme.primary,
-                                    MaterialTheme.colorScheme.primary.copy(alpha = 0.84f)
-                                )
+            val heroShape = RoundedCornerShape(layout.cardCornerRadius + 4.dp)
+            val heroPrimary = MaterialTheme.colorScheme.primary
+            val heroSecondary = MaterialTheme.colorScheme.secondary
+            val heroGradient = if (isGlass) {
+                Brush.linearGradient(
+                    colors = listOf(
+                        heroPrimary.copy(alpha = 0.92f),
+                        heroSecondary.copy(alpha = 0.84f),
+                        heroPrimary.copy(alpha = 0.78f)
+                    )
+                )
+            } else {
+                Brush.linearGradient(
+                    colors = listOf(
+                        heroPrimary,
+                        heroPrimary.copy(alpha = 0.84f)
+                    )
+                )
+            }
+            val heroBorder = if (isGlass) {
+                BorderStroke(
+                    width = 1.4.dp,
+                    brush = Brush.linearGradient(
+                        listOf(
+                            Color.White.copy(alpha = 0.80f),
+                            Color.White.copy(alpha = 0.25f),
+                            Color.White.copy(alpha = 0.55f)
+                        )
+                    )
+                )
+            } else null
+
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .then(
+                        if (isGlass) {
+                            Modifier.shadow(
+                                elevation = 16.dp,
+                                shape = heroShape,
+                                ambientColor = heroPrimary.copy(alpha = 0.36f),
+                                spotColor = heroPrimary.copy(alpha = 0.36f)
                             )
-                        )
-                        .padding(20.dp)
-                ) {
-                    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                        Text(
-                            text = "NET LEDGER POSITION (INR)",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.78f)
-                        )
-                        PanguAmountText(
-                            text = PaiseFormatter.formatInr(netPositionPaise, showPlusSign = true),
-                            style = MaterialTheme.typography.displayLarge,
-                            color = MaterialTheme.colorScheme.onPrimary,
-                            fontWeight = FontWeight.Bold
-                        )
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        } else Modifier
+                    )
+                    .clip(heroShape)
+                    .background(heroGradient)
+                    .drawBehind {
+                        if (isGlass) {
+                            // Top-left luminous caustic specular highlight
+                            drawCircle(
+                                brush = Brush.radialGradient(
+                                    colors = listOf(Color.White.copy(alpha = 0.26f), Color.Transparent),
+                                    center = Offset(size.width * 0.16f, size.height * 0.08f),
+                                    radius = size.width * 0.58f
+                                ),
+                                radius = size.width * 0.58f,
+                                center = Offset(size.width * 0.16f, size.height * 0.08f)
+                            )
+                            // Bottom-right subtle refraction highlight
+                            drawCircle(
+                                brush = Brush.radialGradient(
+                                    colors = listOf(Color(0x3893E6FF), Color.Transparent),
+                                    center = Offset(size.width * 0.88f, size.height * 0.92f),
+                                    radius = size.width * 0.45f
+                                ),
+                                radius = size.width * 0.45f,
+                                center = Offset(size.width * 0.88f, size.height * 0.92f)
+                            )
+                        }
+                    }
+                    .then(
+                        if (heroBorder != null) Modifier.border(heroBorder, heroShape) else Modifier
+                    )
+                    .padding(20.dp)
+            ) {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Text(
+                        text = "NET LEDGER POSITION (INR)",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.84f)
+                    )
+                    PanguAmountText(
+                        text = PaiseFormatter.formatInr(netPositionPaise, showPlusSign = true),
+                        style = MaterialTheme.typography.displayLarge,
+                        color = MaterialTheme.colorScheme.onPrimary,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        val subPillBorder = if (isGlass) {
+                            BorderStroke(1.dp, Color.White.copy(alpha = 0.32f))
+                        } else null
+                        Surface(
+                            shape = RoundedCornerShape(16.dp),
+                            color = MaterialTheme.colorScheme.onPrimary.copy(alpha = if (isGlass) 0.18f else 0.14f),
+                            border = subPillBorder,
+                            modifier = Modifier.weight(1f)
                         ) {
-                            Surface(
-                                shape = RoundedCornerShape(14.dp),
-                                color = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.14f),
-                                modifier = Modifier.weight(1f)
-                            ) {
-                                Column(modifier = Modifier.padding(12.dp)) {
-                                    Text(
-                                        text = "You are owed",
-                                        style = MaterialTheme.typography.labelMedium,
-                                        color = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.8f)
-                                    )
-                                    PanguAmountText(
-                                        text = PaiseFormatter.formatInr(totalOwedToYouPaise),
-                                        style = MaterialTheme.typography.titleMedium,
-                                        color = Color(0xFF6EE7B7),
-                                        fontWeight = FontWeight.Bold
-                                    )
-                                }
+                            Column(modifier = Modifier.padding(12.dp)) {
+                                Text(
+                                    text = "You are owed",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.86f)
+                                )
+                                PanguAmountText(
+                                    text = PaiseFormatter.formatInr(totalOwedToYouPaise),
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = Color(0xFF6EE7B7),
+                                    fontWeight = FontWeight.Bold
+                                )
                             }
-                            Surface(
-                                shape = RoundedCornerShape(14.dp),
-                                color = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.14f),
-                                modifier = Modifier.weight(1f)
-                            ) {
-                                Column(modifier = Modifier.padding(12.dp)) {
-                                    Text(
-                                        text = "You owe",
-                                        style = MaterialTheme.typography.labelMedium,
-                                        color = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.8f)
-                                    )
-                                    PanguAmountText(
-                                        text = PaiseFormatter.formatInr(totalYouOwePaise),
-                                        style = MaterialTheme.typography.titleMedium,
-                                        color = Color(0xFFFDE68A),
-                                        fontWeight = FontWeight.Bold
-                                    )
-                                }
+                        }
+                        Surface(
+                            shape = RoundedCornerShape(16.dp),
+                            color = MaterialTheme.colorScheme.onPrimary.copy(alpha = if (isGlass) 0.18f else 0.14f),
+                            border = subPillBorder,
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Column(modifier = Modifier.padding(12.dp)) {
+                                Text(
+                                    text = "You owe",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.86f)
+                                )
+                                PanguAmountText(
+                                    text = PaiseFormatter.formatInr(totalYouOwePaise),
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = Color(0xFFFDE68A),
+                                    fontWeight = FontWeight.Bold
+                                )
                             }
                         }
                     }

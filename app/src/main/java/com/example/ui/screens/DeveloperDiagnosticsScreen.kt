@@ -34,12 +34,14 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -53,6 +55,7 @@ import com.example.data.PanguFirestoreProvider
 import com.example.ui.components.PanguCard
 import com.example.ui.theme.JetBrainsMonoFamily
 import com.example.ui.theme.LocalPanguLayout
+import com.example.ui.theme.LocalPanguTheme
 import com.example.ui.theme.PanguCreditGreen
 import com.example.ui.theme.PanguCreditGreenContainer
 import com.example.ui.theme.PanguDeficitCoral
@@ -89,10 +92,15 @@ fun DeveloperDiagnosticsScreen(
 
     val listenersList = diagnostics.listeners.values
         .sortedWith(compareByDescending<com.example.data.ListenerTelemetry> { it.active }.thenBy { it.path })
+    val isGlass = layout.isGlassStyle || LocalPanguTheme.current.isGlassTheme
 
     Scaffold(
+        containerColor = if (isGlass) Color.Transparent else MaterialTheme.colorScheme.background,
         topBar = {
             TopAppBar(
+                colors = TopAppBarDefaults.topAppBarColors(
+                    containerColor = if (isGlass) Color.Transparent else MaterialTheme.colorScheme.surface
+                ),
                 title = {
                     Column {
                         Text("Developer Diagnostics", style = MaterialTheme.typography.titleLarge)
