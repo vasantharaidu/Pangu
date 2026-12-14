@@ -37,8 +37,6 @@ import kotlinx.coroutines.flow.onCompletion
 import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.tasks.await
 import java.util.UUID
-import java.security.SecureRandom
-import java.util.Date
 
 /**
  * Cloud Firestore repository for Pangu (பங்கு).
@@ -526,110 +524,6 @@ class PanguRepository(
             throw e
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.UPDATE, groupRef.path)
-            Result.failure(e)
-        }
-    }
-
-    // --- Secure Group Invitations (Spark-plan, Firestore-only) ---
-
-    suspend fun createGroupInvitation(groupId: String): Result<String> {
-        val groupRef = db.collection("groups").document(groupId)
-        return try {
-            val uid = requireUserId()
-            val tokenBytes = ByteArray(32).also { SecureRandom().nextBytes(it) }
-            val token = tokenBytes.joinToString("") { "%02x".format(it) }
-            val inviteRef = groupRef.collection("invitations").document(token)
-
-            db.runTransaction { tx ->
-                val group = tx.get(groupRef).toObject(PanguGroup::class.java)
-                    ?: throw IllegalStateException("Group not found.")
-                check(uid in group.memberUids) { "Only an active group member can invite others." }
-                check(group.memberUids.size < 50) { "This group has reached the 50-member limit." }
-                tx.set(inviteRef, mapOf(
-                    "createdBy" to uid,
-                    "status" to "ACTIVE",
-                    "expiresAt" to Timestamp(Date(System.currentTimeMillis() + 7L * 24 * 60 * 60 * 1000)),
-                    "createdAt" to FieldValue.serverTimestamp()
-                ))
-            }.await()
-            Result.success("pangu://join?groupId=$groupId&code=$token")
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            handleFirestoreError(e, OperationType.CREATE, "${groupRef.path}/invitations")
-            Result.failure(e)
-        }
-    }
-
-    suspend fun claimGroupInvitation(groupId: String, token: String): Result<Unit> {
-        val uid = auth.currentUser?.uid
-            ?: return Result.failure(IllegalStateException("Sign in with Google before joining a group."))
-        if (!token.matches(Regex("^[a-f0-9]{64}$"))) {
-            return Result.failure(IllegalArgumentException("This invitation link is invalid."))
-        }
-        val groupRef = db.collection("groups").document(groupId)
-        val inviteRef = groupRef.collection("invitations").document(token)
-        val claimRef = groupRef.collection("invite_claims").document(uid)
-        return try {
-            db.runTransaction { tx ->
-                val inviteSnap = tx.get(inviteRef)
-                val groupSnap = tx.get(groupRef)
-                val claimSnap = tx.get(claimRef)
-                check(inviteSnap.exists()) { "Invitation not found or expired." }
-                check(inviteSnap.getString("status") == "ACTIVE") { "This invitation has already been used." }
-                val expiry = inviteSnap.getTimestamp("expiresAt")
-                    ?: throw IllegalStateException("Invitation expiry is missing.")
-                check(expiry.toDate().time > System.currentTimeMillis()) { "This invitation has expired." }
-                check(!claimSnap.exists()) { "You have already claimed an invitation for this group." }
-
-                val group = groupSnap.toObject(PanguGroup::class.java)
-                    ?: throw IllegalStateException("Group not found.")
-                check(uid !in group.memberUids) { "You are already a member of this group." }
-                check(group.memberUids.size < 50) { "This group has reached the 50-member limit." }
-
-                val members = group.members.mapValues { it.value.toMutableMap() }.toMutableMap()
-                val existingLinkedMember = members.entries.firstOrNull { (_, member) -> member["uid"] == uid }
-                val memberId = existingLinkedMember?.key ?: uid
-                if (existingLinkedMember == null) {
-                    val displayName = auth.currentUser?.displayName?.takeIf { it.isNotBlank() }
-                        ?: auth.currentUser?.email?.substringBefore("@")
-                        ?: "Pangu Member"
-                    members[memberId] = GroupMember(
-                        memberId = memberId,
-                        name = displayName.take(60),
-                        uid = uid,
-                        active = true
-                    ).toMap().toMutableMap()
-                } else {
-                    members[memberId]?.set("uid", uid)
-                    members[memberId]?.set("active", true)
-                }
-                val balances = group.parsedMemberBalances().toMutableMap()
-                balances.putIfAbsent(memberId, 0L)
-                val updatedUids = group.memberUids + uid
-
-                tx.update(groupRef, mapOf(
-                    "memberUids" to updatedUids,
-                    "members" to members,
-                    "memberBalancesPaise" to balances,
-                    "updatedAt" to FieldValue.serverTimestamp()
-                ))
-                tx.update(inviteRef, mapOf(
-                    "status" to "CLAIMED",
-                    "claimedBy" to uid,
-                    "claimedAt" to FieldValue.serverTimestamp()
-                ))
-                tx.set(claimRef, mapOf(
-                    "uid" to uid,
-                    "invitationToken" to token,
-                    "createdAt" to FieldValue.serverTimestamp()
-                ))
-            }.await()
-            Result.success(Unit)
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            handleFirestoreError(e, OperationType.UPDATE, "${groupRef.path}/invitations")
             Result.failure(e)
         }
     }
