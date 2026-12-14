@@ -535,7 +535,7 @@ fun ProfileTabScreen(
                             Spacer(Modifier.width(8.dp))
                             Column {
                                 Text(
-                                    text = "App Updates (Google Play)",
+                                    text = "App Updates",
                                     style = MaterialTheme.typography.titleMedium
                                 )
                                 Text(
@@ -550,7 +550,7 @@ fun ProfileTabScreen(
                     when (playUpdateState) {
                         is PlayUpdateUiState.Idle -> {
                             Text(
-                                text = "Updates install seamlessly in-app via Google Play while keeping all groups and sign-in intact.",
+                                text = "Pangu checks for updates when it opens. Google Play installs use Play updates; APK installs use the official GitHub release.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -561,12 +561,27 @@ fun ProfileTabScreen(
                                 horizontalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
                                 CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
-                                Text("Checking Google Play Store…", style = MaterialTheme.typography.bodySmall)
+                                Text("Checking for updates…", style = MaterialTheme.typography.bodySmall)
                             }
                         }
                         is PlayUpdateUiState.UpToDate -> {
                             Text(
                                 text = "Pangu is up to date on Google Play.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                        }
+                        is PlayUpdateUiState.GitHubUpdateAvailable -> {
+                            Text(
+                                text = "Version ${playUpdateState.availableVersionName} is available. The update prompt is ready.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.primary,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+                        is PlayUpdateUiState.GitHubUpToDate -> {
+                            Text(
+                                text = "Pangu is up to date.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.primary
                             )
