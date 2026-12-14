@@ -40,7 +40,6 @@ import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.tasks.await
 import java.util.UUID
 import java.security.SecureRandom
-import java.util.Base64
 
 /**
  * Cloud Firestore repository for Pangu (பங்கு).
@@ -568,7 +567,7 @@ class PanguRepository(
                 Result.success(reusable.id)
             } else {
                 val randomBytes = ByteArray(32).also { SecureRandom().nextBytes(it) }
-                val token = Base64.getUrlEncoder().withoutPadding().encodeToString(randomBytes)
+                val token = android.util.Base64.encodeToString(randomBytes, android.util.Base64.URL_SAFE or android.util.Base64.NO_WRAP or android.util.Base64.NO_PADDING)
                 invitations.document(token).set(
                     mapOf(
                         "groupId" to groupId,
