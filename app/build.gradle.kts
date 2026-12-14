@@ -3,12 +3,6 @@ import java.io.File
 import java.util.Base64
 import java.util.Properties
 
-val panguVersion = Properties().apply {
-  rootProject.file("version.properties").inputStream().use { load(it) }
-}
-val panguVersionCode = panguVersion.getProperty("VERSION_CODE").toInt()
-val panguVersionName = panguVersion.getProperty("VERSION_NAME")
-
 plugins {
   alias(libs.plugins.android.application)
   alias(libs.plugins.kotlin.compose)
@@ -16,6 +10,13 @@ plugins {
   alias(libs.plugins.secrets)
   alias(libs.plugins.google.services)
 }
+
+val panguVersion = Properties().apply {
+  rootProject.file("version.properties").inputStream().use { load(it) }
+}
+val panguVersionCode = panguVersion.getProperty("VERSION_CODE").toInt()
+val panguVersionName = panguVersion.getProperty("VERSION_NAME")
+
 
 android {
   namespace = "com.example"
