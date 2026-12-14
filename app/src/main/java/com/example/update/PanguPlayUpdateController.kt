@@ -106,6 +106,17 @@ class PanguPlayUpdateController(
             _uiState.value = PlayUpdateUiState.Checking
         }
 
+        // Play Core only serves apps installed through Google Play. APK installs
+        // (GitHub, AI Studio, or direct sideload) must use the official GitHub release feed.
+        val installer = runCatching {
+            @Suppress("DEPRECATION")
+            appContext.packageManager.getInstallerPackageName(appContext.packageName)
+        }.getOrNull()
+        if (installer != "com.android.vending") {
+            checkGitHubRelease()
+            return
+        }
+
         appUpdateManager.appUpdateInfo
             .addOnSuccessListener { info ->
                 cachedUpdateInfo = info
