@@ -60,6 +60,7 @@ fun GroupChartTab(detail: GroupDetailState) {
     val context = LocalContext.current
     val memberNames = detail.group.memberNamesMap()
     val categoryTotals = detail.cycleExpenses
+        .filter { !it.deleted && !it.isLateEntry }
         .groupBy { it.category }
         .mapValues { (_, list) -> list.sumOf { it.amountPaise } }
         .entries
