@@ -318,3 +318,68 @@ test("Variable UPI settlements enforce PENDING_CONFIRMATION first and variance m
     })
   );
 });
+
+
+test("Member subcollection migration mirrors only existing records and is read-only", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const charlieDb = testEnv.authenticatedContext(CHARLIE_UID).firestore();
+  const groupId = "grp_member_migration";
+  const groupRef = aliceDb.collection("groups").doc(groupId);
+  const payload = validGroupPayload();
+
+  await assertSucceeds(groupRef.set(payload));
+
+  const members = groupRef.collection("members");
+  const aliceMember = payload.members[ALICE_UID];
+  const bobMember = payload.members[BOB_UID];
+
+  // Any current member can perform an exact, idempotent backfill of legacy records.
+  await assertSucceeds(members.doc(ALICE_UID).set(aliceMember));
+  await assertSucceeds(members.doc(BOB_UID).set(bobMember));
+  await assertSucceeds(members.doc(ALICE_UID).get());
+  await assertSucceeds(
+    bobDb.collection("groups").doc(groupId).collection("members").doc(ALICE_UID).get()
+  );
+  await assertSucceeds(members.where("active", "==", true).get());
+
+  // A group member cannot add a record that does not exist in the legacy roster.
+  await assertFails(
+    members.doc("mem_forged").set({
+      memberId: "mem_forged",
+      name: "Injected",
+      phone: "",
+      upiId: "",
+      uid: "",
+      active: true,
+    })
+  );
+
+  // Nor can a member use a known ID to overwrite identity or payment details.
+  await assertFails(
+    members.doc(ALICE_UID).set({
+      ...aliceMember,
+      name: "Changed identity",
+      upiId: "attacker@upi",
+    })
+  );
+
+  // Mirrored member documents are immutable during this migration stage.
+  await assertFails(members.doc(ALICE_UID).update({ name: "Changed" }));
+  await assertFails(members.doc(ALICE_UID).delete());
+
+  // An outsider cannot read or create member documents before joining.
+  const outsiderMembers = charlieDb.collection("groups").doc(groupId).collection("members");
+  await assertFails(outsiderMembers.doc(ALICE_UID).get());
+  await assertFails(outsiderMembers.get());
+  await assertFails(
+    outsiderMembers.doc("mem_forged").set({
+      memberId: "mem_forged",
+      name: "Outsider",
+      phone: "",
+      upiId: "",
+      uid: "",
+      active: true,
+    })
+  );
+});
