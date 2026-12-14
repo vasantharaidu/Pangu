@@ -1116,6 +1116,7 @@ class PanguRepository(
 
             val settlementRef = groupRef.collection("settlements").document()
             val auditRef = groupRef.collection("audit_logs").document()
+            val msgRef = groupRef.collection("messages").document()
 
             trackWrite("TX_INIT_SETTLEMENT", settlementRef.path, cleanTxnId) {
                 db.runTransaction { tx ->
@@ -1171,6 +1172,17 @@ class PanguRepository(
                         memberUids = group.memberUids
                     )
                 )
+                tx.set(msgRef, mapOf(
+                    "groupId" to groupId,
+                    "cycleId" to group.activeCycleId,
+                    "type" to "SETTLEMENT_UPDATE",
+                    "senderId" to uid,
+                    "senderName" to actorName,
+                    "body" to "$fromName initiated a settlement of ${PaiseFormatter.formatInr(actualPaidPaise)} to $toName. Awaiting confirmation.",
+                    "metadata" to mapOf("settlementId" to settlementRef.id, "status" to "PENDING_CONFIRMATION"),
+                    "memberUids" to group.memberUids,
+                    "createdAt" to FieldValue.serverTimestamp()
+                ))
                 }.await()
             }
 
@@ -1446,6 +1458,7 @@ class PanguRepository(
             val actorName = currentActorName()
             val cleanReason = reason.trim().ifBlank { "Cancelled pending UPI settlement" }.take(240)
             val auditRef = groupRef.collection("audit_logs").document()
+            val msgRef = groupRef.collection("messages").document()
 
             trackWrite("TX_CANCEL_SETTLEMENT", settlementRef.path, cleanReason) {
                 db.runTransaction { tx ->
@@ -1483,6 +1496,17 @@ class PanguRepository(
                         memberUids = group.memberUids
                     )
                 )
+                tx.set(msgRef, mapOf(
+                    "groupId" to groupId,
+                    "cycleId" to settlement.cycleId,
+                    "type" to "SETTLEMENT_UPDATE",
+                    "senderId" to uid,
+                    "senderName" to actorName,
+                    "body" to "Pending settlement from ${memberNames[settlement.fromMemberId] ?: settlement.fromMemberId} to ${memberNames[settlement.toMemberId] ?: settlement.toMemberId} was cancelled.",
+                    "metadata" to mapOf("settlementId" to settlementId, "status" to "CANCELLED"),
+                    "memberUids" to group.memberUids,
+                    "createdAt" to FieldValue.serverTimestamp()
+                ))
                 }.await()
             }
             Result.success(Unit)
