@@ -350,8 +350,8 @@ private fun AuthenticatedPanguShell(
                             onSelectCycle = { viewModel.selectCycle(it) },
                             onTriggerAutoRollover = { viewModel.triggerAutoRolloverIfNeeded(it) },
                             onManualCloseMonth = { viewModel.closeMonthManually(it) },
-                            onCreateExpense = { title, cat, paise, paidBy, splitType, splits, notes ->
-                                viewModel.createExpense(detail.group.id, title, cat, paise, paidBy, splitType, splits, notes)
+                            onCreateExpense = { title, cat, paise, paidBy, splitType, splits, notes, expenseDateMillis ->
+                                viewModel.createExpense(detail.group.id, title, cat, paise, paidBy, splitType, splits, notes, expenseDateMillis)
                             },
                             onCorrectExpense = { expId, title, cat, paise, paidBy, splitType, splits, notes, reason ->
                                 viewModel.correctExpense(detail.group.id, expId, title, cat, paise, paidBy, splitType, splits, notes, reason)
