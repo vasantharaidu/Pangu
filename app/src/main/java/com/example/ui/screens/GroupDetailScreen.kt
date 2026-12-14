@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -33,6 +34,7 @@ import androidx.compose.material.icons.rounded.PersonAdd
 import androidx.compose.material.icons.rounded.ReceiptLong
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Android
+import androidx.compose.material.icons.rounded.QrCode2
 import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -54,6 +56,10 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -61,12 +67,19 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import android.graphics.Bitmap
+import android.graphics.Color as AndroidColor
+import com.google.zxing.BarcodeFormat
+import com.google.zxing.EncodeHintType
+import com.google.zxing.qrcode.QRCodeWriter
+import com.google.zxing.qrcode.decoder.ErrorCorrectionLevel
 import com.example.data.model.GroupMember
 import com.example.data.model.PanguExpense
 import com.example.data.model.PanguSettlement
@@ -113,11 +126,48 @@ fun GroupDetailScreen(
     onCorrectSettlement: (settlementId: String, newPaidPaise: Long, reason: String) -> Unit,
     onCancelSettlement: (settlementId: String, reason: String) -> Unit,
     onAddMember: (name: String, phone: String, upiId: String) -> Unit,
-    onShareGroup: () -> Unit,
+    onCreateGroupInvitation: (onCreated: (String) -> Unit) -> Unit,
+    onShareGroup: (token: String) -> Unit,
     onShareApp: () -> Unit,
     onSendMessage: (body: String) -> Unit
 ) {
     BackHandler(onBack = onBack)
+    var qrInviteToken by remember { mutableStateOf<String?>(null) }
+
+    qrInviteToken?.let { token ->
+        val invitationText = com.example.util.PanguIntentHelper.buildGroupInvitationText(
+            detail.group.name,
+            detail.group.id,
+            token
+        )
+        AlertDialog(
+            onDismissRequest = { qrInviteToken = null },
+            title = { Text("Invite to ${detail.group.name}") },
+            text = {
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Image(
+                        bitmap = createInvitationQrBitmap(invitationText.substringAfter("Open this invitation in Pangu: ").substringBefore("\n")),
+                        contentDescription = "QR code for group invitation",
+                        modifier = Modifier.size(240.dp)
+                    )
+                    Text(
+                        "Anyone can scan this reusable QR code to join while the invitation remains active.",
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { onShareGroup(token) }) { Text("Share link") }
+            },
+            dismissButton = {
+                TextButton(onClick = { qrInviteToken = null }) { Text("Close") }
+            }
+        )
+    }
 
     // Automatic month-end rollover when opening a group in a new calendar month
     LaunchedEffect(detail.group.id, detail.group.activeCycleId, detail.autoRolloverPending) {
@@ -166,8 +216,11 @@ fun GroupDetailScreen(
                     }
                 },
                 actions = {
-                    IconButton(onClick = onShareGroup) {
+                    IconButton(onClick = { onCreateGroupInvitation(onShareGroup) }) {
                         Icon(Icons.Rounded.Share, contentDescription = "Share group invitation")
+                    }
+                    IconButton(onClick = { onCreateGroupInvitation { qrInviteToken = it } }) {
+                        Icon(Icons.Rounded.QrCode2, contentDescription = "Show group invitation QR code")
                     }
                     IconButton(onClick = onShareApp) {
                         Icon(Icons.Rounded.Android, contentDescription = "Share Pangu app")
@@ -1156,6 +1209,27 @@ private fun GroupChatTab(
                         tint = MaterialTheme.colorScheme.primary
                     )
                 }
+            }
+        }
+    }
+}
+
+
+private fun createInvitationQrBitmap(content: String): Bitmap {
+    val matrix = QRCodeWriter().encode(
+        content,
+        BarcodeFormat.QR_CODE,
+        720,
+        720,
+        mapOf(
+            EncodeHintType.ERROR_CORRECTION to ErrorCorrectionLevel.M,
+            EncodeHintType.MARGIN to 2
+        )
+    )
+    return Bitmap.createBitmap(720, 720, Bitmap.Config.ARGB_8888).apply {
+        for (x in 0 until 720) {
+            for (y in 0 until 720) {
+                setPixel(x, y, if (matrix[x, y]) AndroidColor.BLACK else AndroidColor.WHITE)
             }
         }
     }
