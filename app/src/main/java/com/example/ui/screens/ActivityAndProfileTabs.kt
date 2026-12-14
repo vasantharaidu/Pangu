@@ -215,6 +215,7 @@ fun ProfileTabScreen(
     onStartPlayUpdate: () -> Unit = {},
     onCompletePlayUpdate: () -> Unit = {},
     onOpenPlayStore: () -> Unit = {},
+    onOpenGitHubRelease: (String) -> Unit = {},
     onSignOut: () -> Unit
 ) {
     val context = LocalContext.current
@@ -535,7 +536,7 @@ fun ProfileTabScreen(
                             Spacer(Modifier.width(8.dp))
                             Column {
                                 Text(
-                                    text = "App Updates (Google Play)",
+                                    text = "App Updates",
                                     style = MaterialTheme.typography.titleMedium
                                 )
                                 Text(
@@ -550,7 +551,7 @@ fun ProfileTabScreen(
                     when (playUpdateState) {
                         is PlayUpdateUiState.Idle -> {
                             Text(
-                                text = "Updates install seamlessly in-app via Google Play while keeping all groups and sign-in intact.",
+                                text = "Pangu checks Google Play for Play Store installs and GitHub releases for APK installs. Your groups and sign-in remain on your device/account.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -566,7 +567,22 @@ fun ProfileTabScreen(
                         }
                         is PlayUpdateUiState.UpToDate -> {
                             Text(
-                                text = "Pangu is up to date on Google Play.",
+                                text = "Pangu is up to date.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                        }
+                        is PlayUpdateUiState.GitHubUpdateAvailable -> {
+                            Text(
+                                text = "Pangu ${playUpdateState.availableVersionName} is available. Open the official release page to download the APK.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.primary,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+                        is PlayUpdateUiState.GitHubUpToDate -> {
+                            Text(
+                                text = "Pangu is up to date on GitHub.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.primary
                             )
@@ -617,6 +633,12 @@ fun ProfileTabScreen(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         when (playUpdateState) {
+                            is PlayUpdateUiState.GitHubUpdateAvailable -> {
+                                Button(
+                                    onClick = { onOpenGitHubRelease(playUpdateState.releaseUrl) },
+                                    modifier = Modifier.weight(1f).testTag("github_update_open_button")
+                                ) { Text("Download APK") }
+                            }
                             is PlayUpdateUiState.DownloadedReadyToInstall -> {
                                 Button(
                                     onClick = onCompletePlayUpdate,
