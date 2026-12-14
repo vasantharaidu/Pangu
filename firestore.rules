@@ -311,7 +311,10 @@ service cloud.firestore {
                          (request.auth.uid in existing().memberUids) &&
                          incoming().groupId == existing().groupId &&
                          (
-                           incoming().cycleId == existing().cycleId ||
+                           (
+                             existing().cycleId == get(/databases/$(database)/documents/groups/$(groupId)).data.activeCycleId &&
+                             incoming().cycleId == existing().cycleId
+                           ) ||
                            (
                              existing().cycleId in get(/databases/$(database)/documents/groups/$(groupId)).data.closedCycles &&
                              incoming().cycleId == get(/databases/$(database)/documents/groups/$(groupId)).data.activeCycleId &&
