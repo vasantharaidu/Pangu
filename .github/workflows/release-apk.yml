@@ -37,7 +37,7 @@ jobs:
         env:
           BEFORE_SHA: ${{ github.event.before }}
         run: |
-          source <(sed -E 's/^([A-Z_]+)=(.*)$/export \\1="\\2"/' version.properties)
+          source <(sed -E 's/^([A-Z_]+)=(.*)$/export \1="\2"/' version.properties)
           if [ -z "$VERSION_NAME" ] || [ -z "$VERSION_CODE" ]; then
             echo "::error::VERSION_NAME and VERSION_CODE must be set in version.properties."
             exit 1
@@ -49,7 +49,7 @@ jobs:
               exit 1
             fi
             git show "$BEFORE_SHA:version.properties" > /tmp/previous-version.properties
-            source <(sed -E 's/^([A-Z_]+)=(.*)$/export PREVIOUS_\\1="\\2"/' /tmp/previous-version.properties)
+            source <(sed -E 's/^([A-Z_]+)=(.*)$/export PREVIOUS_\1="\2"/' /tmp/previous-version.properties)
             if [ "$VERSION_NAME" = "$PREVIOUS_VERSION_NAME" ] || [ "$VERSION_CODE" -le "$PREVIOUS_VERSION_CODE" ]; then
               echo "::error::A release requires a new VERSION_NAME and a higher VERSION_CODE."
               exit 1
@@ -82,7 +82,7 @@ jobs:
             echo "::error::DEBUG_KEYSTORE_BASE64 is required. Refusing to publish an APK with a new signing key."
             exit 1
           fi
-          echo "$DEBUG_KEYSTORE_BASE64" | tr -d '\\r\\n ' | base64 -d > debug.keystore
+          echo "$DEBUG_KEYSTORE_BASE64" | tr -d '\r\n ' | base64 -d > debug.keystore
           keytool -list -keystore debug.keystore -storepass android -alias androiddebugkey >/dev/null
 
       - name: Restore Firebase configuration
