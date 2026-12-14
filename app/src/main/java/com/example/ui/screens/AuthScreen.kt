@@ -34,6 +34,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
@@ -49,6 +50,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import android.content.Intent
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
@@ -56,6 +58,7 @@ import androidx.compose.ui.unit.dp
 import androidx.credentials.CredentialManager
 import com.example.R
 import com.example.auth.onGoogleSignInClicked
+import com.example.auth.PanguDebugLog
 import com.google.firebase.Firebase
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.FirebaseUser
@@ -74,8 +77,10 @@ fun AuthScreen(
     var diagnosticStatus by remember { mutableStateOf("Waiting for Firebase auth state…") }
 
     DisposableEffect(Unit) {
+        PanguDebugLog.record("APP_SCREEN", "Authentication screen displayed")
         val listener = FirebaseAuth.AuthStateListener { auth ->
             val user = auth.currentUser
+            PanguDebugLog.record("FIREBASE_AUTH_STATE", if (user == null) "currentUser is null" else "currentUser is present")
             diagnosticStatus = if (user == null) {
                 "Firebase currentUser: NULL (signed out)"
             } else {
@@ -295,6 +300,20 @@ fun AuthScreen(
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
+            TextButton(
+                onClick = {
+                    PanguDebugLog.record("LOG_EXPORT", "User requested diagnostic export")
+                    val sendIntent = Intent(Intent.ACTION_SEND).apply {
+                        type = "text/plain"
+                        putExtra(Intent.EXTRA_SUBJECT, "Pangu diagnostic logs")
+                        putExtra(Intent.EXTRA_TEXT, PanguDebugLog.exportText())
+                    }
+                    context.startActivity(Intent.createChooser(sendIntent, "Share Pangu diagnostic logs"))
+                },
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text("Export Debug Logs")
+            }
             Text(
                 text = "Synced securely with Cloud Firestore & offline cache",
                 style = MaterialTheme.typography.bodySmall,
