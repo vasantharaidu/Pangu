@@ -15,19 +15,22 @@ import java.nio.charset.StandardCharsets
  */
 object PanguIntentHelper {
 
-    fun buildGroupInvitationText(groupName: String, groupId: String, token: String): String {
-        val inviteLink = Uri.Builder()
+    fun buildGroupInvitationLink(groupId: String, token: String): String =
+        Uri.Builder()
             .scheme("pangu")
             .authority("join")
             .appendQueryParameter("groupId", groupId)
             .appendQueryParameter("token", token)
             .build()
             .toString()
-        return "Join my Pangu group: $groupName\n\nOpen this invitation in Pangu: $inviteLink\n\nIf Pangu is not installed, install it from https://github.com/vasantharaidu/Pangu, then tap this invitation link again."
+
+    fun buildGroupInvitationText(groupName: String, groupId: String, token: String): String {
+        val inviteLink = buildGroupInvitationLink(groupId, token)
+        return "Join my Pangu group: $groupName\n\nOpen this invitation in Pangu: $inviteLink\n\nIf Pangu is not installed, install the latest version here: https://github.com/vasantharaidu/Pangu-Downloads/releases/latest, then tap this invitation link again."
     }
 
     fun buildAppShareText(): String =
-        "Try Pangu (பங்கு), a simple group expense-sharing app.\nProject and installation information: https://github.com/vasantharaidu/Pangu"
+        "Try Pangu (பங்கு), a simple group expense-sharing app.\nDownload the latest Android version: https://github.com/vasantharaidu/Pangu-Downloads/releases/latest"
 
     fun launchShareText(context: Context, chooserTitle: String, text: String): Boolean {
         val sendIntent = Intent(Intent.ACTION_SEND).apply {
