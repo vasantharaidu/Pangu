@@ -1,5 +1,6 @@
 package com.example.export
 
+import android.annotation.SuppressLint
 import android.content.ContentValues
 import android.content.Context
 import android.graphics.Paint
@@ -216,6 +217,7 @@ object PanguReportExporter {
         adjustment.idempotencyKey
     )
 
+    @SuppressLint("NewApi")
     private fun saveToDownloads(context: Context, fileName: String, mimeType: String, bytes: ByteArray): Uri {
         check(Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             "Downloads export requires Android 10 or newer."
