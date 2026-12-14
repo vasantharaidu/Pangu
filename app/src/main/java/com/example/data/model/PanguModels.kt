@@ -11,6 +11,19 @@ import com.google.firebase.firestore.DocumentId
 import com.google.firebase.firestore.IgnoreExtraProperties
 import com.google.firebase.firestore.ServerTimestamp
 
+/**
+ * Result of the staged legacy-member document backfill.
+ * In dry-run mode, createdOrReadyToCreate is the number of documents that would be created.
+ */
+data class MemberDocumentMigrationReport(
+    val groupId: String,
+    val dryRun: Boolean,
+    val totalLegacyMembers: Int,
+    val createdOrReadyToCreate: Int,
+    val alreadyMigrated: Int,
+    val conflicts: List<String>
+)
+
 @Keep
 @IgnoreExtraProperties
 data class UserProfile(
