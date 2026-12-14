@@ -61,6 +61,17 @@ service cloud.firestore {
              isValidTimestamp(data.updatedAt);
     }
 
+    function isRosterAdditionOnly() {
+      let memberChanges = incoming().members.diff(existing().members).affectedKeys();
+      let balanceChanges = incoming().memberBalancesPaise.diff(existing().memberBalancesPaise).affectedKeys();
+      return incoming().memberUids == existing().memberUids &&
+             incoming().members.keys().hasAll(existing().members.keys()) &&
+             !existing().members.keys().hasAny(memberChanges) &&
+             !existing().memberBalancesPaise.keys().hasAny(balanceChanges) &&
+             balanceChanges.hasOnly(memberChanges) &&
+             incoming().openingBalancesByCycle == existing().openingBalancesByCycle;
+    }
+
     function isValidGroup(data) {
       return isBoundedString(data.name, 1, 80) &&
              isOptionalString(data, 'description', 240) &&
@@ -248,13 +259,19 @@ service cloud.firestore {
                            'memberBalancesPaise', 'processedTransactions', 'activeCycleId',
                            'closedCycles', 'openingBalancesByCycle', 'updatedAt'
                          ]) ||
-                         // Action B: Group metadata or member roster update
+                         // Action B: Group metadata update (does not alter membership).
                          (
-                           (request.auth.uid in incoming().memberUids) &&
                            incoming().diff(existing()).affectedKeys().hasOnly([
-                             'name', 'description', 'memberUids', 'members',
-                             'memberBalancesPaise', 'openingBalancesByCycle', 'updatedAt'
+                             'name', 'description', 'updatedAt'
                            ])
+                         ) ||
+                         // Action C: Existing members may add roster entries, but cannot
+                         // edit/remove existing identities or alter existing balances.
+                         (
+                           incoming().diff(existing()).affectedKeys().hasOnly([
+                             'members', 'memberBalancesPaise', 'updatedAt'
+                           ]) &&
+                           isRosterAdditionOnly()
                          )
                        );
 
