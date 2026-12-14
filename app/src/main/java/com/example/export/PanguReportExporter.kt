@@ -181,7 +181,7 @@ object PanguReportExporter {
             }
         }
 
-    private fun buildXlsx(rows: List<List<String>>): ByteArray {
+    internal fun buildXlsx(rows: List<List<String>>): ByteArray {
         val output = java.io.ByteArrayOutputStream()
         ZipOutputStream(output).use { zip ->
             zip.writeEntry("[Content_Types].xml", """
