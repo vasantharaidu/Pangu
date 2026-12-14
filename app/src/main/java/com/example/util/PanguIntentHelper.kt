@@ -23,11 +23,11 @@ object PanguIntentHelper {
             .appendQueryParameter("token", token)
             .build()
             .toString()
-        return "Join my Pangu group: $groupName\\n\\nOpen this invitation in Pangu: $inviteLink\\n\\nIf Pangu is not installed, install it from https://github.com/vasantharaidu/Pangu, then tap this invitation link again."
+        return "Join my Pangu group: $groupName\n\nOpen this invitation in Pangu: $inviteLink\n\nIf Pangu is not installed, install it from https://github.com/vasantharaidu/Pangu, then tap this invitation link again."
     }
 
     fun buildAppShareText(): String =
-        "Try Pangu (பங்கு), a simple group expense-sharing app.\\nProject and installation information: https://github.com/vasantharaidu/Pangu"
+        "Try Pangu (பங்கு), a simple group expense-sharing app.\nProject and installation information: https://github.com/vasantharaidu/Pangu"
 
     fun launchShareText(context: Context, chooserTitle: String, text: String): Boolean {
         val sendIntent = Intent(Intent.ACTION_SEND).apply {
