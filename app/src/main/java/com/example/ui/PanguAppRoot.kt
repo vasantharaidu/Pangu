@@ -19,6 +19,7 @@ import androidx.compose.material.icons.rounded.Groups
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.Person
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
@@ -32,6 +33,7 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -103,7 +105,8 @@ fun PanguAppRoot(
     onCheckPlayUpdate: () -> Unit = {},
     onStartPlayUpdate: () -> Unit = {},
     onCompletePlayUpdate: () -> Unit = {},
-    onOpenPlayStore: () -> Unit = {}
+    onOpenPlayStore: () -> Unit = {},
+    onOpenGitHubRelease: (String) -> Unit = {}
 ) {
     val context = LocalContext.current
     val prefsRepo = remember(context) { PanguPreferencesRepository(context) }
@@ -115,6 +118,8 @@ fun PanguAppRoot(
         FirebaseApp.getApps(context).isNotEmpty() ||
             runCatching { FirebaseApp.initializeApp(context) != null }.getOrDefault(false)
     }
+
+    var dismissedGitHubVersion by remember { mutableStateOf<String?>(null) }
 
     PanguTheme(
         theme = prefs.theme,
@@ -136,7 +141,7 @@ fun PanguAppRoot(
                 val user = currentUser
                 if (user == null) {
                     AuthScreen(
-                        onAuthSuccess = { currentUser = Firebase.auth.currentUser }
+                        onAuthSuccess = { authenticatedUser -> currentUser = authenticatedUser }
                     )
                 } else {
                     val uid = user.uid
@@ -155,6 +160,28 @@ fun PanguAppRoot(
                 }
             }
         }
+    }
+
+    val githubUpdate = playUpdateState as? PlayUpdateUiState.GitHubUpdateAvailable
+    if (githubUpdate != null && dismissedGitHubVersion != githubUpdate.availableVersionName) {
+        AlertDialog(
+            onDismissRequest = { dismissedGitHubVersion = githubUpdate.availableVersionName },
+            title = { Text("Pangu update available") },
+            text = {
+                Text("Version ${githubUpdate.availableVersionName} is available. Download the APK and confirm installation in Android to update Pangu.")
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    dismissedGitHubVersion = githubUpdate.availableVersionName
+                    onOpenGitHubRelease(githubUpdate.apkDownloadUrl)
+                }) { Text("Download update") }
+            },
+            dismissButton = {
+                TextButton(onClick = {
+                    dismissedGitHubVersion = githubUpdate.availableVersionName
+                }) { Text("Later") }
+            }
+        )
     }
 }
 
