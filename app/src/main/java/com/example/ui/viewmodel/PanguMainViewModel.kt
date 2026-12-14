@@ -318,7 +318,8 @@ class PanguMainViewModel(
         paidByMemberId: String,
         splitType: String,
         splitsPaise: Map<String, Long>,
-        notes: String
+        notes: String,
+        expenseDateMillis: Long? = null
     ) {
         runMutation("Added expense \"$title\"") {
             repository.createExpense(
@@ -329,7 +330,8 @@ class PanguMainViewModel(
                 paidByMemberId = paidByMemberId,
                 splitType = splitType,
                 splitsPaise = splitsPaise,
-                notes = notes
+                notes = notes,
+                expenseDateMillis = expenseDateMillis
             ).map { }
         }
     }
