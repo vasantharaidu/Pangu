@@ -89,10 +89,10 @@ jobs:
       - name: Run unit tests, lint, and build debug APK
         run: ./gradlew :app:testDebugUnitTest :app:lintDebug :app:assembleDebug --stacktrace
 
-      - name: Report debug APK signing certificate SHA-1
+      - name: Report debug APK signing certificate fingerprints
         run: |
           APKSIGNER="$ANDROID_HOME/build-tools/36.0.0/apksigner"
-          "$APKSIGNER" verify --print-certs app/build/outputs/apk/debug/app-debug.apk | grep -E 'Signer #1 certificate SHA-1 digest|Signer #1 certificate DN'
+          "$APKSIGNER" verify --print-certs app/build/outputs/apk/debug/app-debug.apk | grep -E 'Signer #1 certificate SHA-1 digest|Signer #1 certificate SHA-256 digest|Signer #1 certificate DN'
 
       - name: Upload Debug APK
         uses: actions/upload-artifact@v4
