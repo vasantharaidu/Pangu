@@ -131,11 +131,11 @@ fun GroupDetailScreen(
     var qrInviteToken by remember { mutableStateOf<String?>(null) }
 
     qrInviteToken?.let { token ->
-        val invitationText = com.example.util.PanguIntentHelper.buildGroupInvitationText(
-            detail.group.name,
-            detail.group.id,
-            token
-        )
+        val qrBitmap = remember(token) {
+            createInvitationQrBitmap(
+                com.example.util.PanguIntentHelper.buildGroupInvitationLink(detail.group.id, token)
+            )
+        }
         AlertDialog(
             onDismissRequest = { qrInviteToken = null },
             title = { Text("Invite to ${detail.group.name}") },
@@ -146,7 +146,7 @@ fun GroupDetailScreen(
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     Image(
-                        bitmap = createInvitationQrBitmap(invitationText.substringAfter("Open this invitation in Pangu: ").substringBefore("\n")),
+                        bitmap = qrBitmap.asImageBitmap(),
                         contentDescription = "QR code for group invitation",
                         modifier = Modifier.size(240.dp)
                     )
