@@ -95,7 +95,7 @@ service cloud.firestore {
              data.amountPaise > 0 &&
              data.amountPaise <= 100000000000 &&
              isBoundedString(data.paidByMemberId, 1, 128) &&
-             data.splitType in ['EQUAL', 'EXACT'] &&
+             data.splitType in ['EQUAL', 'EXACT', 'PERCENTAGE'] &&
              data.splitsPaise is map &&
              data.splitsPaise.size() >= 1 &&
              data.splitsPaise.size() <= 50 &&
