@@ -90,6 +90,7 @@ fun GroupChartTab(detail: GroupDetailState) {
                                     .onFailure {
                                         Toast.makeText(context, it.message ?: "CSV export failed", Toast.LENGTH_LONG).show()
                                     }
+                            }
                         ) { Text("Excel CSV") }
                         OutlinedButton(
                             onClick = {
@@ -100,6 +101,7 @@ fun GroupChartTab(detail: GroupDetailState) {
                                     .onFailure {
                                         Toast.makeText(context, it.message ?: "PDF export failed", Toast.LENGTH_LONG).show()
                                     }
+                            }
                         ) { Text("PDF") }
                     }
                 }
