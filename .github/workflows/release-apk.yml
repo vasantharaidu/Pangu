@@ -1,6 +1,11 @@
 name: Publish Pangu APK Release
 
 on:
+  # Run this workflow from Actions to publish the version in version.properties.
+  # The workflow creates the matching tag after the APK passes all checks.
+  workflow_dispatch:
+
+  # Retain support for explicitly pushed version tags.
   push:
     tags:
       - "v*"
@@ -14,10 +19,10 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
-      - name: Checkout tagged source
+      - name: Checkout source
         uses: actions/checkout@v4
         with:
-          ref: ${{ github.ref }}
+          ref: ${{ github.event_name == 'workflow_dispatch' && github.event.repository.default_branch || github.ref }}
 
       - name: Set up JDK 21
         uses: actions/setup-java@v4
@@ -25,15 +30,30 @@ jobs:
           distribution: temurin
           java-version: "21"
 
-      - name: Validate tag and version properties
+      - name: Validate version and determine release tag
+        id: release
         shell: bash
         run: |
-          source <(sed -E 's/^([A-Z_]+)=(.*)$/export \1="\2"/' version.properties)
-          if [ "${GITHUB_REF_NAME}" != "v${VERSION_NAME}" ]; then
-            echo "::error::Tag ${GITHUB_REF_NAME} must match version.properties (v${VERSION_NAME})."
+          source <(sed -E 's/^([A-Z_]+)=(.*)$/export \\1="\\2"/' version.properties)
+          if [ -z "$VERSION_NAME" ] || [ -z "$VERSION_CODE" ]; then
+            echo "::error::VERSION_NAME and VERSION_CODE must be set in version.properties."
             exit 1
           fi
-          echo "Publishing Pangu ${VERSION_NAME} (versionCode ${VERSION_CODE})"
+          if [ "${GITHUB_EVENT_NAME}" = "workflow_dispatch" ]; then
+            RELEASE_TAG="v${VERSION_NAME}"
+            if git ls-remote --exit-code --tags origin "refs/tags/$RELEASE_TAG" >/dev/null 2>&1; then
+              echo "::error::Tag $RELEASE_TAG already exists. Increase version.properties before publishing another release."
+              exit 1
+            fi
+          else
+            RELEASE_TAG="${GITHUB_REF_NAME}"
+            if [ "$RELEASE_TAG" != "v${VERSION_NAME}" ]; then
+              echo "::error::Tag $RELEASE_TAG must match version.properties (v${VERSION_NAME})."
+              exit 1
+            fi
+          fi
+          echo "tag=$RELEASE_TAG" >> "$GITHUB_OUTPUT"
+          echo "Publishing Pangu ${VERSION_NAME} (versionCode ${VERSION_CODE}) as $RELEASE_TAG"
 
       - name: Install Android SDK
         run: |
@@ -53,7 +73,7 @@ jobs:
             echo "::error::DEBUG_KEYSTORE_BASE64 is required. Refusing to publish an APK with a new signing key."
             exit 1
           fi
-          echo "$DEBUG_KEYSTORE_BASE64" | tr -d '\r\n ' | base64 -d > debug.keystore
+          echo "$DEBUG_KEYSTORE_BASE64" | tr -d '\\r\\n ' | base64 -d > debug.keystore
           keytool -list -keystore debug.keystore -storepass android -alias androiddebugkey >/dev/null
 
       - name: Restore Firebase configuration
@@ -95,11 +115,21 @@ jobs:
           "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --print-certs "$APK"
           cp "$APK" Pangu.apk
 
+      - name: Create release tag for manual workflow runs
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          RELEASE_TAG: ${{ steps.release.outputs.tag }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git tag "$RELEASE_TAG"
+          git push origin "$RELEASE_TAG"
+
       - name: Publish APK to GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: ${{ github.ref_name }}
-          name: Pangu ${{ github.ref_name }}
+          tag_name: ${{ steps.release.outputs.tag }}
+          name: Pangu ${{ steps.release.outputs.tag }}
           generate_release_notes: true
           files: Pangu.apk
           fail_on_unmatched_files: true
