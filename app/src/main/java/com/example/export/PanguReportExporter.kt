@@ -105,7 +105,8 @@ object PanguReportExporter {
             add(listOf(
                 "Member", "Opening Balance (Paise)", "Paid (Paise)", "Actual Share (Paise)",
                 "Settlements Paid (Paise)", "Settlements Received (Paise)",
-                "Adjustments (Paise)", "Closing Balance (Paise)"
+                "Adjustments (Paise)", "Amount Owed (Paise)", "Amount Receivable (Paise)",
+                "Outstanding (Paise)", "Closing Balance (Paise)"
             ))
             val names = detail.group.memberNamesMap()
             detail.cycleSummary.breakdowns.values.forEach { row ->
@@ -117,9 +118,20 @@ object PanguReportExporter {
                     row.settlementsPaidPaise.toString(),
                     row.settlementsReceivedPaise.toString(),
                     row.adjustmentsPaise.toString(),
+                    if (row.closingPaise < 0L) (-row.closingPaise).toString() else "0",
+                    if (row.closingPaise > 0L) row.closingPaise.toString() else "0",
+                    kotlin.math.abs(row.closingPaise).toString(),
                     row.closingPaise.toString()
                 ))
             }
+            add(emptyList())
+            add(listOf("CATEGORY SUMMARY"))
+            add(listOf("Category", "Total Spend (Paise)"))
+            detail.cycleExpenses.filterNot { it.deleted }
+                .groupBy { it.category }
+                .mapValues { (_, expenses) -> expenses.sumOf { it.amountPaise } }
+                .toSortedMap()
+                .forEach { (category, total) -> add(listOf(category, total.toString())) }
             add(emptyList())
             add(listOf("EXPENSE TRANSACTIONS"))
             add(listOf("Expense ID", "Date", "Original Month", "Description", "Category", "Paid By", "Amount (Paise)", "Late Entry", "Split Type", "Split Details"))
@@ -157,8 +169,17 @@ object PanguReportExporter {
     private fun buildReportLines(detail: GroupDetailState): List<String> = buildList {
         add("MONTHLY MEMBER BALANCES")
         detail.cycleSummary.breakdowns.values.forEach { row ->
-            add("${detail.group.memberNamesMap()[row.memberId] ?: row.memberId}: opening ${PaiseFormatter.formatInr(row.openingPaise)}, paid ${PaiseFormatter.formatInr(row.paidInMonthPaise)}, share ${PaiseFormatter.formatInr(row.shareInMonthPaise)}, settlements paid ${PaiseFormatter.formatInr(row.settlementsPaidPaise)}, received ${PaiseFormatter.formatInr(row.settlementsReceivedPaise)}, adjustments ${PaiseFormatter.formatInr(row.adjustmentsPaise)}, closing ${PaiseFormatter.formatInr(row.closingPaise)}")
+            val owed = if (row.closingPaise < 0L) -row.closingPaise else 0L
+            val receivable = if (row.closingPaise > 0L) row.closingPaise else 0L
+            add("${detail.group.memberNamesMap()[row.memberId] ?: row.memberId}: opening ${PaiseFormatter.formatInr(row.openingPaise)}, paid ${PaiseFormatter.formatInr(row.paidInMonthPaise)}, actual share ${PaiseFormatter.formatInr(row.shareInMonthPaise)}, settlements paid ${PaiseFormatter.formatInr(row.settlementsPaidPaise)}, received ${PaiseFormatter.formatInr(row.settlementsReceivedPaise)}, adjustments ${PaiseFormatter.formatInr(row.adjustmentsPaise)}, owed ${PaiseFormatter.formatInr(owed)}, receivable ${PaiseFormatter.formatInr(receivable)}, closing ${PaiseFormatter.formatInr(row.closingPaise)}")
         }
+        add("")
+        add("CATEGORY SUMMARY")
+        detail.cycleExpenses.filterNot { it.deleted }
+            .groupBy { it.category }
+            .mapValues { (_, expenses) -> expenses.sumOf { it.amountPaise } }
+            .toSortedMap()
+            .forEach { (category, total) -> add("$category: ${PaiseFormatter.formatInr(total)}") }
         add("")
         add("EXPENSE TRANSACTIONS")
         detail.cycleExpenses.filterNot { it.deleted }.forEach { expense ->
