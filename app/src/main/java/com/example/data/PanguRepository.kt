@@ -848,6 +848,9 @@ class PanguRepository(
                     mapOf(
                         "cycleId" to postedCycleId,
                         "originalCycleId" to originalCycleId,
+                        "expenseDateMillis" to (existingExpense.expenseDateMillis
+                            ?: existingExpense.createdAt?.toDate()?.time
+                            ?: System.currentTimeMillis()),
                         "isLateEntry" to needsLateAdjustment,
                         "title" to cleanTitle,
                         "category" to newCategory.take(40),
@@ -1060,6 +1063,9 @@ class PanguRepository(
                     mapOf(
                         "cycleId" to postedCycleId,
                         "originalCycleId" to originalCycleId,
+                        "expenseDateMillis" to (existingExpense.expenseDateMillis
+                            ?: existingExpense.createdAt?.toDate()?.time
+                            ?: System.currentTimeMillis()),
                         "isLateEntry" to needsLateAdjustment,
                         "deleted" to true,
                         "updatedBy" to uid,
