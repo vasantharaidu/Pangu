@@ -127,7 +127,7 @@ object PanguReportExporter {
             add(emptyList())
             add(listOf("CATEGORY SUMMARY"))
             add(listOf("Category", "Total Spend (Paise)"))
-            detail.cycleExpenses.filterNot { it.deleted }
+            detail.cycleExpenses.filter { !it.deleted && !it.isLateEntry }
                 .groupBy { it.category }
                 .mapValues { (_, expenses) -> expenses.sumOf { it.amountPaise } }
                 .toSortedMap()
@@ -175,7 +175,7 @@ object PanguReportExporter {
         }
         add("")
         add("CATEGORY SUMMARY")
-        detail.cycleExpenses.filterNot { it.deleted }
+        detail.cycleExpenses.filter { !it.deleted && !it.isLateEntry }
             .groupBy { it.category }
             .mapValues { (_, expenses) -> expenses.sumOf { it.amountPaise } }
             .toSortedMap()
