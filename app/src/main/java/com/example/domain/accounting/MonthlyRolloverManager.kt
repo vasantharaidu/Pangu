@@ -3,6 +3,19 @@ package com.example.domain.accounting
 import java.util.Calendar
 import java.util.Locale
 
+/**
+ * Append-only balance delta applied to the cycle in which it is recorded.
+ * Positive values are credits; negative values are payables. Deltas must net to zero.
+ */
+data class LedgerAdjustmentEntry(
+    val id: String,
+    val cycleId: String,
+    val originalCycleId: String,
+    val type: String,
+    val memberDeltasPaise: Map<String, Long>,
+    val idempotencyKey: String
+)
+
 data class MemberMonthlyBreakdown(
     val memberId: String,
     val openingPaise: Long,
