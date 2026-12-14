@@ -633,8 +633,8 @@ class PanguRepository(
                         "groupId" to groupId,
                         "cycleId" to cycleId,
                         "originalCycleId" to originalCycleId,
-                        "expenseDateMillis" to selectedExpenseDate.toString(),
-                        "isLateEntry" to isLateEntry.toString(),
+                        "expenseDateMillis" to selectedExpenseDate,
+                        "isLateEntry" to isLateEntry,
                         "title" to cleanTitle,
                         "category" to category.take(40),
                         "amountPaise" to amountPaise,
@@ -658,8 +658,8 @@ class PanguRepository(
                         "splitType" to splitType,
                         "cycleId" to cycleId,
                         "originalCycleId" to originalCycleId,
-                        "expenseDateMillis" to selectedExpenseDate,
-                        "isLateEntry" to isLateEntry
+                        "expenseDateMillis" to selectedExpenseDate.toString(),
+                        "isLateEntry" to isLateEntry.toString()
                     )
 
                     val auditPayload = buildAuditPayload(
