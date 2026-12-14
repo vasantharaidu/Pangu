@@ -1,6 +1,13 @@
 import com.google.gms.googleservices.GoogleServicesPlugin.MissingGoogleServicesStrategy
 import java.io.File
 import java.util.Base64
+import java.util.Properties
+
+val panguVersion = Properties().apply {
+  rootProject.file("version.properties").inputStream().use { load(it) }
+}
+val panguVersionCode = panguVersion.getProperty("VERSION_CODE").toInt()
+val panguVersionName = panguVersion.getProperty("VERSION_NAME")
 
 plugins {
   alias(libs.plugins.android.application)
@@ -18,8 +25,8 @@ android {
     applicationId = "com.aistudio.pangu.kmxqvr"
     minSdk = 24
     targetSdk = 36
-    versionCode = 1
-    versionName = "1.0"
+    versionCode = panguVersionCode
+    versionName = panguVersionName
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }
