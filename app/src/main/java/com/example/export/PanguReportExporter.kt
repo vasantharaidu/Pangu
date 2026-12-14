@@ -390,7 +390,7 @@ object PanguReportExporter {
             }
         }
 
-    interna    private data class XCell(val v: String, val style: Int = 0, val numeric: Boolean = false)
+    private data class XCell(val v: String, val style: Int = 0, val numeric: Boolean = false)
     private data class XSheet(val name: String, val rows: List<List<XCell>>)
 
     internal fun buildXlsx(detail: GroupDetailState): ByteArray {
@@ -493,7 +493,7 @@ object PanguReportExporter {
         val count = sheet.rows.maxOfOrNull { it.size } ?: 1
         append("<cols>")
         repeat(count) { i ->
-            val width = (sheet.rows.maxOfOrNull { it.getOrNull(i)?.value?.length ?: 0 } ?: 14).coerceIn(12, 42)
+            val width = (sheet.rows.maxOfOrNull { it.getOrNull(i)?.v?.length ?: 0 } ?: 14).coerceIn(12, 42)
             append("""<col min="${i + 1}" max="${i + 1}" width="$width" customWidth="1"/>""")
         }
         append("</cols><sheetData>")
@@ -503,8 +503,8 @@ object PanguReportExporter {
             append("""<row r="$rn" ht="$height" customHeight="1">""")
             row.forEachIndexed { ci, cell ->
                 val ref = columnName(ci + 1) + rn
-                if (cell.numeric) append("""<c r="$ref" s="${cell.style}"><v>${cell.value}</v></c>""")
-                else append("""<c r="$ref" s="${cell.style}" t="inlineStr"><is><t xml:space="preserve">${xmlEscape(cell.value)}</t></is></c>""")
+                if (cell.numeric) append("""<c r="$ref" s="${cell.style}"><v>${cell.v}</v></c>""")
+                else append("""<c r="$ref" s="${cell.style}" t="inlineStr"><is><t xml:space="preserve">${xmlEscape(cell.v)}</t></is></c>""")
             }
             append("</row>")
         }
