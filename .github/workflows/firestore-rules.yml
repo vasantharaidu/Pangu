@@ -1,0 +1,25 @@
+name: Firestore Security Rules Tests
+
+on:
+  push:
+    branches: ["feature/group-invitations"]
+  pull_request:
+    branches: ["feature/group-invitations"]
+  workflow_dispatch:
+
+jobs:
+  firestore-rules:
+    name: Firestore Emulator Rules Tests
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: "npm"
+      - name: Install test dependencies
+        run: npm install --no-audit --no-fund
+      - name: Run Firestore Security Rules tests
+        run: npm run test:rules
