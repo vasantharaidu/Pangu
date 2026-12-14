@@ -5,6 +5,7 @@ const {
 } = require("@firebase/rules-unit-testing");
 const { test, before, after, beforeEach } = require("node:test");
 const fs = require("node:fs");
+const { serverTimestamp } = require("firebase/firestore");
 
 let testEnv;
 const PROJECT_ID = process.env.GCP_PROJECT || "demo-no-project";
@@ -115,6 +116,31 @@ test("User profile enforces strict PII isolation and schema validation", async (
       updatedAt: new Date(Date.now() + 60000),
     })
   );
+});
+
+test("FCM tokens can only be registered by their owning user", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const aliceToken = aliceDb.collection("users").doc(ALICE_UID).collection("fcm_tokens").doc("device_1");
+
+  await assertSucceeds(aliceToken.set({
+    token: "f".repeat(80),
+    platform: "ANDROID",
+    updatedAt: serverTimestamp(),
+  }));
+
+  await assertFails(
+    bobDb.collection("users").doc(ALICE_UID).collection("fcm_tokens").doc("device_2").set({
+      token: "g".repeat(80),
+      platform: "ANDROID",
+      updatedAt: serverTimestamp(),
+    })
+  );
+
+  await assertFails(aliceToken.update({
+    token: "h".repeat(80),
+    updatedAt: pastDate(1000),
+  }));
 });
 
 test("Groups enforce memberUids query alignment and block outsiders", async () => {
@@ -290,6 +316,40 @@ test("Variable UPI settlements enforce PENDING_CONFIRMATION first and variance m
     })
   );
 
+  // A confirmed settlement is permanently immutable, including amount corrections.
+  await assertFails(
+    aliceDb.collection("groups").doc("grp_adyar").collection("settlements").doc("stl_1").update({
+      actualPaidPaise: 30000,
+      variancePaise: -20000,
+      varianceType: "DEFICIT",
+      updatedAt: pastDate(700),
+    })
+  );
+  await assertFails(
+    aliceDb.collection("groups").doc("grp_adyar").collection("settlements").doc("stl_1").delete()
+  );
+
+  // Add an expense in the month before it is closed.
+  await assertSucceeds(
+    aliceDb.collection("groups").doc("grp_adyar").collection("expenses").doc("exp_closed_month").set({
+      groupId: "grp_adyar",
+      cycleId: "2026-12",
+      title: "November grocery receipt",
+      category: "Groceries",
+      amountPaise: 150000,
+      paidByMemberId: ALICE_UID,
+      splitType: "EQUAL",
+      splitsPaise: { [ALICE_UID]: 75000, [BOB_UID]: 75000 },
+      notes: "Entered on time",
+      deleted: false,
+      createdBy: ALICE_UID,
+      updatedBy: ALICE_UID,
+      memberUids: [ALICE_UID, BOB_UID],
+      createdAt: created,
+      updatedAt: created,
+    })
+  );
+
   // Monthly rollover update on group succeeds with CARRY_FORWARD chat card
   await assertSucceeds(
     aliceDb.collection("groups").doc("grp_adyar").update({
@@ -303,6 +363,44 @@ test("Variable UPI settlements enforce PENDING_CONFIRMATION first and variance m
       updatedAt: pastDate(500),
     })
   );
+
+  // A settled-month expense cannot be edited in place.
+  const closedExpenseRef = aliceDb.collection("groups").doc("grp_adyar").collection("expenses").doc("exp_closed_month");
+  await assertFails(closedExpenseRef.update({
+    amountPaise: 160000,
+    updatedBy: ALICE_UID,
+    updatedAt: pastDate(400),
+  }));
+  // The same correction is allowed only when it is moved to the open cycle and marked late.
+  await assertSucceeds(closedExpenseRef.update({
+    cycleId: "2027-01",
+    originalCycleId: "2026-12",
+    expenseDateMillis: new Date("2026-12-05T12:00:00Z").getTime(),
+    isLateEntry: true,
+    amountPaise: 160000,
+    splitsPaise: { [ALICE_UID]: 80000, [BOB_UID]: 80000 },
+    updatedBy: ALICE_UID,
+    updatedAt: pastDate(300),
+  }));
+
+  // A separate late-expense adjustment can be appended to the open cycle.
+  const adjustmentRef = aliceDb.collection("groups").doc("grp_adyar").collection("adjustments").doc("adj_late_nov_1");
+  await assertSucceeds(adjustmentRef.set({
+    groupId: "grp_adyar",
+    cycleId: "2027-01",
+    originalCycleId: "2026-12",
+    type: "LATE_EXPENSE",
+    sourceExpenseId: "exp_nov_20",
+    amountPaise: 150000,
+    memberDeltasPaise: { [ALICE_UID]: 75000, [BOB_UID]: -75000 },
+    idempotencyKey: "late-expense:exp_nov_20:rev1",
+    reason: "Expense entered after monthly settlement",
+    createdBy: ALICE_UID,
+    memberUids: [ALICE_UID, BOB_UID],
+    createdAt: pastDate(600),
+  }));
+  await assertFails(adjustmentRef.update({ amountPaise: 100000 }));
+  await assertFails(adjustmentRef.delete());
 
   await assertSucceeds(
     aliceDb.collection("groups").doc("grp_adyar").collection("messages").doc("msg_cf_1").set({
