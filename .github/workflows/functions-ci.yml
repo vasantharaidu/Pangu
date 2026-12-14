@@ -1,0 +1,30 @@
+name: Cloud Functions Validation (Pangu)
+
+on:
+  push:
+    branches: ["**"]
+    paths:
+      - "functions/**"
+      - ".github/workflows/functions-ci.yml"
+  pull_request:
+    branches: ["**"]
+    paths:
+      - "functions/**"
+      - ".github/workflows/functions-ci.yml"
+  workflow_dispatch:
+
+jobs:
+  functions:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: functions
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+      - name: Install Cloud Functions dependencies
+        run: npm install
+      - name: Validate Cloud Functions source
+        run: npm run lint
