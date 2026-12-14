@@ -1105,6 +1105,11 @@ class PanguRepository(
     /**
      * All-member correction of an existing settlement's paid amount or note.
      */
+    /**
+     * Append-only correction for a confirmed settlement.
+     * The original settlement document is never updated. The delta is posted to the
+     * active cycle when its original cycle is closed, otherwise to its original cycle.
+     */
     suspend fun correctSettlement(
         groupId: String,
         settlementId: String,
@@ -1119,70 +1124,97 @@ class PanguRepository(
             val cleanReason = reason.trim()
             require(cleanReason.isNotEmpty() && cleanReason.length <= 300) { "Reason is required." }
             require(newActualPaidPaise > 0L) { "Amount must be positive." }
+            val adjustmentRef = groupRef.collection("adjustments").document()
             val auditRef = groupRef.collection("audit_logs").document()
+            val msgRef = groupRef.collection("messages").document()
 
-            trackWrite("TX_CORRECT_SETTLEMENT", settlementRef.path, cleanReason) {
+            trackWrite("TX_CORRECT_SETTLEMENT_APPEND_ADJUSTMENT", settlementRef.path, cleanReason) {
                 db.runTransaction { tx ->
                     val group = tx.get(groupRef).toObject(PanguGroup::class.java)
                         ?: throw IllegalStateException("Group not found")
-                val settlement = tx.get(settlementRef).toObject(PanguSettlement::class.java)
-                    ?: throw IllegalStateException("Settlement not found")
-                require(settlement.parsedStatus() != SettlementStatus.CANCELLED) { "Cannot edit a cancelled settlement." }
+                    val settlement = tx.get(settlementRef).toObject(PanguSettlement::class.java)
+                        ?: throw IllegalStateException("Settlement not found")
+                    require(settlement.parsedStatus() == SettlementStatus.CONFIRMED) {
+                        "Only confirmed settlements can be corrected. Confirm pending payments first."
+                    }
+                    require(settlement.fromMemberId != settlement.toMemberId) {
+                        "Settlement payer and recipient must be different."
+                    }
 
-                val variance = SettlementEngine.computeSettlementVariance(settlement.expectedAmountPaise, newActualPaidPaise)
-                val updatedBalances = group.parsedMemberBalances().toMutableMap()
-
-                if (settlement.parsedStatus() == SettlementStatus.CONFIRMED && settlement.cycleId == group.activeCycleId) {
                     val delta = newActualPaidPaise - settlement.actualPaidPaise
-                    updatedBalances[settlement.fromMemberId] = (updatedBalances[settlement.fromMemberId] ?: 0L) + delta
-                    updatedBalances[settlement.toMemberId] = (updatedBalances[settlement.toMemberId] ?: 0L) - delta
-                    check(updatedBalances.values.sum() == 0L) { "Zero-sum invariant failed after settlement correction." }
-                }
-
-                val memberNames = group.memberNamesMap()
-                val label = "${memberNames[settlement.fromMemberId] ?: settlement.fromMemberId} → ${memberNames[settlement.toMemberId] ?: settlement.toMemberId}"
-
-                tx.update(
-                    settlementRef,
-                    mapOf(
-                        "actualPaidPaise" to newActualPaidPaise,
-                        "variancePaise" to variance.variancePaise,
-                        "varianceType" to variance.varianceType.name,
-                        "note" to cleanReason.take(240),
-                        "updatedAt" to FieldValue.serverTimestamp()
+                    require(delta != 0L) { "The corrected amount is unchanged." }
+                    val targetCycleId = if (settlement.cycleId in group.closedCycles) {
+                        group.activeCycleId
+                    } else settlement.cycleId
+                    val signedDeltas = mapOf(
+                        settlement.fromMemberId to delta,
+                        settlement.toMemberId to -delta
                     )
-                )
-                tx.update(
-                    groupRef,
-                    mapOf(
-                        "memberBalancesPaise" to updatedBalances,
-                        "updatedAt" to FieldValue.serverTimestamp()
-                    )
-                )
-                tx.set(
-                    auditRef,
-                    buildAuditPayload(
+                    check(signedDeltas.values.sum() == 0L) { "Adjustment must be zero-sum." }
+
+                    // Read-only update to current aggregate balances. Historical settlement remains untouched.
+                    val updatedBalances = group.parsedMemberBalances().toMutableMap()
+                    if (targetCycleId == group.activeCycleId) {
+                        updatedBalances[settlement.fromMemberId] =
+                            (updatedBalances[settlement.fromMemberId] ?: 0L) + delta
+                        updatedBalances[settlement.toMemberId] =
+                            (updatedBalances[settlement.toMemberId] ?: 0L) - delta
+                        check(updatedBalances.values.sum() == 0L) {
+                            "Zero-sum invariant failed after settlement adjustment."
+                        }
+                    }
+
+                    tx.set(adjustmentRef, mapOf(
+                        "groupId" to groupId,
+                        "cycleId" to targetCycleId,
+                        "originalCycleId" to settlement.cycleId,
+                        "type" to "SETTLEMENT_CORRECTION",
+                        "sourceSettlementId" to settlementId,
+                        "amountPaise" to delta,
+                        "memberDeltasPaise" to signedDeltas,
+                        "idempotencyKey" to "settlement-correction:$settlementId:${adjustmentRef.id}",
+                        "reason" to cleanReason,
+                        "createdBy" to uid,
+                        "memberUids" to group.memberUids,
+                        "createdAt" to FieldValue.serverTimestamp()
+                    ))
+                    if (targetCycleId == group.activeCycleId) {
+                        tx.update(groupRef, mapOf(
+                            "memberBalancesPaise" to updatedBalances,
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        ))
+                    }
+                    tx.set(auditRef, buildAuditPayload(
                         groupId = groupId,
-                        cycleId = settlement.cycleId,
+                        cycleId = targetCycleId,
                         actionType = AuditActionType.SETTLEMENT_UPDATED,
                         targetId = settlementId,
-                        targetLabel = label,
+                        targetLabel = "Settlement correction",
                         actorId = uid,
                         actorName = actorName,
                         reason = cleanReason,
                         beforeState = mapOf(
-                            "actualPaid" to PaiseFormatter.formatInr(settlement.actualPaidPaise),
-                            "variance" to settlement.varianceType,
-                            "status" to settlement.status
+                            "originalCycleId" to settlement.cycleId,
+                            "actualPaidPaise" to settlement.actualPaidPaise.toString()
                         ),
                         afterState = mapOf(
-                            "actualPaid" to PaiseFormatter.formatInr(newActualPaidPaise),
-                            "variance" to variance.varianceType.name,
-                            "status" to settlement.status
+                            "adjustmentPaise" to delta.toString(),
+                            "newEffectivePaidPaise" to newActualPaidPaise.toString(),
+                            "postedCycleId" to targetCycleId
                         ),
                         memberUids = group.memberUids
-                    )
-                )
+                    ))
+                    tx.set(msgRef, mapOf(
+                        "groupId" to groupId,
+                        "cycleId" to targetCycleId,
+                        "type" to "SETTLEMENT_ADJUSTMENT",
+                        "senderId" to uid,
+                        "senderName" to actorName,
+                        "body" to "A settlement correction of ${PaiseFormatter.formatInr(kotlin.math.abs(delta))} was posted as a separate adjustment. Original settlement remains unchanged.",
+                        "metadata" to mapOf("settlementId" to settlementId, "adjustmentId" to adjustmentRef.id),
+                        "memberUids" to group.memberUids,
+                        "createdAt" to FieldValue.serverTimestamp()
+                    ))
                 }.await()
             }
             Result.success(Unit)
