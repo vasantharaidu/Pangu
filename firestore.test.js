@@ -5,6 +5,7 @@ const {
 } = require("@firebase/rules-unit-testing");
 const { test, before, after, beforeEach } = require("node:test");
 const fs = require("node:fs");
+const { serverTimestamp } = require("firebase/firestore");
 
 let testEnv;
 const PROJECT_ID = process.env.GCP_PROJECT || "demo-no-project";
@@ -115,6 +116,31 @@ test("User profile enforces strict PII isolation and schema validation", async (
       updatedAt: new Date(Date.now() + 60000),
     })
   );
+});
+
+test("FCM tokens can only be registered by their owning user", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const aliceToken = aliceDb.collection("users").doc(ALICE_UID).collection("fcm_tokens").doc("device_1");
+
+  await assertSucceeds(aliceToken.set({
+    token: "f".repeat(80),
+    platform: "ANDROID",
+    updatedAt: serverTimestamp(),
+  }));
+
+  await assertFails(
+    bobDb.collection("users").doc(ALICE_UID).collection("fcm_tokens").doc("device_2").set({
+      token: "g".repeat(80),
+      platform: "ANDROID",
+      updatedAt: serverTimestamp(),
+    })
+  );
+
+  await assertFails(aliceToken.update({
+    token: "h".repeat(80),
+    updatedAt: pastDate(1000),
+  }));
 });
 
 test("Groups enforce memberUids query alignment and block outsiders", async () => {
