@@ -1,5 +1,6 @@
 package com.example.ui.components
 
+import android.app.DatePickerDialog
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -69,6 +70,11 @@ import com.example.ui.theme.PanguDeficitCoral
 import com.example.ui.theme.PanguDeficitCoralContainer
 import com.example.ui.theme.PanguExcessIndigo
 import com.example.ui.theme.PanguExcessIndigoContainer
+import java.math.BigDecimal
+import java.math.RoundingMode
+import java.text.SimpleDateFormat
+import java.util.Calendar
+import java.util.Locale
 import com.example.ui.theme.PanguWhatsAppGreen
 import com.example.util.PanguIntentHelper
 import java.util.UUID
@@ -429,7 +435,8 @@ fun ExpenseEditorSheet(
         splitType: String,
         splitsPaise: Map<String, Long>,
         notes: String,
-        correctionReason: String
+        correctionReason: String,
+        expenseDateMillis: Long
     ) -> Unit
 ) {
     val isCorrection = existingExpense != null
@@ -446,6 +453,14 @@ fun ExpenseEditorSheet(
     var splitType by remember { mutableStateOf(existingExpense?.splitType ?: "EQUAL") }
     var notes by remember { mutableStateOf(existingExpense?.notes.orEmpty()) }
     var reason by remember { mutableStateOf("") }
+    val context = LocalContext.current
+    var expenseDateMillis by remember {
+        mutableStateOf(
+            existingExpense?.expenseDateMillis
+                ?: existingExpense?.createdAt?.toDate()?.time
+                ?: System.currentTimeMillis()
+        )
+    }
 
     val selectedMembers = remember {
         mutableStateListOf<String>().apply {
@@ -466,18 +481,47 @@ fun ExpenseEditorSheet(
         }
     }
 
-    val totalPaise = PaiseFormatter.parseRupeesToPaise(amountInput)
-    val computedSplits: Map<String, Long>? = remember(totalPaise, splitType, selectedMembers.toList(), exactInputs.toMap()) {
-        if (totalPaise == null || totalPaise <= 0L) return@remember null
-        if (splitType == "EQUAL") {
-            if (selectedMembers.isEmpty()) null else PaiseFormatter.splitEqually(totalPaise, selectedMembers.toList())
-        } else {
-            val map = linkedMapOf<String, Long>()
-            members.forEach { m ->
-                val p = PaiseFormatter.parseRupeesToPaise(exactInputs[m.memberId].orEmpty()) ?: 0L
-                if (p > 0L) map[m.memberId] = p
+    val percentageInputs = remember {
+        mutableStateMapOf<String, String>().apply {
+            val existingAmount = existingExpense?.amountPaise ?: 0L
+            val existingSplits = existingExpense?.parsedSplitsPaise().orEmpty()
+            members.forEach { member ->
+                val share = existingSplits[member.memberId] ?: 0L
+                val percent = if (existingAmount > 0L && share > 0L) {
+                    BigDecimal.valueOf(share).multiply(BigDecimal("100"))
+                        .divide(BigDecimal.valueOf(existingAmount), 2, RoundingMode.HALF_UP)
+                        .stripTrailingZeros().toPlainString()
+                } else ""
+                put(member.memberId, percent)
             }
-            if (map.isNotEmpty() && map.values.sum() == totalPaise) map else null
+        }
+    }
+
+    val totalPaise = PaiseFormatter.parseRupeesToPaise(amountInput)
+    val computedSplits: Map<String, Long>? = remember(
+        totalPaise, splitType, selectedMembers.toList(), exactInputs.toMap(), percentageInputs.toMap()
+    ) {
+        if (totalPaise == null || totalPaise <= 0L) return@remember null
+        when (splitType) {
+            "EQUAL" -> if (selectedMembers.isEmpty()) null else PaiseFormatter.splitEqually(totalPaise, selectedMembers.toList())
+            "PERCENTAGE" -> {
+                val percentages = percentageInputs.mapNotNull { (memberId, raw) ->
+                    val percent = runCatching { BigDecimal(raw.trim().removeSuffix("%")) }.getOrNull()
+                    if (percent != null && percent > BigDecimal.ZERO) memberId to percent else null
+                }.toMap()
+                val sum = percentages.values.fold(BigDecimal.ZERO, BigDecimal::add)
+                if (percentages.isNotEmpty() && sum.compareTo(BigDecimal("100")) == 0) {
+                    runCatching { PaiseFormatter.splitByPercentages(totalPaise, percentages) }.getOrNull()
+                } else null
+            }
+            else -> {
+                val map = linkedMapOf<String, Long>()
+                members.forEach { member ->
+                    val share = PaiseFormatter.parseRupeesToPaise(exactInputs[member.memberId].orEmpty()) ?: 0L
+                    if (share > 0L) map[member.memberId] = share
+                }
+                if (map.isNotEmpty() && map.values.sum() == totalPaise) map else null
+            }
         }
     }
 
@@ -523,6 +567,39 @@ fun ExpenseEditorSheet(
                     .testTag("expense_amount_input")
             )
 
+            if (!isCorrection) {
+                val formattedExpenseDate = remember(expenseDateMillis) {
+                    SimpleDateFormat("dd MMM yyyy", Locale.getDefault()).format(java.util.Date(expenseDateMillis))
+                }
+                OutlinedButton(
+                    onClick = {
+                        val selected = Calendar.getInstance().apply { timeInMillis = expenseDateMillis }
+                        DatePickerDialog(
+                            context,
+                            { _, year, month, day ->
+                                expenseDateMillis = Calendar.getInstance().apply {
+                                    set(year, month, day, 12, 0, 0)
+                                    set(Calendar.MILLISECOND, 0)
+                                }.timeInMillis
+                            },
+                            selected.get(Calendar.YEAR),
+                            selected.get(Calendar.MONTH),
+                            selected.get(Calendar.DAY_OF_MONTH)
+                        ).apply {
+                            datePicker.maxDate = System.currentTimeMillis()
+                        }.show()
+                    },
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text("Expense date: $formattedExpenseDate")
+                }
+                Text(
+                    "If this date belongs to a closed month, Pangu posts a separate adjustment to the current month. The old settlement stays unchanged.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+
             Text("Category", style = MaterialTheme.typography.labelLarge)
             FlowRow(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -562,6 +639,11 @@ fun ExpenseEditorSheet(
                     onClick = { splitType = "EXACT" },
                     label = { Text("Exact Amounts (₹)") }
                 )
+                FilterChip(
+                    selected = splitType == "PERCENTAGE",
+                    onClick = { splitType = "PERCENTAGE" },
+                    label = { Text("Percentage (%)") }
+                )
             }
 
             if (splitType == "EQUAL") {
@@ -584,6 +666,30 @@ fun ExpenseEditorSheet(
                         )
                     }
                 }
+            } else if (splitType == "PERCENTAGE") {
+                val percentSum = percentageInputs.values.mapNotNull {
+                    runCatching { BigDecimal(it.trim().removeSuffix("%")) }.getOrNull()
+                }.fold(BigDecimal.ZERO, BigDecimal::add)
+                val remainingPercent = BigDecimal("100").subtract(percentSum)
+                Text(
+                    text = if (remainingPercent.compareTo(BigDecimal.ZERO) == 0) {
+                        "Percentages total 100.00%"
+                    } else {
+                        "Percentage remaining: ${remainingPercent.stripTrailingZeros().toPlainString()}%"
+                    },
+                    style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
+                    color = if (remainingPercent.compareTo(BigDecimal.ZERO) == 0) PanguCreditGreen else PanguDeficitCoral
+                )
+                members.forEach { member ->
+                    OutlinedTextField(
+                        value = percentageInputs[member.memberId].orEmpty(),
+                        onValueChange = { percentageInputs[member.memberId] = it },
+                        label = { Text("${member.name}'s share (%)") },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
             } else {
                 val exactSum = members.sumOf {
                     PaiseFormatter.parseRupeesToPaise(exactInputs[it.memberId].orEmpty()) ?: 0L
@@ -598,11 +704,11 @@ fun ExpenseEditorSheet(
                     style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
                     color = if (diff == 0L) PanguCreditGreen else PanguDeficitCoral
                 )
-                members.forEach { m ->
+                members.forEach { member ->
                     OutlinedTextField(
-                        value = exactInputs[m.memberId].orEmpty(),
-                        onValueChange = { exactInputs[m.memberId] = it },
-                        label = { Text("${m.name}'s share (₹)") },
+                        value = exactInputs[member.memberId].orEmpty(),
+                        onValueChange = { exactInputs[member.memberId] = it },
+                        label = { Text("${member.name}'s share (₹)") },
                         prefix = { Text("₹ ") },
                         singleLine = true,
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
@@ -640,7 +746,7 @@ fun ExpenseEditorSheet(
                 onClick = {
                     val paise = totalPaise ?: return@Button
                     val splits = computedSplits ?: return@Button
-                    onSave(title.trim(), category, paise, paidBy, splitType, splits, notes.trim(), reason.trim())
+                    onSave(title.trim(), category, paise, paidBy, splitType, splits, notes.trim(), reason.trim(), expenseDateMillis)
                 },
                 enabled = canSave,
                 shape = RoundedCornerShape(14.dp),
