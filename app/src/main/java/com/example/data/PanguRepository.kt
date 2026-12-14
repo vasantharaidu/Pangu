@@ -7,6 +7,7 @@ import com.example.data.model.GroupMember
 import com.example.data.model.GroupMessage
 import com.example.data.model.PanguExpense
 import com.example.data.model.PanguGroup
+import com.example.data.model.PanguLedgerAdjustment
 import com.example.data.model.PanguSettlement
 import com.example.data.model.UserProfile
 import com.example.domain.accounting.MonthlyCycleSummary
@@ -300,6 +301,36 @@ class PanguRepository(
                         hasPendingWrites = snap.metadata.hasPendingWrites()
                     )
                     snap.toObjects(PanguSettlement::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                        .sortedByDescending { it.createdAt ?: Timestamp(0, 0) }
+                }
+                .catch { error ->
+                    PanguDiagnosticsTracker.onListenerError(listenerKey, path, error.message ?: "Error")
+                    logStreamErrorIfAuthenticated(error, uid, OperationType.LIST, path)
+                    throw error
+                }
+                .onCompletion { PanguDiagnosticsTracker.onListenerClosed(listenerKey) }
+        )
+    }
+
+    fun observeAdjustments(groupId: String, userId: String): Flow<List<PanguLedgerAdjustment>> = flow {
+        val uid = requireUserId()
+        check(uid == userId)
+        val path = "groups/$groupId/adjustments"
+        val listenerKey = "adjustments:$groupId"
+        emitAll(
+            db.collection("groups").document(groupId).collection("adjustments")
+                .whereArrayContains("memberUids", uid)
+                .snapshots()
+                .onStart { PanguDiagnosticsTracker.onListenerStarted(listenerKey, path) }
+                .map { snap ->
+                    PanguDiagnosticsTracker.onListenerSnapshot(
+                        key = listenerKey,
+                        path = path,
+                        documentCount = snap.size(),
+                        fromCache = snap.metadata.isFromCache,
+                        hasPendingWrites = snap.metadata.hasPendingWrites()
+                    )
+                    snap.toObjects(PanguLedgerAdjustment::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
                         .sortedByDescending { it.createdAt ?: Timestamp(0, 0) }
                 }
                 .catch { error ->
@@ -1230,6 +1261,7 @@ class PanguRepository(
         cycleId: String,
         expenses: List<PanguExpense>,
         settlements: List<PanguSettlement>,
+        adjustments: List<PanguLedgerAdjustment> = emptyList(),
         isAutoRollover: Boolean = false
     ): Result<MonthlyCycleSummary> {
         val groupRef = db.collection("groups").document(groupId)
@@ -1256,7 +1288,8 @@ class PanguRepository(
                     memberIds = memberIds,
                     openingBalancesPaise = openingBalances,
                     expenses = expenses.map { it.toLedgerEntry() },
-                    settlements = settlements.map { it.toLedgerEntry() }
+                    settlements = settlements.map { it.toLedgerEntry() },
+                    adjustments = adjustments.map { it.toLedgerEntry() }
                 )
 
                 val memberNames = group.memberNamesMap()
