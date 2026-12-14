@@ -219,7 +219,12 @@ test("Reusable group invitation allows verified members to join and rejects inva
     name: "Charlie",
   }).firestore();
   const groupRef = aliceDb.collection("groups").doc("grp_invite_reusable");
-  const payload = validGroupPayload([ALICE_UID], ALICE_UID);
+  const fullPayload = validGroupPayload([ALICE_UID], ALICE_UID);
+  const payload = {
+    ...fullPayload,
+    members: { [ALICE_UID]: fullPayload.members[ALICE_UID] },
+    memberBalancesPaise: { [ALICE_UID]: 0 },
+  };
   await assertSucceeds(groupRef.set(payload));
 
   const inviteId = "invite_secret_token_001";
