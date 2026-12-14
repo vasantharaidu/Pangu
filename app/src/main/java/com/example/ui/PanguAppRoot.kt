@@ -75,6 +75,7 @@ import com.example.worker.OverdueReminderWorker
 import com.google.firebase.Firebase
 import com.google.firebase.FirebaseApp
 import com.google.firebase.auth.FirebaseAuth
+import com.google.firebase.auth.FirebaseUser
 import com.google.firebase.auth.auth
 
 private data class PanguNavTab(
@@ -127,8 +128,7 @@ fun PanguAppRoot(
 
             val user = currentUser
             if (user == null) {
-                AuthScreen(
-                    onAuthSuccess = { currentUser = Firebase.auth.currentUser }
+                AuthScreen(                    onAuthSuccess = { signedInUser: FirebaseUser -> currentUser = signedInUser }
                 )
             } else {
                 val uid = user.uid
