@@ -1,5 +1,6 @@
 package com.example.ui.components
 
+import android.app.DatePickerDialog
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -69,6 +70,9 @@ import com.example.ui.theme.PanguDeficitCoral
 import com.example.ui.theme.PanguDeficitCoralContainer
 import com.example.ui.theme.PanguExcessIndigo
 import com.example.ui.theme.PanguExcessIndigoContainer
+import java.text.SimpleDateFormat
+import java.util.Calendar
+import java.util.Locale
 import com.example.ui.theme.PanguWhatsAppGreen
 import com.example.util.PanguIntentHelper
 import java.util.UUID
@@ -429,7 +433,8 @@ fun ExpenseEditorSheet(
         splitType: String,
         splitsPaise: Map<String, Long>,
         notes: String,
-        correctionReason: String
+        correctionReason: String,
+        expenseDateMillis: Long
     ) -> Unit
 ) {
     val isCorrection = existingExpense != null
@@ -446,6 +451,14 @@ fun ExpenseEditorSheet(
     var splitType by remember { mutableStateOf(existingExpense?.splitType ?: "EQUAL") }
     var notes by remember { mutableStateOf(existingExpense?.notes.orEmpty()) }
     var reason by remember { mutableStateOf("") }
+    val context = LocalContext.current
+    var expenseDateMillis by remember {
+        mutableStateOf(
+            existingExpense?.expenseDateMillis
+                ?: existingExpense?.createdAt?.toDate()?.time
+                ?: System.currentTimeMillis()
+        )
+    }
 
     val selectedMembers = remember {
         mutableStateListOf<String>().apply {
@@ -522,6 +535,39 @@ fun ExpenseEditorSheet(
                     .fillMaxWidth()
                     .testTag("expense_amount_input")
             )
+
+            if (!isCorrection) {
+                val formattedExpenseDate = remember(expenseDateMillis) {
+                    SimpleDateFormat("dd MMM yyyy", Locale.getDefault()).format(java.util.Date(expenseDateMillis))
+                }
+                OutlinedButton(
+                    onClick = {
+                        val selected = Calendar.getInstance().apply { timeInMillis = expenseDateMillis }
+                        DatePickerDialog(
+                            context,
+                            { _, year, month, day ->
+                                expenseDateMillis = Calendar.getInstance().apply {
+                                    set(year, month, day, 12, 0, 0)
+                                    set(Calendar.MILLISECOND, 0)
+                                }.timeInMillis
+                            },
+                            selected.get(Calendar.YEAR),
+                            selected.get(Calendar.MONTH),
+                            selected.get(Calendar.DAY_OF_MONTH)
+                        ).apply {
+                            datePicker.maxDate = System.currentTimeMillis()
+                        }.show()
+                    },
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text("Expense date: $formattedExpenseDate")
+                }
+                Text(
+                    "If this date belongs to a closed month, Pangu posts a separate adjustment to the current month. The old settlement stays unchanged.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
 
             Text("Category", style = MaterialTheme.typography.labelLarge)
             FlowRow(
