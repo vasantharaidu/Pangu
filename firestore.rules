@@ -391,7 +391,6 @@ service cloud.firestore {
                          incoming().email == request.auth.token.email &&
                          isOptionalString(incoming(), 'phone', 20) &&
                          isOptionalString(incoming(), 'upiId', 120) &&
-                         !(request.auth.uid in get(/databases/$(database)/documents/groups/$(groupId)).data.memberUids) &&
                          isActiveInvitation(groupId, incoming().inviteId);
         allow get: if isSignedIn() && uid == request.auth.uid;
         allow list, update, delete: if false;
