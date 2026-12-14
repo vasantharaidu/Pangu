@@ -790,6 +790,7 @@ class PanguRepository(
             val reversalAdjustmentRef = groupRef.collection("adjustments").document()
             val replacementAdjustmentRef = groupRef.collection("adjustments").document()
             val adjustmentMessageRef = groupRef.collection("messages").document()
+            val expenseMessageRef = groupRef.collection("messages").document()
 
             trackWrite("TX_CORRECT_EXPENSE", expenseRef.path, cleanTitle) {
                 db.runTransaction { tx ->
@@ -929,6 +930,19 @@ class PanguRepository(
                         memberUids = group.memberUids
                     )
                 )
+                if (!existingExpense.isLateEntry) {
+                    tx.set(expenseMessageRef, mapOf(
+                        "groupId" to groupId,
+                        "cycleId" to existingExpense.cycleId,
+                        "type" to "EXPENSE_UPDATE",
+                        "senderId" to uid,
+                        "senderName" to actorName,
+                        "body" to "Expense \"$cleanTitle\" was corrected: ${PaiseFormatter.formatInr(existingExpense.amountPaise)} → ${PaiseFormatter.formatInr(newAmountPaise)}.",
+                        "metadata" to mapOf("expenseId" to expenseId, "action" to "CORRECTED"),
+                        "memberUids" to group.memberUids,
+                        "createdAt" to FieldValue.serverTimestamp()
+                    ))
+                }
                 }.await()
             }
             Result.success(Unit)
@@ -1007,6 +1021,18 @@ class PanguRepository(
                             "reversalAdjustmentId" to reversalAdjustmentRef.id,
                             "originalCycleId" to originalCycleId
                         ),
+                        "memberUids" to group.memberUids,
+                        "createdAt" to FieldValue.serverTimestamp()
+                    ))
+                } else {
+                    tx.set(adjustmentMessageRef, mapOf(
+                        "groupId" to groupId,
+                        "cycleId" to existingExpense.cycleId,
+                        "type" to "EXPENSE_UPDATE",
+                        "senderId" to uid,
+                        "senderName" to actorName,
+                        "body" to "Expense \"${existingExpense.title}\" (${PaiseFormatter.formatInr(existingExpense.amountPaise)}) was removed.",
+                        "metadata" to mapOf("expenseId" to expenseId, "action" to "DELETED"),
                         "memberUids" to group.memberUids,
                         "createdAt" to FieldValue.serverTimestamp()
                     ))
