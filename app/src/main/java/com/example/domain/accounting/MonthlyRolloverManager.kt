@@ -3,6 +3,19 @@ package com.example.domain.accounting
 import java.util.Calendar
 import java.util.Locale
 
+/**
+ * Append-only balance delta applied to the cycle in which it is recorded.
+ * Positive values are credits; negative values are payables. Deltas must net to zero.
+ */
+data class LedgerAdjustmentEntry(
+    val id: String,
+    val cycleId: String,
+    val originalCycleId: String,
+    val type: String,
+    val memberDeltasPaise: Map<String, Long>,
+    val idempotencyKey: String
+)
+
 data class MemberMonthlyBreakdown(
     val memberId: String,
     val openingPaise: Long,
@@ -10,6 +23,7 @@ data class MemberMonthlyBreakdown(
     val shareInMonthPaise: Long,
     val settlementsPaidPaise: Long,
     val settlementsReceivedPaise: Long,
+    val adjustmentsPaise: Long = 0L,
     val closingPaise: Long
 )
 
@@ -22,6 +36,7 @@ data class MonthlyCycleSummary(
     val carryForwardBalancesPaise: Map<String, Long>,
     val totalSpendPaise: Long,
     val totalConfirmedSettlementsPaise: Long,
+    val totalAdjustmentsPaise: Long = 0L,
     val openingZeroSumPaise: Long,
     val closingZeroSumPaise: Long
 )
@@ -42,6 +57,11 @@ object MonthlyRolloverManager {
         "Jan", "Feb", "Mar", "Apr", "May", "Jun",
         "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"
     )
+
+    fun cycleIdFromEpochMillis(epochMillis: Long): String {
+        val calendar = Calendar.getInstance().apply { timeInMillis = epochMillis }
+        return currentCycleId(calendar)
+    }
 
     fun currentCycleId(calendar: Calendar = Calendar.getInstance()): String {
         val year = calendar.get(Calendar.YEAR)
@@ -102,7 +122,8 @@ object MonthlyRolloverManager {
         memberIds: Collection<String>,
         openingBalancesPaise: Map<String, Long>,
         expenses: List<ExpenseLedgerEntry>,
-        settlements: List<SettlementLedgerEntry>
+        settlements: List<SettlementLedgerEntry>,
+        adjustments: List<LedgerAdjustmentEntry> = emptyList()
     ): MonthlyCycleSummary {
         parseCycleId(cycleId) // validate format
 
@@ -137,6 +158,33 @@ object MonthlyRolloverManager {
             totalSpend += expense.amountPaise
         }
 
+        // Append-only corrections and late-entry effects are applied in the cycle they
+        // were posted, never by rewriting a previously closed cycle.
+        val allAdjustmentKeys = adjustments.map { it.idempotencyKey }
+        require(allAdjustmentKeys.all { it.isNotBlank() } && allAdjustmentKeys.distinct().size == allAdjustmentKeys.size) {
+            "Ledger adjustment idempotency keys must be globally unique."
+        }
+        val cycleAdjustments = adjustments.filter { it.cycleId == cycleId }
+        val adjustmentMap = mutableMapOf<String, Long>()
+        var totalAdjustments = 0L
+        for (adjustment in cycleAdjustments) {
+            require(adjustment.idempotencyKey.isNotBlank()) {
+                "Adjustment ${adjustment.id} must have an idempotency key"
+            }
+            require(adjustment.memberDeltasPaise.isNotEmpty()) {
+                "Adjustment ${adjustment.id} must contain member balance deltas"
+            }
+            val adjustmentSum = adjustment.memberDeltasPaise.values.sum()
+            require(adjustmentSum == 0L) {
+                "Adjustment ${adjustment.id} violates zero-sum invariant (sum=$adjustmentSum)"
+            }
+            adjustment.memberDeltasPaise.forEach { (memberId, delta) ->
+                allMemberIds.add(memberId)
+                adjustmentMap[memberId] = (adjustmentMap[memberId] ?: 0L) + delta
+            }
+            totalAdjustments += adjustment.memberDeltasPaise.values.sumOf { kotlin.math.abs(it) } / 2L
+        }
+
         val settlementsPaidMap = mutableMapOf<String, Long>()
         val settlementsReceivedMap = mutableMapOf<String, Long>()
         var totalConfirmedSettlements = 0L
@@ -167,7 +215,8 @@ object MonthlyRolloverManager {
             val share = shareMap[memberId] ?: 0L
             val sPaid = settlementsPaidMap[memberId] ?: 0L
             val sReceived = settlementsReceivedMap[memberId] ?: 0L
-            val closing = opening + paid - share + sPaid - sReceived
+            val adjustment = adjustmentMap[memberId] ?: 0L
+            val closing = opening + paid - share + sPaid - sReceived + adjustment
 
             breakdowns[memberId] = MemberMonthlyBreakdown(
                 memberId = memberId,
@@ -176,6 +225,7 @@ object MonthlyRolloverManager {
                 shareInMonthPaise = share,
                 settlementsPaidPaise = sPaid,
                 settlementsReceivedPaise = sReceived,
+                adjustmentsPaise = adjustment,
                 closingPaise = closing
             )
             closingBalances[memberId] = closing
@@ -200,6 +250,7 @@ object MonthlyRolloverManager {
             carryForwardBalancesPaise = carryForward,
             totalSpendPaise = totalSpend,
             totalConfirmedSettlementsPaise = totalConfirmedSettlements,
+            totalAdjustmentsPaise = totalAdjustments,
             openingZeroSumPaise = openingSum,
             closingZeroSumPaise = closingSum
         )
