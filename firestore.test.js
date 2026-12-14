@@ -303,6 +303,25 @@ test("Variable UPI settlements enforce PENDING_CONFIRMATION first and variance m
     aliceDb.collection("groups").doc("grp_adyar").collection("settlements").doc("stl_1").delete()
   );
 
+  // A settled-month expense cannot be edited in place.
+  const closedExpenseRef = aliceDb.collection("groups").doc("grp_adyar").collection("expenses").doc("exp_closed_month");
+  await assertFails(closedExpenseRef.update({
+    amountPaise: 160000,
+    updatedBy: ALICE_UID,
+    updatedAt: pastDate(400),
+  }));
+  // The same correction is allowed only when it is moved to the open cycle and marked late.
+  await assertSucceeds(closedExpenseRef.update({
+    cycleId: "2027-01",
+    originalCycleId: "2026-12",
+    expenseDateMillis: new Date("2026-12-05T12:00:00Z").getTime(),
+    isLateEntry: true,
+    amountPaise: 160000,
+    splitsPaise: { [ALICE_UID]: 80000, [BOB_UID]: 80000 },
+    updatedBy: ALICE_UID,
+    updatedAt: pastDate(300),
+  }));
+
   // A separate late-expense adjustment can be appended to the open cycle.
   const adjustmentRef = aliceDb.collection("groups").doc("grp_adyar").collection("adjustments").doc("adj_late_nov_1");
   await assertSucceeds(adjustmentRef.set({
@@ -321,6 +340,27 @@ test("Variable UPI settlements enforce PENDING_CONFIRMATION first and variance m
   }));
   await assertFails(adjustmentRef.update({ amountPaise: 100000 }));
   await assertFails(adjustmentRef.delete());
+
+  // Add an expense in the month before it is closed.
+  await assertSucceeds(
+    aliceDb.collection("groups").doc("grp_adyar").collection("expenses").doc("exp_closed_month").set({
+      groupId: "grp_adyar",
+      cycleId: "2026-12",
+      title: "November grocery receipt",
+      category: "Groceries",
+      amountPaise: 150000,
+      paidByMemberId: ALICE_UID,
+      splitType: "EQUAL",
+      splitsPaise: { [ALICE_UID]: 75000, [BOB_UID]: 75000 },
+      notes: "Entered on time",
+      deleted: false,
+      createdBy: ALICE_UID,
+      updatedBy: ALICE_UID,
+      memberUids: [ALICE_UID, BOB_UID],
+      createdAt: created,
+      updatedAt: created,
+    })
+  );
 
   // Monthly rollover update on group succeeds with CARRY_FORWARD chat card
   await assertSucceeds(
