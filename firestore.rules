@@ -44,6 +44,37 @@ service cloud.firestore {
              (request.auth.uid in getAfter(/databases/$(database)/documents/groups/$(groupId)).data.memberUids);
     }
 
+    function hasVerifiedGroupEmail(groupData) {
+      return isSignedIn() &&
+             ('email_verified' in request.auth.token) && request.auth.token.email_verified == true &&
+             ('email' in request.auth.token) &&
+             ('memberEmails' in groupData) &&
+             request.auth.token.email in groupData.memberEmails;
+    }
+
+    function isGroupMember(groupId) {
+      let groupData = get(/databases/$(database)/documents/groups/$(groupId)).data;
+      return isSignedIn() && groupData.archived != true &&
+             (request.auth.uid in groupData.memberUids || hasVerifiedGroupEmail(groupData));
+    }
+
+    function canClaimManualMember() {
+      return isSignedIn() &&
+             ('email_verified' in request.auth.token) && request.auth.token.email_verified == true &&
+             ('email' in request.auth.token) &&
+             ('memberIdentityByEmail' in existing()) &&
+             ('memberEmails' in existing()) &&
+             request.auth.token.email in existing().memberEmails &&
+             existing().memberIdentityByEmail[request.auth.token.email].uid == '' &&
+             incoming().memberIdentityByEmail[request.auth.token.email].uid == request.auth.uid &&
+             incoming().memberIdentityByEmail[request.auth.token.email].memberId == existing().memberIdentityByEmail[request.auth.token.email].memberId &&
+             incoming().members[existing().memberIdentityByEmail[request.auth.token.email].memberId].uid == request.auth.uid &&
+             incoming().members[existing().memberIdentityByEmail[request.auth.token.email].memberId].email == request.auth.token.email &&
+             request.auth.uid in incoming().memberUids &&
+             incoming().diff(existing()).affectedKeys().hasOnly([
+               'members', 'memberUids', 'memberEmails', 'memberIdentityByEmail', 'updatedAt'
+             ]);
+    }
     // --- Validation Blueprints ---
 
     function isValidUserProfile(data, userId) {
@@ -70,6 +101,8 @@ service cloud.firestore {
              data.memberUids.size() <= 50 &&
              (data.memberUids.size() == 0 || data.memberUids[0] is string) &&
              (!('activeMemberIds' in data) || (data.activeMemberIds is list && data.activeMemberIds.size() <= 50)) &&
+             (!('memberEmails' in data) || (data.memberEmails is list && data.memberEmails.size() <= 50)) &&
+             (!('memberIdentityByEmail' in data) || data.memberIdentityByEmail is map) &&
              (!('archived' in data) || data.archived is bool) &&
              data.members is map &&
              data.members.size() >= 1 &&
@@ -236,8 +269,8 @@ service cloud.firestore {
 
     // 2. Collaborative Groups
     match /groups/{groupId} {
-      allow get: if isSignedIn() && isValidId(groupId) && (request.auth.uid in existing().memberUids);
-      allow list: if isSignedIn() && (request.auth.uid in resource.data.memberUids);
+      allow get: if isValidId(groupId) && (request.auth.uid in existing().memberUids || hasVerifiedGroupEmail(existing()));
+      allow list: if isSignedIn() && (request.auth.uid in resource.data.memberUids || hasVerifiedGroupEmail(resource.data));
 
       allow create: if isSignedIn() &&
                        isValidId(groupId) &&
@@ -247,7 +280,7 @@ service cloud.firestore {
                          'openingBalancesByCycle', 'memberBalancesPaise', 'createdAt', 'updatedAt'
                        ]) &&
                        incoming().keys().hasOnly([
-                         'name', 'description', 'currency', 'createdBy', 'memberUids', 'activeMemberIds', 'archived', 'members',
+                         'name', 'description', 'currency', 'createdBy', 'memberUids', 'activeMemberIds', 'memberEmails', 'memberIdentityByEmail', 'archived', 'members',
                          'activeCycleId', 'closedCycles', 'processedTransactions',
                          'openingBalancesByCycle', 'memberBalancesPaise', 'createdAt', 'updatedAt'
                        ]) &&
@@ -258,7 +291,7 @@ service cloud.firestore {
       allow update: if isSignedIn() &&
                        isValidId(groupId) &&
                        isValidGroup(incoming()) &&
-                       (request.auth.uid in existing().memberUids) &&
+                       (request.auth.uid in existing().memberUids || canClaimManualMember()) &&
                        incoming().createdBy == existing().createdBy &&
                        incoming().createdAt == existing().createdAt &&
                        incoming().currency == existing().currency && (
@@ -270,7 +303,7 @@ service cloud.firestore {
                          // Action B: Group metadata or member roster update
                          (
                            incoming().diff(existing()).affectedKeys().hasOnly([
-                             'name', 'description', 'memberUids', 'activeMemberIds', 'members',
+                             'name', 'description', 'memberUids', 'activeMemberIds', 'memberEmails', 'memberIdentityByEmail', 'members',
                              'memberBalancesPaise', 'openingBalancesByCycle', 'updatedAt'
                            ])
                          ) ||
@@ -296,9 +329,8 @@ service cloud.firestore {
 
       // 2a. Expenses Subcollection (All active members can create & correct)
       match /expenses/{expenseId} {
-        allow get: if isSignedIn() && isValidId(groupId) && isValidId(expenseId) &&
-                      (request.auth.uid in existing().memberUids);
-        allow list: if isSignedIn() && (request.auth.uid in resource.data.memberUids);
+        allow get: if isValidId(groupId) && isGroupMember(groupId);
+        allow list: if isGroupMember(groupId);
 
         allow create: if isSignedIn() &&
                          isValidId(groupId) &&
@@ -324,7 +356,7 @@ service cloud.firestore {
                          isValidId(groupId) &&
                          isValidId(expenseId) &&
                          isValidExpense(incoming(), groupId) &&
-                         (request.auth.uid in existing().memberUids) &&
+                         isGroupMember(groupId) &&
                          incoming().groupId == existing().groupId &&
                          (
                            (
@@ -355,9 +387,8 @@ service cloud.firestore {
 
       // 2b. Settlements Subcollection (Strict PENDING_CONFIRMATION vs CONFIRMED separation)
       match /settlements/{settlementId} {
-        allow get: if isSignedIn() && isValidId(groupId) && isValidId(settlementId) &&
-                      (request.auth.uid in existing().memberUids);
-        allow list: if isSignedIn() && (request.auth.uid in resource.data.memberUids);
+        allow get: if isValidId(groupId) && isGroupMember(groupId);
+        allow list: if isGroupMember(groupId);
         allow create: if isSignedIn() &&
                          isValidId(groupId) && isValidId(settlementId) &&
                          incoming().keys().hasAll([
@@ -387,7 +418,7 @@ service cloud.firestore {
         allow update: if isSignedIn() &&
                          isValidId(groupId) && isValidId(settlementId) &&
                          isValidSettlement(incoming(), groupId) &&
-                         (request.auth.uid in existing().memberUids) &&
+                         isGroupMember(groupId) &&
                          incoming().groupId == existing().groupId &&
                          incoming().cycleId == existing().cycleId &&
                          incoming().fromMemberId == existing().fromMemberId &&
@@ -418,9 +449,8 @@ service cloud.firestore {
       }
 
       match /adjustments/{adjustmentId} {
-        allow get: if isSignedIn() && isValidId(groupId) && isValidId(adjustmentId) &&
-                      (request.auth.uid in existing().memberUids);
-        allow list: if isSignedIn() && (request.auth.uid in resource.data.memberUids);
+        allow get: if isValidId(groupId) && isGroupMember(groupId);
+        allow list: if isGroupMember(groupId);
         allow create: if isSignedIn() &&
                          isValidId(groupId) && isValidId(adjustmentId) &&
                          incoming().keys().hasAll([
@@ -456,9 +486,8 @@ service cloud.firestore {
 
       // 2c. Group Chat & CARRY_FORWARD System Cards (Immutable append-only)
       match /messages/{messageId} {
-        allow get: if isSignedIn() && isValidId(groupId) && isValidId(messageId) &&
-                      (request.auth.uid in existing().memberUids);
-        allow list: if isSignedIn() && (request.auth.uid in resource.data.memberUids);
+        allow get: if isValidId(groupId) && isGroupMember(groupId);
+        allow list: if isGroupMember(groupId);
 
         allow create: if isSignedIn() &&
                          isValidId(groupId) &&
@@ -481,9 +510,8 @@ service cloud.firestore {
 
       // 2d. Immutable Activity Audit Logs (Append-only, strictly non-modifiable)
       match /audit_logs/{logId} {
-        allow get: if isSignedIn() && isValidId(groupId) && isValidId(logId) &&
-                      (request.auth.uid in existing().memberUids);
-        allow list: if isSignedIn() && (request.auth.uid in resource.data.memberUids);
+        allow get: if isValidId(groupId) && isGroupMember(groupId);
+        allow list: if isGroupMember(groupId);
 
         allow create: if isSignedIn() &&
                          isValidId(groupId) &&
