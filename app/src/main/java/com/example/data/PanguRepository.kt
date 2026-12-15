@@ -117,11 +117,14 @@ class PanguRepository(
         val docRef = db.collection("users").document(uid)
         return try {
             val snap = docRef.get().await()
+            val loginEmail = email.trim().takeIf {
+                it.isNotBlank() && !it.equals("member@pangu.app", ignoreCase = true)
+            }?.take(160)
             if (!snap.exists()) {
                 val payload = mapOf(
                     "userId" to uid,
                     "displayName" to displayName.ifBlank { "Pangu Member" }.take(80),
-                    "email" to email.ifBlank { "member@pangu.app" }.take(160),
+                    "email" to (loginEmail ?: "member@pangu.app"),
                     "phone" to "",
                     "upiId" to "",
                     "notificationsEnabled" to true,
@@ -133,6 +136,16 @@ class PanguRepository(
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
                 docRef.set(payload).await()
+            } else if (loginEmail != null && snap.getString("email") != loginEmail) {
+                // Firebase Authentication is the source of truth for the signed-in
+                // account email. Sync only this user's own profile; never replace it
+                // with the placeholder used by older app versions.
+                docRef.update(
+                    mapOf(
+                        "email" to loginEmail,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
             }
             Result.success(Unit)
         } catch (e: CancellationException) {
