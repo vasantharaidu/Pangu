@@ -556,6 +556,17 @@ class PanguRepository(
             val group = tx.get(groupRef).toObject(PanguGroup::class.java) ?: return@runTransaction
             val updatedMembers = group.members.toMutableMap()
             val canLink = auth.currentUser?.isEmailVerified == true
+            val ownMember = group.parsedMembers().firstOrNull { it.active && it.uid == uid }
+            val hasManualEmailCollision = group.parsedMembers().any {
+                it.active && it.uid.isBlank() && normalizeMemberEmail(it.email) == cleanEmail
+            }
+            if (ownMember != null && ownMember.email.isBlank() && !hasManualEmailCollision) {
+                val ownRaw = updatedMembers[ownMember.memberId]?.toMutableMap()
+                if (ownRaw != null) {
+                    ownRaw["email"] = cleanEmail
+                    updatedMembers[ownMember.memberId] = ownRaw
+                }
+            }
             val target = group.parsedMembers().singleOrNull {
                 it.active && normalizeMemberEmail(it.email) == cleanEmail
             }
