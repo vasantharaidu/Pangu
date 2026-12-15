@@ -312,16 +312,26 @@ private fun AuthenticatedPanguShell(
 
     LaunchedEffect(pendingGroupId, groupsState) {
         val requestedGroupId = pendingGroupId ?: return@LaunchedEffect
-        val availableGroups = (groupsState as? UiState.Success)?.data ?: return@LaunchedEffect
-        if (availableGroups.any { it.id == requestedGroupId }) {
-            activeTabIndex = 1
-            viewModel.openGroup(requestedGroupId)
-        } else {
-            snackbarHostState.showSnackbar(
-                "This account is not linked to that group. Check that you signed in with the email address saved on your member record, or ask another group member to update it."
-            )
+        when (val state = groupsState) {
+            is UiState.Loading -> return@LaunchedEffect
+            is UiState.Error -> {
+                snackbarHostState.showSnackbar(
+                    "Couldn't verify this group link: ${state.message}. Open Groups and try again after your connection is restored."
+                )
+                onGroupLinkHandled()
+            }
+            is UiState.Success -> {
+                if (state.data.any { it.id == requestedGroupId }) {
+                    activeTabIndex = 1
+                    viewModel.openGroup(requestedGroupId)
+                } else {
+                    snackbarHostState.showSnackbar(
+                        "This account is not linked to that group. Check that you signed in with the email address saved on your member record, or ask another group member to update it."
+                    )
+                }
+                onGroupLinkHandled()
+            }
         }
-        onGroupLinkHandled()
     }
 
     LaunchedEffect(playUpdateState) {
