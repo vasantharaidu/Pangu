@@ -242,7 +242,7 @@ service cloud.firestore {
       allow create: if isSignedIn() &&
                        isValidId(groupId) &&
                        incoming().keys().hasAll([
-                         'name', 'currency', 'createdBy', 'memberUids', 'activeMemberIds', 'archived', 'members',
+                         'name', 'currency', 'createdBy', 'memberUids', 'members',
                          'activeCycleId', 'closedCycles', 'processedTransactions',
                          'openingBalancesByCycle', 'memberBalancesPaise', 'createdAt', 'updatedAt'
                        ]) &&
