@@ -274,7 +274,10 @@ service cloud.firestore {
                          )
                        );
 
-      allow delete: if isSignedIn() && isValidId(groupId) && (request.auth.uid in existing().memberUids);
+      allow delete: if isSignedIn() && isValidId(groupId) &&
+                      (request.auth.uid in existing().memberUids) &&
+                      existing().memberUids.size() == 1 &&
+                      existing().members.size() == 1;
 
       // 2a. Expenses Subcollection (All active members can create & correct)
       match /expenses/{expenseId} {
