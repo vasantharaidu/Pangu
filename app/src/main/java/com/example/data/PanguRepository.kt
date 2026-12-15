@@ -100,7 +100,7 @@ class PanguRepository(
                     } else null
                 }
                 .catch { error ->
-                    PanguDiagnosticsTracker.onListenerError(listenerKey, path, error.message ?: "Error")
+                    PanguDiagnosticsTracker.onListenerError(listenerKey, path, error)
                     logStreamErrorIfAuthenticated(error, uid, OperationType.GET, path)
                     throw error
                 }
@@ -245,7 +245,7 @@ class PanguRepository(
                     groups
                 }
                 .catch { error ->
-                    PanguDiagnosticsTracker.onListenerError(listenerKey, "groups", error.message ?: "Error")
+                    PanguDiagnosticsTracker.onListenerError(listenerKey, "groups", error)
                     logStreamErrorIfAuthenticated(error, uid, OperationType.LIST, "groups")
                     throw error
                 }
@@ -285,7 +285,7 @@ class PanguRepository(
                     } else null
                 }
                 .catch { error ->
-                    PanguDiagnosticsTracker.onListenerError(listenerKey, path, error.message ?: "Error")
+                    PanguDiagnosticsTracker.onListenerError(listenerKey, path, error)
                     logStreamErrorIfAuthenticated(error, uid, OperationType.GET, path)
                     throw error
                 }
@@ -315,7 +315,7 @@ class PanguRepository(
                         .sortedByDescending { it.createdAt ?: Timestamp(0, 0) }
                 }
                 .catch { error ->
-                    PanguDiagnosticsTracker.onListenerError(listenerKey, path, error.message ?: "Error")
+                    PanguDiagnosticsTracker.onListenerError(listenerKey, path, error)
                     logStreamErrorIfAuthenticated(error, uid, OperationType.LIST, path)
                     throw error
                 }
@@ -344,7 +344,7 @@ class PanguRepository(
                         .sortedByDescending { it.createdAt ?: Timestamp(0, 0) }
                 }
                 .catch { error ->
-                    PanguDiagnosticsTracker.onListenerError(listenerKey, path, error.message ?: "Error")
+                    PanguDiagnosticsTracker.onListenerError(listenerKey, path, error)
                     logStreamErrorIfAuthenticated(error, uid, OperationType.LIST, path)
                     throw error
                 }
@@ -373,7 +373,7 @@ class PanguRepository(
                         .sortedByDescending { it.createdAt ?: Timestamp(0, 0) }
                 }
                 .catch { error ->
-                    PanguDiagnosticsTracker.onListenerError(listenerKey, path, error.message ?: "Error")
+                    PanguDiagnosticsTracker.onListenerError(listenerKey, path, error)
                     logStreamErrorIfAuthenticated(error, uid, OperationType.LIST, path)
                     throw error
                 }
@@ -402,7 +402,7 @@ class PanguRepository(
                         .sortedBy { it.createdAt ?: Timestamp(0, 0) }
                 }
                 .catch { error ->
-                    PanguDiagnosticsTracker.onListenerError(listenerKey, path, error.message ?: "Error")
+                    PanguDiagnosticsTracker.onListenerError(listenerKey, path, error)
                     logStreamErrorIfAuthenticated(error, uid, OperationType.LIST, path)
                     throw error
                 }
@@ -431,7 +431,7 @@ class PanguRepository(
                         .sortedByDescending { it.timestamp ?: Timestamp(0, 0) }
                 }
                 .catch { error ->
-                    PanguDiagnosticsTracker.onListenerError(listenerKey, path, error.message ?: "Error")
+                    PanguDiagnosticsTracker.onListenerError(listenerKey, path, error)
                     logStreamErrorIfAuthenticated(error, uid, OperationType.LIST, path)
                     throw error
                 }
