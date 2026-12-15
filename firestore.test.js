@@ -229,6 +229,70 @@ test("A group can be archived only when exactly one active member remains", asyn
   await assertFails(aliceDb.collection("groups").doc("grp_single").delete());
 });
 
+test("Every active group member can add, edit, and remove roster members", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const groupRef = aliceDb.collection("groups").doc("grp_roster_equal");
+  const group = validGroupPayload();
+  await assertSucceeds(groupRef.set(group));
+
+  // Bob is not a group creator/admin, but has the same roster permissions as Alice.
+  const manualId = "manual_member_2";
+  const membersAfterAdd = {
+    ...group.members,
+    [manualId]: {
+      memberId: manualId,
+      name: "Meena",
+      phone: "9876501111",
+      email: "meena@example.com",
+      upiId: "meena@upi",
+      uid: "",
+      active: true,
+    },
+  };
+  await assertSucceeds(
+    bobDb.collection("groups").doc("grp_roster_equal").update({
+      members: membersAfterAdd,
+      activeMemberIds: [...group.activeMemberIds, manualId],
+      memberEmails: ["meena@example.com"],
+      memberIdentityByEmail: {
+        "meena@example.com": { memberId: manualId, uid: "" },
+      },
+      memberBalancesPaise: { ...group.memberBalancesPaise, [manualId]: 0 },
+      updatedAt: pastDate(),
+    })
+  );
+
+  // Alice can edit a manually added member created by another member.
+  await assertSucceeds(
+    groupRef.update({
+      members: {
+        ...membersAfterAdd,
+        [manualId]: { ...membersAfterAdd[manualId], name: "Meena R" },
+      },
+      updatedAt: pastDate(),
+    })
+  );
+
+  // Bob can mark the zero-balance member inactive; historical member data remains.
+  await assertSucceeds(
+    bobDb.collection("groups").doc("grp_roster_equal").update({
+      members: {
+        ...membersAfterAdd,
+        [manualId]: { ...membersAfterAdd[manualId], active: false, removedBy: BOB_UID, removalReason: "Duplicate entry" },
+      },
+      activeMemberIds: group.activeMemberIds,
+      memberEmails: [],
+      memberIdentityByEmail: {},
+      updatedAt: pastDate(),
+    })
+  );
+  await assertFails(
+    testEnv.authenticatedContext(CHARLIE_UID).firestore()
+      .collection("groups").doc("grp_roster_equal").update({ name: "Outsider edit", updatedAt: pastDate() })
+  );
+});
+
 test("Verified email can claim a manually added member without changing its member ID", async () => {
   const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
   const verifiedDb = testEnv.authenticatedContext("manual_uid_001", {
