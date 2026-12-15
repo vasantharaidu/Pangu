@@ -985,7 +985,6 @@ private fun GroupOverviewTab(
     }
 }
 
-@Composable
 private fun buildGroupCycleEmailReport(detail: GroupDetailState): String {
     val memberNames = detail.group.parsedMembers().associate { it.memberId to it.name }
     fun memberName(id: String): String = memberNames[id] ?: id
@@ -1060,6 +1059,7 @@ private fun buildGroupCycleEmailReport(detail: GroupDetailState): String {
     }
 }
 
+@Composable
 private fun GroupActivityTab(detail: GroupDetailState) {
     val layout = LocalPanguLayout.current
     LazyColumn(
