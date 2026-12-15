@@ -318,6 +318,8 @@ private fun AuthenticatedPanguShell(
     }
 
     LaunchedEffect(pendingGroupId, pendingInviteToken, currentUserId) {
+        // Keep the deep link pending until the invitee has signed in.
+        if (currentUserId.isNullOrBlank()) return@LaunchedEffect
         val requestedGroupId = pendingGroupId ?: return@LaunchedEffect
         if (!pendingInviteToken.isNullOrBlank()) {
             showSecureInviteDialog = true
