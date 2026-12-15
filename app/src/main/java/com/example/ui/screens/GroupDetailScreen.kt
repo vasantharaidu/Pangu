@@ -1165,6 +1165,15 @@ private fun GroupMembersTab(
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
                             Text(member.name, style = MaterialTheme.typography.titleMedium)
+                            Text(
+                                text = when {
+                                    !member.active -> "Removed • ID: ${member.memberId}"
+                                    member.uid.isBlank() -> "Manual member • awaiting verified email sign-in • ID: ${member.memberId}"
+                                    else -> "Account linked • ID: ${member.memberId}"
+                                },
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.primary
+                            )
                             if (!member.active) {
                                 Text("Removed — historical records retained", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             }
