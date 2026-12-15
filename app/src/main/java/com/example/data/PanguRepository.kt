@@ -571,13 +571,20 @@ class PanguRepository(
     private fun normalizeMemberEmail(value: String): String = value.trim().lowercase()
 
     private fun buildMemberIdentityIndex(members: Map<String, Map<String, Any>>): Map<String, Map<String, Any>> =
-        members.mapNotNull { (memberId, raw) ->
-            val member = GroupMember.fromRawMap(memberId, raw)
-            val email = normalizeMemberEmail(member.email)
-            if (member.active && email.isNotBlank()) {
-                email to mapOf("memberId" to memberId, "uid" to member.uid)
-            } else null
-        }.toMap()
+        buildMap {
+            members.forEach { (memberId, raw) ->
+                val member = GroupMember.fromRawMap(memberId, raw)
+                val enteredEmail = member.email.trim().take(160)
+                val normalizedEmail = normalizeMemberEmail(enteredEmail)
+                if (member.active && normalizedEmail.isNotBlank()) {
+                    val identity = mapOf("memberId" to memberId, "uid" to member.uid)
+                    // Keep the exact verified-login spelling for Firestore rules, while
+                    // retaining the lowercase key used by app-side identity matching.
+                    put(normalizedEmail, identity)
+                    put(enteredEmail, identity)
+                }
+            }
+        }
 
     /**
      * Claims the invited manual-member record using the currently signed-in, verified email.
@@ -837,7 +844,7 @@ class PanguRepository(
                 require(existing.active) { "Removed members cannot be edited." }
                 // Every active group member has equal member-management permissions; no group admin role.
                 validateMemberContacts(group.members, email, phone, memberId)
-                val updated = existing.copy(name = cleanName, phone = phone.trim().take(20), email = normalizeMemberEmail(email).take(160), upiId = upiId.trim().take(120))
+                val updated = existing.copy(name = cleanName, phone = phone.trim().take(20), email = email.trim().take(160), upiId = upiId.trim().take(120))
                 val members = group.members.toMutableMap()
                 members[memberId] = updated.toMap()
                 val identityIndex = buildMemberIdentityIndex(members)
