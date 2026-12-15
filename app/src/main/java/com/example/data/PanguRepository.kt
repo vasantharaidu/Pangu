@@ -201,29 +201,26 @@ class PanguRepository(
     // --- Groups ---
 
     fun observeGroups(userId: String): Flow<List<PanguGroup>> = flow {
-        val user = auth.currentUser ?: throw IllegalStateException("Not signed in")
         val uid = requireUserId()
         check(uid == userId) { "Refusing cross-user group list." }
-        val email = user.email?.trim()?.lowercase().orEmpty()
-        val listenerKey = "groups:" + uid
-        val byUid = db.collection("groups").whereArrayContains("memberUids", uid)
-            .snapshots().map { it.toObjects(PanguGroup::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) }
-        val byEmail = if (user.isEmailVerified && email.isNotBlank()) {
-            db.collection("groups").whereArrayContains("memberEmails", email)
-                .snapshots().map { it.toObjects(PanguGroup::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) }
-        } else flowOf(emptyList())
+        val listenerKey = "groups:$uid"
         emitAll(
-            combine(byUid, byEmail) { uidGroups, emailGroups ->
-                (uidGroups + emailGroups).distinctBy { it.id }
-            }.map { groups ->
-                groups.forEach { group -> backfillAndLinkVerifiedMember(group.id, uid, email) }
-                groups.mapNotNull { group ->
-                    db.collection("groups").document(group.id).get().await()
-                        .toObject(PanguGroup::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
-                }.filterNot { it.archived }
-                    .sortedByDescending { it.updatedAt ?: it.createdAt ?: Timestamp(0, 0) }
-            }
+            db.collection("groups")
+                .whereArrayContains("memberUids", uid)
+                .snapshots()
                 .onStart { PanguDiagnosticsTracker.onListenerStarted(listenerKey, "groups") }
+                .map { snapshot ->
+                    PanguDiagnosticsTracker.onListenerSnapshot(
+                        key = listenerKey,
+                        path = "groups",
+                        documentCount = snapshot.size(),
+                        fromCache = snapshot.metadata.isFromCache,
+                        hasPendingWrites = snapshot.metadata.hasPendingWrites()
+                    )
+                    snapshot.toObjects(PanguGroup::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                        .filterNot { it.archived }
+                        .sortedByDescending { it.updatedAt ?: it.createdAt ?: Timestamp(0, 0) }
+                }
                 .catch { error ->
                     PanguDiagnosticsTracker.onListenerError(listenerKey, "groups", error.message ?: "Error")
                     logStreamErrorIfAuthenticated(error, uid, OperationType.LIST, "groups")
@@ -234,19 +231,16 @@ class PanguRepository(
     }
 
     suspend fun getGroupsOnce(userId: String): List<PanguGroup> {
-        val user = auth.currentUser ?: throw IllegalStateException("Not signed in")
-        check(user.uid == userId) { "Refusing cross-user group list." }
-        val uidSnapshot = db.collection("groups").whereArrayContains("memberUids", userId).get().await()
-        val email = user.email?.trim()?.lowercase().orEmpty()
-        val emailSnapshot = if (user.isEmailVerified && email.isNotBlank()) {
-            db.collection("groups").whereArrayContains("memberEmails", email).get().await()
-        } else null
-        val groups = (uidSnapshot.toObjects(PanguGroup::class.java) +
-            emailSnapshot?.toObjects(PanguGroup::class.java).orEmpty()).distinctBy { it.id }
-        groups.forEach { backfillAndLinkVerifiedMember(it.id, userId, email) }
-        return groups.mapNotNull { db.collection("groups").document(it.id).get().await()
-            .toObject(PanguGroup::class.java) }.filterNot { it.archived }
+        val uid = requireUserId()
+        check(uid == userId) { "Refusing cross-user group list." }
+        val snapshot = db.collection("groups")
+            .whereArrayContains("memberUids", uid)
+            .get()
+            .await()
+        return snapshot.toObjects(PanguGroup::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+            .filterNot { it.archived }
     }
+
     fun observeGroup(groupId: String): Flow<PanguGroup?> = flow {
         val uid = requireUserId()
         val path = "groups/$groupId"
