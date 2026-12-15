@@ -69,6 +69,8 @@ service cloud.firestore {
              data.memberUids is list &&
              data.memberUids.size() <= 50 &&
              (data.memberUids.size() == 0 || data.memberUids[0] is string) &&
+             (!('activeMemberIds' in data) || (data.activeMemberIds is list && data.activeMemberIds.size() <= 50)) &&
+             (!('archived' in data) || data.archived is bool) &&
              data.members is map &&
              data.members.size() >= 1 &&
              data.members.size() <= 50 &&
@@ -240,12 +242,12 @@ service cloud.firestore {
       allow create: if isSignedIn() &&
                        isValidId(groupId) &&
                        incoming().keys().hasAll([
-                         'name', 'currency', 'createdBy', 'memberUids', 'members',
+                         'name', 'currency', 'createdBy', 'memberUids', 'activeMemberIds', 'archived', 'members',
                          'activeCycleId', 'closedCycles', 'processedTransactions',
                          'openingBalancesByCycle', 'memberBalancesPaise', 'createdAt', 'updatedAt'
                        ]) &&
                        incoming().keys().hasOnly([
-                         'name', 'description', 'currency', 'createdBy', 'memberUids', 'members',
+                         'name', 'description', 'currency', 'createdBy', 'memberUids', 'activeMemberIds', 'archived', 'members',
                          'activeCycleId', 'closedCycles', 'processedTransactions',
                          'openingBalancesByCycle', 'memberBalancesPaise', 'createdAt', 'updatedAt'
                        ]) &&
@@ -268,9 +270,20 @@ service cloud.firestore {
                          // Action B: Group metadata or member roster update
                          (
                            incoming().diff(existing()).affectedKeys().hasOnly([
-                             'name', 'description', 'memberUids', 'members',
+                             'name', 'description', 'memberUids', 'activeMemberIds', 'members',
                              'memberBalancesPaise', 'openingBalancesByCycle', 'updatedAt'
                            ])
+                         ) ||
+                         // Action C: Archive only when one active member remains
+                         (
+                           incoming().diff(existing()).affectedKeys().hasOnly([
+                             'activeMemberIds', 'archived', 'archivedAt', 'archivedBy', 'updatedAt'
+                           ]) &&
+                           incoming().archived == true &&
+                           incoming().activeMemberIds is list &&
+                           incoming().activeMemberIds.size() == 1 &&
+                           request.auth.uid in incoming().activeMemberIds &&
+                           incoming().archivedBy == request.auth.uid
                          )
                        );
 
