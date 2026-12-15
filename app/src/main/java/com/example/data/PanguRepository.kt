@@ -723,6 +723,9 @@ class PanguRepository(
                 val member = GroupMember.fromRawMap(memberId, rawMember)
                 require(member.active) { "This member is already removed." }
                 require(memberId in group.members) { "Member not found." }
+                require(group.parsedMembers().count { it.active } > 1) {
+                    "The last active member cannot be removed. Archive the group instead."
+                }
                 val balance = group.parsedMemberBalances()[memberId] ?: 0L
                 require(balance == 0L) {
                     "Cannot remove \${member.name}: settle their outstanding balance first (\${PaiseFormatter.formatInr(balance)})."
