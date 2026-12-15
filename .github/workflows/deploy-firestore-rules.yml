@@ -38,4 +38,4 @@ jobs:
         run: npm install --global firebase-tools
 
       - name: Deploy Firestore security rules only
-        run: firebase deploy --only firestore:rules --project gen-lang-client-0094084672 --non-interactive
+        run: firebase deploy --only firestore --project gen-lang-client-0094084672 --non-interactive
