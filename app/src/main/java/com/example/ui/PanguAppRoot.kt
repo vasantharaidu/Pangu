@@ -318,7 +318,7 @@ private fun AuthenticatedPanguShell(
             viewModel.openGroup(requestedGroupId)
         } else {
             snackbarHostState.showSnackbar(
-                "This account is not a member of that group. Ask a group admin to add your account first."
+                "This account is not linked to that group. Check that you signed in with the email address saved on your member record, or ask another group member to update it."
             )
         }
         onGroupLinkHandled()
