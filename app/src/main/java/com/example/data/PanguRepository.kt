@@ -574,6 +574,60 @@ class PanguRepository(
         }
     }
 
+    suspend fun removeGroupMember(groupId: String, memberId: String, reason: String): Result<Unit> {
+        val groupRef = db.collection("groups").document(groupId)
+        return try {
+            val uid = requireUserId()
+            val cleanReason = reason.trim().take(240)
+            require(cleanReason.isNotBlank()) { "Please enter a reason for removing this member." }
+
+            db.runTransaction { tx ->
+                val group = tx.get(groupRef).toObject(PanguGroup::class.java)
+                    ?: throw IllegalStateException("Group not found")
+                val rawMember = group.members[memberId]
+                    ?: throw IllegalArgumentException("Member not found.")
+                val member = GroupMember.fromRawMap(memberId, rawMember)
+                require(member.active) { "This member is already removed." }
+                require(member.uid.isBlank() && memberId != group.createdBy) {
+                    "Account-linked members and the group owner cannot be removed here."
+                }
+                val balance = group.parsedMemberBalances()[memberId] ?: 0L
+                require(balance == 0L) {
+                    "Cannot remove \${member.name}: settle their outstanding balance first (\${PaiseFormatter.formatInr(balance)})."
+                }
+
+                val pending = tx.get(
+                    groupRef.collection("settlements")
+                        .whereEqualTo("status", "PENDING_CONFIRMATION")
+                )
+                val hasPendingSettlement = pending.documents.any { doc ->
+                    doc.getString("fromMemberId") == memberId || doc.getString("toMemberId") == memberId
+                }
+                require(!hasPendingSettlement) {
+                    "Cannot remove \${member.name}: a settlement is still awaiting confirmation."
+                }
+
+                val updatedMember = rawMember.toMutableMap()
+                updatedMember["active"] = false
+                updatedMember["removedAt"] = FieldValue.serverTimestamp()
+                updatedMember["removedBy"] = uid
+                updatedMember["removalReason"] = cleanReason
+                val updatedMembers = group.members.toMutableMap()
+                updatedMembers[memberId] = updatedMember
+                tx.update(groupRef, mapOf(
+                    "members" to updatedMembers,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                ))
+            }.await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, groupRef.path)
+            Result.failure(e)
+        }
+    }
+
     // --- Transactional Expense Creation, All-Member Correction & Soft-Delete ---
 
     suspend fun createExpense(
