@@ -217,9 +217,31 @@ class PanguRepository(
                         fromCache = snapshot.metadata.isFromCache,
                         hasPendingWrites = snapshot.metadata.hasPendingWrites()
                     )
-                    snapshot.toObjects(PanguGroup::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                    val groups = snapshot.toObjects(PanguGroup::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
                         .filterNot { it.archived }
                         .sortedByDescending { it.updatedAt ?: it.createdAt ?: Timestamp(0, 0) }
+
+                    // Linking is a separate, best-effort operation: never let a denied
+                    // roster claim prevent Home, Groups, or Activity from loading.
+                    val currentUser = auth.currentUser
+                    val verifiedEmail = currentUser?.takeIf { it.isEmailVerified }
+                        ?.email?.let(::normalizeMemberEmail).orEmpty()
+                    if (verifiedEmail.isNotBlank()) {
+                        groups.forEach { group ->
+                            val hasMatchingManualMember = group.parsedMembers().any { member ->
+                                member.active && member.uid.isBlank() &&
+                                    normalizeMemberEmail(member.email) == verifiedEmail
+                            }
+                            if (hasMatchingManualMember) {
+                                runCatching {
+                                    backfillAndLinkVerifiedMember(group.id, uid, verifiedEmail)
+                                }.onFailure { error ->
+                                    Log.w("PanguRepository", "Verified member link deferred for group ${group.id}: ${error.message}")
+                                }
+                            }
+                        }
+                    }
+                    groups
                 }
                 .catch { error ->
                     PanguDiagnosticsTracker.onListenerError(listenerKey, "groups", error.message ?: "Error")
