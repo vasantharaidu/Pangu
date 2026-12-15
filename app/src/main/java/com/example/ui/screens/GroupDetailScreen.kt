@@ -1055,7 +1055,7 @@ private fun buildGroupCycleEmailReport(detail: GroupDetailState): String {
             }
         }
         appendLine()
-        appendLine("This report is generated from the Pangu group ledger for review by all members. Please report any discrepancy to the group admin. A settlement is considered complete only after it is confirmed in Pangu.")
+        appendLine("This report is generated from the Pangu group ledger for review by all members. Please report any discrepancy to the group members. A settlement is considered complete only after it is confirmed in Pangu.")
     }
 }
 
@@ -1188,7 +1188,7 @@ private fun GroupMembersTab(
                                     appendLine("Mobile: ${member.phone.ifBlank { "Not provided" }}")
                                     appendLine("UPI ID: ${member.upiId.ifBlank { "Not provided" }}")
                                     appendLine()
-                                    append("This statement is generated from the Pangu group ledger. Please contact the group admin if anything needs correction.")
+                                    append("This statement is generated from the Pangu group ledger. Please contact the group members if anything needs correction.")
                                 }
                                 PanguIntentHelper.launchEmail(
                                     context = context,
