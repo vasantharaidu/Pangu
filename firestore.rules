@@ -282,6 +282,8 @@ service cloud.firestore {
                            incoming().archived == true &&
                            incoming().activeMemberIds is list &&
                            incoming().activeMemberIds.size() == 1 &&
+                           existing().activeMemberIds is list &&
+                           existing().activeMemberIds.size() == 1 &&
                            request.auth.uid in incoming().activeMemberIds &&
                            incoming().archivedBy == request.auth.uid
                          )
