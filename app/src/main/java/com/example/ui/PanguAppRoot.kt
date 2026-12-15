@@ -412,6 +412,9 @@ private fun AuthenticatedPanguShell(
                             onAddMember = { name, phone, upi ->
                                 viewModel.addMember(detail.group.id, name, phone, upi)
                             },
+                            onRemoveMember = { memberId, reason ->
+                                viewModel.removeMember(detail.group.id, memberId, reason)
+                            },
                             onSendMessage = { body ->
                                 viewModel.sendChatMessage(detail.group.id, body)
                             }
