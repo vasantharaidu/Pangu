@@ -213,20 +213,28 @@ object PanguReportExporter {
         }
         y += 64f
 
+        val lateExpenseDeltas = detail.cycleAdjustments
+            .filter { it.originalCycleId.isNotBlank() && it.originalCycleId != detail.viewingCycleId && it.sourceExpenseId.isNotBlank() }
+            .flatMap { it.parsedMemberDeltasPaise().entries }
+            .groupBy({ it.key }, { it.value })
+            .mapValues { (_, deltas) -> deltas.sum() }
+
         section("Member balances")
         table(
-            listOf("Member", "Opening", "Paid", "Actual share", "Adjustments", "Closing"),
+            listOf("Member", "Opening", "Paid", "Current share", "Late expense impact", "Other adjustments", "Closing"),
             detail.cycleSummary.breakdowns.values.map { row ->
+                val lateImpact = lateExpenseDeltas[row.memberId] ?: 0L
                 listOf(
                     names[row.memberId] ?: row.memberId,
                     PaiseFormatter.formatInr(row.openingPaise),
                     PaiseFormatter.formatInr(row.paidInMonthPaise),
                     PaiseFormatter.formatInr(row.shareInMonthPaise),
-                    PaiseFormatter.formatInr(row.adjustmentsPaise),
+                    PaiseFormatter.formatInr(lateImpact, showPlusSign = true),
+                    PaiseFormatter.formatInr(row.adjustmentsPaise - lateImpact),
                     PaiseFormatter.formatInr(row.closingPaise)
                 )
             },
-            listOf(1.45f, 1f, 1f, 1.1f, 1f, 1f)
+            listOf(1.35f, 0.9f, 0.9f, 1f, 1.25f, 1.1f, 1f)
         )
 
         section("Category summary")
@@ -257,6 +265,36 @@ object PanguReportExporter {
             },
             listOf(0.9f, 2.1f, 1.1f, 1.25f, 0.9f)
         )
+
+        val lateExpenses = activeExpenses.filter { it.isLateEntry }
+        section("Late expenses carried from previous months")
+        if (lateExpenses.isEmpty()) note("No late expenses carried into this cycle.")
+        else {
+            val lateRows = lateExpenses.flatMap { expense ->
+                val expenseDate = expense.expenseDateMillis?.let { formatDate(Date(it)) }
+                    ?: expense.createdAt?.toDate()?.let(::formatDate).orEmpty()
+                expense.parsedSplitsPaise().entries.sortedBy { names[it.key] ?: it.key }.map { (memberId, sharePaise) ->
+                    listOf(
+                        expenseDate,
+                        expense.title,
+                        expense.originalCycleId.ifBlank { expense.cycleId },
+                        expense.cycleId,
+                        names[expense.paidByMemberId] ?: expense.paidByMemberId,
+                        names[memberId] ?: memberId,
+                        PaiseFormatter.formatInr(sharePaise),
+                        PaiseFormatter.formatInr(
+                            (if (memberId == expense.paidByMemberId) expense.amountPaise else 0L) - sharePaise,
+                            showPlusSign = true
+                        )
+                    )
+                }
+            }
+            table(
+                listOf("Expense date", "Expense", "Original month", "Posted month", "Paid by", "Member", "Share", "Balance impact"),
+                lateRows,
+                listOf(0.9f, 1.4f, 0.9f, 0.9f, 1f, 1f, 0.8f, 1f)
+            )
+        }
 
         section("Settlements")
         if (detail.cycleSettlements.isEmpty()) note("No settlements recorded for this cycle.")
@@ -401,13 +439,88 @@ object PanguReportExporter {
         fun head(vararg v: String) = v.map { XCell(it, 3) }
         fun title(v: String) = listOf(XCell(v, 1))
         fun who(id: String) = names[id] ?: id
+        // Late expenses are posted to the active cycle through append-only adjustments.
+        // Split those deltas out of the generic adjustment column so members can see the exact impact.
+        val lateExpenseDeltas = detail.cycleAdjustments
+            .filter { it.originalCycleId.isNotBlank() && it.originalCycleId != detail.viewingCycleId && it.sourceExpenseId.isNotBlank() }
+            .flatMap { it.parsedMemberDeltasPaise().entries }
+            .groupBy({ it.key }, { it.value })
+            .mapValues { (_, deltas) -> deltas.sum() }
         val balances = detail.cycleSummary.breakdowns.values.map { b ->
+            val lateImpact = lateExpenseDeltas[b.memberId] ?: 0L
+            val otherAdjustments = b.adjustmentsPaise - lateImpact
             listOf(t(who(b.memberId)), money(b.openingPaise), money(b.paidInMonthPaise), money(b.shareInMonthPaise),
-                money(b.settlementsPaidPaise), money(b.settlementsReceivedPaise), money(b.adjustmentsPaise),
+                money(b.settlementsPaidPaise), money(b.settlementsReceivedPaise), money(lateImpact), money(otherAdjustments),
                 money(if (b.closingPaise < 0) -b.closingPaise else 0L),
                 money(if (b.closingPaise > 0) b.closingPaise else 0L), money(b.closingPaise))
         }
+        val ledgerRows = buildList {
+            add(title("PANGU FINANCIAL LEDGER"))
+            add(listOf(t("Group"), t(detail.group.name), t("Cycle"), t(detail.viewingCycleId)))
+            add(listOf(t("Total expenses"), money(expenses.sumOf { it.amountPaise }), t("Transactions"), XCell(expenses.size.toString(), 5, true)))
+            val lateExpenses = expenses.filter { it.isLateEntry }
+            add(listOf(t("Late expenses carried from prior months"), money(lateExpenses.sumOf { it.amountPaise }),
+                t("Late transactions"), XCell(lateExpenses.size.toString(), 5, true)))
+            add(listOf(t("Settlements paid in this month"), money(detail.cycleSettlements.sumOf { it.actualPaidPaise })))
+            add(emptyList())
+            add(title("MEMBER BALANCES"))
+            add(head("Member", "Opening", "Paid", "Current-month share", "Settlements paid", "Settlements received", "Late expense impact", "Other adjustments", "Owed", "Receivable", "Closing"))
+            addAll(balances)
+            add(emptyList())
+            add(title("EXPENSE LEDGER — ONE ROW PER MEMBER SHARE"))
+            add(head("Expense date", "Expense", "Category", "Paid by", "Expense total", "Split method", "Member", "Member share", "Member balance impact", "Original month", "Posted month", "Late entry"))
+            expenses.forEach { expense ->
+                val shares = expense.parsedSplitsPaise().entries.sortedBy { who(it.key) }
+                if (shares.isEmpty()) {
+                    add(listOf(
+                        t(expense.expenseDateMillis?.let { formatDate(Date(it)) } ?: expense.createdAt?.toDate()?.let(::formatDate).orEmpty()),
+                        t(expense.title), t(expense.category), t(who(expense.paidByMemberId)), money(expense.amountPaise),
+                        t(expense.splitType), t("No split details"), money(0L), money(0L),
+                        t(expense.originalCycleId.ifBlank { expense.cycleId }), t(expense.cycleId), t(if (expense.isLateEntry) "Yes" else "No")
+                    ))
+                } else shares.forEach { (memberId, sharePaise) ->
+                    add(listOf(
+                        t(expense.expenseDateMillis?.let { formatDate(Date(it)) } ?: expense.createdAt?.toDate()?.let(::formatDate).orEmpty()),
+                        t(expense.title), t(expense.category), t(who(expense.paidByMemberId)), money(expense.amountPaise),
+                        t(expense.splitType), t(who(memberId)), money(sharePaise),
+                        t(PaiseFormatter.formatInr((if (memberId == expense.paidByMemberId) expense.amountPaise else 0L) - sharePaise, showPlusSign = true)),
+                        t(expense.originalCycleId.ifBlank { expense.cycleId }), t(expense.cycleId), t(if (expense.isLateEntry) "Yes" else "No")
+                    ))
+                }
+            }
+            add(emptyList())
+            add(title("SETTLEMENTS"))
+            add(head("Date", "From member", "To member", "Expected", "Actually paid", "Payment method", "Status", "UPI transaction ID", "Note"))
+            detail.cycleSettlements.forEach { settlement ->
+                add(listOf(
+                    t(settlement.createdAt?.toDate()?.let(::formatDate).orEmpty()),
+                    t(who(settlement.fromMemberId)), t(who(settlement.toMemberId)),
+                    money(settlement.expectedAmountPaise), money(settlement.actualPaidPaise),
+                    t(settlement.paymentMethod), t(settlement.status), t(settlement.upiTxnId), t(settlement.note)
+                ))
+            }
+            add(emptyList())
+            add(title("CARRY-FORWARD AND CORRECTIONS"))
+            add(head("Adjustment ID", "Type", "Original month", "Posted month", "Amount", "Member deltas", "Reason"))
+            detail.cycleAdjustments.forEach { adjustment ->
+                add(listOf(t(adjustment.id), t(adjustment.type), t(adjustment.originalCycleId), t(adjustment.cycleId),
+                    money(adjustment.amountPaise),
+                    t(adjustment.parsedMemberDeltasPaise().entries.joinToString("; ") { who(it.key) + "=" + PaiseFormatter.formatInr(it.value) }),
+                    t(adjustment.reason)))
+            }
+            val audit = detail.auditLogs.filter { it.cycleId == detail.viewingCycleId }
+            if (audit.isNotEmpty()) {
+                add(emptyList())
+                add(title("AUDIT LOG"))
+                add(head("Date / time", "Action", "Member", "Target", "Reason"))
+                audit.forEach { log ->
+                    add(listOf(t(log.timestamp?.toDate()?.let(::formatDateTime).orEmpty()), t(log.actionType),
+                        t(log.actorName), t(log.targetLabel), t(log.reason)))
+                }
+            }
+        }
         val sheets = listOf(
+            XSheet("Ledger", ledgerRows),
             XSheet("Summary", buildList {
                 add(title("PANGU FINANCIAL REPORT")); add(listOf(t("Group"), t(detail.group.name)))
                 add(listOf(t("Reporting cycle"), t(detail.viewingCycleId))); add(emptyList())
@@ -479,7 +592,7 @@ object PanguReportExporter {
                   <fills count="4"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill><fill><patternFill patternType="solid"><fgColor rgb="FF22577A"/></patternFill></fill><fill><patternFill patternType="solid"><fgColor rgb="FFEFF4F8"/></patternFill></fill></fills>
                   <borders count="2"><border/><border><bottom style="thin"><color rgb="FFDDE5EC"/></bottom></border></borders>
                   <cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>
-                  <cellXfs count="6"><xf numFmtId="0" fontId="0" fillId="0" borderId="1" xfId="0"/><xf numFmtId="0" fontId="1" fillId="2" borderId="0" xfId="0"/><xf numFmtId="0" fontId="2" fillId="2" borderId="0" xfId="0"/><xf numFmtId="0" fontId="2" fillId="3" borderId="1" xfId="0" applyAlignment="1"><alignment wrapText="1" vertical="center"/></xf><xf numFmtId="164" fontId="0" fillId="0" borderId="1" xfId="0" applyNumberFormat="1"/><xf numFmtId="3" fontId="0" fillId="0" borderId="1" xfId="0" applyNumberFormat="1"/></cellXfs>
+                  <cellXfs count="6"><xf numFmtId="0" fontId="0" fillId="0" borderId="1" xfId="0"/><xf numFmtId="0" fontId="1" fillId="2" borderId="0" xfId="0"/><xf numFmtId="0" fontId="2" fillId="2" borderId="0" xfId="0"/><xf numFmtId="0" fontId="2" fillId="2" borderId="1" xfId="0" applyAlignment="1"><alignment wrapText="1" vertical="center"/></xf><xf numFmtId="164" fontId="0" fillId="0" borderId="1" xfId="0" applyNumberFormat="1"/><xf numFmtId="3" fontId="0" fillId="0" borderId="1" xfId="0" applyNumberFormat="1"/></cellXfs>
                   <cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>
                 </styleSheet>
             """.trimIndent())
