@@ -123,6 +123,39 @@ object PanguIntentHelper {
     }
 
     /**
+     * Opens the user's installed email app with a prefilled message.
+     * Android owns account selection and delivery; Pangu never sends email in the background.
+     */
+    fun launchEmail(
+        context: Context,
+        recipients: List<String>,
+        subject: String,
+        body: String,
+        newTask: Boolean = false
+    ): Boolean {
+        val validRecipients = recipients.map { it.trim() }
+            .filter { it.matches(Regex("^[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]+@[A-Za-z0-9-]+(?:\\.[A-Za-z0-9-]+)+$")) }
+            .distinct()
+        if (validRecipients.isEmpty()) return false
+
+        val intent = Intent(Intent.ACTION_SENDTO).apply {
+            data = Uri.parse("mailto:")
+            putExtra(Intent.EXTRA_EMAIL, validRecipients.toTypedArray())
+            putExtra(Intent.EXTRA_SUBJECT, subject)
+            putExtra(Intent.EXTRA_TEXT, body)
+            if (newTask) addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        return try {
+            context.startActivity(Intent.createChooser(intent, "Send with email").apply {
+                if (newTask) addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            })
+            true
+        } catch (_: ActivityNotFoundException) {
+            false
+        }
+    }
+
+    /**
      * Builds the NPCI-compliant Indian UPI deep-link URI:
      * `upi://pay?pa=...&pn=...&am=...&cu=INR&tr=...&tn=...`
      */
