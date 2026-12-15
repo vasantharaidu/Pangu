@@ -322,7 +322,24 @@ private fun AuthenticatedPanguShell(
         if (currentUserId.isNullOrBlank()) return@LaunchedEffect
         val requestedGroupId = pendingGroupId ?: return@LaunchedEffect
         if (!pendingInviteToken.isNullOrBlank()) {
-            showSecureInviteDialog = true
+            // First attempt the verified-email path without asking for mobile OTP.
+            // If no existing member matches, the callable rejects this attempt and
+            // the new-member flow collects a name and verified phone.
+            scope.launch {
+                val linkedExisting = viewModel.claimSecureGroupInvite(
+                    groupId = requestedGroupId,
+                    inviteToken = pendingInviteToken,
+                    name = "",
+                    phone = ""
+                )
+                if (linkedExisting) {
+                    activeTabIndex = 1
+                    viewModel.openGroup(requestedGroupId)
+                    onGroupLinkHandled()
+                } else {
+                    showSecureInviteDialog = true
+                }
+            }
             return@LaunchedEffect
         }
         // Legacy group-only links can still link a pre-existing manual member by verified email.
