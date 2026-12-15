@@ -139,6 +139,8 @@ fun DeveloperDiagnosticsScreen(
             appendLine("WORKMANAGER LOGS (${workInfos.size})")
             workInfos.forEach { info ->
                 appendLine("${info.id} | ${info.state} | attempts=${info.runAttemptCount} | tags=${info.tags.joinToString()}")
+                info.outputData.getString("failure_type")?.let { appendLine("  FAILURE TYPE: $it") }
+                info.outputData.getString("failure_message")?.let { appendLine("  FAILURE: $it") }
             }
         }
     }
