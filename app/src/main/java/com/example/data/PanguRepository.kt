@@ -659,17 +659,37 @@ class PanguRepository(
             val pending = groupRef.collection("settlements")
                 .whereEqualTo("status", "PENDING_CONFIRMATION").get().await()
             require(pending.isEmpty) { "Resolve pending settlements before deleting this group." }
+
+            // Backfill activeMemberIds for groups created by older app versions.
             db.runTransaction { tx ->
                 val group = tx.get(groupRef).toObject(PanguGroup::class.java)
                     ?: throw IllegalStateException("Group not found.")
                 val active = group.parsedMembers().filter { it.active }
                 require(active.size == 1) { "A group can be deleted only when one active member remains." }
                 require(active.single().uid == uid) { "Only the remaining signed-in member can delete this group." }
+                val activeIds = active.map { it.memberId }
+                if (group.activeMemberIds != activeIds) {
+                    tx.update(groupRef, mapOf(
+                        "activeMemberIds" to activeIds,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    ))
+                }
+            }.await()
+
+            db.runTransaction { tx ->
+                val group = tx.get(groupRef).toObject(PanguGroup::class.java)
+                    ?: throw IllegalStateException("Group not found.")
+                val active = group.parsedMembers().filter { it.active }
+                require(active.size == 1 && group.activeMemberIds.size == 1) {
+                    "A group can be deleted only when one active member remains."
+                }
+                require(active.single().uid == uid && uid in group.memberUids) {
+                    "Only the remaining signed-in member can delete this group."
+                }
                 require(group.parsedMemberBalances().values.all { it == 0L }) {
                     "Settle all outstanding balances before deleting this group."
                 }
                 tx.update(groupRef, mapOf(
-                    "activeMemberIds" to active.map { it.memberId },
                     "archived" to true,
                     "archivedAt" to FieldValue.serverTimestamp(),
                     "archivedBy" to uid,
