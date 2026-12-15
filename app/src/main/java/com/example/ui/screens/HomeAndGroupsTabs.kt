@@ -59,6 +59,7 @@ import com.example.domain.accounting.MonthlyRolloverManager
 import com.example.domain.accounting.PaiseFormatter
 import com.example.ui.components.PanguCard
 import com.example.ui.theme.LiquidGlassPill
+import com.example.ui.theme.LiquidGlassSurface
 import com.example.ui.theme.LocalPanguLayout
 import com.example.ui.theme.LocalPanguTheme
 import com.example.ui.theme.PanguAmountText
@@ -447,31 +448,48 @@ fun GroupsTabScreen(
         verticalArrangement = Arrangement.spacedBy(layout.itemSpacing)
     ) {
         item {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Column {
-                    Text(
-                        text = "Groups",
-                        style = MaterialTheme.typography.headlineLarge,
-                        color = MaterialTheme.colorScheme.onBackground
-                    )
-                    Text(
-                        text = "${allGroups.size} collaborative INR ledgers",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-                Button(
-                    onClick = onCreateGroupClick,
-                    modifier = Modifier.testTag("groups_create_button")
+            val isGlass = layout.isGlassStyle || LocalPanguTheme.current.isGlassTheme
+            val headerContent: @Composable () -> Unit = {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text("Create")
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Your groups",
+                            style = MaterialTheme.typography.headlineSmall,
+                            color = MaterialTheme.colorScheme.onBackground,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Spacer(Modifier.height(3.dp))
+                        Text(
+                            text = "${allGroups.size} collaborative INR ledgers",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    FilledTonalButton(
+                        onClick = onCreateGroupClick,
+                        modifier = Modifier.testTag("groups_create_button")
+                    ) {
+                        Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Create")
+                    }
                 }
+            }
+            if (isGlass) {
+                LiquidGlassSurface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(28.dp),
+                    elevation = 5.dp,
+                    contentPadding = 16.dp
+                ) {
+                    headerContent()
+                }
+            } else {
+                headerContent()
             }
         }
 
