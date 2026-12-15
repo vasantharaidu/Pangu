@@ -185,13 +185,6 @@ exports.claimGroupInvite = onCall({ region: "asia-south1" }, async (request) => 
   if (!/^[A-Za-z0-9_-]{1,128}$/.test(groupId) || !/^[A-Za-z0-9_-]{40,50}$/.test(token)) {
     throw new HttpsError("invalid-argument", "This invitation link is invalid.");
   }
-  if (name.length < 1 || name.length > 60) {
-    throw new HttpsError("invalid-argument", "Enter your name (up to 60 characters).");
-  }
-  if (phone.length < 10 || phone.length > 13) {
-    throw new HttpsError("invalid-argument", "Enter a valid mobile number.");
-  }
-
   const groupRef = db.collection("groups").doc(groupId);
   const tokenHash = crypto.createHash("sha256").update(token).digest("hex");
   const invitationRef = groupRef.collection("invitations").doc(tokenHash);
@@ -239,10 +232,10 @@ exports.claimGroupInvite = onCall({ region: "asia-south1" }, async (request) => 
         throw new HttpsError("already-exists", "This member is already linked to another account.");
       }
       const storedPhone = normalizePhone(existing.phone);
-      if (storedPhone && storedPhone !== phone) {
-        throw new HttpsError("failed-precondition", "The mobile number differs from the existing member record. Ask the group to update it after verifying ownership.");
-      }
       if (!storedPhone) {
+        if (phone.length < 10 || phone.length > 13) {
+          throw new HttpsError("invalid-argument", "Enter a valid mobile number.");
+        }
         if (!phoneIsVerified) {
           throw new HttpsError("failed-precondition", "Verify this mobile number with an OTP before adding it to your member record.");
         }
@@ -255,6 +248,12 @@ exports.claimGroupInvite = onCall({ region: "asia-south1" }, async (request) => 
       }
       members[memberId] = { ...existing, uid, email, phone: existing.phone || phone };
     } else {
+      if (name.length < 1 || name.length > 60) {
+        throw new HttpsError("invalid-argument", "Enter your name (up to 60 characters).");
+      }
+      if (phone.length < 10 || phone.length > 13) {
+        throw new HttpsError("invalid-argument", "Enter a valid mobile number.");
+      }
       if (!phoneIsVerified) {
         throw new HttpsError("failed-precondition", "Verify this mobile number with an OTP before creating a new group member.");
       }
