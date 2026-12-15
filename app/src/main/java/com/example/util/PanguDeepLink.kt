@@ -5,14 +5,17 @@ import java.net.URLDecoder
 import java.nio.charset.StandardCharsets
 
 /**
- * Parses Pangu group links without granting membership. The signed-in account must already
- * belong to the group; Firestore remains the authority for access.
+ * Parses Pangu group invitations without granting membership. Firestore/Callable Functions
+ * remain authoritative for membership and one-time token validation.
  */
 object PanguDeepLink {
+    data class GroupInvite(val groupId: String, val inviteToken: String?)
+
     private val validGroupId = Regex("^[A-Za-z0-9_-]{1,128}$")
+    private val validInviteToken = Regex("^[A-Za-z0-9_-]{40,50}$")
     private const val APP_LINK_HOST = "gen-lang-client-0094084672.web.app"
 
-    fun groupIdFrom(rawLink: String?): String? {
+    fun inviteFrom(rawLink: String?): GroupInvite? {
         if (rawLink.isNullOrBlank()) return null
         val uri = runCatching { URI(rawLink) }.getOrNull() ?: return null
         val isCustomLink = uri.scheme.equals("pangu", ignoreCase = true) &&
@@ -35,8 +38,13 @@ object PanguDeepLink {
             key to value
         }.toMap()
 
-        return parameters["groupId"]
-            ?.trim()
-            ?.takeIf(validGroupId::matches)
+        val groupId = parameters["groupId"]?.trim()?.takeIf(validGroupId::matches)
+            ?: return null
+        val token = parameters["inviteToken"]?.trim()?.takeIf(validInviteToken::matches)
+        return GroupInvite(groupId, token)
     }
+
+    fun groupIdFrom(rawLink: String?): String? = inviteFrom(rawLink)?.groupId
+
+    fun inviteTokenFrom(rawLink: String?): String? = inviteFrom(rawLink)?.inviteToken
 }
