@@ -212,8 +212,8 @@ test("Anyone with a permanent group link can join without reading private group 
   // read of the existing roster is required.
   await assertSucceeds(
     charlieDb.collection("groups").doc("grp_public_join").update({
-      "members.mem_charlie01": {
-        memberId: "mem_charlie01",
+      "members.mem_c0000001": {
+        memberId: "mem_c0000001",
         name: "Charlie New",
         phone: "",
         email: "",
@@ -222,9 +222,9 @@ test("Anyone with a permanent group link can join without reading private group 
         active: true,
       },
       memberUids: [ALICE_UID, BOB_UID, CHARLIE_UID],
-      activeMemberIds: [ALICE_UID, BOB_UID, "mem_charlie01"],
-      "memberBalancesPaise.mem_charlie01": 0,
-      lastJoinedMemberId: "mem_charlie01",
+      activeMemberIds: [ALICE_UID, BOB_UID, "mem_c0000001"],
+      "memberBalancesPaise.mem_c0000001": 0,
+      lastJoinedMemberId: "mem_c0000001",
       updatedAt: pastDate(),
     })
   );
@@ -246,8 +246,8 @@ test("Public group-link join cannot alter existing members or balances", async (
 
   await assertFails(
     charlieDb.collection("groups").doc("grp_public_join_tamper").update({
-      "members.mem_charlie02": {
-        memberId: "mem_charlie02",
+      "members.mem_c0000002": {
+        memberId: "mem_c0000002",
         name: "Charlie",
         phone: "",
         email: "",
@@ -257,8 +257,8 @@ test("Public group-link join cannot alter existing members or balances", async (
       },
       members: {
         ...group.members,
-        mem_charlie02: {
-          memberId: "mem_charlie02",
+        mem_c0000002: {
+          memberId: "mem_c0000002",
           name: "Charlie",
           phone: "",
           email: "",
@@ -269,9 +269,9 @@ test("Public group-link join cannot alter existing members or balances", async (
         [ALICE_UID]: { ...group.members[ALICE_UID], name: "Hijacked" },
       },
       memberUids: [ALICE_UID, BOB_UID, CHARLIE_UID],
-      activeMemberIds: [ALICE_UID, BOB_UID, "mem_charlie02"],
-      memberBalancesPaise: { ...group.memberBalancesPaise, mem_charlie02: 0 },
-      lastJoinedMemberId: "mem_charlie02",
+      activeMemberIds: [ALICE_UID, BOB_UID, "mem_c0000002"],
+      memberBalancesPaise: { ...group.memberBalancesPaise, mem_c0000002: 0 },
+      lastJoinedMemberId: "mem_c0000002",
       updatedAt: pastDate(),
     })
   );
