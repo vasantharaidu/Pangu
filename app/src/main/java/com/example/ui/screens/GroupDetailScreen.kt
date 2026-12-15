@@ -120,7 +120,8 @@ fun GroupDetailScreen(
     onUpdateMember: (memberId: String, name: String, phone: String, email: String, upiId: String) -> Unit,
     onRemoveMember: (memberId: String, reason: String) -> Unit,
     onDeleteGroup: () -> Unit,
-    onSendMessage: (body: String) -> Unit
+    onSendMessage: (body: String) -> Unit,
+    onCreateInvite: () -> Unit
 ) {
     BackHandler(onBack = onBack)
 
@@ -334,7 +335,8 @@ fun GroupDetailScreen(
                     onWhatsAppNudge = { whatsAppNudgeTarget = it },
                     onAddMemberClick = { showAddMemberDialog = true },
                     onEditMemberClick = { editingMember = it },
-                    onRemoveMemberClick = { removingMember = it }
+                    onRemoveMemberClick = { removingMember = it },
+                    onCreateInvite = onCreateInvite
                 )
                 3 -> GroupChatTab(
                     detail = detail,
@@ -1188,7 +1190,8 @@ private fun GroupMembersTab(
     onWhatsAppNudge: (PairwiseDebt) -> Unit,
     onAddMemberClick: () -> Unit,
     onEditMemberClick: (GroupMember) -> Unit,
-    onRemoveMemberClick: (GroupMember) -> Unit
+    onRemoveMemberClick: (GroupMember) -> Unit,
+    onCreateInvite: () -> Unit
 ) {
     val layout = LocalPanguLayout.current
     val context = LocalContext.current
@@ -1211,13 +1214,7 @@ private fun GroupMembersTab(
                         Text("Add Member")
                     }
                     OutlinedButton(
-                        onClick = {
-                            PanguIntentHelper.launchGroupInvite(
-                                context = context,
-                                groupId = detail.group.id,
-                                groupName = detail.group.name
-                            )
-                        },
+                        onClick = onCreateInvite,
                         modifier = Modifier.weight(1f)
                     ) {
                         Icon(Icons.Rounded.Share, contentDescription = null, modifier = Modifier.size(18.dp))
