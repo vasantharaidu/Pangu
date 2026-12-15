@@ -33,9 +33,14 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -43,6 +48,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Intent
+import android.os.Build
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -83,6 +92,7 @@ fun DeveloperDiagnosticsScreen(
     val scope = rememberCoroutineScope()
     val layout = LocalPanguLayout.current
     val dbId = remember(context) { context.getString(R.string.firestore_database_id) }
+    var issueDescription by remember { mutableStateOf("") }
 
     val diagnostics by PanguDiagnosticsTracker.state.collectAsStateWithLifecycle()
     val workInfos by remember(context) {
@@ -93,6 +103,46 @@ fun DeveloperDiagnosticsScreen(
     val listenersList = diagnostics.listeners.values
         .sortedWith(compareByDescending<com.example.data.ListenerTelemetry> { it.active }.thenBy { it.path })
     val isGlass = layout.isGlassStyle || LocalPanguTheme.current.isGlassTheme
+
+    val diagnosticReport = remember(
+        diagnostics, workInfos, issueDescription, dbId, context
+    ) {
+        buildString {
+            appendLine("PANGU DEVELOPER DIAGNOSTICS")
+            appendLine("Generated: ${SimpleDateFormat("yyyy-MM-dd HH:mm:ss Z", Locale.US).format(Date())}")
+            appendLine("App: ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})")
+            appendLine("Package: ${context.packageName}")
+            appendLine("Build type: ${if (BuildConfig.DEBUG) "debug" else "release"}")
+            appendLine("Device: ${Build.MANUFACTURER} ${Build.MODEL}")
+            appendLine("Android: ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})")
+            appendLine("Firestore database: $dbId")
+            appendLine()
+            appendLine("ISSUE REPORTED BY USER")
+            appendLine(issueDescription.ifBlank { "No issue description provided." })
+            appendLine()
+            appendLine("RUNTIME SUMMARY")
+            appendLine("Active listeners: ${diagnostics.activeListenerCount}")
+            appendLine("Pending writes: ${diagnostics.inFlightWrites}")
+            appendLine("Listeners with pending writes: ${diagnostics.pendingWriteListenerCount}")
+            appendLine("Simulated offline: ${diagnostics.networkSimulatedOffline}")
+            appendLine()
+            appendLine("FIRESTORE LISTENER LOGS (${listenersList.size})")
+            listenersList.forEach { listener ->
+                appendLine("[${if (listener.active) "ACTIVE" else "DETACHED"}] ${listener.key} | path=${listener.path} | docs=${listener.documentCount} | cache=${listener.fromCache} | pending=${listener.hasPendingWrites} | updated=${formatDiagTime(listener.lastUpdatedEpochMs)}")
+                listener.lastError?.let { appendLine("  ERROR: $it") }
+            }
+            appendLine()
+            appendLine("RECENT WRITE LOGS (${diagnostics.recentWrites.size})")
+            diagnostics.recentWrites.forEach { event ->
+                appendLine("${formatDiagTime(event.timestampMs)} | ${event.status} | ${event.operation} | ${event.path} | ${event.detail}")
+            }
+            appendLine()
+            appendLine("WORKMANAGER LOGS (${workInfos.size})")
+            workInfos.forEach { info ->
+                appendLine("${info.id} | ${info.state} | attempts=${info.runAttemptCount} | tags=${info.tags.joinToString()}")
+            }
+        }
+    }
 
     Scaffold(
         containerColor = if (isGlass) Color.Transparent else MaterialTheme.colorScheme.background,
@@ -130,6 +180,63 @@ fun DeveloperDiagnosticsScreen(
             contentPadding = PaddingValues(16.dp),
             verticalArrangement = Arrangement.spacedBy(layout.itemSpacing)
         ) {
+            // Copyable and shareable issue report with collected app diagnostics.
+            item {
+                PanguCard(modifier = Modifier.fillMaxWidth()) {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(Icons.Rounded.BugReport, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                            Spacer(Modifier.width(8.dp))
+                            Text("Report an Issue", style = MaterialTheme.typography.titleMedium)
+                        }
+                        Text(
+                            "Describe what happened and which screen/action caused it. Pangu will attach the available app diagnostics and recent runtime logs.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        OutlinedTextField(
+                            value = issueDescription,
+                            onValueChange = { issueDescription = it },
+                            modifier = Modifier.fillMaxWidth().testTag("diagnostics_issue_description"),
+                            label = { Text("What went wrong?") },
+                            placeholder = { Text("Example: Group list shows permission denied after reopening the app…") },
+                            minLines = 3,
+                            maxLines = 6
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            OutlinedButton(
+                                onClick = {
+                                    val clipboard = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as ClipboardManager
+                                    clipboard.setPrimaryClip(ClipData.newPlainText("Pangu diagnostic report", diagnosticReport))
+                                    onMessage("Diagnostic report copied. You can paste it into a support message.")
+                                },
+                                modifier = Modifier.weight(1f).testTag("diagnostics_copy_report_button")
+                            ) {
+                                Text("Copy report")
+                            }
+                            Button(
+                                onClick = {
+                                    val sendIntent = Intent(Intent.ACTION_SEND).apply {
+                                        type = "text/plain"
+                                        putExtra(Intent.EXTRA_SUBJECT, "Pangu feedback — ${BuildConfig.VERSION_NAME}")
+                                        putExtra(Intent.EXTRA_TEXT, diagnosticReport)
+                                    }
+                                    context.startActivity(Intent.createChooser(sendIntent, "Send Pangu feedback"))
+                                },
+                                modifier = Modifier.weight(1f).testTag("diagnostics_send_feedback_button")
+                            ) {
+                                Text("Send feedback")
+                            }
+                        }
+                        Text(
+                            "The report includes device/app details, listener errors, recent Firestore write telemetry and WorkManager status. It does not read other apps' or system-wide Logcat logs. Review the report before sending.",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+            }
+
             // Summary KPI Strip
             item {
                 Row(
