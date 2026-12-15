@@ -627,6 +627,7 @@ private fun GroupOverviewTab(
     onDeleteExpense: (PanguExpense) -> Unit
 ) {
     val layout = LocalPanguLayout.current
+    val context = LocalContext.current
     val pendingSettlements = detail.cycleSettlements.filter { it.parsedStatus() == SettlementStatus.PENDING_CONFIRMATION }
     val confirmedSettlements = detail.cycleSettlements.filter { it.parsedStatus() == SettlementStatus.CONFIRMED }
 
@@ -687,6 +688,35 @@ private fun GroupOverviewTab(
                                 fontWeight = FontWeight.Bold
                             )
                         }
+                    }
+
+                    val reportRecipients = detail.group.parsedMembers()
+                        .filter { it.active && it.email.isNotBlank() }
+                        .map { it.email.trim() }
+                        .distinct()
+                    OutlinedButton(
+                        onClick = {
+                            val report = buildGroupCycleEmailReport(detail)
+                            PanguIntentHelper.launchEmail(
+                                context = context,
+                                recipients = reportRecipients,
+                                subject = "Pangu group expense report - ${detail.group.name} - ${detail.viewingCycleId}",
+                                body = report
+                            )
+                        },
+                        enabled = reportRecipients.isNotEmpty(),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Icon(Icons.AutoMirrored.Rounded.Send, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text("Email Full Group Expense Report (${reportRecipients.size})")
+                    }
+                    if (reportRecipients.isEmpty()) {
+                        Text(
+                            "Add email addresses to active members to send the report to the group.",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
                     }
 
                     if (isViewingActiveCycle) {
@@ -956,6 +986,80 @@ private fun GroupOverviewTab(
 }
 
 @Composable
+private fun buildGroupCycleEmailReport(detail: GroupDetailState): String {
+    val memberNames = detail.group.parsedMembers().associate { it.memberId to it.name }
+    fun memberName(id: String): String = memberNames[id] ?: id
+    fun money(value: Long): String = PaiseFormatter.formatInr(value, showPlusSign = value < 0L)
+    fun dateLabel(expense: PanguExpense): String {
+        val millis = expense.expenseDateMillis ?: expense.createdAt?.toDate()?.time
+        return if (millis == null) "Date not recorded" else
+            java.text.SimpleDateFormat("dd MMM yyyy", java.util.Locale.getDefault()).format(java.util.Date(millis))
+    }
+
+    return buildString {
+        appendLine("PANGU (பங்கு) — GROUP EXPENSE REPORT")
+        appendLine("Group: ${detail.group.name}")
+        appendLine("Cycle: ${MonthlyRolloverManager.formatCycleLabel(detail.viewingCycleId)} (${detail.viewingCycleId})")
+        appendLine("Generated: ${java.text.SimpleDateFormat("dd MMM yyyy, hh:mm a", java.util.Locale.getDefault()).format(java.util.Date())}")
+        appendLine()
+        appendLine("GROUP SUMMARY")
+        appendLine("Total expenses: ${money(detail.cycleSummary.totalSpendPaise)}")
+        appendLine("Confirmed settlements: ${money(detail.cycleSummary.totalConfirmedSettlementsPaise)}")
+        appendLine()
+        appendLine("EXPENSE DETAILS")
+        val expenses = detail.cycleExpenses.filterNot { it.deleted }.sortedBy { it.expenseDateMillis ?: it.createdAt?.toDate()?.time ?: 0L }
+        if (expenses.isEmpty()) appendLine("No expenses recorded for this cycle.")
+        expenses.forEachIndexed { index, expense ->
+            appendLine("${index + 1}. ${dateLabel(expense)} — ${expense.title}")
+            appendLine("   Category: ${expense.category}")
+            appendLine("   Amount: ${money(expense.amountPaise)}")
+            appendLine("   Paid by: ${memberName(expense.paidByMemberId)}")
+            appendLine("   Split: ${expense.splitType}")
+            appendLine("   Member shares:")
+            expense.parsedSplitsPaise().toList().sortedBy { memberName(it.first).lowercase() }.forEach { (memberId, amount) ->
+                appendLine("     • ${memberName(memberId)}: ${money(amount)}")
+            }
+            if (expense.isLateEntry || expense.originalCycleId.isNotBlank() && expense.originalCycleId != detail.viewingCycleId) {
+                appendLine("   Late entry from: ${expense.originalCycleId.ifBlank { "Earlier cycle" }}")
+            }
+            if (expense.notes.isNotBlank()) appendLine("   Notes: ${expense.notes}")
+        }
+        appendLine()
+        appendLine("SETTLEMENTS")
+        if (detail.cycleSettlements.isEmpty()) appendLine("No settlements recorded.")
+        detail.cycleSettlements.sortedBy { it.createdAt?.toDate()?.time ?: 0L }.forEachIndexed { index, settlement ->
+            appendLine("${index + 1}. ${memberName(settlement.fromMemberId)} → ${memberName(settlement.toMemberId)}")
+            appendLine("   Amount paid: ${money(settlement.actualPaidPaise)} (expected: ${money(settlement.expectedAmountPaise)})")
+            appendLine("   Status: ${settlement.parsedStatus().name}")
+            appendLine("   Method: ${settlement.paymentMethod}")
+            if (settlement.upiTxnId.isNotBlank()) appendLine("   UPI transaction: ${settlement.upiTxnId}")
+            if (settlement.note.isNotBlank()) appendLine("   Note: ${settlement.note}")
+        }
+        appendLine()
+        appendLine("MEMBER BALANCES")
+        detail.cycleSummary.breakdowns.toList().sortedBy { memberName(it.first).lowercase() }.forEach { (memberId, breakdown) ->
+            appendLine(memberName(memberId))
+            appendLine("   Opening: ${money(breakdown.openingPaise)}")
+            appendLine("   Paid: ${money(breakdown.paidInMonthPaise)}")
+            appendLine("   Actual share: ${money(breakdown.shareInMonthPaise)}")
+            appendLine("   Closing: ${money(breakdown.closingPaise)}")
+        }
+        appendLine()
+        appendLine("ADJUSTMENTS / CARRY-FORWARD")
+        if (detail.cycleAdjustments.isEmpty()) appendLine("No ledger adjustments for this cycle.")
+        detail.cycleAdjustments.forEachIndexed { index, adjustment ->
+            appendLine("${index + 1}. ${adjustment.type} — ${money(adjustment.amountPaise)}")
+            appendLine("   Original cycle: ${adjustment.originalCycleId.ifBlank { "Not specified" }}")
+            if (adjustment.reason.isNotBlank()) appendLine("   Reason: ${adjustment.reason}")
+            adjustment.parsedMemberDeltasPaise().toList().sortedBy { memberName(it.first).lowercase() }.forEach { (memberId, delta) ->
+                appendLine("   ${memberName(memberId)}: ${money(delta)}")
+            }
+        }
+        appendLine()
+        appendLine("This report is generated from the Pangu group ledger for review by all members. Please report any discrepancy to the group admin. A settlement is considered complete only after it is confirmed in Pangu.")
+    }
+}
+
 private fun GroupActivityTab(detail: GroupDetailState) {
     val layout = LocalPanguLayout.current
     LazyColumn(
