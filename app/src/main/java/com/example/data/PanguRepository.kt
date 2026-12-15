@@ -201,25 +201,29 @@ class PanguRepository(
     // --- Groups ---
 
     fun observeGroups(userId: String): Flow<List<PanguGroup>> = flow {
+        val user = auth.currentUser ?: throw IllegalStateException("Not signed in")
         val uid = requireUserId()
         check(uid == userId) { "Refusing cross-user group list." }
-        val listenerKey = "groups:$uid"
+        val email = user.email?.trim()?.lowercase().orEmpty()
+        val listenerKey = "groups:" + uid
+        val byUid = db.collection("groups").whereArrayContains("memberUids", uid)
+            .snapshots().map { it.toObjects(PanguGroup::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) }
+        val byEmail = if (user.isEmailVerified && email.isNotBlank()) {
+            db.collection("groups").whereArrayContains("memberEmails", email)
+                .snapshots().map { it.toObjects(PanguGroup::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) }
+        } else flowOf(emptyList())
         emitAll(
-            db.collection("groups")
-                .whereArrayContains("memberUids", uid)
-                .snapshots()
+            combine(byUid, byEmail) { uidGroups, emailGroups ->
+                (uidGroups + emailGroups).distinctBy { it.id }
+            }.map { groups ->
+                groups.forEach { group -> backfillAndLinkVerifiedMember(group.id, uid, email) }
+                groups.mapNotNull { group ->
+                    db.collection("groups").document(group.id).get().await()
+                        .toObject(PanguGroup::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                }.filterNot { it.archived }
+                    .sortedByDescending { it.updatedAt ?: it.createdAt ?: Timestamp(0, 0) }
+            }
                 .onStart { PanguDiagnosticsTracker.onListenerStarted(listenerKey, "groups") }
-                .map { snapshot ->
-                    PanguDiagnosticsTracker.onListenerSnapshot(
-                        key = listenerKey,
-                        path = "groups",
-                        documentCount = snapshot.size(),
-                        fromCache = snapshot.metadata.isFromCache,
-                        hasPendingWrites = snapshot.metadata.hasPendingWrites()
-                    )
-                    snapshot.toObjects(PanguGroup::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
-                        .sortedByDescending { it.updatedAt ?: it.createdAt ?: Timestamp(0, 0) }
-                }
                 .catch { error ->
                     PanguDiagnosticsTracker.onListenerError(listenerKey, "groups", error.message ?: "Error")
                     logStreamErrorIfAuthenticated(error, uid, OperationType.LIST, "groups")
@@ -230,13 +234,19 @@ class PanguRepository(
     }
 
     suspend fun getGroupsOnce(userId: String): List<PanguGroup> {
-        val snapshot = db.collection("groups")
-            .whereArrayContains("memberUids", userId)
-            .get()
-            .await()
-        return snapshot.toObjects(PanguGroup::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+        val user = auth.currentUser ?: throw IllegalStateException("Not signed in")
+        check(user.uid == userId) { "Refusing cross-user group list." }
+        val uidSnapshot = db.collection("groups").whereArrayContains("memberUids", userId).get().await()
+        val email = user.email?.trim()?.lowercase().orEmpty()
+        val emailSnapshot = if (user.isEmailVerified && email.isNotBlank()) {
+            db.collection("groups").whereArrayContains("memberEmails", email).get().await()
+        } else null
+        val groups = (uidSnapshot.toObjects(PanguGroup::class.java) +
+            emailSnapshot?.toObjects(PanguGroup::class.java).orEmpty()).distinctBy { it.id }
+        groups.forEach { backfillAndLinkVerifiedMember(it.id, userId, email) }
+        return groups.mapNotNull { db.collection("groups").document(it.id).get().await()
+            .toObject(PanguGroup::class.java) }.filterNot { it.archived }
     }
-
     fun observeGroup(groupId: String): Flow<PanguGroup?> = flow {
         val uid = requireUserId()
         val path = "groups/$groupId"
@@ -273,7 +283,6 @@ class PanguRepository(
         val listenerKey = "expenses:$groupId"
         emitAll(
             db.collection("groups").document(groupId).collection("expenses")
-                .whereArrayContains("memberUids", uid)
                 .snapshots()
                 .onStart { PanguDiagnosticsTracker.onListenerStarted(listenerKey, path) }
                 .map { snap ->
@@ -304,7 +313,6 @@ class PanguRepository(
         val listenerKey = "settlements:$groupId"
         emitAll(
             db.collection("groups").document(groupId).collection("settlements")
-                .whereArrayContains("memberUids", uid)
                 .snapshots()
                 .onStart { PanguDiagnosticsTracker.onListenerStarted(listenerKey, path) }
                 .map { snap ->
@@ -334,7 +342,6 @@ class PanguRepository(
         val listenerKey = "adjustments:$groupId"
         emitAll(
             db.collection("groups").document(groupId).collection("adjustments")
-                .whereArrayContains("memberUids", uid)
                 .snapshots()
                 .onStart { PanguDiagnosticsTracker.onListenerStarted(listenerKey, path) }
                 .map { snap ->
@@ -364,7 +371,6 @@ class PanguRepository(
         val listenerKey = "messages:$groupId"
         emitAll(
             db.collection("groups").document(groupId).collection("messages")
-                .whereArrayContains("memberUids", uid)
                 .snapshots()
                 .onStart { PanguDiagnosticsTracker.onListenerStarted(listenerKey, path) }
                 .map { snap ->
@@ -394,7 +400,6 @@ class PanguRepository(
         val listenerKey = "audit_logs:$groupId"
         emitAll(
             db.collection("groups").document(groupId).collection("audit_logs")
-                .whereArrayContains("memberUids", uid)
                 .snapshots()
                 .onStart { PanguDiagnosticsTracker.onListenerStarted(listenerKey, path) }
                 .map { snap ->
@@ -485,6 +490,7 @@ class PanguRepository(
                 name = currentActorName(),
                 phone = selfPhone.trim(),
                 upiId = selfUpiId.trim(),
+                email = auth.currentUser?.email?.trim()?.lowercase().orEmpty(),
                 uid = uid,
                 active = true
             )
@@ -495,8 +501,9 @@ class PanguRepository(
             balancesMap[selfMember.memberId] = 0L
 
             additionalMembers.forEach { m ->
+                validateMemberContacts(membersMap, m.email, m.phone)
                 val cleanId = m.memberId.ifBlank { "mem_${UUID.randomUUID().toString().take(8)}" }
-                val cleanMember = m.copy(memberId = cleanId, name = m.name.trim().ifBlank { "Member" })
+                val cleanMember = m.copy(memberId = cleanId, name = m.name.trim().ifBlank { "Member" }, phone = m.phone.trim(), email = normalizeMemberEmail(m.email), upiId = m.upiId.trim())
                 membersMap[cleanId] = cleanMember.toMap()
                 balancesMap[cleanId] = 0L
             }
@@ -507,6 +514,10 @@ class PanguRepository(
                 "currency" to "INR",
                 "createdBy" to uid,
                 "memberUids" to listOf(uid),
+                "activeMemberIds" to membersMap.keys.toList(),
+                "memberEmails" to buildMemberIdentityIndex(membersMap).keys.sorted(),
+                "memberIdentityByEmail" to buildMemberIdentityIndex(membersMap),
+                "archived" to false,
                 "members" to membersMap,
                 "activeCycleId" to initialCycleId,
                 "closedCycles" to emptyList<String>(),
@@ -526,49 +537,253 @@ class PanguRepository(
         }
     }
 
-    suspend fun addGroupMember(
-        groupId: String,
-        name: String,
-        phone: String,
-        upiId: String
-    ): Result<Unit> {
+    private fun normalizeMemberEmail(value: String): String = value.trim().lowercase()
+
+    private fun buildMemberIdentityIndex(members: Map<String, Map<String, Any>>): Map<String, Map<String, Any>> =
+        members.mapNotNull { (memberId, raw) ->
+            val member = GroupMember.fromRawMap(memberId, raw)
+            val email = normalizeMemberEmail(member.email)
+            if (member.active && email.isNotBlank()) {
+                email to mapOf("memberId" to memberId, "uid" to member.uid)
+            } else null
+        }.toMap()
+
+    private suspend fun backfillAndLinkVerifiedMember(groupId: String, uid: String, email: String) {
+        val cleanEmail = normalizeMemberEmail(email)
+        if (cleanEmail.isBlank()) return
+        val groupRef = db.collection("groups").document(groupId)
+        db.runTransaction { tx ->
+            val group = tx.get(groupRef).toObject(PanguGroup::class.java) ?: return@runTransaction
+            val updatedMembers = group.members.toMutableMap()
+            val canLink = auth.currentUser?.isEmailVerified == true
+            val ownMember = group.parsedMembers().firstOrNull { it.active && it.uid == uid }
+            val hasManualEmailCollision = group.parsedMembers().any {
+                it.active && it.uid.isBlank() && normalizeMemberEmail(it.email) == cleanEmail
+            }
+            if (ownMember != null && ownMember.email.isBlank() && !hasManualEmailCollision) {
+                val ownRaw = updatedMembers[ownMember.memberId]?.toMutableMap()
+                if (ownRaw != null) {
+                    ownRaw["email"] = cleanEmail
+                    updatedMembers[ownMember.memberId] = ownRaw
+                }
+            }
+            val target = group.parsedMembers().singleOrNull {
+                it.active && normalizeMemberEmail(it.email) == cleanEmail
+            }
+            var linked = false
+            if (canLink && target != null && target.uid.isBlank() &&
+                group.parsedMembers().none { it.active && it.uid == uid && it.memberId != target.memberId }
+            ) {
+                val raw = updatedMembers[target.memberId]?.toMutableMap()
+                if (raw != null) {
+                    raw["uid"] = uid
+                    updatedMembers[target.memberId] = raw
+                    linked = true
+                }
+            }
+            val identityIndex = buildMemberIdentityIndex(updatedMembers)
+            val memberEmails = identityIndex.keys.sorted()
+            val memberUids = if (linked) (group.memberUids + uid).distinct() else group.memberUids
+            if (group.memberEmails != memberEmails ||
+                group.memberIdentityByEmail != identityIndex ||
+                (linked && memberUids != group.memberUids)
+            ) {
+                tx.update(groupRef, mapOf(
+                    "members" to updatedMembers,
+                    "memberUids" to memberUids,
+                    "memberEmails" to memberEmails,
+                    "memberIdentityByEmail" to identityIndex,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                ))
+            }
+        }.await()
+    }
+
+    private fun normalizeMemberPhone(value: String): String {
+        val digits = value.filter { it.isDigit() }
+        return if (digits.length == 12 && digits.startsWith("91")) digits.drop(2) else digits
+    }
+
+    private fun validateMemberContacts(members: Map<String, Map<String, Any>>, email: String, phone: String, excludeId: String? = null) {
+        val cleanEmail = normalizeMemberEmail(email)
+        val cleanPhone = normalizeMemberPhone(phone)
+        require(cleanEmail.isNotBlank() && cleanPhone.isNotBlank()) { "Both email address and mobile number are required." }
+        require(cleanEmail.matches(Regex("^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$"))) { "Enter a valid email address." }
+        require(cleanPhone.length in 10..13) { "Enter a valid mobile number." }
+        members.forEach { (id, raw) ->
+            if (id == excludeId) return@forEach
+            val other = GroupMember.fromRawMap(id, raw)
+            require(other.email.isBlank() || normalizeMemberEmail(other.email) != cleanEmail) { "This email address already belongs to ${other.name}." }
+            require(other.phone.isBlank() || normalizeMemberPhone(other.phone) != cleanPhone) { "This mobile number already belongs to ${other.name}." }
+        }
+    }
+
+    suspend fun addGroupMember(groupId: String, name: String, phone: String, email: String, upiId: String): Result<Unit> {
         val groupRef = db.collection("groups").document(groupId)
         return try {
             requireUserId()
             val cleanName = name.trim()
             require(cleanName.isNotEmpty() && cleanName.length <= 60) { "Member name required." }
             val newMemberId = "mem_${UUID.randomUUID().toString().take(8)}"
+            db.runTransaction { tx ->
+                val group = tx.get(groupRef).toObject(PanguGroup::class.java) ?: throw IllegalStateException("Group not found")
+                validateMemberContacts(group.members, email, phone)
+                val updatedMembers = group.members.toMutableMap()
+                updatedMembers[newMemberId] = GroupMember(memberId = newMemberId, name = cleanName, phone = phone.trim().take(20), email = normalizeMemberEmail(email).take(160), upiId = upiId.trim().take(120), uid = "", active = true).toMap()
+                val balances = group.parsedMemberBalances().toMutableMap()
+                balances.putIfAbsent(newMemberId, 0L)
+                val identityIndex = buildMemberIdentityIndex(updatedMembers)
+                tx.update(groupRef, mapOf(
+                    "members" to updatedMembers,
+                    "activeMemberIds" to (group.parsedMembers().filter { it.active }.map { it.memberId } + newMemberId).distinct(),
+                    "memberEmails" to identityIndex.keys.sorted(),
+                    "memberIdentityByEmail" to identityIndex,
+                    "memberBalancesPaise" to balances,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                ))
+            }.await()
+            Result.success(Unit)
+        } catch (e: CancellationException) { throw e } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, groupRef.path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun updateGroupMember(groupId: String, memberId: String, name: String, phone: String, email: String, upiId: String): Result<Unit> {
+        val groupRef = db.collection("groups").document(groupId)
+        return try {
+            val uid = requireUserId()
+            val cleanName = name.trim()
+            require(cleanName.isNotBlank() && cleanName.length <= 60) { "Member name required." }
+            db.runTransaction { tx ->
+                val group = tx.get(groupRef).toObject(PanguGroup::class.java) ?: throw IllegalStateException("Group not found")
+                val raw = group.members[memberId] ?: throw IllegalArgumentException("Member not found.")
+                val existing = GroupMember.fromRawMap(memberId, raw)
+                require(existing.uid.isBlank() || existing.uid == uid) {
+                    "You can edit only manually added members or your own linked member details."
+                }
+                validateMemberContacts(group.members, email, phone, memberId)
+                val updated = existing.copy(name = cleanName, phone = phone.trim().take(20), email = normalizeMemberEmail(email).take(160), upiId = upiId.trim().take(120))
+                val members = group.members.toMutableMap()
+                members[memberId] = updated.toMap()
+                val identityIndex = buildMemberIdentityIndex(members)
+                tx.update(groupRef, mapOf(
+                    "members" to members,
+                    "memberEmails" to identityIndex.keys.sorted(),
+                    "memberIdentityByEmail" to identityIndex,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                ))
+            }.await()
+            Result.success(Unit)
+        } catch (e: CancellationException) { throw e } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, groupRef.path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun removeGroupMember(groupId: String, memberId: String, reason: String): Result<Unit> {
+        val groupRef = db.collection("groups").document(groupId)
+        return try {
+            val uid = requireUserId()
+            val cleanReason = reason.trim().take(240)
+            require(cleanReason.isNotBlank()) { "Please enter a reason for removing this member." }
+
+            val pendingSettlements = groupRef.collection("settlements")
+                .whereEqualTo("status", "PENDING_CONFIRMATION")
+                .get()
+                .await()
+            val hasPendingSettlement = pendingSettlements.documents.any { doc ->
+                doc.getString("fromMemberId") == memberId || doc.getString("toMemberId") == memberId
+            }
+            require(!hasPendingSettlement) {
+                "Cannot remove this member: a settlement is still awaiting confirmation."
+            }
 
             db.runTransaction { tx ->
-                val groupSnap = tx.get(groupRef)
-                val group = groupSnap.toObject(PanguGroup::class.java)
+                val group = tx.get(groupRef).toObject(PanguGroup::class.java)
                     ?: throw IllegalStateException("Group not found")
+                val rawMember = group.members[memberId]
+                    ?: throw IllegalArgumentException("Member not found.")
+                val member = GroupMember.fromRawMap(memberId, rawMember)
+                require(member.active) { "This member is already removed." }
+                require(memberId in group.members) { "Member not found." }
+                val balance = group.parsedMemberBalances()[memberId] ?: 0L
+                require(balance == 0L) {
+                    "Cannot remove \${member.name}: settle their outstanding balance first (\${PaiseFormatter.formatInr(balance)})."
+                }
+
+                val updatedMember = rawMember.toMutableMap()
+                updatedMember["active"] = false
+                updatedMember["removedAt"] = FieldValue.serverTimestamp()
+                updatedMember["removedBy"] = uid
+                updatedMember["removalReason"] = cleanReason
                 val updatedMembers = group.members.toMutableMap()
-                updatedMembers[newMemberId] = GroupMember(
-                    memberId = newMemberId,
-                    name = cleanName,
-                    phone = phone.trim().take(20),
-                    upiId = upiId.trim().take(120),
-                    uid = "",
-                    active = true
-                ).toMap()
-
-                val updatedBalances = group.parsedMemberBalances().toMutableMap()
-                updatedBalances.putIfAbsent(newMemberId, 0L)
-
-                tx.update(
-                    groupRef,
-                    mapOf(
-                        "members" to updatedMembers,
-                        "memberBalancesPaise" to updatedBalances,
-                        "updatedAt" to FieldValue.serverTimestamp()
-                    )
-                )
+                updatedMembers[memberId] = updatedMember
+                val remainingMemberUids = group.memberUids.filterNot { it == member.uid }
+                tx.update(groupRef, mapOf(
+                    "members" to updatedMembers,
+                    "memberUids" to remainingMemberUids,
+                    "activeMemberIds" to updatedMembers.filterValues { (it["active"] as? Boolean) != false }.keys.toList(),
+                    "memberEmails" to buildMemberIdentityIndex(updatedMembers).keys.sorted(),
+                    "memberIdentityByEmail" to buildMemberIdentityIndex(updatedMembers),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                ))
             }.await()
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, groupRef.path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun archiveGroup(groupId: String): Result<Unit> {
+        val groupRef = db.collection("groups").document(groupId)
+        return try {
+            val uid = requireUserId()
+            val pending = groupRef.collection("settlements")
+                .whereEqualTo("status", "PENDING_CONFIRMATION").get().await()
+            require(pending.isEmpty) { "Resolve pending settlements before deleting this group." }
+
+            // Backfill activeMemberIds for groups created by older app versions.
+            db.runTransaction { tx ->
+                val group = tx.get(groupRef).toObject(PanguGroup::class.java)
+                    ?: throw IllegalStateException("Group not found.")
+                val active = group.parsedMembers().filter { it.active }
+                require(active.size == 1) { "A group can be deleted only when one active member remains." }
+                require(active.single().uid == uid) { "Only the remaining signed-in member can delete this group." }
+                val activeIds = active.map { it.memberId }
+                if (group.activeMemberIds != activeIds) {
+                    tx.update(groupRef, mapOf(
+                        "activeMemberIds" to activeIds,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    ))
+                }
+            }.await()
+
+            db.runTransaction { tx ->
+                val group = tx.get(groupRef).toObject(PanguGroup::class.java)
+                    ?: throw IllegalStateException("Group not found.")
+                val active = group.parsedMembers().filter { it.active }
+                require(active.size == 1 && group.activeMemberIds.size == 1) {
+                    "A group can be deleted only when one active member remains."
+                }
+                require(active.single().uid == uid && uid in group.memberUids) {
+                    "Only the remaining signed-in member can delete this group."
+                }
+                require(group.parsedMemberBalances().values.all { it == 0L }) {
+                    "Settle all outstanding balances before deleting this group."
+                }
+                tx.update(groupRef, mapOf(
+                    "archived" to true,
+                    "archivedAt" to FieldValue.serverTimestamp(),
+                    "archivedBy" to uid,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                ))
+            }.await()
+            Result.success(Unit)
+        } catch (e: CancellationException) { throw e } catch (e: Exception) {
             handleFirestoreError(e, OperationType.UPDATE, groupRef.path)
             Result.failure(e)
         }

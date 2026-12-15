@@ -30,6 +30,10 @@ function validGroupPayload(memberUids = [ALICE_UID, BOB_UID], createdBy = ALICE_
     currency: "INR",
     createdBy,
     memberUids,
+    activeMemberIds: memberUids,
+    memberEmails: [],
+    memberIdentityByEmail: {},
+    archived: false,
     members: {
       [ALICE_UID]: { memberId: ALICE_UID, name: "Ananya", phone: "9876543210", upiId: "ananya@upi", uid: ALICE_UID, active: true },
       [BOB_UID]: { memberId: BOB_UID, name: "Karthik", phone: "9876501234", upiId: "karthik@okhdfcbank", uid: BOB_UID, active: true },
@@ -152,6 +156,16 @@ test("Groups enforce memberUids query alignment and block outsiders", async () =
     aliceDb.collection("groups").doc("grp_adyar").set(validGroupPayload())
   );
 
+  // Released v1.0.23 clients may still create groups without the new optional identity fields.
+  const legacyPayload = validGroupPayload();
+  delete legacyPayload.activeMemberIds;
+  delete legacyPayload.memberEmails;
+  delete legacyPayload.memberIdentityByEmail;
+  delete legacyPayload.archived;
+  await assertSucceeds(
+    aliceDb.collection("groups").doc("grp_legacy_create").set(legacyPayload)
+  );
+
   // Aligned client query succeeds for members
   await assertSucceeds(
     aliceDb.collection("groups").where("memberUids", "array-contains", ALICE_UID).get()
@@ -178,6 +192,91 @@ test("Groups enforce memberUids query alignment and block outsiders", async () =
       isVerified: true,
       updatedAt: pastDate(),
     })
+  );
+});
+
+test("A group can be archived only when exactly one active member remains", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+
+  await assertSucceeds(
+    aliceDb.collection("groups").doc("grp_many").set(validGroupPayload())
+  );
+  await assertFails(
+    aliceDb.collection("groups").doc("grp_many").update({
+      activeMemberIds: [ALICE_UID],
+      archived: true,
+      archivedAt: pastDate(),
+      archivedBy: ALICE_UID,
+      updatedAt: pastDate(),
+    })
+  );
+
+  const singleMemberGroup = validGroupPayload([ALICE_UID]);
+  delete singleMemberGroup.members[BOB_UID];
+  delete singleMemberGroup.memberBalancesPaise[BOB_UID];
+  await assertSucceeds(
+    aliceDb.collection("groups").doc("grp_single").set(singleMemberGroup)
+  );
+  await assertSucceeds(
+    aliceDb.collection("groups").doc("grp_single").update({
+      activeMemberIds: [ALICE_UID],
+      archived: true,
+      archivedAt: pastDate(),
+      archivedBy: ALICE_UID,
+      updatedAt: pastDate(),
+    })
+  );
+  await assertFails(aliceDb.collection("groups").doc("grp_single").delete());
+});
+
+test("Verified email can claim a manually added member without changing its member ID", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const verifiedDb = testEnv.authenticatedContext("manual_uid_001", {
+    email: "manual@example.com",
+    email_verified: true,
+  }).firestore();
+  const unverifiedDb = testEnv.authenticatedContext("unverified_uid_001", {
+    email: "manual@example.com",
+    email_verified: false,
+  }).firestore();
+
+  const group = validGroupPayload();
+  group.members.manual_member_1 = {
+    memberId: "manual_member_1",
+    name: "Manual Member",
+    email: "manual@example.com",
+    phone: "9876500000",
+    uid: "",
+    active: true,
+  };
+  group.activeMemberIds.push("manual_member_1");
+  group.memberEmails = ["manual@example.com"];
+  group.memberIdentityByEmail = {
+    "manual@example.com": { memberId: "manual_member_1", uid: "" },
+  };
+  group.memberBalancesPaise.manual_member_1 = 0;
+
+  await assertSucceeds(aliceDb.collection("groups").doc("grp_claim").set(group));
+  await assertSucceeds(
+    verifiedDb.collection("groups").where("memberEmails", "array-contains", "manual@example.com").get()
+  );
+  await assertSucceeds(verifiedDb.collection("groups").doc("grp_claim").get());
+  await assertFails(unverifiedDb.collection("groups").doc("grp_claim").get());
+
+  const claimed = { ...group.members.manual_member_1, uid: "manual_uid_001" };
+  await assertSucceeds(
+    verifiedDb.collection("groups").doc("grp_claim").update({
+      members: { ...group.members, manual_member_1: claimed },
+      memberUids: [...group.memberUids, "manual_uid_001"],
+      memberEmails: ["manual@example.com"],
+      memberIdentityByEmail: {
+        "manual@example.com": { memberId: "manual_member_1", uid: "manual_uid_001" },
+      },
+      updatedAt: pastDate(),
+    })
+  );
+  await assertSucceeds(
+    verifiedDb.collection("groups").doc("grp_claim").collection("expenses").get()
   );
 });
 
