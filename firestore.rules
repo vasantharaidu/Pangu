@@ -323,10 +323,8 @@ service cloud.firestore {
                          )
                        );
 
-      allow delete: if isSignedIn() && isValidId(groupId) &&
-                      (request.auth.uid in existing().memberUids) &&
-                      existing().memberUids.size() == 1 &&
-                      existing().members.size() == 1;
+      // Preserve subcollection history; the app archives a one-member group instead.
+      allow delete: if false;
 
       // 2a. Expenses Subcollection (All active members can create & correct)
       match /expenses/{expenseId} {
