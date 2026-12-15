@@ -59,6 +59,53 @@ service cloud.firestore {
              (request.auth.uid in groupData.memberUids || hasVerifiedGroupEmail(groupData));
     }
 
+    function isPublicGroupJoin() {
+      let before = existing();
+      let after = incoming();
+      let memberId = after.lastJoinedMemberId;
+      return isSignedIn() &&
+             !(request.auth.uid in before.memberUids) &&
+             before.memberUids.size() < 50 &&
+             before.activeMemberIds.size() < 50 &&
+             before.members.size() < 50 &&
+             before.memberBalancesPaise.size() < 50 &&
+             memberId is string &&
+             memberId.size() == 12 &&
+             memberId.matches('mem_[a-fA-F0-9]+') &&
+             !(memberId in before.activeMemberIds) &&
+             !(memberId in before.members) &&
+             !(memberId in before.memberBalancesPaise) &&
+             after.activeMemberIds.size() <= 50 &&
+             after.members.size() <= 50 &&
+             after.memberBalancesPaise.size() <= 50 &&
+             after.memberUids.size() == before.memberUids.size() + 1 &&
+             after.memberUids.hasAll(before.memberUids) &&
+             after.memberUids.hasAll([request.auth.uid]) &&
+             after.activeMemberIds is list &&
+             before.activeMemberIds is list &&
+             after.activeMemberIds.size() == before.activeMemberIds.size() + 1 &&
+             after.activeMemberIds.hasAll(before.activeMemberIds) &&
+             after.activeMemberIds.hasAll([memberId]) &&
+             after.members.size() == before.members.size() + 1 &&
+             after.members.diff(before.members).affectedKeys().hasOnly([memberId]) &&
+             after.members[memberId].memberId == memberId &&
+             after.members[memberId].uid == request.auth.uid &&
+             after.members[memberId].active == true &&
+             after.members[memberId].name is string &&
+             after.members[memberId].name.size() >= 1 &&
+             after.members[memberId].name.size() <= 80 &&
+             after.members[memberId].email == '' &&
+             after.members[memberId].phone == '' &&
+             after.members[memberId].upiId == '' &&
+             after.memberBalancesPaise.size() == before.memberBalancesPaise.size() + 1 &&
+             after.memberBalancesPaise.diff(before.memberBalancesPaise).affectedKeys().hasOnly([memberId]) &&
+             after.memberBalancesPaise[memberId] == 0 &&
+             after.diff(before).affectedKeys().hasOnly([
+               'members', 'memberUids', 'activeMemberIds', 'memberBalancesPaise',
+               'lastJoinedMemberId', 'updatedAt'
+             ]);
+    }
+
     function canClaimManualMember() {
       return isSignedIn() &&
              ('email_verified' in request.auth.token) && request.auth.token.email_verified == true &&
@@ -291,38 +338,41 @@ service cloud.firestore {
 
       allow update: if isSignedIn() &&
                        isValidId(groupId) &&
-                       isValidGroup(incoming()) &&
                        (!('archived' in existing()) || existing().archived == false) &&
-                       (request.auth.uid in existing().memberUids || canClaimManualMember()) &&
-                       incoming().createdBy == existing().createdBy &&
-                       incoming().createdAt == existing().createdAt &&
-                       incoming().currency == existing().currency && (
-                         // Action A: Ledger, Settlement, or Monthly Rollover update
-                         incoming().diff(existing()).affectedKeys().hasOnly([
-                           'memberBalancesPaise', 'processedTransactions', 'activeCycleId',
-                           'closedCycles', 'openingBalancesByCycle', 'updatedAt'
-                         ]) ||
-                         // Action B: Group metadata or member roster update
+                       (
+                         // Evaluate narrow public join before the expensive full-group validator.
+                         isPublicGroupJoin() ||
                          (
-                           incoming().diff(existing()).affectedKeys().hasOnly([
-                             'name', 'description', 'memberUids', 'activeMemberIds', 'memberEmails', 'memberIdentityByEmail', 'members',
-                             'memberBalancesPaise', 'openingBalancesByCycle', 'updatedAt'
-                           ]) &&
-                           incoming().memberUids.size() >= 1 &&
-                           (!('activeMemberIds' in incoming()) || incoming().activeMemberIds.size() >= 1)
-                         ) ||
-                         // Action C: Archive only when one active member remains
-                         (
-                           incoming().diff(existing()).affectedKeys().hasOnly([
-                             'activeMemberIds', 'archived', 'archivedAt', 'archivedBy', 'updatedAt'
-                           ]) &&
-                           incoming().archived == true &&
-                           incoming().activeMemberIds is list &&
-                           incoming().activeMemberIds.size() == 1 &&
-                           existing().activeMemberIds is list &&
-                           existing().activeMemberIds.size() == 1 &&
-                           request.auth.uid in incoming().activeMemberIds &&
-                           incoming().archivedBy == request.auth.uid
+                           isValidGroup(incoming()) &&
+                           (request.auth.uid in existing().memberUids || canClaimManualMember()) &&
+                           incoming().createdBy == existing().createdBy &&
+                           incoming().createdAt == existing().createdAt &&
+                           incoming().currency == existing().currency && (
+                             incoming().diff(existing()).affectedKeys().hasOnly([
+                               'memberBalancesPaise', 'processedTransactions', 'activeCycleId',
+                               'closedCycles', 'openingBalancesByCycle', 'updatedAt'
+                             ]) ||
+                             (
+                               incoming().diff(existing()).affectedKeys().hasOnly([
+                                 'name', 'description', 'memberUids', 'activeMemberIds', 'memberEmails', 'memberIdentityByEmail', 'members',
+                                 'memberBalancesPaise', 'openingBalancesByCycle', 'updatedAt'
+                               ]) &&
+                               incoming().memberUids.size() >= 1 &&
+                               (!('activeMemberIds' in incoming()) || incoming().activeMemberIds.size() >= 1)
+                             ) ||
+                             (
+                               incoming().diff(existing()).affectedKeys().hasOnly([
+                                 'activeMemberIds', 'archived', 'archivedAt', 'archivedBy', 'updatedAt'
+                               ]) &&
+                               incoming().archived == true &&
+                               incoming().activeMemberIds is list &&
+                               incoming().activeMemberIds.size() == 1 &&
+                               existing().activeMemberIds is list &&
+                               existing().activeMemberIds.size() == 1 &&
+                               request.auth.uid in incoming().activeMemberIds &&
+                               incoming().archivedBy == request.auth.uid
+                             )
+                           )
                          )
                        );
 
