@@ -262,7 +262,7 @@ fun ProfileTabScreen(
                         color = MaterialTheme.colorScheme.onSurface
                     )
                     Text(
-                        text = userProfile?.email?.ifBlank { fallbackEmail } ?: fallbackEmail,
+                        text = fallbackEmail.ifBlank { userProfile?.email.orEmpty() },
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
