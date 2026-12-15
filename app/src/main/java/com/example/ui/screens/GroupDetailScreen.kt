@@ -143,6 +143,7 @@ fun GroupDetailScreen(
 
     val members = remember(detail.group.members) { detail.group.parsedMembers() }
     val activeMembers = remember(members) { members.filter { it.active } }
+    val currentMemberId = activeMembers.firstOrNull { it.uid == currentUserId }?.memberId ?: currentUserId
     val membersById = remember(members) { members.associateBy { it.memberId } }
     val isViewingActiveCycle = detail.viewingCycleId == detail.group.activeCycleId
     val isGlass = LocalPanguLayout.current.isGlassStyle || LocalPanguTheme.current.isGlassTheme
@@ -306,7 +307,7 @@ fun GroupDetailScreen(
         ExpenseEditorSheet(
             members = activeMembers,
             existingExpense = null,
-            defaultPaidByMemberId = currentUserId,
+            defaultPaidByMemberId = currentMemberId,
             onDismiss = { showAddExpenseSheet = false },
             onSave = { title, cat, paise, paidBy, splitType, splits, notes, _, expenseDateMillis ->
                 onCreateExpense(title, cat, paise, paidBy, splitType, splits, notes, expenseDateMillis)
