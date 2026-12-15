@@ -89,7 +89,7 @@ fun GroupChartTab(detail: GroupDetailState) {
                                         Toast.makeText(context, "Excel workbook saved to Downloads/Pangu", Toast.LENGTH_LONG).show()
                                     }
                                     .onFailure {
-                                        Toast.makeText(context, it.message ?: "CSV export failed", Toast.LENGTH_LONG).show()
+                                        Toast.makeText(context, it.message ?: "Excel export failed", Toast.LENGTH_LONG).show()
                                     }
                             },
                             content = { Text("Excel (.xlsx)") }

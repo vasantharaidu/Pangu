@@ -119,7 +119,7 @@ fun AuthScreen(
         ) {
             Spacer(Modifier.height(12.dp))
 
-            // Tamil Brand Emblem + Banner with ColorOS 16 specular glass rim
+            // Tamil Brand Emblem + Banner with specular glass rim
             val bannerShape = RoundedCornerShape(28.dp)
             Card(
                 shape = bannerShape,

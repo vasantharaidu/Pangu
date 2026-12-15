@@ -779,6 +779,7 @@ fun CreateGroupDialog(
 
     var memberName by remember { mutableStateOf("") }
     var memberPhone by remember { mutableStateOf("") }
+    var memberEmail by remember { mutableStateOf("") }
     var memberUpi by remember { mutableStateOf("") }
     val addedMembers = remember { mutableStateListOf<GroupMember>() }
 
@@ -831,6 +832,14 @@ fun CreateGroupDialog(
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
+                OutlinedTextField(
+                    value = memberEmail,
+                    onValueChange = { memberEmail = it },
+                    label = { Text("Email address (required for account linking)") },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
+                    modifier = Modifier.fillMaxWidth()
+                )
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedTextField(
                         value = memberPhone,
@@ -850,21 +859,23 @@ fun CreateGroupDialog(
                 }
                 OutlinedButton(
                     onClick = {
-                        if (memberName.isNotBlank()) {
+                        if (memberName.isNotBlank() && memberEmail.isNotBlank() && memberPhone.isNotBlank()) {
                             addedMembers.add(
                                 GroupMember(
                                     memberId = "mem_${UUID.randomUUID().toString().take(8)}",
                                     name = memberName.trim(),
                                     phone = memberPhone.trim(),
+                                    email = memberEmail.trim().lowercase(),
                                     upiId = memberUpi.trim()
                                 )
                             )
                             memberName = ""
                             memberPhone = ""
+                            memberEmail = ""
                             memberUpi = ""
                         }
                     },
-                    enabled = memberName.isNotBlank(),
+                    enabled = memberName.isNotBlank() && memberEmail.isNotBlank() && memberPhone.isNotBlank(),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
@@ -876,7 +887,7 @@ fun CreateGroupDialog(
                     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         addedMembers.forEach { m ->
                             Text(
-                                text = "• ${m.name} (${m.phone.ifBlank { "No phone" }} • ${m.upiId.ifBlank { "No UPI" }})",
+                                text = "• ${m.name} (${m.email} • ${m.phone} • ${m.upiId.ifBlank { "No UPI" }})",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )

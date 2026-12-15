@@ -312,16 +312,26 @@ private fun AuthenticatedPanguShell(
 
     LaunchedEffect(pendingGroupId, groupsState) {
         val requestedGroupId = pendingGroupId ?: return@LaunchedEffect
-        val availableGroups = (groupsState as? UiState.Success)?.data ?: return@LaunchedEffect
-        if (availableGroups.any { it.id == requestedGroupId }) {
-            activeTabIndex = 1
-            viewModel.openGroup(requestedGroupId)
-        } else {
-            snackbarHostState.showSnackbar(
-                "This account is not a member of that group. Ask a group admin to add your account first."
-            )
+        when (val state = groupsState) {
+            is UiState.Loading -> return@LaunchedEffect
+            is UiState.Error -> {
+                snackbarHostState.showSnackbar(
+                    "Couldn't verify this group link: ${state.message}. Open Groups and try again after your connection is restored."
+                )
+                onGroupLinkHandled()
+            }
+            is UiState.Success -> {
+                if (state.data.any { it.id == requestedGroupId }) {
+                    activeTabIndex = 1
+                    viewModel.openGroup(requestedGroupId)
+                } else {
+                    snackbarHostState.showSnackbar(
+                        "This account is not linked to that group. Check that you signed in with the email address saved on your member record, or ask another group member to update it."
+                    )
+                }
+                onGroupLinkHandled()
+            }
         }
-        onGroupLinkHandled()
     }
 
     LaunchedEffect(playUpdateState) {
@@ -409,8 +419,17 @@ private fun AuthenticatedPanguShell(
                             onCancelSettlement = { stlId, reason ->
                                 viewModel.cancelPendingSettlement(detail.group.id, stlId, reason)
                             },
-                            onAddMember = { name, phone, upi ->
-                                viewModel.addMember(detail.group.id, name, phone, upi)
+                            onAddMember = { name, phone, email, upi ->
+                                viewModel.addMember(detail.group.id, name, phone, email, upi)
+                            },
+                            onUpdateMember = { memberId, name, phone, email, upi ->
+                                viewModel.updateMember(detail.group.id, memberId, name, phone, email, upi)
+                            },
+                            onRemoveMember = { memberId, reason ->
+                                viewModel.removeMember(detail.group.id, memberId, reason)
+                            },
+                            onDeleteGroup = {
+                                viewModel.archiveGroup(detail.group.id) { viewModel.closeGroupDetail() }
                             },
                             onSendMessage = { body ->
                                 viewModel.sendChatMessage(detail.group.id, body)

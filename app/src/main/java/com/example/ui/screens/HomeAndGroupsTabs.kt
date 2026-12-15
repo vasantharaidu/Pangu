@@ -59,6 +59,7 @@ import com.example.domain.accounting.MonthlyRolloverManager
 import com.example.domain.accounting.PaiseFormatter
 import com.example.ui.components.PanguCard
 import com.example.ui.theme.LiquidGlassPill
+import com.example.ui.theme.LiquidGlassSurface
 import com.example.ui.theme.LocalPanguLayout
 import com.example.ui.theme.LocalPanguTheme
 import com.example.ui.theme.PanguAmountText
@@ -91,7 +92,9 @@ fun HomeTabScreen(
     var totalOwedToYouPaise = 0L
     var totalYouOwePaise = 0L
     groups.forEach { g ->
-        val myBal = g.parsedMemberBalances()[currentUserId] ?: 0L
+        val myMemberId = g.parsedMembers().firstOrNull { it.active && it.uid == currentUserId }?.memberId
+            ?: currentUserId
+        val myBal = g.parsedMemberBalances()[myMemberId] ?: 0L
         if (myBal > 0L) totalOwedToYouPaise += myBal else if (myBal < 0L) totalYouOwePaise += -myBal
     }
     val netPositionPaise = totalOwedToYouPaise - totalYouOwePaise
@@ -156,7 +159,7 @@ fun HomeTabScreen(
             }
         }
 
-        // Hero Net Balance Card (ColorOS 16 Luminous Refractive Glass Card)
+        // Hero Net Balance Card (luminous refractive glass card)
         item {
             val heroShape = RoundedCornerShape(layout.cardCornerRadius + 4.dp)
             val heroPrimary = MaterialTheme.colorScheme.primary
@@ -447,31 +450,48 @@ fun GroupsTabScreen(
         verticalArrangement = Arrangement.spacedBy(layout.itemSpacing)
     ) {
         item {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Column {
-                    Text(
-                        text = "Groups",
-                        style = MaterialTheme.typography.headlineLarge,
-                        color = MaterialTheme.colorScheme.onBackground
-                    )
-                    Text(
-                        text = "${allGroups.size} collaborative INR ledgers",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-                Button(
-                    onClick = onCreateGroupClick,
-                    modifier = Modifier.testTag("groups_create_button")
+            val isGlass = layout.isGlassStyle || LocalPanguTheme.current.isGlassTheme
+            val headerContent: @Composable () -> Unit = {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text("Create")
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Your groups",
+                            style = MaterialTheme.typography.headlineSmall,
+                            color = MaterialTheme.colorScheme.onBackground,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Spacer(Modifier.height(3.dp))
+                        Text(
+                            text = "${allGroups.size} collaborative INR ledgers",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    FilledTonalButton(
+                        onClick = onCreateGroupClick,
+                        modifier = Modifier.testTag("groups_create_button")
+                    ) {
+                        Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Create")
+                    }
                 }
+            }
+            if (isGlass) {
+                LiquidGlassSurface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(28.dp),
+                    elevation = 5.dp,
+                    contentPadding = 16.dp
+                ) {
+                    headerContent()
+                }
+            } else {
+                headerContent()
             }
         }
 
@@ -523,9 +543,12 @@ private fun GroupSummaryRowCard(
     currentUserId: String,
     onClick: () -> Unit
 ) {
-    val myBalance = group.parsedMemberBalances()[currentUserId] ?: 0L
-    val memberCount = group.members.size
+    val myMemberId = group.parsedMembers().firstOrNull { it.active && it.uid == currentUserId }?.memberId
+        ?: currentUserId
+    val myBalance = group.parsedMemberBalances()[myMemberId] ?: 0L
+    val memberCount = group.parsedMembers().count { it.active }
     val hasCarryForward = group.parsedOpeningBalances(group.activeCycleId).values.any { it != 0L }
+    val isGlass = LocalPanguLayout.current.isGlassStyle || LocalPanguTheme.current.isGlassTheme
 
     val (badgeBg, badgeFg, statusLabel) = when {
         myBalance > 0L -> Triple(PanguCreditGreenContainer, PanguCreditGreen, "Owed to you")
@@ -537,20 +560,15 @@ private fun GroupSummaryRowCard(
         )
     }
 
-    PanguCard(
-        modifier = Modifier
-            .fillMaxWidth()
-            .testTag("group_card_${group.id}"),
-        onClick = onClick
-    ) {
+    val cardContent: @Composable () -> Unit = {
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Surface(
-                shape = CircleShape,
-                color = MaterialTheme.colorScheme.primaryContainer,
-                modifier = Modifier.size(46.dp)
+                shape = RoundedCornerShape(17.dp),
+                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = if (isGlass) 0.82f else 1f),
+                modifier = Modifier.size(48.dp)
             ) {
                 Box(contentAlignment = Alignment.Center) {
                     Icon(
@@ -565,7 +583,8 @@ private fun GroupSummaryRowCard(
                 Text(
                     text = group.name,
                     style = MaterialTheme.typography.titleMedium,
-                    color = MaterialTheme.colorScheme.onSurface
+                    color = MaterialTheme.colorScheme.onSurface,
+                    fontWeight = FontWeight.SemiBold
                 )
                 Text(
                     text = "${MonthlyRolloverManager.formatCycleLabel(group.activeCycleId)} • $memberCount members" +
@@ -576,18 +595,18 @@ private fun GroupSummaryRowCard(
             }
             Column(horizontalAlignment = Alignment.End) {
                 Surface(
-                    shape = RoundedCornerShape(10.dp),
-                    color = badgeBg
+                    shape = RoundedCornerShape(12.dp),
+                    color = badgeBg.copy(alpha = if (isGlass) 0.88f else 1f)
                 ) {
                     PanguAmountText(
                         text = PaiseFormatter.formatInr(myBalance, showPlusSign = true),
                         style = MaterialTheme.typography.titleSmall,
                         color = badgeFg,
                         fontWeight = FontWeight.Bold,
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
                     )
                 }
-                Spacer(Modifier.height(2.dp))
+                Spacer(Modifier.height(3.dp))
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(
                         text = statusLabel,
@@ -602,6 +621,29 @@ private fun GroupSummaryRowCard(
                     )
                 }
             }
+        }
+    }
+
+    if (isGlass) {
+        LiquidGlassSurface(
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("group_card_${group.id}"),
+            shape = RoundedCornerShape(25.dp),
+            elevation = 6.dp,
+            onClick = onClick,
+            contentPadding = 14.dp
+        ) {
+            cardContent()
+        }
+    } else {
+        PanguCard(
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("group_card_${group.id}"),
+            onClick = onClick
+        ) {
+            cardContent()
         }
     }
 }
