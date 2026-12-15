@@ -31,6 +31,8 @@ function validGroupPayload(memberUids = [ALICE_UID, BOB_UID], createdBy = ALICE_
     createdBy,
     memberUids,
     activeMemberIds: memberUids,
+    memberEmails: [],
+    memberIdentityByEmail: {},
     archived: false,
     members: {
       [ALICE_UID]: { memberId: ALICE_UID, name: "Ananya", phone: "9876543210", upiId: "ananya@upi", uid: ALICE_UID, active: true },
@@ -213,6 +215,57 @@ test("A group can be archived only when exactly one active member remains", asyn
       archivedBy: ALICE_UID,
       updatedAt: pastDate(),
     })
+  );
+});
+
+test("Verified email can claim a manually added member without changing its member ID", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const verifiedDb = testEnv.authenticatedContext("manual_uid_001", {
+    email: "manual@example.com",
+    email_verified: true,
+  }).firestore();
+  const unverifiedDb = testEnv.authenticatedContext("unverified_uid_001", {
+    email: "manual@example.com",
+    email_verified: false,
+  }).firestore();
+
+  const group = validGroupPayload();
+  group.members.manual_member_1 = {
+    memberId: "manual_member_1",
+    name: "Manual Member",
+    email: "manual@example.com",
+    phone: "9876500000",
+    uid: "",
+    active: true,
+  };
+  group.activeMemberIds.push("manual_member_1");
+  group.memberEmails = ["manual@example.com"];
+  group.memberIdentityByEmail = {
+    "manual@example.com": { memberId: "manual_member_1", uid: "" },
+  };
+  group.memberBalancesPaise.manual_member_1 = 0;
+
+  await assertSucceeds(aliceDb.collection("groups").doc("grp_claim").set(group));
+  await assertSucceeds(
+    verifiedDb.collection("groups").where("memberEmails", "array-contains", "manual@example.com").get()
+  );
+  await assertSucceeds(verifiedDb.collection("groups").doc("grp_claim").get());
+  await assertFails(unverifiedDb.collection("groups").doc("grp_claim").get());
+
+  const claimed = { ...group.members.manual_member_1, uid: "manual_uid_001" };
+  await assertSucceeds(
+    verifiedDb.collection("groups").doc("grp_claim").update({
+      members: { ...group.members, manual_member_1: claimed },
+      memberUids: [...group.memberUids, "manual_uid_001"],
+      memberEmails: ["manual@example.com"],
+      memberIdentityByEmail: {
+        "manual@example.com": { memberId: "manual_member_1", uid: "manual_uid_001" },
+      },
+      updatedAt: pastDate(),
+    })
+  );
+  await assertSucceeds(
+    verifiedDb.collection("groups").doc("grp_claim").collection("expenses").get()
   );
 });
 
