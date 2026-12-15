@@ -409,8 +409,11 @@ private fun AuthenticatedPanguShell(
                             onCancelSettlement = { stlId, reason ->
                                 viewModel.cancelPendingSettlement(detail.group.id, stlId, reason)
                             },
-                            onAddMember = { name, phone, upi ->
-                                viewModel.addMember(detail.group.id, name, phone, upi)
+                            onAddMember = { name, phone, email, upi ->
+                                viewModel.addMember(detail.group.id, name, phone, email, upi)
+                            },
+                            onUpdateMember = { memberId, name, phone, email, upi ->
+                                viewModel.updateMember(detail.group.id, memberId, name, phone, email, upi)
                             },
                             onRemoveMember = { memberId, reason ->
                                 viewModel.removeMember(detail.group.id, memberId, reason)
