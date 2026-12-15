@@ -62,6 +62,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -992,6 +993,7 @@ private fun GroupMembersTab(
     onRemoveMemberClick: (GroupMember) -> Unit
 ) {
     val layout = LocalPanguLayout.current
+    val context = LocalContext.current
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(16.dp),
@@ -1094,6 +1096,26 @@ private fun GroupMembersTab(
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             Text("Settle ${PaiseFormatter.formatInr(debtForMember.amountPaise)} with $receiverName")
+                        }
+                        val receiver = membersById[debtForMember.toMemberId]
+                        if (!receiver?.upiId.isNullOrBlank()) {
+                            OutlinedButton(
+                                onClick = {
+                                    val uri = PanguIntentHelper.buildUpiPayUri(
+                                        upiId = receiver!!.upiId,
+                                        payeeName = receiver.name,
+                                        amountPaise = debtForMember.amountPaise,
+                                        txnRef = "PANGU-${detail.group.id.take(8)}-${member.memberId.take(8)}",
+                                        note = "${detail.group.name} settlement"
+                                    )
+                                    PanguIntentHelper.launchUpiPayment(context, uri)
+                                },
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Icon(Icons.Rounded.Payment, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("Pay ${PaiseFormatter.formatInr(debtForMember.amountPaise)} via UPI")
+                            }
                         }
                         FilledTonalButton(
                             onClick = { onWhatsAppNudge(debtForMember) },
