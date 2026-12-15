@@ -116,6 +116,7 @@ fun GroupDetailScreen(
     onAddMember: (name: String, phone: String, email: String, upiId: String) -> Unit,
     onUpdateMember: (memberId: String, name: String, phone: String, email: String, upiId: String) -> Unit,
     onRemoveMember: (memberId: String, reason: String) -> Unit,
+    onDeleteGroup: () -> Unit,
     onSendMessage: (body: String) -> Unit
 ) {
     BackHandler(onBack = onBack)
@@ -138,6 +139,7 @@ fun GroupDetailScreen(
     var showAddMemberDialog by remember { mutableStateOf(false) }
     var removingMember by remember { mutableStateOf<GroupMember?>(null) }
     var editingMember by remember { mutableStateOf<GroupMember?>(null) }
+    var showDeleteGroupDialog by remember { mutableStateOf(false) }
 
     val members = remember(detail.group.members) { detail.group.parsedMembers() }
     val activeMembers = remember(members) { members.filter { it.active } }
@@ -164,6 +166,11 @@ fun GroupDetailScreen(
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
+                    }
+                },
+                actions = {
+                    IconButton(onClick = { showDeleteGroupDialog = true }) {
+                        Icon(Icons.Rounded.DeleteOutline, contentDescription = "Delete group")
                     }
                 },
                 navigationIcon = {
@@ -270,6 +277,25 @@ fun GroupDetailScreen(
                 4 -> GroupChartTab(detail = detail)
             }
         }
+    }
+
+    if (showDeleteGroupDialog) {
+        AlertDialog(
+            onDismissRequest = { showDeleteGroupDialog = false },
+            title = { Text("Delete group?") },
+            text = {
+                Text("This is allowed only when one active member remains and all balances and pending settlements are cleared. The group will be archived; historical expenses and reports will be retained.")
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    showDeleteGroupDialog = false
+                    onDeleteGroup()
+                }) { Text("Delete Group") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showDeleteGroupDialog = false }) { Text("Cancel") }
+            }
+        )
     }
 
     // Add Expense Sheet
