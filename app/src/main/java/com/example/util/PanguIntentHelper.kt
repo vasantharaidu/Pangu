@@ -2,6 +2,7 @@ package com.example.util
 
 import android.content.ActivityNotFoundException
 import android.content.Context
+import android.content.ClipData
 import android.content.Intent
 import android.net.Uri
 import com.example.domain.accounting.MonthlyRolloverManager
@@ -183,6 +184,48 @@ object PanguIntentHelper {
         }
         return try {
             context.startActivity(Intent.createChooser(intent, "Send with email").apply {
+                if (newTask) addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            })
+            true
+        } catch (_: ActivityNotFoundException) {
+            false
+        }
+    }
+
+    /**
+     * Opens an email composer with multiple generated report files attached.
+     * ACTION_SEND_MULTIPLE is required; ACTION_SENDTO (mailto:) ignores EXTRA_STREAM.
+     * Android grants the selected email app temporary read access to each content URI.
+     */
+    fun launchEmailWithAttachments(
+        context: Context,
+        recipients: List<String>,
+        subject: String,
+        body: String,
+        attachments: List<Uri>,
+        newTask: Boolean = false
+    ): Boolean {
+        val validRecipients = recipients.map { it.trim() }
+            .filter { it.matches(Regex("^[A-Za-z0-9.!#$%&'*+/=?^`{|}~-]+@[A-Za-z0-9-]+(?:\\\\.[A-Za-z0-9-]+)+$")) }
+            .distinct()
+        if (validRecipients.isEmpty() || attachments.isEmpty()) return false
+
+        val streams = ArrayList(attachments)
+        val intent = Intent(Intent.ACTION_SEND_MULTIPLE).apply {
+            type = "*/*"
+            putExtra(Intent.EXTRA_EMAIL, validRecipients.toTypedArray())
+            putExtra(Intent.EXTRA_SUBJECT, subject)
+            putExtra(Intent.EXTRA_TEXT, body)
+            putParcelableArrayListExtra(Intent.EXTRA_STREAM, streams)
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            val first = attachments.first()
+            clipData = ClipData.newUri(context.contentResolver, "Pangu report attachments", first)
+            attachments.drop(1).forEach { clipData?.addItem(ClipData.Item(it)) }
+            if (newTask) addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        return try {
+            context.startActivity(Intent.createChooser(intent, "Email Pangu report").apply {
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                 if (newTask) addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             })
             true
