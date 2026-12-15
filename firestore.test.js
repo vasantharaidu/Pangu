@@ -277,6 +277,35 @@ test("Public group-link join cannot alter existing members or balances", async (
   );
 });
 
+test("Public group-link join rejects reuse of an existing active member ID", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const charlieDb = testEnv.authenticatedContext(CHARLIE_UID).firestore();
+  const group = validGroupPayload();
+  // Simulate a legacy/inconsistent roster where an ID is already listed as active.
+  group.activeMemberIds.push("mem_c0000003");
+  const groupRef = aliceDb.collection("groups").doc("grp_public_join_duplicate_id");
+  await assertSucceeds(groupRef.set(group));
+
+  await assertFails(
+    charlieDb.collection("groups").doc("grp_public_join_duplicate_id").update({
+      "members.mem_c0000003": {
+        memberId: "mem_c0000003",
+        name: "Charlie",
+        phone: "",
+        email: "",
+        upiId: "",
+        uid: CHARLIE_UID,
+        active: true,
+      },
+      memberUids: [ALICE_UID, BOB_UID, CHARLIE_UID],
+      activeMemberIds: [...group.activeMemberIds],
+      "memberBalancesPaise.mem_c0000003": 0,
+      lastJoinedMemberId: "mem_c0000003",
+      updatedAt: pastDate(),
+    })
+  );
+});
+
 test("Legacy groups without archived field remain readable to their members", async () => {
   const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
   const charlieDb = testEnv.authenticatedContext(CHARLIE_UID).firestore();
