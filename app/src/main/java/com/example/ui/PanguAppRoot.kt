@@ -343,12 +343,20 @@ private fun AuthenticatedPanguShell(
             return@LaunchedEffect
         }
         // Legacy group-only links can still link a pre-existing manual member by verified email.
-        if (viewModel.claimInvitedGroup(requestedGroupId)) {
-            activeTabIndex = 1
-            viewModel.openGroup(requestedGroupId)
-        } else {
+        val claimResult = viewModel.claimInvitedGroup(requestedGroupId)
+        claimResult.onSuccess { linked ->
+            if (linked) {
+                activeTabIndex = 1
+                viewModel.openGroup(requestedGroupId)
+            } else {
+                snackbarHostState.showSnackbar(
+                    "No unique active member record matches this account's verified email. Ask a group member to check the email saved on your member record."
+                )
+            }
+        }.onFailure { error ->
             snackbarHostState.showSnackbar(
-                "This invite could not be linked. Sign in with the verified email saved on your member record, or ask another group member to check the email."
+                error.message?.takeIf { it.isNotBlank() }
+                    ?: "Unable to join this group. Please check your internet connection and try again."
             )
         }
         onGroupLinkHandled()
