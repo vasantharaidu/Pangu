@@ -75,6 +75,7 @@ import com.example.ui.theme.LocalPanguTheme
 import com.example.ui.theme.PanguTheme
 import com.example.ui.viewmodel.PanguMainViewModel
 import com.example.ui.viewmodel.UiState
+import com.example.util.PanguIntentHelper
 import com.example.update.PlayUpdateUiState
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -424,6 +425,16 @@ private fun AuthenticatedPanguShell(
                             },
                             onSendMessage = { body ->
                                 viewModel.sendChatMessage(detail.group.id, body)
+                            },
+                            onCreateInvite = {
+                                viewModel.createSecureGroupInvite(detail.group.id) { inviteLink ->
+                                    val launched = PanguIntentHelper.launchGroupInviteLink(
+                                        context = context,
+                                        groupName = detail.group.name,
+                                        inviteLink = inviteLink
+                                    )
+                                    if (!launched) viewModel.emitMessage("No compatible sharing app is available.")
+                                }
                             }
                         )
                     }
