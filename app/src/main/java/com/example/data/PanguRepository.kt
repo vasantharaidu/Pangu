@@ -571,29 +571,20 @@ class PanguRepository(
      * This direct group lookup is required because invited users are not in memberUids yet,
      * so observeGroups() cannot discover the group before the claim.
      */
+    /**
+     * Permanent, reusable group link. The random Firestore document ID is the join key;
+     * joining is performed with a narrowly-scoped Firestore update, not Cloud Functions.
+     */
     suspend fun createSecureGroupInvite(groupId: String): Result<String> {
-        val user = auth.currentUser
-            ?: return Result.failure(IllegalStateException("Sign in before creating an invite."))
-        if (groupId.isBlank()) return Result.failure(IllegalArgumentException("Invalid group."))
-        return try {
-            user.getIdToken(true).await()
-            val response = FirebaseFunctions.getInstance("asia-south1")
-                .getHttpsCallable("createGroupInvite")
-                .call(mapOf("groupId" to groupId))
-                .await()
-            val payload = response.data as? Map<*, *>
-                ?: throw IllegalStateException("The invite service returned an invalid response.")
-            val link = payload["inviteLink"] as? String
-                ?: throw IllegalStateException("The invite service did not return a link.")
-            require(link.startsWith("https://gen-lang-client-0094084672.web.app/join?")) {
-                "The invite service returned an untrusted link."
-            }
-            Result.success(link)
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            Result.failure(e)
+        if (auth.currentUser == null) {
+            return Result.failure(IllegalStateException("Sign in before sharing a group."))
         }
+        if (groupId.isBlank() || !groupId.matches(Regex("^[A-Za-z0-9_-]{1,128}$"))) {
+            return Result.failure(IllegalArgumentException("Invalid group."))
+        }
+        return Result.success(
+            "https://gen-lang-client-0094084672.web.app/join?groupId=$groupId"
+        )
     }
 
     suspend fun claimSecureGroupInvite(
@@ -633,45 +624,73 @@ class PanguRepository(
 
     suspend fun claimInvitedGroup(groupId: String): Result<Boolean> {
         val user = auth.currentUser
-            ?: return Result.failure(IllegalStateException("Sign in before opening a group invite."))
-        val uid = user.uid
-        val email = normalizeMemberEmail(user.email.orEmpty())
-        if (!user.isEmailVerified || email.isBlank()) {
-            return Result.failure(IllegalStateException("Verify the email address on your account before joining this group."))
+            ?: return Result.failure(IllegalStateException("Sign in before joining a group."))
+        if (groupId.isBlank() || !groupId.matches(Regex("^[A-Za-z0-9_-]{1,128}$"))) {
+            return Result.failure(IllegalArgumentException("Invalid group link."))
         }
+        val uid = user.uid
         val groupRef = db.collection("groups").document(groupId)
         return try {
-            val claimed = db.runTransaction { tx ->
-                val snapshot = tx.get(groupRef)
-                val group = snapshot.toObject(PanguGroup::class.java)
-                    ?: return@runTransaction false
-                if (uid in group.memberUids) return@runTransaction true
+            // Preserve a pre-existing manual member record when the signed-in account has
+            // a verified matching email. If that does not apply, join as a new member.
+            var linkedExisting = false
+            val email = if (user.isEmailVerified) normalizeMemberEmail(user.email.orEmpty()) else ""
+            if (email.isNotBlank()) {
+                linkedExisting = runCatching {
+                    db.runTransaction { tx ->
+                        val snapshot = tx.get(groupRef)
+                        val group = snapshot.toObject(PanguGroup::class.java)
+                            ?: return@runTransaction false
+                        if (uid in group.memberUids) return@runTransaction true
+                        val matches = group.parsedMembers().filter {
+                            it.active && normalizeMemberEmail(it.email) == email
+                        }
+                        if (matches.size != 1) return@runTransaction false
+                        val target = matches.single()
+                        if (target.uid.isNotBlank() && target.uid != uid) return@runTransaction false
+                        val updatedMembers = group.members.toMutableMap()
+                        val raw = updatedMembers[target.memberId]?.toMutableMap()
+                            ?: return@runTransaction false
+                        raw["uid"] = uid
+                        raw["email"] = email
+                        updatedMembers[target.memberId] = raw
+                        val identityIndex = buildMemberIdentityIndex(updatedMembers)
+                        tx.update(groupRef, mapOf(
+                            "members" to updatedMembers,
+                            "memberUids" to (group.memberUids + uid).distinct(),
+                            "memberEmails" to identityIndex.keys.sorted(),
+                            "memberIdentityByEmail" to identityIndex,
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        ))
+                        true
+                    }.await()
+                }.getOrDefault(false)
+            }
+            if (linkedExisting) return Result.success(true)
 
-                val matches = group.parsedMembers().filter {
-                    it.active && normalizeMemberEmail(it.email) == email
-                }
-                if (matches.size != 1) return@runTransaction false
-                val target = matches.single()
-                if (target.uid.isNotBlank() && target.uid != uid) return@runTransaction false
-
-                val updatedMembers = group.members.toMutableMap()
-                val raw = updatedMembers[target.memberId]?.toMutableMap()
-                    ?: return@runTransaction false
-                raw["uid"] = uid
-                raw["email"] = email
-                updatedMembers[target.memberId] = raw
-
-                val identityIndex = buildMemberIdentityIndex(updatedMembers)
-                tx.update(groupRef, mapOf(
-                    "members" to updatedMembers,
-                    "memberUids" to (group.memberUids + uid).distinct(),
-                    "memberEmails" to identityIndex.keys.sorted(),
-                    "memberIdentityByEmail" to identityIndex,
+            val memberId = "mem_${UUID.randomUUID().toString().replace("-", "").take(8)}"
+            val displayName = user.displayName?.trim()?.takeIf { it.isNotBlank() }
+                ?: user.email?.substringBefore("@")?.takeIf { it.isNotBlank() }
+                ?: "Pangu Member"
+            // No group read is required here. Firestore rules validate that this update adds
+            // exactly one member whose UID is the authenticated caller, without changing
+            // existing members, balances, expenses, or settlements.
+            groupRef.update(
+                mapOf(
+                    "members.$memberId" to GroupMember(
+                        memberId = memberId,
+                        name = displayName.take(80),
+                        uid = uid,
+                        active = true
+                    ).toMap(),
+                    "memberUids" to FieldValue.arrayUnion(uid),
+                    "activeMemberIds" to FieldValue.arrayUnion(memberId),
+                    "memberBalancesPaise.$memberId" to 0L,
+                    "lastJoinedMemberId" to memberId,
                     "updatedAt" to FieldValue.serverTimestamp()
-                ))
-                true
-            }.await()
-            Result.success(claimed)
+                )
+            ).await()
+            Result.success(true)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
