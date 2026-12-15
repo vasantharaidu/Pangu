@@ -1,0 +1,16 @@
+[
+  {
+    "relation": [
+      "delegate_permission/common.handle_all_urls"
+    ],
+    "target": {
+      "namespace": "android_app",
+      "package_name": "com.aistudio.pangu.kmxqvr",
+      "sha256_cert_fingerprints": [
+        "60:BD:49:C8:08:D7:23:B3:4F:99:D6:8B:87:32:58:69:96:13:A8:C0:0E:AB:28:A0:16:89:3D:75:99:B5:D5:1E",
+        "E8:4C:44:32:F2:8D:4B:9A:79:5F:9C:AA:60:EA:68:56:D0:9A:11:DE:2C:8E:F1:87:47:A2:43:31:C8:36:66:9C",
+        "67:16:CC:9F:DE:C0:E8:4D:10:49:C2:B5:76:6E:3B:87:54:A3:C8:31:F7:24:FE:17:A5:68:A6:75:99:B0:20:4A"
+      ]
+    }
+  }
+]

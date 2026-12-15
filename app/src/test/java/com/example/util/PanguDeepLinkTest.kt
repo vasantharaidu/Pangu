@@ -11,6 +11,14 @@ class PanguDeepLinkTest {
     }
 
     @Test
+    fun parsesGroupIdFromVerifiedHttpsJoinLink() {
+        assertEquals(
+            "abc_123-XYZ",
+            PanguDeepLink.groupIdFrom("https://gen-lang-client-0094084672.web.app/join?groupId=abc_123-XYZ")
+        )
+    }
+
+    @Test
     fun acceptsEncodedGroupId() {
         assertEquals("group_123", PanguDeepLink.groupIdFrom("pangu://join?groupId=group_123"))
     }
@@ -18,6 +26,7 @@ class PanguDeepLinkTest {
     @Test
     fun rejectsOtherSchemesAndHosts() {
         assertNull(PanguDeepLink.groupIdFrom("https://example.com/join?groupId=abc"))
+        assertNull(PanguDeepLink.groupIdFrom("https://gen-lang-client-0094084672.web.app/other?groupId=abc"))
         assertNull(PanguDeepLink.groupIdFrom("pangu://other?groupId=abc"))
     }
 
