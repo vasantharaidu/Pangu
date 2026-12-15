@@ -304,10 +304,12 @@ class PanguMainViewModel(
         }
     }
 
-    fun addMember(groupId: String, name: String, phone: String, upiId: String) {
-        runMutation("Added $name to group") {
-            repository.addGroupMember(groupId, name, phone, upiId)
-        }
+    fun addMember(groupId: String, name: String, phone: String, email: String, upiId: String) {
+        runMutation("Added $name to group") { repository.addGroupMember(groupId, name, phone, email, upiId) }
+    }
+
+    fun updateMember(groupId: String, memberId: String, name: String, phone: String, email: String, upiId: String) {
+        runMutation("Member details updated") { repository.updateGroupMember(groupId, memberId, name, phone, email, upiId) }
     }
 
     fun removeMember(groupId: String, memberId: String, reason: String) {
