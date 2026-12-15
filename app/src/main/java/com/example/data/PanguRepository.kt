@@ -283,7 +283,6 @@ class PanguRepository(
         val listenerKey = "expenses:$groupId"
         emitAll(
             db.collection("groups").document(groupId).collection("expenses")
-                .whereArrayContains("memberUids", uid)
                 .snapshots()
                 .onStart { PanguDiagnosticsTracker.onListenerStarted(listenerKey, path) }
                 .map { snap ->
@@ -314,7 +313,6 @@ class PanguRepository(
         val listenerKey = "settlements:$groupId"
         emitAll(
             db.collection("groups").document(groupId).collection("settlements")
-                .whereArrayContains("memberUids", uid)
                 .snapshots()
                 .onStart { PanguDiagnosticsTracker.onListenerStarted(listenerKey, path) }
                 .map { snap ->
@@ -344,7 +342,6 @@ class PanguRepository(
         val listenerKey = "adjustments:$groupId"
         emitAll(
             db.collection("groups").document(groupId).collection("adjustments")
-                .whereArrayContains("memberUids", uid)
                 .snapshots()
                 .onStart { PanguDiagnosticsTracker.onListenerStarted(listenerKey, path) }
                 .map { snap ->
@@ -374,7 +371,6 @@ class PanguRepository(
         val listenerKey = "messages:$groupId"
         emitAll(
             db.collection("groups").document(groupId).collection("messages")
-                .whereArrayContains("memberUids", uid)
                 .snapshots()
                 .onStart { PanguDiagnosticsTracker.onListenerStarted(listenerKey, path) }
                 .map { snap ->
@@ -404,7 +400,6 @@ class PanguRepository(
         val listenerKey = "audit_logs:$groupId"
         emitAll(
             db.collection("groups").document(groupId).collection("audit_logs")
-                .whereArrayContains("memberUids", uid)
                 .snapshots()
                 .onStart { PanguDiagnosticsTracker.onListenerStarted(listenerKey, path) }
                 .map { snap ->
