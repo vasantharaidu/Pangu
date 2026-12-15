@@ -67,9 +67,8 @@ service cloud.firestore {
              data.currency == 'INR' &&
              isBoundedString(data.createdBy, 1, 128) &&
              data.memberUids is list &&
-             data.memberUids.size() >= 1 &&
              data.memberUids.size() <= 50 &&
-             data.memberUids[0] is string &&
+             (data.memberUids.size() == 0 || data.memberUids[0] is string) &&
              data.members is map &&
              data.members.size() >= 1 &&
              data.members.size() <= 50 &&
@@ -268,7 +267,6 @@ service cloud.firestore {
                          ]) ||
                          // Action B: Group metadata or member roster update
                          (
-                           (request.auth.uid in incoming().memberUids) &&
                            incoming().diff(existing()).affectedKeys().hasOnly([
                              'name', 'description', 'memberUids', 'members',
                              'memberBalancesPaise', 'openingBalancesByCycle', 'updatedAt'
@@ -276,7 +274,7 @@ service cloud.firestore {
                          )
                        );
 
-      allow delete: if isSignedIn() && isValidId(groupId) && existing().createdBy == request.auth.uid;
+      allow delete: if isSignedIn() && isValidId(groupId) && (request.auth.uid in existing().memberUids);
 
       // 2a. Expenses Subcollection (All active members can create & correct)
       match /expenses/{expenseId} {
