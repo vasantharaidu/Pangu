@@ -306,7 +306,7 @@ fun ProfileTabScreen(
             }
         }
 
-        // 12-Theme PanguTheme System (ColorOS 16 Liquid Glass + Classic Palettes)
+        // 12-Theme PanguTheme System (Pangu Glass + Classic Palettes)
         item {
             PanguCard(modifier = Modifier.fillMaxWidth()) {
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {

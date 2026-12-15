@@ -80,6 +80,8 @@ import com.example.ui.components.VariableSettlementSheet
 import com.example.ui.components.WhatsAppPreviewDialog
 import com.example.ui.theme.LocalPanguLayout
 import com.example.ui.theme.LocalPanguTheme
+import com.example.ui.theme.LiquidGlassPill
+import com.example.ui.theme.LiquidGlassSurface
 import com.example.ui.theme.PanguAmountText
 import com.example.ui.theme.PanguCreditGreen
 import com.example.ui.theme.PanguCreditGreenContainer
@@ -153,11 +155,25 @@ fun GroupDetailScreen(
                             style = MaterialTheme.typography.titleLarge,
                             maxLines = 1
                         )
-                        Text(
-                            text = "${MonthlyRolloverManager.formatCycleLabel(detail.viewingCycleId)} (${detail.viewingCycleId})",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
+                        if (isGlass) {
+                            LiquidGlassPill(
+                                modifier = Modifier.padding(top = 3.dp),
+                                accentColor = MaterialTheme.colorScheme.primary
+                            ) {
+                                Text(
+                                    text = "${MonthlyRolloverManager.formatCycleLabel(detail.viewingCycleId)} • ${detail.viewingCycleId}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.primary,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            }
+                        } else {
+                            Text(
+                                text = "${MonthlyRolloverManager.formatCycleLabel(detail.viewingCycleId)} (${detail.viewingCycleId})",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
                     }
                 },
                 navigationIcon = {
@@ -194,22 +210,48 @@ fun GroupDetailScreen(
                 .padding(innerPadding)
         ) {
             // 5-Tab Group Details Strip: Overview, Activity, Member, Chat, Chart
-            ScrollableTabRow(
-                selectedTabIndex = selectedTabIndex,
-                containerColor = if (isGlass) Color.Transparent else MaterialTheme.colorScheme.surface,
-                edgePadding = 12.dp
-            ) {
-                GROUP_TABS.forEachIndexed { idx, title ->
-                    Tab(
-                        selected = selectedTabIndex == idx,
-                        onClick = { selectedTabIndex = idx },
-                        text = { Text(title, fontWeight = if (selectedTabIndex == idx) FontWeight.Bold else FontWeight.Medium) },
-                        modifier = Modifier.testTag("group_tab_${title.lowercase()}")
-                    )
+            if (isGlass) {
+                LiquidGlassSurface(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 6.dp),
+                    shape = RoundedCornerShape(24.dp),
+                    elevation = 3.dp,
+                    contentPadding = 4.dp
+                ) {
+                    ScrollableTabRow(
+                        selectedTabIndex = selectedTabIndex,
+                        containerColor = Color.Transparent,
+                        edgePadding = 8.dp,
+                        divider = {}
+                    ) {
+                        GROUP_TABS.forEachIndexed { idx, title ->
+                            Tab(
+                                selected = selectedTabIndex == idx,
+                                onClick = { selectedTabIndex = idx },
+                                text = { Text(title, fontWeight = if (selectedTabIndex == idx) FontWeight.Bold else FontWeight.Medium) },
+                                modifier = Modifier.testTag("group_tab_${title.lowercase()}")
+                            )
+                        }
+                    }
+                }
+            } else {
+                ScrollableTabRow(
+                    selectedTabIndex = selectedTabIndex,
+                    edgePadding = 12.dp
+                ) {
+                    GROUP_TABS.forEachIndexed { idx, title ->
+                        Tab(
+                            selected = selectedTabIndex == idx,
+                            onClick = { selectedTabIndex = idx },
+                            text = { Text(title, fontWeight = if (selectedTabIndex == idx) FontWeight.Bold else FontWeight.Medium) },
+                            modifier = Modifier.testTag("group_tab_${title.lowercase()}")
+                        )
+                    }
                 }
             }
 
-            // Cycle switcher row
+            // Cycle switcher row — compact floating pills in the ColorOS-inspired glass style.
             if (detail.availableCycles.size > 1) {
                 LazyRow(
                     contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
@@ -217,16 +259,36 @@ fun GroupDetailScreen(
                 ) {
                     items(detail.availableCycles) { cycle ->
                         val isActive = cycle == detail.group.activeCycleId
-                        FilterChip(
-                            selected = cycle == detail.viewingCycleId,
-                            onClick = { onSelectCycle(cycle) },
-                            label = {
+                        val isSelected = cycle == detail.viewingCycleId
+                        val cycleLabel = MonthlyRolloverManager.formatCycleLabel(cycle) +
+                            if (isActive) " • Active" else " • Closed"
+                        if (isGlass) {
+                            LiquidGlassSurface(
+                                modifier = Modifier.testTag("cycle_chip_$cycle"),
+                                shape = RoundedCornerShape(50),
+                                tintColor = if (isSelected) MaterialTheme.colorScheme.primary.copy(
+                                    alpha = if (LocalPanguTheme.current.isDark) 0.34f else 0.20f
+                                ) else null,
+                                elevation = if (isSelected) 5.dp else 2.dp,
+                                onClick = { onSelectCycle(cycle) },
+                                contentPadding = 0.dp
+                            ) {
                                 Text(
-                                    MonthlyRolloverManager.formatCycleLabel(cycle) +
-                                        if (isActive) " (Active)" else " (Closed)"
+                                    text = cycleLabel,
+                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp),
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = if (isSelected) MaterialTheme.colorScheme.primary
+                                        else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium
                                 )
                             }
-                        )
+                        } else {
+                            FilterChip(
+                                selected = isSelected,
+                                onClick = { onSelectCycle(cycle) },
+                                label = { Text(cycleLabel.replace(" • ", " ")) }
+                            )
+                        }
                     }
                 }
             }
