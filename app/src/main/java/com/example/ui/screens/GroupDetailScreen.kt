@@ -113,6 +113,7 @@ fun GroupDetailScreen(
     onCorrectSettlement: (settlementId: String, newPaidPaise: Long, reason: String) -> Unit,
     onCancelSettlement: (settlementId: String, reason: String) -> Unit,
     onAddMember: (name: String, phone: String, upiId: String) -> Unit,
+    onRemoveMember: (memberId: String, reason: String) -> Unit,
     onSendMessage: (body: String) -> Unit
 ) {
     BackHandler(onBack = onBack)
@@ -133,8 +134,10 @@ fun GroupDetailScreen(
     var whatsAppNudgeTarget by remember { mutableStateOf<PairwiseDebt?>(null) }
     var showCloseMonthDialog by remember { mutableStateOf(false) }
     var showAddMemberDialog by remember { mutableStateOf(false) }
+    var removingMember by remember { mutableStateOf<GroupMember?>(null) }
 
     val members = remember(detail.group.members) { detail.group.parsedMembers() }
+    val activeMembers = remember(members) { members.filter { it.active } }
     val membersById = remember(members) { members.associateBy { it.memberId } }
     val isViewingActiveCycle = detail.viewingCycleId == detail.group.activeCycleId
     val isGlass = LocalPanguLayout.current.isGlassStyle || LocalPanguTheme.current.isGlassTheme
@@ -252,7 +255,8 @@ fun GroupDetailScreen(
                     membersById = membersById,
                     onSettleDebt = { settlingDebt = it },
                     onWhatsAppNudge = { whatsAppNudgeTarget = it },
-                    onAddMemberClick = { showAddMemberDialog = true }
+                    onAddMemberClick = { showAddMemberDialog = true },
+                    onRemoveMemberClick = { removingMember = it }
                 )
                 3 -> GroupChatTab(
                     detail = detail,
@@ -267,7 +271,7 @@ fun GroupDetailScreen(
     // Add Expense Sheet
     if (showAddExpenseSheet) {
         ExpenseEditorSheet(
-            members = members,
+            members = activeMembers,
             existingExpense = null,
             defaultPaidByMemberId = currentUserId,
             onDismiss = { showAddExpenseSheet = false },
@@ -529,6 +533,40 @@ fun GroupDetailScreen(
             },
             dismissButton = {
                 TextButton(onClick = { showAddMemberDialog = false }) { Text("Cancel") }
+            }
+        )
+    }
+
+    val memberToRemove = removingMember
+    if (memberToRemove != null) {
+        var removalReason by remember(memberToRemove.memberId) { mutableStateOf("") }
+        AlertDialog(
+            onDismissRequest = { removingMember = null },
+            title = { Text("Remove \${memberToRemove.name}?") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text("This removes the member from future group activity. Their previous expenses, shares, settlements and reports will remain unchanged.")
+                    OutlinedTextField(
+                        value = removalReason,
+                        onValueChange = { removalReason = it },
+                        label = { Text("Reason (required)") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        onRemoveMember(memberToRemove.memberId, removalReason)
+                        removingMember = null
+                    },
+                    enabled = removalReason.isNotBlank(),
+                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)
+                ) { Text("Remove Member") }
+            },
+            dismissButton = {
+                TextButton(onClick = { removingMember = null }) { Text("Cancel") }
             }
         )
     }
@@ -910,7 +948,8 @@ private fun GroupMembersTab(
     membersById: Map<String, GroupMember>,
     onSettleDebt: (PairwiseDebt) -> Unit,
     onWhatsAppNudge: (PairwiseDebt) -> Unit,
-    onAddMemberClick: () -> Unit
+    onAddMemberClick: () -> Unit,
+    onRemoveMemberClick: (GroupMember) -> Unit
 ) {
     val layout = LocalPanguLayout.current
     LazyColumn(
@@ -924,7 +963,7 @@ private fun GroupMembersTab(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text("Members (${members.size})", style = MaterialTheme.typography.titleMedium)
+                Text("Members (${members.count { it.active }} active)", style = MaterialTheme.typography.titleMedium)
                 FilledTonalButton(onClick = onAddMemberClick) {
                     Icon(Icons.Rounded.PersonAdd, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(6.dp))
@@ -950,6 +989,9 @@ private fun GroupMembersTab(
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
                             Text(member.name, style = MaterialTheme.typography.titleMedium)
+                            if (!member.active) {
+                                Text("Removed — historical records retained", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
                             Text(
                                 text = buildString {
                                     append(if (member.phone.isNotBlank()) PanguIntentHelper.formatDisplayIndianPhone(member.phone) else "No +91 phone")
@@ -981,7 +1023,18 @@ private fun GroupMembersTab(
                         Text("Share: ${PaiseFormatter.formatInr(share)}", style = MaterialTheme.typography.labelSmall)
                     }
 
-                    if (debtForMember != null) {
+                    if (member.active && member.uid.isBlank() && member.memberId != detail.group.createdBy) {
+                        TextButton(
+                            onClick = { onRemoveMemberClick(member) },
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Icon(Icons.Rounded.DeleteOutline, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Remove Member")
+                        }
+                    }
+
+                    if (member.active && debtForMember != null) {
                         val receiverName = membersById[debtForMember.toMemberId]?.name ?: debtForMember.toMemberId
                         Button(
                             onClick = { onSettleDebt(debtForMember) },
