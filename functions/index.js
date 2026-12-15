@@ -231,22 +231,10 @@ exports.claimGroupInvite = onCall({ region: "asia-south1" }, async (request) => 
       if (existing.uid && existing.uid !== uid) {
         throw new HttpsError("already-exists", "This member is already linked to another account.");
       }
-      const storedPhone = normalizePhone(existing.phone);
-      if (!storedPhone) {
-        if (phone.length < 10 || phone.length > 13) {
-          throw new HttpsError("invalid-argument", "Enter a valid mobile number.");
-        }
-        if (!phoneIsVerified) {
-          throw new HttpsError("failed-precondition", "Verify this mobile number with an OTP before adding it to your member record.");
-        }
-        const phoneUsed = activeEntries.some(
-          ([otherId, member]) => otherId !== memberId && normalizePhone(member.phone) === phone
-        );
-        if (phoneUsed) {
-          throw new HttpsError("already-exists", "This mobile number is already recorded for another member.");
-        }
-      }
-      members[memberId] = { ...existing, uid, email, phone: existing.phone || phone };
+      // A verified email match proves the existing member identity. Do not
+      // force a phone update during account linking; phone changes are verified
+      // separately in profile/member maintenance flows.
+      members[memberId] = { ...existing, uid, email, phone: existing.phone || "" };
     } else {
       if (name.length < 1 || name.length > 60) {
         throw new HttpsError("invalid-argument", "Enter your name (up to 60 characters).");
