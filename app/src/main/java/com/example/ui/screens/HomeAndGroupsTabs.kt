@@ -156,7 +156,7 @@ fun HomeTabScreen(
             }
         }
 
-        // Hero Net Balance Card (ColorOS 16 Luminous Refractive Glass Card)
+        // Hero Net Balance Card (luminous refractive glass card)
         item {
             val heroShape = RoundedCornerShape(layout.cardCornerRadius + 4.dp)
             val heroPrimary = MaterialTheme.colorScheme.primary
