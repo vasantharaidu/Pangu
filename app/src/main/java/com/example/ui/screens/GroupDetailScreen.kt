@@ -263,6 +263,7 @@ fun GroupDetailScreen(
                 1 -> GroupActivityTab(detail = detail)
                 2 -> GroupMembersTab(
                     detail = detail,
+                    currentUserId = currentUserId,
                     members = members,
                     membersById = membersById,
                     onSettleDebt = { settlingDebt = it },
@@ -1116,6 +1117,7 @@ private fun GroupActivityTab(detail: GroupDetailState) {
 @Composable
 private fun GroupMembersTab(
     detail: GroupDetailState,
+    currentUserId: String,
     members: List<GroupMember>,
     membersById: Map<String, GroupMember>,
     onSettleDebt: (PairwiseDebt) -> Unit,
@@ -1233,14 +1235,14 @@ private fun GroupMembersTab(
                         }
                     }
 
-                    if (member.active && (member.uid.isBlank() || member.uid == detail.currentUserId)) {
+                    if (member.active && (member.uid.isBlank() || member.uid == currentUserId)) {
                         TextButton(
                             onClick = { onEditMemberClick(member) },
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             Icon(Icons.Rounded.Edit, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(Modifier.width(6.dp))
-                            Text(if (member.uid == detail.currentUserId) "Edit My Details" else "Edit Member Details")
+                            Text(if (member.uid == currentUserId) "Edit My Details" else "Edit Member Details")
                         }
                     }
 
