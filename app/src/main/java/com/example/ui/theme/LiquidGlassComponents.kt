@@ -158,8 +158,9 @@ fun LiquidGlassBackdrop(
 }
 
 /**
- * Translucent refractive Liquid Glass container with frosted gradient fill,
- * diagonal specular highlight rim, and subtle top-edge inner gloss sheen.
+ * Pangu glass surface inspired by ColorOS-style layered materials. Uses translucent
+ * gradient fills, a specular rim, diagonal light reflection and a soft inner sheen.
+ * This is a Compose glass treatment, not an OEM system-level backdrop blur.
  */
 @Composable
 fun LiquidGlassSurface(
@@ -245,6 +246,18 @@ fun LiquidGlassSurface(
                         endY = size.height * 0.36f
                     )
                 )
+                // Restrained diagonal reflection gives the surface a curved-glass highlight.
+                drawRect(
+                    brush = Brush.linearGradient(
+                        colors = listOf(
+                            Color.Transparent,
+                            Color.White.copy(alpha = if (isDark) 0.075f else 0.16f),
+                            Color.Transparent
+                        ),
+                        start = Offset(0f, size.height * 0.12f),
+                        end = Offset(size.width, size.height * 0.88f)
+                    )
+                )
             }
             .border(
                 border = BorderStroke(1.2.dp, specularBorderBrush),
@@ -264,7 +277,7 @@ data class LiquidDockItem(
 )
 
 /**
- * ColorOS 16 floating translucent liquid-glass navigation capsule dock.
+ * ColorOS-inspired floating translucent navigation capsule dock.
  * Respects WindowInsets.navigationBars and enforces 48.dp+ touch targets.
  */
 @Composable
