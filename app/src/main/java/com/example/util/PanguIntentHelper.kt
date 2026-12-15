@@ -206,7 +206,7 @@ object PanguIntentHelper {
         newTask: Boolean = false
     ): Boolean {
         val validRecipients = recipients.map { it.trim() }
-            .filter { it.matches(Regex("^[A-Za-z0-9.!#$%&'*+/=?^`{|}~-]+@[A-Za-z0-9-]+(?:\\\\.[A-Za-z0-9-]+)+$")) }
+            .filter { it.matches(Regex("^[A-Za-z0-9.!#$%&'*+/=?^`{|}~-]+@[A-Za-z0-9-]+(?:\\.[A-Za-z0-9-]+)+$")) }
             .distinct()
         if (validRecipients.isEmpty() || attachments.isEmpty()) return false
 
