@@ -238,10 +238,9 @@ class PanguMainViewModel(
             }.isSuccess
     }
 
-    suspend fun claimInvitedGroup(groupId: String): Boolean {
-        return repository.claimInvitedGroup(groupId).getOrElse { error ->
+    suspend fun claimInvitedGroup(groupId: String): Result<Boolean> {
+        return repository.claimInvitedGroup(groupId).onFailure { error ->
             Log.w("PanguMainViewModel", "Invite claim failed for group $groupId", error)
-            false
         }
     }
 
