@@ -80,6 +80,7 @@ import com.example.ui.components.VariableSettlementSheet
 import com.example.ui.components.WhatsAppPreviewDialog
 import com.example.ui.theme.LocalPanguLayout
 import com.example.ui.theme.LocalPanguTheme
+import com.example.ui.theme.LiquidGlassSurface
 import com.example.ui.theme.PanguAmountText
 import com.example.ui.theme.PanguCreditGreen
 import com.example.ui.theme.PanguCreditGreenContainer
@@ -194,18 +195,44 @@ fun GroupDetailScreen(
                 .padding(innerPadding)
         ) {
             // 5-Tab Group Details Strip: Overview, Activity, Member, Chat, Chart
-            ScrollableTabRow(
-                selectedTabIndex = selectedTabIndex,
-                containerColor = if (isGlass) Color.Transparent else MaterialTheme.colorScheme.surface,
-                edgePadding = 12.dp
-            ) {
-                GROUP_TABS.forEachIndexed { idx, title ->
-                    Tab(
-                        selected = selectedTabIndex == idx,
-                        onClick = { selectedTabIndex = idx },
-                        text = { Text(title, fontWeight = if (selectedTabIndex == idx) FontWeight.Bold else FontWeight.Medium) },
-                        modifier = Modifier.testTag("group_tab_${title.lowercase()}")
-                    )
+            if (isGlass) {
+                LiquidGlassSurface(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 6.dp),
+                    shape = RoundedCornerShape(24.dp),
+                    elevation = 3.dp,
+                    contentPadding = 4.dp
+                ) {
+                    ScrollableTabRow(
+                        selectedTabIndex = selectedTabIndex,
+                        containerColor = Color.Transparent,
+                        edgePadding = 8.dp,
+                        divider = {}
+                    ) {
+                        GROUP_TABS.forEachIndexed { idx, title ->
+                            Tab(
+                                selected = selectedTabIndex == idx,
+                                onClick = { selectedTabIndex = idx },
+                                text = { Text(title, fontWeight = if (selectedTabIndex == idx) FontWeight.Bold else FontWeight.Medium) },
+                                modifier = Modifier.testTag("group_tab_${title.lowercase()}")
+                            )
+                        }
+                    }
+                }
+            } else {
+                ScrollableTabRow(
+                    selectedTabIndex = selectedTabIndex,
+                    edgePadding = 12.dp
+                ) {
+                    GROUP_TABS.forEachIndexed { idx, title ->
+                        Tab(
+                            selected = selectedTabIndex == idx,
+                            onClick = { selectedTabIndex = idx },
+                            text = { Text(title, fontWeight = if (selectedTabIndex == idx) FontWeight.Bold else FontWeight.Medium) },
+                            modifier = Modifier.testTag("group_tab_${title.lowercase()}")
+                        )
+                    }
                 }
             }
 
