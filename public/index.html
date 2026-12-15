@@ -39,7 +39,11 @@
     return;
   }
   group.textContent = "Group invitation ready";
-  const inviteToken = params.get("inviteToken") || "";\n  const validToken = /^[A-Za-z0-9_-]{40,50}$/.test(inviteToken);\n  const query = "?groupId=" + encodeURIComponent(groupId) +\n    (validToken ? "&inviteToken=" + encodeURIComponent(inviteToken) : "");\n  open.href = "pangu://join" + query;
+  const inviteToken = params.get("inviteToken") || "";
+  const validToken = /^[A-Za-z0-9_-]{40,50}$/.test(inviteToken);
+  const query = "?groupId=" + encodeURIComponent(groupId) +
+    (validToken ? "&inviteToken=" + encodeURIComponent(inviteToken) : "");
+  open.href = "pangu://join" + query;
 })();
 </script>
 </body>
