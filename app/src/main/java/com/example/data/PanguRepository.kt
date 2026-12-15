@@ -509,6 +509,8 @@ class PanguRepository(
                 "createdBy" to uid,
                 "memberUids" to listOf(uid),
                 "activeMemberIds" to membersMap.keys.toList(),
+                "memberEmails" to buildMemberIdentityIndex(membersMap).keys.sorted(),
+                "memberIdentityByEmail" to buildMemberIdentityIndex(membersMap),
                 "archived" to false,
                 "members" to membersMap,
                 "activeCycleId" to initialCycleId,
@@ -530,6 +532,54 @@ class PanguRepository(
     }
 
     private fun normalizeMemberEmail(value: String): String = value.trim().lowercase()
+
+    private fun buildMemberIdentityIndex(members: Map<String, Map<String, Any>>): Map<String, Map<String, Any>> =
+        members.mapNotNull { (memberId, raw) ->
+            val member = GroupMember.fromRawMap(memberId, raw)
+            val email = normalizeMemberEmail(member.email)
+            if (member.active && email.isNotBlank()) {
+                email to mapOf("memberId" to memberId, "uid" to member.uid)
+            } else null
+        }.toMap()
+
+    private suspend fun backfillAndLinkVerifiedMember(groupId: String, uid: String, email: String) {
+        val cleanEmail = normalizeMemberEmail(email)
+        if (cleanEmail.isBlank() || auth.currentUser?.isEmailVerified != true) return
+        val groupRef = db.collection("groups").document(groupId)
+        db.runTransaction { tx ->
+            val group = tx.get(groupRef).toObject(PanguGroup::class.java) ?: return@runTransaction
+            val updatedMembers = group.members.toMutableMap()
+            val target = group.parsedMembers().singleOrNull {
+                it.active && normalizeMemberEmail(it.email) == cleanEmail
+            }
+            var linked = false
+            if (target != null && target.uid.isBlank() &&
+                group.parsedMembers().none { it.active && it.uid == uid && it.memberId != target.memberId }
+            ) {
+                val raw = updatedMembers[target.memberId]?.toMutableMap()
+                if (raw != null) {
+                    raw["uid"] = uid
+                    updatedMembers[target.memberId] = raw
+                    linked = true
+                }
+            }
+            val identityIndex = buildMemberIdentityIndex(updatedMembers)
+            val memberEmails = identityIndex.keys.sorted()
+            val memberUids = if (linked) (group.memberUids + uid).distinct() else group.memberUids
+            if (group.memberEmails != memberEmails ||
+                group.memberIdentityByEmail != identityIndex ||
+                (linked && memberUids != group.memberUids)
+            ) {
+                tx.update(groupRef, mapOf(
+                    "members" to updatedMembers,
+                    "memberUids" to memberUids,
+                    "memberEmails" to memberEmails,
+                    "memberIdentityByEmail" to identityIndex,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                ))
+            }
+        }.await()
+    }
 
     private fun normalizeMemberPhone(value: String): String {
         val digits = value.filter { it.isDigit() }
@@ -564,7 +614,15 @@ class PanguRepository(
                 updatedMembers[newMemberId] = GroupMember(memberId = newMemberId, name = cleanName, phone = phone.trim().take(20), email = normalizeMemberEmail(email).take(160), upiId = upiId.trim().take(120), uid = "", active = true).toMap()
                 val balances = group.parsedMemberBalances().toMutableMap()
                 balances.putIfAbsent(newMemberId, 0L)
-                tx.update(groupRef, mapOf("members" to updatedMembers, "activeMemberIds" to (group.parsedMembers().filter { it.active }.map { it.memberId } + newMemberId).distinct(), "memberBalancesPaise" to balances, "updatedAt" to FieldValue.serverTimestamp()))
+                val identityIndex = buildMemberIdentityIndex(updatedMembers)
+                tx.update(groupRef, mapOf(
+                    "members" to updatedMembers,
+                    "activeMemberIds" to (group.parsedMembers().filter { it.active }.map { it.memberId } + newMemberId).distinct(),
+                    "memberEmails" to identityIndex.keys.sorted(),
+                    "memberIdentityByEmail" to identityIndex,
+                    "memberBalancesPaise" to balances,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                ))
             }.await()
             Result.success(Unit)
         } catch (e: CancellationException) { throw e } catch (e: Exception) {
@@ -588,7 +646,13 @@ class PanguRepository(
                 val updated = existing.copy(name = cleanName, phone = phone.trim().take(20), email = normalizeMemberEmail(email).take(160), upiId = upiId.trim().take(120))
                 val members = group.members.toMutableMap()
                 members[memberId] = updated.toMap()
-                tx.update(groupRef, mapOf("members" to members, "updatedAt" to FieldValue.serverTimestamp()))
+                val identityIndex = buildMemberIdentityIndex(members)
+                tx.update(groupRef, mapOf(
+                    "members" to members,
+                    "memberEmails" to identityIndex.keys.sorted(),
+                    "memberIdentityByEmail" to identityIndex,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                ))
             }.await()
             Result.success(Unit)
         } catch (e: CancellationException) { throw e } catch (e: Exception) {
@@ -640,6 +704,8 @@ class PanguRepository(
                     "members" to updatedMembers,
                     "memberUids" to remainingMemberUids,
                     "activeMemberIds" to updatedMembers.filterValues { (it["active"] as? Boolean) != false }.keys.toList(),
+                    "memberEmails" to buildMemberIdentityIndex(updatedMembers).keys.sorted(),
+                    "memberIdentityByEmail" to buildMemberIdentityIndex(updatedMembers),
                     "updatedAt" to FieldValue.serverTimestamp()
                 ))
             }.await()
