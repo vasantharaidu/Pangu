@@ -564,7 +564,7 @@ class PanguRepository(
                 updatedMembers[newMemberId] = GroupMember(memberId = newMemberId, name = cleanName, phone = phone.trim().take(20), email = normalizeMemberEmail(email).take(160), upiId = upiId.trim().take(120), uid = "", active = true).toMap()
                 val balances = group.parsedMemberBalances().toMutableMap()
                 balances.putIfAbsent(newMemberId, 0L)
-                tx.update(groupRef, mapOf("members" to updatedMembers, "activeMemberIds" to (group.activeMemberIds.ifEmpty { group.parsedMembers().filter { it.active }.map { it.memberId } } + newMemberId).distinct(), "memberBalancesPaise" to balances, "updatedAt" to FieldValue.serverTimestamp()))
+                tx.update(groupRef, mapOf("members" to updatedMembers, "activeMemberIds" to (group.parsedMembers().filter { it.active }.map { it.memberId } + newMemberId).distinct(), "memberBalancesPaise" to balances, "updatedAt" to FieldValue.serverTimestamp()))
             }.await()
             Result.success(Unit)
         } catch (e: CancellationException) { throw e } catch (e: Exception) {
