@@ -74,18 +74,20 @@ fun SecureInviteClaimDialog(
                 }
         }
 
-        val failure: (Exception) -> Unit = { error ->
-            busy = false
-            message = error.localizedMessage ?: "Mobile verification failed."
-        }
         when {
             user.phoneNumber == e164 -> complete()
             user.phoneNumber.isNullOrBlank() -> user.linkWithCredential(credential)
                 .addOnSuccessListener { complete() }
-                .addOnFailureListener(failure)
+                .addOnFailureListener { error ->
+                    busy = false
+                    message = error.localizedMessage ?: "Mobile verification failed."
+                }
             else -> user.updatePhoneNumber(credential)
                 .addOnSuccessListener { complete() }
-                .addOnFailureListener(failure)
+                .addOnFailureListener { error ->
+                    busy = false
+                    message = error.localizedMessage ?: "Mobile verification failed."
+                }
         }
     }
 
