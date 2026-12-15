@@ -64,11 +64,13 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import android.widget.Toast
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.example.data.model.GroupMember
+import com.example.export.PanguReportExporter
 import com.example.data.model.PanguExpense
 import com.example.data.model.PanguSettlement
 import com.example.domain.accounting.MonthlyRolloverManager
@@ -789,20 +791,34 @@ private fun GroupOverviewTab(
                         .distinct()
                     OutlinedButton(
                         onClick = {
-                            val report = buildGroupCycleEmailReport(detail)
-                            PanguIntentHelper.launchEmail(
-                                context = context,
-                                recipients = reportRecipients,
-                                subject = "Pangu group expense report - ${detail.group.name} - ${detail.viewingCycleId}",
-                                body = report
-                            )
+                            try {
+                                val excelUri = PanguReportExporter.exportExcelXlsx(context, detail)
+                                val pdfUri = PanguReportExporter.exportPdf(context, detail)
+                                val report = buildGroupCycleEmailReport(detail)
+                                val opened = PanguIntentHelper.launchEmailWithAttachments(
+                                    context = context,
+                                    recipients = reportRecipients,
+                                    subject = "Pangu group expense report - ${detail.group.name} - ${detail.viewingCycleId}",
+                                    body = report,
+                                    attachments = listOf(excelUri, pdfUri)
+                                )
+                                if (!opened) {
+                                    Toast.makeText(context, "No compatible email app found.", Toast.LENGTH_LONG).show()
+                                }
+                            } catch (error: Exception) {
+                                Toast.makeText(
+                                    context,
+                                    "Could not prepare report attachments: ${error.message ?: "Unknown error"}",
+                                    Toast.LENGTH_LONG
+                                ).show()
+                            }
                         },
                         enabled = reportRecipients.isNotEmpty(),
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Icon(Icons.AutoMirrored.Rounded.Send, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(8.dp))
-                        Text("Email Full Group Expense Report (${reportRecipients.size})")
+                        Text("Email Group Report • Excel + PDF (${reportRecipients.size})")
                     }
                     if (reportRecipients.isEmpty()) {
                         Text(
