@@ -291,6 +291,7 @@ service cloud.firestore {
       allow update: if isSignedIn() &&
                        isValidId(groupId) &&
                        isValidGroup(incoming()) &&
+                       existing().archived != true &&
                        (request.auth.uid in existing().memberUids || canClaimManualMember()) &&
                        incoming().createdBy == existing().createdBy &&
                        incoming().createdAt == existing().createdAt &&
