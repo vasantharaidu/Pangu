@@ -218,6 +218,7 @@ class PanguRepository(
                         hasPendingWrites = snapshot.metadata.hasPendingWrites()
                     )
                     snapshot.toObjects(PanguGroup::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                        .filterNot { it.archived }
                         .sortedByDescending { it.updatedAt ?: it.createdAt ?: Timestamp(0, 0) }
                 }
                 .catch { error ->
@@ -234,7 +235,7 @@ class PanguRepository(
             .whereArrayContains("memberUids", userId)
             .get()
             .await()
-        return snapshot.toObjects(PanguGroup::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+        return snapshot.toObjects(PanguGroup::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE).filterNot { it.archived }
     }
 
     fun observeGroup(groupId: String): Flow<PanguGroup?> = flow {
@@ -507,6 +508,8 @@ class PanguRepository(
                 "currency" to "INR",
                 "createdBy" to uid,
                 "memberUids" to listOf(uid),
+                "activeMemberIds" to membersMap.keys.toList(),
+                "archived" to false,
                 "members" to membersMap,
                 "activeCycleId" to initialCycleId,
                 "closedCycles" to emptyList<String>(),
@@ -561,7 +564,7 @@ class PanguRepository(
                 updatedMembers[newMemberId] = GroupMember(memberId = newMemberId, name = cleanName, phone = phone.trim().take(20), email = normalizeMemberEmail(email).take(160), upiId = upiId.trim().take(120), uid = "", active = true).toMap()
                 val balances = group.parsedMemberBalances().toMutableMap()
                 balances.putIfAbsent(newMemberId, 0L)
-                tx.update(groupRef, mapOf("members" to updatedMembers, "memberBalancesPaise" to balances, "updatedAt" to FieldValue.serverTimestamp()))
+                tx.update(groupRef, mapOf("members" to updatedMembers, "activeMemberIds" to (group.activeMemberIds.ifEmpty { group.parsedMembers().filter { it.active }.map { it.memberId } } + newMemberId).distinct(), "memberBalancesPaise" to balances, "updatedAt" to FieldValue.serverTimestamp()))
             }.await()
             Result.success(Unit)
         } catch (e: CancellationException) { throw e } catch (e: Exception) {
@@ -636,6 +639,7 @@ class PanguRepository(
                 tx.update(groupRef, mapOf(
                     "members" to updatedMembers,
                     "memberUids" to remainingMemberUids,
+                    "activeMemberIds" to updatedMembers.filterValues { (it["active"] as? Boolean) != false }.keys.toList(),
                     "updatedAt" to FieldValue.serverTimestamp()
                 ))
             }.await()
@@ -643,6 +647,37 @@ class PanguRepository(
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, groupRef.path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun archiveGroup(groupId: String): Result<Unit> {
+        val groupRef = db.collection("groups").document(groupId)
+        return try {
+            val uid = requireUserId()
+            val pending = groupRef.collection("settlements")
+                .whereEqualTo("status", "PENDING_CONFIRMATION").get().await()
+            require(pending.isEmpty) { "Resolve pending settlements before deleting this group." }
+            db.runTransaction { tx ->
+                val group = tx.get(groupRef).toObject(PanguGroup::class.java)
+                    ?: throw IllegalStateException("Group not found.")
+                val active = group.parsedMembers().filter { it.active }
+                require(active.size == 1) { "A group can be deleted only when one active member remains." }
+                require(active.single().uid == uid) { "Only the remaining signed-in member can delete this group." }
+                require(group.parsedMemberBalances().values.all { it == 0L }) {
+                    "Settle all outstanding balances before deleting this group."
+                }
+                tx.update(groupRef, mapOf(
+                    "activeMemberIds" to active.map { it.memberId },
+                    "archived" to true,
+                    "archivedAt" to FieldValue.serverTimestamp(),
+                    "archivedBy" to uid,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                ))
+            }.await()
+            Result.success(Unit)
+        } catch (e: CancellationException) { throw e } catch (e: Exception) {
             handleFirestoreError(e, OperationType.UPDATE, groupRef.path)
             Result.failure(e)
         }
