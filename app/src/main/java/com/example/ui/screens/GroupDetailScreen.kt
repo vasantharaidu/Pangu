@@ -154,11 +154,25 @@ fun GroupDetailScreen(
                             style = MaterialTheme.typography.titleLarge,
                             maxLines = 1
                         )
-                        Text(
-                            text = "${MonthlyRolloverManager.formatCycleLabel(detail.viewingCycleId)} (${detail.viewingCycleId})",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
+                        if (isGlass) {
+                            LiquidGlassPill(
+                                modifier = Modifier.padding(top = 3.dp),
+                                accentColor = MaterialTheme.colorScheme.primary
+                            ) {
+                                Text(
+                                    text = "${MonthlyRolloverManager.formatCycleLabel(detail.viewingCycleId)} • ${detail.viewingCycleId}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.primary,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            }
+                        } else {
+                            Text(
+                                text = "${MonthlyRolloverManager.formatCycleLabel(detail.viewingCycleId)} (${detail.viewingCycleId})",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
                     }
                 },
                 navigationIcon = {
