@@ -35,6 +35,7 @@ data class GroupMember(
     val memberId: String = "",
     val name: String = "",
     val phone: String = "",
+    val email: String = "",
     val upiId: String = "",
     val uid: String = "",
     val active: Boolean = true
@@ -43,6 +44,7 @@ data class GroupMember(
         "memberId" to memberId,
         "name" to name,
         "phone" to phone,
+        "email" to email,
         "upiId" to upiId,
         "uid" to uid,
         "active" to active
@@ -55,6 +57,7 @@ data class GroupMember(
                 memberId = (raw["memberId"] as? String)?.ifBlank { memberId } ?: memberId,
                 name = (raw["name"] as? String)?.ifBlank { memberId } ?: memberId,
                 phone = raw["phone"] as? String ?: "",
+                email = raw["email"] as? String ?: "",
                 upiId = raw["upiId"] as? String ?: "",
                 uid = raw["uid"] as? String ?: "",
                 active = raw["active"] as? Boolean ?: true
