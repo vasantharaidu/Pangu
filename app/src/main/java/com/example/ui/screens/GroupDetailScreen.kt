@@ -80,6 +80,7 @@ import com.example.ui.components.VariableSettlementSheet
 import com.example.ui.components.WhatsAppPreviewDialog
 import com.example.ui.theme.LocalPanguLayout
 import com.example.ui.theme.LocalPanguTheme
+import com.example.ui.theme.LiquidGlassPill
 import com.example.ui.theme.LiquidGlassSurface
 import com.example.ui.theme.PanguAmountText
 import com.example.ui.theme.PanguCreditGreen
