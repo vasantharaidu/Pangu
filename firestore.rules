@@ -66,9 +66,18 @@ service cloud.firestore {
       return isSignedIn() &&
              !(request.auth.uid in before.memberUids) &&
              before.memberUids.size() < 50 &&
+             before.activeMemberIds.size() < 50 &&
+             before.members.size() < 50 &&
+             before.memberBalancesPaise.size() < 50 &&
              memberId is string &&
              memberId.size() == 12 &&
              memberId.matches('mem_[a-fA-F0-9]+') &&
+             !(memberId in before.activeMemberIds) &&
+             !(memberId in before.members) &&
+             !(memberId in before.memberBalancesPaise) &&
+             after.activeMemberIds.size() <= 50 &&
+             after.members.size() <= 50 &&
+             after.memberBalancesPaise.size() <= 50 &&
              after.memberUids.size() == before.memberUids.size() + 1 &&
              after.memberUids.hasAll(before.memberUids) &&
              after.memberUids.hasAll([request.auth.uid]) &&
