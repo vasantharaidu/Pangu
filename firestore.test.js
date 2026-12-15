@@ -195,6 +195,30 @@ test("Groups enforce memberUids query alignment and block outsiders", async () =
   );
 });
 
+test("Legacy groups without archived field remain readable to their members", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const charlieDb = testEnv.authenticatedContext(CHARLIE_UID).firestore();
+  const legacyGroup = validGroupPayload();
+  delete legacyGroup.archived;
+
+  await testEnv.withSecurityRulesDisabled(async (context) => {
+    await context.firestore().collection("groups").doc("grp_legacy_archived_missing").set(legacyGroup);
+  });
+
+  // Older groups did not always store the optional archived field.
+  await assertSucceeds(
+    aliceDb.collection("groups").doc("grp_legacy_archived_missing").collection("audit_logs").get()
+  );
+  await assertSucceeds(
+    aliceDb.collection("groups").doc("grp_legacy_archived_missing").collection("settlements").get()
+  );
+
+  // Missing archived must not grant access to non-members.
+  await assertFails(
+    charlieDb.collection("groups").doc("grp_legacy_archived_missing").collection("audit_logs").get()
+  );
+});
+
 test("A group can be archived only when exactly one active member remains", async () => {
   const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
 
