@@ -27,6 +27,7 @@ class MainActivity : ComponentActivity() {
     private var githubUpdateController: PanguGitHubUpdateController? = null
     private val fallbackUpdateState = MutableStateFlow<PlayUpdateUiState>(PlayUpdateUiState.Idle)
     private val pendingGroupId = MutableStateFlow<String?>(null)
+    private val pendingInviteToken = MutableStateFlow<String?>(null)
 
     private val notificationPermissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestPermission()
@@ -59,6 +60,7 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         pendingGroupId.value = PanguDeepLink.groupIdFrom(intent?.dataString)
+        pendingInviteToken.value = PanguDeepLink.inviteTokenFrom(intent?.dataString)
 
         playUpdateController = runCatching {
             PanguPlayUpdateController(this, playUpdateLauncher).also {
@@ -77,11 +79,16 @@ class MainActivity : ComponentActivity() {
         setContent {
             val stateFlow = playUpdateController?.uiState ?: fallbackUpdateState
             val requestedGroupId by pendingGroupId.collectAsStateWithLifecycle()
+            val requestedInviteToken by pendingInviteToken.collectAsStateWithLifecycle()
             val playUpdateState by stateFlow.collectAsStateWithLifecycle()
             PanguAppRoot(
                 playUpdateState = playUpdateState,
                 pendingGroupId = requestedGroupId,
-                onGroupLinkHandled = { pendingGroupId.value = null },
+                pendingInviteToken = requestedInviteToken,
+                onGroupLinkHandled = {
+                    pendingGroupId.value = null
+                    pendingInviteToken.value = null
+                },
                 onCheckPlayUpdate = { playUpdateController?.checkForUpdate(userInitiated = true) },
                 onStartPlayUpdate = { playUpdateController?.startAvailableUpdate() },
                 onCompletePlayUpdate = { playUpdateController?.completeDownloadedUpdate() },
@@ -94,6 +101,7 @@ class MainActivity : ComponentActivity() {
         super.onNewIntent(intent)
         setIntent(intent)
         pendingGroupId.value = PanguDeepLink.groupIdFrom(intent.dataString)
+        pendingInviteToken.value = PanguDeepLink.inviteTokenFrom(intent.dataString)
     }
 
     override fun onStart() {
