@@ -298,7 +298,7 @@ test("Public group-link join rejects reuse of an existing active member ID", asy
         active: true,
       },
       memberUids: [ALICE_UID, BOB_UID, CHARLIE_UID],
-      activeMemberIds: [...group.activeMemberIds],
+      activeMemberIds: [...group.activeMemberIds, "mem_c0000003"],
       "memberBalancesPaise.mem_c0000003": 0,
       lastJoinedMemberId: "mem_c0000003",
       updatedAt: pastDate(),
