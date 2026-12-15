@@ -171,16 +171,15 @@ object PanguIntentHelper {
         if (parsed.scheme != "https" ||
             parsed.host != "gen-lang-client-0094084672.web.app" ||
             parsed.path != "/join" ||
-            parsed.getQueryParameter("groupId").isNullOrBlank() ||
-            parsed.getQueryParameter("inviteToken").isNullOrBlank()
+            parsed.getQueryParameter("groupId").isNullOrBlank()
         ) return false
 
         val message = buildString {
             appendLine("You're invited to join the Pangu (பங்கு) group \"$groupName\".")
             appendLine()
-            appendLine("Accept your secure invitation: $inviteLink")
+            appendLine("Join the group using this link: $inviteLink")
             appendLine()
-            append("Sign in with your verified email. If you are not already listed as a member, Pangu will ask you to verify your mobile number.")
+            append("Open the link, sign in to Pangu, and tap Join. Existing group members can remove unwanted members.")
         }
         val intent = Intent(Intent.ACTION_SEND).apply {
             type = "text/plain"
