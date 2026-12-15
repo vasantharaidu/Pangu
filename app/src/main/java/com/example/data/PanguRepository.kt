@@ -503,7 +503,7 @@ class PanguRepository(
             additionalMembers.forEach { m ->
                 validateMemberContacts(membersMap, m.email, m.phone)
                 val cleanId = m.memberId.ifBlank { "mem_${UUID.randomUUID().toString().take(8)}" }
-                val cleanMember = m.copy(memberId = cleanId, name = m.name.trim().ifBlank { "Member" })
+                val cleanMember = m.copy(memberId = cleanId, name = m.name.trim().ifBlank { "Member" }, phone = m.phone.trim(), email = normalizeMemberEmail(m.email), upiId = m.upiId.trim())
                 membersMap[cleanId] = cleanMember.toMap()
                 balancesMap[cleanId] = 0L
             }
