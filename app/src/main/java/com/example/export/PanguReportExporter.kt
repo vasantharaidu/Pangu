@@ -401,9 +401,18 @@ object PanguReportExporter {
         fun head(vararg v: String) = v.map { XCell(it, 3) }
         fun title(v: String) = listOf(XCell(v, 1))
         fun who(id: String) = names[id] ?: id
+        // Late expenses are posted to the active cycle through append-only adjustments.
+        // Split those deltas out of the generic adjustment column so members can see the exact impact.
+        val lateExpenseDeltas = detail.cycleAdjustments
+            .filter { it.originalCycleId.isNotBlank() && it.originalCycleId != detail.viewingCycleId && it.sourceExpenseId.isNotBlank() }
+            .flatMap { it.parsedMemberDeltasPaise().entries }
+            .groupBy({ it.key }, { it.value })
+            .mapValues { (_, deltas) -> deltas.sum() }
         val balances = detail.cycleSummary.breakdowns.values.map { b ->
+            val lateImpact = lateExpenseDeltas[b.memberId] ?: 0L
+            val otherAdjustments = b.adjustmentsPaise - lateImpact
             listOf(t(who(b.memberId)), money(b.openingPaise), money(b.paidInMonthPaise), money(b.shareInMonthPaise),
-                money(b.settlementsPaidPaise), money(b.settlementsReceivedPaise), money(b.adjustmentsPaise),
+                money(b.settlementsPaidPaise), money(b.settlementsReceivedPaise), money(lateImpact), money(otherAdjustments),
                 money(if (b.closingPaise < 0) -b.closingPaise else 0L),
                 money(if (b.closingPaise > 0) b.closingPaise else 0L), money(b.closingPaise))
         }
@@ -411,29 +420,33 @@ object PanguReportExporter {
             add(title("PANGU FINANCIAL LEDGER"))
             add(listOf(t("Group"), t(detail.group.name), t("Cycle"), t(detail.viewingCycleId)))
             add(listOf(t("Total expenses"), money(expenses.sumOf { it.amountPaise }), t("Transactions"), XCell(expenses.size.toString(), 5, true)))
-            add(listOf(t("Settlements paid"), money(detail.cycleSettlements.sumOf { it.actualPaidPaise })))
+            val lateExpenses = expenses.filter { it.isLateEntry }
+            add(listOf(t("Late expenses carried from prior months"), money(lateExpenses.sumOf { it.amountPaise }),
+                t("Late transactions"), XCell(lateExpenses.size.toString(), 5, true)))
+            add(listOf(t("Settlements paid in this month"), money(detail.cycleSettlements.sumOf { it.actualPaidPaise })))
             add(emptyList())
             add(title("MEMBER BALANCES"))
-            add(head("Member", "Opening", "Paid", "Actual share", "Settlements paid", "Settlements received", "Adjustments", "Owed", "Receivable", "Closing"))
+            add(head("Member", "Opening", "Paid", "Current-month share", "Settlements paid", "Settlements received", "Late expense impact", "Other adjustments", "Owed", "Receivable", "Closing"))
             addAll(balances)
             add(emptyList())
             add(title("EXPENSE LEDGER — ONE ROW PER MEMBER SHARE"))
-            add(head("Date", "Expense", "Category", "Paid by", "Expense total", "Split method", "Member", "Member share", "Original month", "Late entry"))
+            add(head("Expense date", "Expense", "Category", "Paid by", "Expense total", "Split method", "Member", "Member share", "Member balance impact", "Original month", "Posted month", "Late entry"))
             expenses.forEach { expense ->
                 val shares = expense.parsedSplitsPaise().entries.sortedBy { who(it.key) }
                 if (shares.isEmpty()) {
                     add(listOf(
                         t(expense.expenseDateMillis?.let { formatDate(Date(it)) } ?: expense.createdAt?.toDate()?.let(::formatDate).orEmpty()),
                         t(expense.title), t(expense.category), t(who(expense.paidByMemberId)), money(expense.amountPaise),
-                        t(expense.splitType), t("No split details"), money(0L),
-                        t(expense.originalCycleId.ifBlank { expense.cycleId }), t(if (expense.isLateEntry) "Yes" else "No")
+                        t(expense.splitType), t("No split details"), money(0L), money(0L),
+                        t(expense.originalCycleId.ifBlank { expense.cycleId }), t(expense.cycleId), t(if (expense.isLateEntry) "Yes" else "No")
                     ))
                 } else shares.forEach { (memberId, sharePaise) ->
                     add(listOf(
                         t(expense.expenseDateMillis?.let { formatDate(Date(it)) } ?: expense.createdAt?.toDate()?.let(::formatDate).orEmpty()),
                         t(expense.title), t(expense.category), t(who(expense.paidByMemberId)), money(expense.amountPaise),
                         t(expense.splitType), t(who(memberId)), money(sharePaise),
-                        t(expense.originalCycleId.ifBlank { expense.cycleId }), t(if (expense.isLateEntry) "Yes" else "No")
+                        t(PaiseFormatter.formatInr((if (memberId == expense.paidByMemberId) expense.amountPaise else 0L) - sharePaise, showPlusSign = true)),
+                        t(expense.originalCycleId.ifBlank { expense.cycleId }), t(expense.cycleId), t(if (expense.isLateEntry) "Yes" else "No")
                     ))
                 }
             }
