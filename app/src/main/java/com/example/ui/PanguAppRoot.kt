@@ -310,28 +310,19 @@ private fun AuthenticatedPanguShell(
         }
     }
 
-    LaunchedEffect(pendingGroupId, groupsState) {
+    LaunchedEffect(pendingGroupId, currentUserId) {
         val requestedGroupId = pendingGroupId ?: return@LaunchedEffect
-        when (val state = groupsState) {
-            is UiState.Loading -> return@LaunchedEffect
-            is UiState.Error -> {
-                snackbarHostState.showSnackbar(
-                    "Couldn't verify this group link: ${state.message}. Open Groups and try again after your connection is restored."
-                )
-                onGroupLinkHandled()
-            }
-            is UiState.Success -> {
-                if (state.data.any { it.id == requestedGroupId }) {
-                    activeTabIndex = 1
-                    viewModel.openGroup(requestedGroupId)
-                } else {
-                    snackbarHostState.showSnackbar(
-                        "This account is not linked to that group. Check that you signed in with the email address saved on your member record, or ask another group member to update it."
-                    )
-                }
-                onGroupLinkHandled()
-            }
+        // Claim by verified email first. Invitees are not in memberUids, so waiting
+        // for the UID-filtered groups stream here would create a circular dependency.
+        if (viewModel.claimInvitedGroup(requestedGroupId)) {
+            activeTabIndex = 1
+            viewModel.openGroup(requestedGroupId)
+        } else {
+            snackbarHostState.showSnackbar(
+                "This invite could not be linked. Sign in with the verified email saved on your member record, or ask another group member to check the email."
+            )
         }
+        onGroupLinkHandled()
     }
 
     LaunchedEffect(playUpdateState) {

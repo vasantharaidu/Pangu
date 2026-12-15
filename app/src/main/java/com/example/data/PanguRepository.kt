@@ -565,6 +565,60 @@ class PanguRepository(
             } else null
         }.toMap()
 
+    /**
+     * Claims the invited manual-member record using the currently signed-in, verified email.
+     * This direct group lookup is required because invited users are not in memberUids yet,
+     * so observeGroups() cannot discover the group before the claim.
+     */
+    suspend fun claimInvitedGroup(groupId: String): Result<Boolean> {
+        val user = auth.currentUser
+            ?: return Result.failure(IllegalStateException("Sign in before opening a group invite."))
+        val uid = user.uid
+        val email = normalizeMemberEmail(user.email.orEmpty())
+        if (!user.isEmailVerified || email.isBlank()) {
+            return Result.failure(IllegalStateException("Verify the email address on your account before joining this group."))
+        }
+        val groupRef = db.collection("groups").document(groupId)
+        return try {
+            val claimed = db.runTransaction { tx ->
+                val snapshot = tx.get(groupRef)
+                val group = snapshot.toObject(PanguGroup::class.java)
+                    ?: return@runTransaction false
+                if (uid in group.memberUids) return@runTransaction true
+
+                val matches = group.parsedMembers().filter {
+                    it.active && normalizeMemberEmail(it.email) == email
+                }
+                if (matches.size != 1) return@runTransaction false
+                val target = matches.single()
+                if (target.uid.isNotBlank() && target.uid != uid) return@runTransaction false
+
+                val updatedMembers = group.members.toMutableMap()
+                val raw = updatedMembers[target.memberId]?.toMutableMap()
+                    ?: return@runTransaction false
+                raw["uid"] = uid
+                raw["email"] = email
+                updatedMembers[target.memberId] = raw
+
+                val identityIndex = buildMemberIdentityIndex(updatedMembers)
+                tx.update(groupRef, mapOf(
+                    "members" to updatedMembers,
+                    "memberUids" to (group.memberUids + uid).distinct(),
+                    "memberEmails" to identityIndex.keys.sorted(),
+                    "memberIdentityByEmail" to identityIndex,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                ))
+                true
+            }.await()
+            Result.success(claimed)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, groupRef.path)
+            Result.failure(e)
+        }
+    }
+
     private suspend fun backfillAndLinkVerifiedMember(groupId: String, uid: String, email: String) {
         val cleanEmail = normalizeMemberEmail(email)
         if (cleanEmail.isBlank()) return

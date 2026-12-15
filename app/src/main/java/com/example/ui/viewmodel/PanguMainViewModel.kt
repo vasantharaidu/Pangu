@@ -215,6 +215,13 @@ class PanguMainViewModel(
         }
     }
 
+    suspend fun claimInvitedGroup(groupId: String): Boolean {
+        return repository.claimInvitedGroup(groupId).getOrElse { error ->
+            Log.w("PanguMainViewModel", "Invite claim failed for group $groupId", error)
+            false
+        }
+    }
+
     fun openGroup(groupId: String) {
         _selectedCycleOverride.value = null
         _selectedGroupId.value = groupId
