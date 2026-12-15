@@ -1233,14 +1233,14 @@ private fun GroupMembersTab(
                         }
                     }
 
-                    if (member.active && member.uid.isBlank()) {
+                    if (member.active && (member.uid.isBlank() || member.uid == detail.currentUserId)) {
                         TextButton(
                             onClick = { onEditMemberClick(member) },
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             Icon(Icons.Rounded.Edit, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(Modifier.width(6.dp))
-                            Text("Edit Member Details")
+                            Text(if (member.uid == detail.currentUserId) "Edit My Details" else "Edit Member Details")
                         }
                     }
 
