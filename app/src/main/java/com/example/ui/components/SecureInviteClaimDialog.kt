@@ -61,22 +61,31 @@ fun SecureInviteClaimDialog(
             message = "Sign in again and enter a valid Indian mobile number."
             return
         }
-        val task = when {
-            user.phoneNumber == e164 -> user.getIdToken(true)
-            user.phoneNumber.isNullOrBlank() -> user.linkWithCredential(credential)
-            else -> user.updatePhoneNumber(credential)
+
+        fun complete() {
+            user.getIdToken(true)
+                .addOnSuccessListener {
+                    busy = false
+                    onVerified(name.trim(), e164)
+                }
+                .addOnFailureListener { error ->
+                    busy = false
+                    message = error.localizedMessage ?: "Could not refresh account verification."
+                }
         }
-        task.addOnSuccessListener {
-            user.getIdToken(true).addOnSuccessListener {
-                busy = false
-                onVerified(name.trim(), e164)
-            }.addOnFailureListener { error ->
-                busy = false
-                message = error.localizedMessage ?: "Could not refresh account verification."
-            }
-        }.addOnFailureListener { error ->
+
+        val failure: (Exception) -> Unit = { error ->
             busy = false
             message = error.localizedMessage ?: "Mobile verification failed."
+        }
+        when {
+            user.phoneNumber == e164 -> complete()
+            user.phoneNumber.isNullOrBlank() -> user.linkWithCredential(credential)
+                .addOnSuccessListener { complete() }
+                .addOnFailureListener(failure)
+            else -> user.updatePhoneNumber(credential)
+                .addOnSuccessListener { complete() }
+                .addOnFailureListener(failure)
         }
     }
 
