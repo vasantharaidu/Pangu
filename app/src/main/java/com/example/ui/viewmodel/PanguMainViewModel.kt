@@ -310,6 +310,12 @@ class PanguMainViewModel(
         }
     }
 
+    fun removeMember(groupId: String, memberId: String, reason: String) {
+        runMutation("Member removed from group") {
+            repository.removeGroupMember(groupId, memberId, reason)
+        }
+    }
+
     fun createExpense(
         groupId: String,
         title: String,
