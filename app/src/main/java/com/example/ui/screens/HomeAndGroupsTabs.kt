@@ -92,7 +92,9 @@ fun HomeTabScreen(
     var totalOwedToYouPaise = 0L
     var totalYouOwePaise = 0L
     groups.forEach { g ->
-        val myBal = g.parsedMemberBalances()[currentUserId] ?: 0L
+        val myMemberId = g.parsedMembers().firstOrNull { it.active && it.uid == currentUserId }?.memberId
+            ?: currentUserId
+        val myBal = g.parsedMemberBalances()[myMemberId] ?: 0L
         if (myBal > 0L) totalOwedToYouPaise += myBal else if (myBal < 0L) totalYouOwePaise += -myBal
     }
     val netPositionPaise = totalOwedToYouPaise - totalYouOwePaise
@@ -541,8 +543,10 @@ private fun GroupSummaryRowCard(
     currentUserId: String,
     onClick: () -> Unit
 ) {
-    val myBalance = group.parsedMemberBalances()[currentUserId] ?: 0L
-    val memberCount = group.members.size
+    val myMemberId = group.parsedMembers().firstOrNull { it.active && it.uid == currentUserId }?.memberId
+        ?: currentUserId
+    val myBalance = group.parsedMemberBalances()[myMemberId] ?: 0L
+    val memberCount = group.parsedMembers().count { it.active }
     val hasCarryForward = group.parsedOpeningBalances(group.activeCycleId).values.any { it != 0L }
     val isGlass = LocalPanguLayout.current.isGlassStyle || LocalPanguTheme.current.isGlassTheme
 
