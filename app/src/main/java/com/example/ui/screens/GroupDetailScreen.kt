@@ -112,7 +112,8 @@ fun GroupDetailScreen(
     onConfirmSettlement: (settlementId: String) -> Unit,
     onCorrectSettlement: (settlementId: String, newPaidPaise: Long, reason: String) -> Unit,
     onCancelSettlement: (settlementId: String, reason: String) -> Unit,
-    onAddMember: (name: String, phone: String, upiId: String) -> Unit,
+    onAddMember: (name: String, phone: String, email: String, upiId: String) -> Unit,
+    onUpdateMember: (memberId: String, name: String, phone: String, email: String, upiId: String) -> Unit,
     onRemoveMember: (memberId: String, reason: String) -> Unit,
     onSendMessage: (body: String) -> Unit
 ) {
@@ -135,6 +136,7 @@ fun GroupDetailScreen(
     var showCloseMonthDialog by remember { mutableStateOf(false) }
     var showAddMemberDialog by remember { mutableStateOf(false) }
     var removingMember by remember { mutableStateOf<GroupMember?>(null) }
+    var editingMember by remember { mutableStateOf<GroupMember?>(null) }
 
     val members = remember(detail.group.members) { detail.group.parsedMembers() }
     val activeMembers = remember(members) { members.filter { it.active } }
@@ -256,6 +258,7 @@ fun GroupDetailScreen(
                     onSettleDebt = { settlingDebt = it },
                     onWhatsAppNudge = { whatsAppNudgeTarget = it },
                     onAddMemberClick = { showAddMemberDialog = true },
+                    onEditMemberClick = { editingMember = it },
                     onRemoveMemberClick = { removingMember = it }
                 )
                 3 -> GroupChatTab(
@@ -489,6 +492,7 @@ fun GroupDetailScreen(
     if (showAddMemberDialog) {
         var newName by remember { mutableStateOf("") }
         var newPhone by remember { mutableStateOf("") }
+        var newEmail by remember { mutableStateOf("") }
         var newUpi by remember { mutableStateOf("") }
 
         AlertDialog(
@@ -512,6 +516,14 @@ fun GroupDetailScreen(
                         modifier = Modifier.fillMaxWidth()
                     )
                     OutlinedTextField(
+                        value = newEmail,
+                        onValueChange = { newEmail = it },
+                        label = { Text("Email address (required)") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    OutlinedTextField(
                         value = newUpi,
                         onValueChange = { newUpi = it },
                         label = { Text("UPI ID (optional)") },
@@ -523,10 +535,10 @@ fun GroupDetailScreen(
             confirmButton = {
                 Button(
                     onClick = {
-                        onAddMember(newName, newPhone, newUpi)
+                        onAddMember(newName, newPhone, newEmail, newUpi)
                         showAddMemberDialog = false
                     },
-                    enabled = newName.isNotBlank()
+                    enabled = newName.isNotBlank() && newPhone.isNotBlank() && newEmail.isNotBlank()
                 ) {
                     Text("Add")
                 }
@@ -534,6 +546,33 @@ fun GroupDetailScreen(
             dismissButton = {
                 TextButton(onClick = { showAddMemberDialog = false }) { Text("Cancel") }
             }
+        )
+    }
+
+    val memberToEdit = editingMember
+    if (memberToEdit != null) {
+        var editName by remember(memberToEdit.memberId) { mutableStateOf(memberToEdit.name) }
+        var editPhone by remember(memberToEdit.memberId) { mutableStateOf(memberToEdit.phone) }
+        var editEmail by remember(memberToEdit.memberId) { mutableStateOf(memberToEdit.email) }
+        var editUpi by remember(memberToEdit.memberId) { mutableStateOf(memberToEdit.upiId) }
+        AlertDialog(
+            onDismissRequest = { editingMember = null },
+            title = { Text("Edit Member") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(value = editName, onValueChange = { editName = it }, label = { Text("Member name") }, singleLine = true)
+                    OutlinedTextField(value = editPhone, onValueChange = { editPhone = it }, label = { Text("Mobile number") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone), singleLine = true)
+                    OutlinedTextField(value = editEmail, onValueChange = { editEmail = it }, label = { Text("Email address") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email), singleLine = true)
+                    OutlinedTextField(value = editUpi, onValueChange = { editUpi = it }, label = { Text("UPI ID (optional)") }, singleLine = true)
+                }
+            },
+            confirmButton = {
+                Button(onClick = {
+                    onUpdateMember(memberToEdit.memberId, editName, editPhone, editEmail, editUpi)
+                    editingMember = null
+                }, enabled = editName.isNotBlank() && editPhone.isNotBlank() && editEmail.isNotBlank()) { Text("Save") }
+            },
+            dismissButton = { TextButton(onClick = { editingMember = null }) { Text("Cancel") } }
         )
     }
 
@@ -949,6 +988,7 @@ private fun GroupMembersTab(
     onSettleDebt: (PairwiseDebt) -> Unit,
     onWhatsAppNudge: (PairwiseDebt) -> Unit,
     onAddMemberClick: () -> Unit,
+    onEditMemberClick: (GroupMember) -> Unit,
     onRemoveMemberClick: (GroupMember) -> Unit
 ) {
     val layout = LocalPanguLayout.current
@@ -996,6 +1036,8 @@ private fun GroupMembersTab(
                                 text = buildString {
                                     append(if (member.phone.isNotBlank()) PanguIntentHelper.formatDisplayIndianPhone(member.phone) else "No +91 phone")
                                     append(" • ")
+                                    append(member.email.ifBlank { "No email" })
+                                    append("\n")
                                     append(member.upiId.ifBlank { "No UPI ID" })
                                 },
                                 style = MaterialTheme.typography.bodySmall,
@@ -1021,6 +1063,17 @@ private fun GroupMembersTab(
                         Text("Open: ${PaiseFormatter.formatInr(opening, true)}", style = MaterialTheme.typography.labelSmall)
                         Text("Paid: ${PaiseFormatter.formatInr(paid)}", style = MaterialTheme.typography.labelSmall)
                         Text("Share: ${PaiseFormatter.formatInr(share)}", style = MaterialTheme.typography.labelSmall)
+                    }
+
+                    if (member.active && member.uid.isBlank()) {
+                        TextButton(
+                            onClick = { onEditMemberClick(member) },
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Icon(Icons.Rounded.Edit, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Edit Member Details")
+                        }
                     }
 
                     if (member.active && member.uid.isBlank() && member.memberId != detail.group.createdBy) {
