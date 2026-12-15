@@ -156,6 +156,16 @@ test("Groups enforce memberUids query alignment and block outsiders", async () =
     aliceDb.collection("groups").doc("grp_adyar").set(validGroupPayload())
   );
 
+  // Released v1.0.23 clients may still create groups without the new optional identity fields.
+  const legacyPayload = validGroupPayload();
+  delete legacyPayload.activeMemberIds;
+  delete legacyPayload.memberEmails;
+  delete legacyPayload.memberIdentityByEmail;
+  delete legacyPayload.archived;
+  await assertSucceeds(
+    aliceDb.collection("groups").doc("grp_legacy_create").set(legacyPayload)
+  );
+
   // Aligned client query succeeds for members
   await assertSucceeds(
     aliceDb.collection("groups").where("memberUids", "array-contains", ALICE_UID).get()
