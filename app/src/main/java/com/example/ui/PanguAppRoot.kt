@@ -59,6 +59,7 @@ import com.example.data.PanguFirestoreProvider
 import com.example.data.PanguPreferencesRepository
 import com.example.data.PanguRepository
 import com.example.ui.components.CreateGroupDialog
+import com.example.ui.components.SecureInviteClaimDialog
 import com.example.ui.components.PanguCard
 import com.example.ui.screens.ActivityTabScreen
 import com.example.ui.screens.AuthScreen
@@ -102,6 +103,7 @@ private val BOTTOM_TABS = listOf(
 fun PanguAppRoot(
     playUpdateState: PlayUpdateUiState = PlayUpdateUiState.Idle,
     pendingGroupId: String? = null,
+    pendingInviteToken: String? = null,
     onGroupLinkHandled: () -> Unit = {},
     onCheckPlayUpdate: () -> Unit = {},
     onStartPlayUpdate: () -> Unit = {},
@@ -150,6 +152,7 @@ fun PanguAppRoot(
                             userEmail = user.email ?: "",
                             playUpdateState = playUpdateState,
                             pendingGroupId = pendingGroupId,
+                            pendingInviteToken = pendingInviteToken,
                             onGroupLinkHandled = onGroupLinkHandled,
                             onCheckPlayUpdate = onCheckPlayUpdate,
                             onStartPlayUpdate = onStartPlayUpdate,
@@ -232,6 +235,7 @@ private fun AuthenticatedPanguShell(
     userEmail: String,
     playUpdateState: PlayUpdateUiState,
     pendingGroupId: String?,
+    pendingInviteToken: String?,
     onGroupLinkHandled: () -> Unit,
     onCheckPlayUpdate: () -> Unit,
     onStartPlayUpdate: () -> Unit,
@@ -271,6 +275,7 @@ private fun AuthenticatedPanguShell(
     var activeTabIndex by remember { mutableIntStateOf(0) }
     var showCreateGroupDialog by remember { mutableStateOf(false) }
     var showDiagnosticsScreen by remember { mutableStateOf(false) }
+    var showSecureInviteDialog by remember { mutableStateOf(false) }
 
     // Track the initial activity snapshot silently, then surface remote group changes
     // as in-app alerts while Pangu is open. This uses the existing Firestore stream only.
@@ -311,10 +316,13 @@ private fun AuthenticatedPanguShell(
         }
     }
 
-    LaunchedEffect(pendingGroupId, currentUserId) {
+    LaunchedEffect(pendingGroupId, pendingInviteToken, currentUserId) {
         val requestedGroupId = pendingGroupId ?: return@LaunchedEffect
-        // Claim by verified email first. Invitees are not in memberUids, so waiting
-        // for the UID-filtered groups stream here would create a circular dependency.
+        if (!pendingInviteToken.isNullOrBlank()) {
+            showSecureInviteDialog = true
+            return@LaunchedEffect
+        }
+        // Legacy group-only links can still link a pre-existing manual member by verified email.
         if (viewModel.claimInvitedGroup(requestedGroupId)) {
             activeTabIndex = 1
             viewModel.openGroup(requestedGroupId)
@@ -543,6 +551,38 @@ private fun AuthenticatedPanguShell(
         }
     }
 
+    if (showSecureInviteDialog) {
+        val inviteGroupId = pendingGroupId
+        val inviteToken = pendingInviteToken
+        if (!inviteGroupId.isNullOrBlank() && !inviteToken.isNullOrBlank()) {
+            SecureInviteClaimDialog(
+                onDismiss = {
+                    showSecureInviteDialog = false
+                    onGroupLinkHandled()
+                },
+                onVerified = { name, phone ->
+                    scope.launch {
+                        val claimed = viewModel.claimSecureGroupInvite(
+                            groupId = inviteGroupId,
+                            inviteToken = inviteToken,
+                            name = name,
+                            phone = phone
+                        )
+                        if (claimed) {
+                            activeTabIndex = 1
+                            viewModel.openGroup(inviteGroupId)
+                        } else {
+                            snackbarHostState.showSnackbar(
+                                "This invitation could not be accepted. Check that your email is verified and the invitation is still valid."
+                            )
+                        }
+                        showSecureInviteDialog = false
+                        onGroupLinkHandled()
+                    }
+                }
+            )
+        }
+    }
     if (showCreateGroupDialog) {
         CreateGroupDialog(
             onDismiss = { showCreateGroupDialog = false },
