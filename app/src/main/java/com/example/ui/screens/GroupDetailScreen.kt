@@ -1324,7 +1324,7 @@ private fun GroupMembersTab(
                         }
                     }
 
-                    if (member.active && (member.uid.isBlank() || member.uid == currentUserId)) {
+                    if (member.active) {
                         TextButton(
                             onClick = { onEditMemberClick(member) },
                             modifier = Modifier.fillMaxWidth()
