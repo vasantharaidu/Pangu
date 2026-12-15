@@ -130,8 +130,9 @@ object PanguIntentHelper {
     fun launchGroupInvite(context: Context, groupId: String, groupName: String, newTask: Boolean = false): Boolean {
         if (!groupId.matches(Regex("^[A-Za-z0-9_-]{1,128}$"))) return false
         val inviteLink = Uri.Builder()
-            .scheme("pangu")
-            .authority("join")
+            .scheme("https")
+            .authority("gen-lang-client-0094084672.web.app")
+            .appendPath("join")
             .appendQueryParameter("groupId", groupId)
             .build()
             .toString()
