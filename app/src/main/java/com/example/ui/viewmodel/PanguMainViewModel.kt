@@ -312,6 +312,20 @@ class PanguMainViewModel(
         runMutation("Member details updated") { repository.updateGroupMember(groupId, memberId, name, phone, email, upiId) }
     }
 
+    fun archiveGroup(groupId: String, onSuccess: () -> Unit) {
+        viewModelScope.launch {
+            _isBusy.value = true
+            val result = repository.archiveGroup(groupId)
+            _isBusy.value = false
+            result.onSuccess {
+                emitMessage("Group deleted. Historical records are retained.")
+                onSuccess()
+            }.onFailure { error ->
+                emitMessage(error.message ?: "Unable to delete group")
+            }
+        }
+    }
+
     fun removeMember(groupId: String, memberId: String, reason: String) {
         runMutation("Member removed from group") {
             repository.removeGroupMember(groupId, memberId, reason)
