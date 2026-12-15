@@ -19,6 +19,31 @@ class PanguDeepLinkTest {
     }
 
     @Test
+    fun parsesSecureInviteTokenFromHttpsLink() {
+        val invite = PanguDeepLink.inviteFrom(
+            "https://gen-lang-client-0094084672.web.app/join?groupId=abc_123&inviteToken=ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmno_123456"
+        )
+        assertEquals("abc_123", invite?.groupId)
+        assertEquals("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmno_123456", invite?.inviteToken)
+    }
+
+    @Test
+    fun preservesLegacyLinksWithoutInviteToken() {
+        val invite = PanguDeepLink.inviteFrom("pangu://join?groupId=abc_123")
+        assertEquals("abc_123", invite?.groupId)
+        assertNull(invite?.inviteToken)
+    }
+
+    @Test
+    fun rejectsMalformedInviteTokenWithoutRejectingGroupLink() {
+        val invite = PanguDeepLink.inviteFrom(
+            "pangu://join?groupId=abc_123&inviteToken=short"
+        )
+        assertEquals("abc_123", invite?.groupId)
+        assertNull(invite?.inviteToken)
+    }
+
+    @Test
     fun acceptsEncodedGroupId() {
         assertEquals("group_123", PanguDeepLink.groupIdFrom("pangu://join?groupId=group_123"))
     }
