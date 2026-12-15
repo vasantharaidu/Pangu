@@ -77,8 +77,8 @@ service cloud.firestore {
              after.activeMemberIds.size() == before.activeMemberIds.size() + 1 &&
              after.activeMemberIds.hasAll(before.activeMemberIds) &&
              after.activeMemberIds.hasAll([memberId]) &&
-             after.members.diff(before.members).addedKeys().size() == 1 &&
-             after.members.diff(before.members).addedKeys().hasOnly([memberId]) &&
+             after.members.keys().size() == before.members.keys().size() + 1 &&
+             after.members.keys().hasAll(before.members.keys()) &&
              after.members[memberId].memberId == memberId &&
              after.members[memberId].uid == request.auth.uid &&
              after.members[memberId].active == true &&
@@ -88,8 +88,8 @@ service cloud.firestore {
              after.members[memberId].email == '' &&
              after.members[memberId].phone == '' &&
              after.members[memberId].upiId == '' &&
-             after.memberBalancesPaise.diff(before.memberBalancesPaise).addedKeys().size() == 1 &&
-             after.memberBalancesPaise.diff(before.memberBalancesPaise).addedKeys().hasOnly([memberId]) &&
+             after.memberBalancesPaise.keys().size() == before.memberBalancesPaise.keys().size() + 1 &&
+             after.memberBalancesPaise.keys().hasAll(before.memberBalancesPaise.keys()) &&
              after.memberBalancesPaise[memberId] == 0 &&
              after.diff(before).affectedKeys().hasOnly([
                'members', 'memberUids', 'activeMemberIds', 'memberBalancesPaise',
