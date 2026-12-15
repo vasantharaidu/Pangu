@@ -195,6 +195,87 @@ test("Groups enforce memberUids query alignment and block outsiders", async () =
   );
 });
 
+test("Anyone with a permanent group link can join without reading private group data", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const charlieDb = testEnv.authenticatedContext(CHARLIE_UID, {
+    name: "Charlie New",
+    email: "charlie@example.com",
+  }).firestore();
+  const groupRef = aliceDb.collection("groups").doc("grp_public_join");
+  await assertSucceeds(groupRef.set(validGroupPayload()));
+
+  // The invitee cannot read the private group document before joining.
+  await assertFails(charlieDb.collection("groups").doc("grp_public_join").get());
+
+  // A link holder can add only their own new member record. No Cloud Function or
+  // read of the existing roster is required.
+  await assertSucceeds(
+    charlieDb.collection("groups").doc("grp_public_join").update({
+      "members.mem_charlie01": {
+        memberId: "mem_charlie01",
+        name: "Charlie New",
+        phone: "",
+        email: "",
+        upiId: "",
+        uid: CHARLIE_UID,
+        active: true,
+      },
+      memberUids: [ALICE_UID, BOB_UID, CHARLIE_UID],
+      activeMemberIds: [ALICE_UID, BOB_UID, "mem_charlie01"],
+      "memberBalancesPaise.mem_charlie01": 0,
+      lastJoinedMemberId: "mem_charlie01",
+      updatedAt: pastDate(),
+    })
+  );
+
+  // After joining, normal member access applies.
+  await assertSucceeds(charlieDb.collection("groups").doc("grp_public_join").get());
+  await assertSucceeds(
+    charlieDb.collection("groups").doc("grp_public_join")
+      .collection("expenses").get()
+  );
+});
+
+test("Public group-link join cannot alter existing members or balances", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const charlieDb = testEnv.authenticatedContext(CHARLIE_UID).firestore();
+  const groupRef = aliceDb.collection("groups").doc("grp_public_join_tamper");
+  const group = validGroupPayload();
+  await assertSucceeds(groupRef.set(group));
+
+  await assertFails(
+    charlieDb.collection("groups").doc("grp_public_join_tamper").update({
+      "members.mem_charlie02": {
+        memberId: "mem_charlie02",
+        name: "Charlie",
+        phone: "",
+        email: "",
+        upiId: "",
+        uid: CHARLIE_UID,
+        active: true,
+      },
+      members: {
+        ...group.members,
+        mem_charlie02: {
+          memberId: "mem_charlie02",
+          name: "Charlie",
+          phone: "",
+          email: "",
+          upiId: "",
+          uid: CHARLIE_UID,
+          active: true,
+        },
+        [ALICE_UID]: { ...group.members[ALICE_UID], name: "Hijacked" },
+      },
+      memberUids: [ALICE_UID, BOB_UID, CHARLIE_UID],
+      activeMemberIds: [ALICE_UID, BOB_UID, "mem_charlie02"],
+      memberBalancesPaise: { ...group.memberBalancesPaise, mem_charlie02: 0 },
+      lastJoinedMemberId: "mem_charlie02",
+      updatedAt: pastDate(),
+    })
+  );
+});
+
 test("Legacy groups without archived field remain readable to their members", async () => {
   const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
   const charlieDb = testEnv.authenticatedContext(CHARLIE_UID).firestore();
