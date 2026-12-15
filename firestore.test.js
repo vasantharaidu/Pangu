@@ -195,6 +195,7 @@ test("Groups enforce memberUids query alignment and block outsiders", async () =
   );
 });
 
+// Reusable group-link join regression coverage.
 test("Anyone with a permanent group link can join without reading private group data", async () => {
   const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
   const charlieDb = testEnv.authenticatedContext(CHARLIE_UID, {
