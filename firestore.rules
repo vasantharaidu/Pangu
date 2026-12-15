@@ -54,7 +54,8 @@ service cloud.firestore {
 
     function isGroupMember(groupId) {
       let groupData = get(/databases/$(database)/documents/groups/$(groupId)).data;
-      return isSignedIn() && groupData.archived != true &&
+      return isSignedIn() &&
+             (!('archived' in groupData) || groupData.archived == false) &&
              (request.auth.uid in groupData.memberUids || hasVerifiedGroupEmail(groupData));
     }
 
