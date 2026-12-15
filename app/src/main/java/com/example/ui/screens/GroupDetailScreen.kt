@@ -250,6 +250,7 @@ fun GroupDetailScreen(
                     detail = detail,
                     members = members,
                     membersById = membersById,
+                    onSettleDebt = { settlingDebt = it },
                     onWhatsAppNudge = { whatsAppNudgeTarget = it },
                     onAddMemberClick = { showAddMemberDialog = true }
                 )
@@ -907,6 +908,7 @@ private fun GroupMembersTab(
     detail: GroupDetailState,
     members: List<GroupMember>,
     membersById: Map<String, GroupMember>,
+    onSettleDebt: (PairwiseDebt) -> Unit,
     onWhatsAppNudge: (PairwiseDebt) -> Unit,
     onAddMemberClick: () -> Unit
 ) {
@@ -981,6 +983,12 @@ private fun GroupMembersTab(
 
                     if (debtForMember != null) {
                         val receiverName = membersById[debtForMember.toMemberId]?.name ?: debtForMember.toMemberId
+                        Button(
+                            onClick = { onSettleDebt(debtForMember) },
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text("Settle ${PaiseFormatter.formatInr(debtForMember.amountPaise)} with $receiverName")
+                        }
                         FilledTonalButton(
                             onClick = { onWhatsAppNudge(debtForMember) },
                             colors = ButtonDefaults.filledTonalButtonColors(
