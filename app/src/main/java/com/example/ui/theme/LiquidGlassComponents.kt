@@ -54,9 +54,9 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 
 /**
- * ColorOS 16 Luminous Rendering Engine-inspired animated atmospheric backdrop.
+ * ColorOS-inspired luminous animated atmospheric backdrop.
  * Draws slow-breathing translucent light orbs behind frosted glass surfaces so cards
- * and floating docks show authentic depth and color refraction.
+ * and floating docks show layered depth and soft color highlights.
  */
 @Composable
 fun LiquidGlassBackdrop(
