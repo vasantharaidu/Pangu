@@ -646,16 +646,15 @@ class PanguRepository(
     suspend fun updateGroupMember(groupId: String, memberId: String, name: String, phone: String, email: String, upiId: String): Result<Unit> {
         val groupRef = db.collection("groups").document(groupId)
         return try {
-            val uid = requireUserId()
+            requireUserId()
             val cleanName = name.trim()
             require(cleanName.isNotBlank() && cleanName.length <= 60) { "Member name required." }
             db.runTransaction { tx ->
                 val group = tx.get(groupRef).toObject(PanguGroup::class.java) ?: throw IllegalStateException("Group not found")
                 val raw = group.members[memberId] ?: throw IllegalArgumentException("Member not found.")
                 val existing = GroupMember.fromRawMap(memberId, raw)
-                require(existing.uid.isBlank() || existing.uid == uid) {
-                    "You can edit only manually added members or your own linked member details."
-                }
+                require(existing.active) { "Removed members cannot be edited." }
+                // Every active group member has equal member-management permissions; no group admin role.
                 validateMemberContacts(group.members, email, phone, memberId)
                 val updated = existing.copy(name = cleanName, phone = phone.trim().take(20), email = normalizeMemberEmail(email).take(160), upiId = upiId.trim().take(120))
                 val members = group.members.toMutableMap()
