@@ -105,7 +105,7 @@ function normalizeEmail(value) {
 }
 
 function normalizePhone(value) {
-  const digits = String(value || "").replace(/\\D/g, "");
+  const digits = String(value || "").replace(/\D/g, "");
   return digits.length === 12 && digits.startsWith("91") ? digits.slice(2) : digits;
 }
 
@@ -179,7 +179,7 @@ exports.claimGroupInvite = onCall({ region: "asia-south1" }, async (request) => 
   const phone = normalizePhone(request.data?.phone);
   const verifiedPhone = normalizePhone(request.auth.token.phone_number);
   const phoneIsVerified = verifiedPhone.length >= 10 && verifiedPhone === phone;
-  if (!email || email.length > 160 || !/^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(email)) {
+  if (!email || email.length > 160 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
     throw new HttpsError("failed-precondition", "A verified email address is required.");
   }
   if (!/^[A-Za-z0-9_-]{1,128}$/.test(groupId) || !/^[A-Za-z0-9_-]{40,50}$/.test(token)) {
