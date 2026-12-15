@@ -603,7 +603,7 @@ fun GroupDetailScreen(
                     },
                     enabled = removalReason.isNotBlank(),
                     colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)
-                ) { Text("Remove Member") }
+                ) { Text("Remove Member / Leave Group") }
             },
             dismissButton = {
                 TextButton(onClick = { removingMember = null }) { Text("Cancel") }
@@ -1216,7 +1216,7 @@ private fun GroupMembersTab(
                         }
                     }
 
-                    if (member.active && member.uid.isBlank() && member.memberId != detail.group.createdBy) {
+                    if (member.active) {
                         TextButton(
                             onClick = { onRemoveMemberClick(member) },
                             modifier = Modifier.fillMaxWidth()
