@@ -448,6 +448,48 @@ test("Group roster updates cannot remove the final active member", async () => {
   }));
 });
 
+test("Verified mixed-case login email can claim the same manually added member", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const verifiedDb = testEnv.authenticatedContext("manual_uid_mixed_case", {
+    email: "Manual@Example.com",
+    email_verified: true,
+  }).firestore();
+
+  const group = validGroupPayload();
+  group.members.manual_member_case = {
+    memberId: "manual_member_case",
+    name: "Manual Member",
+    email: "Manual@Example.com",
+    phone: "9876500000",
+    uid: "",
+    active: true,
+  };
+  group.activeMemberIds.push("manual_member_case");
+  group.memberEmails = ["manual@example.com", "Manual@Example.com"];
+  group.memberIdentityByEmail = {
+    "manual@example.com": { memberId: "manual_member_case", uid: "" },
+    "Manual@Example.com": { memberId: "manual_member_case", uid: "" },
+  };
+  group.memberBalancesPaise.manual_member_case = 0;
+
+  await assertSucceeds(aliceDb.collection("groups").doc("grp_claim_mixed_case").set(group));
+  await assertSucceeds(verifiedDb.collection("groups").doc("grp_claim_mixed_case").get());
+
+  await assertSucceeds(verifiedDb.collection("groups").doc("grp_claim_mixed_case").update({
+    members: {
+      ...group.members,
+      manual_member_case: { ...group.members.manual_member_case, uid: "manual_uid_mixed_case" },
+    },
+    memberUids: [...group.memberUids, "manual_uid_mixed_case"],
+    memberEmails: ["manual@example.com", "Manual@Example.com"],
+    memberIdentityByEmail: {
+      "manual@example.com": { memberId: "manual_member_case", uid: "manual_uid_mixed_case" },
+      "Manual@Example.com": { memberId: "manual_member_case", uid: "manual_uid_mixed_case" },
+    },
+    updatedAt: pastDate(),
+  }));
+});
+
 test("Verified email can claim a manually added member without changing its member ID", async () => {
   const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
   const verifiedDb = testEnv.authenticatedContext("manual_uid_001", {
