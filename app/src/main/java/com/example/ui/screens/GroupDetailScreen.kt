@@ -169,8 +169,10 @@ fun GroupDetailScreen(
                     }
                 },
                 actions = {
-                    IconButton(onClick = { showDeleteGroupDialog = true }) {
-                        Icon(Icons.Rounded.DeleteOutline, contentDescription = "Delete group")
+                    if (activeMembers.size == 1 && activeMembers.single().uid == currentUserId) {
+                        IconButton(onClick = { showDeleteGroupDialog = true }) {
+                            Icon(Icons.Rounded.DeleteOutline, contentDescription = "Delete group")
+                        }
                     }
                 },
                 navigationIcon = {
