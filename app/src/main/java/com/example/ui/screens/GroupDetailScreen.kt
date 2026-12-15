@@ -1067,6 +1067,40 @@ private fun GroupMembersTab(
                         Text("Share: ${PaiseFormatter.formatInr(share)}", style = MaterialTheme.typography.labelSmall)
                     }
 
+                    if (member.email.isNotBlank()) {
+                        OutlinedButton(
+                            onClick = {
+                                val statement = buildString {
+                                    appendLine("Pangu (பங்கு) member statement")
+                                    appendLine("Group: ${detail.group.name}")
+                                    appendLine("Cycle: ${MonthlyRolloverManager.formatCycleLabel(detail.viewingCycleId)} (${detail.viewingCycleId})")
+                                    appendLine("Member: ${member.name}")
+                                    appendLine()
+                                    appendLine("Opening balance: ${PaiseFormatter.formatInr(opening, true)}")
+                                    appendLine("Paid during cycle: ${PaiseFormatter.formatInr(paid)}")
+                                    appendLine("Actual expense share: ${PaiseFormatter.formatInr(share)}")
+                                    appendLine("Closing balance: ${PaiseFormatter.formatInr(closing, true)}")
+                                    appendLine()
+                                    appendLine("Mobile: ${member.phone.ifBlank { "Not provided" }}")
+                                    appendLine("UPI ID: ${member.upiId.ifBlank { "Not provided" }}")
+                                    appendLine()
+                                    append("This statement is generated from the Pangu group ledger. Please contact the group admin if anything needs correction.")
+                                }
+                                PanguIntentHelper.launchEmail(
+                                    context = context,
+                                    recipients = listOf(member.email),
+                                    subject = "Pangu statement - ${detail.group.name} - ${detail.viewingCycleId}",
+                                    body = statement
+                                )
+                            },
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Icon(Icons.AutoMirrored.Rounded.Send, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Email Member Statement")
+                        }
+                    }
+
                     if (member.active && member.uid.isBlank()) {
                         TextButton(
                             onClick = { onEditMemberClick(member) },
