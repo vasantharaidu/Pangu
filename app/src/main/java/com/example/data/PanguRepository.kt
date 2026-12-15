@@ -619,9 +619,7 @@ class PanguRepository(
                     ?: throw IllegalArgumentException("Member not found.")
                 val member = GroupMember.fromRawMap(memberId, rawMember)
                 require(member.active) { "This member is already removed." }
-                require(member.uid.isBlank() && memberId != group.createdBy) {
-                    "Account-linked members and the group owner cannot be removed here."
-                }
+                require(memberId in group.members) { "Member not found." }
                 val balance = group.parsedMemberBalances()[memberId] ?: 0L
                 require(balance == 0L) {
                     "Cannot remove \${member.name}: settle their outstanding balance first (\${PaiseFormatter.formatInr(balance)})."
@@ -634,8 +632,10 @@ class PanguRepository(
                 updatedMember["removalReason"] = cleanReason
                 val updatedMembers = group.members.toMutableMap()
                 updatedMembers[memberId] = updatedMember
+                val remainingMemberUids = group.memberUids.filterNot { it == member.uid }
                 tx.update(groupRef, mapOf(
                     "members" to updatedMembers,
+                    "memberUids" to remainingMemberUids,
                     "updatedAt" to FieldValue.serverTimestamp()
                 ))
             }.await()
