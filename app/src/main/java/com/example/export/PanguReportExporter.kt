@@ -213,20 +213,28 @@ object PanguReportExporter {
         }
         y += 64f
 
+        val lateExpenseDeltas = detail.cycleAdjustments
+            .filter { it.originalCycleId.isNotBlank() && it.originalCycleId != detail.viewingCycleId && it.sourceExpenseId.isNotBlank() }
+            .flatMap { it.parsedMemberDeltasPaise().entries }
+            .groupBy({ it.key }, { it.value })
+            .mapValues { (_, deltas) -> deltas.sum() }
+
         section("Member balances")
         table(
-            listOf("Member", "Opening", "Paid", "Actual share", "Adjustments", "Closing"),
+            listOf("Member", "Opening", "Paid", "Current share", "Late expense impact", "Other adjustments", "Closing"),
             detail.cycleSummary.breakdowns.values.map { row ->
+                val lateImpact = lateExpenseDeltas[row.memberId] ?: 0L
                 listOf(
                     names[row.memberId] ?: row.memberId,
                     PaiseFormatter.formatInr(row.openingPaise),
                     PaiseFormatter.formatInr(row.paidInMonthPaise),
                     PaiseFormatter.formatInr(row.shareInMonthPaise),
-                    PaiseFormatter.formatInr(row.adjustmentsPaise),
+                    PaiseFormatter.formatInr(lateImpact, showPlusSign = true),
+                    PaiseFormatter.formatInr(row.adjustmentsPaise - lateImpact),
                     PaiseFormatter.formatInr(row.closingPaise)
                 )
             },
-            listOf(1.45f, 1f, 1f, 1.1f, 1f, 1f)
+            listOf(1.35f, 0.9f, 0.9f, 1f, 1.25f, 1.1f, 1f)
         )
 
         section("Category summary")
@@ -257,6 +265,36 @@ object PanguReportExporter {
             },
             listOf(0.9f, 2.1f, 1.1f, 1.25f, 0.9f)
         )
+
+        val lateExpenses = activeExpenses.filter { it.isLateEntry }
+        section("Late expenses carried from previous months")
+        if (lateExpenses.isEmpty()) note("No late expenses carried into this cycle.")
+        else {
+            val lateRows = lateExpenses.flatMap { expense ->
+                val expenseDate = expense.expenseDateMillis?.let { formatDate(Date(it)) }
+                    ?: expense.createdAt?.toDate()?.let(::formatDate).orEmpty()
+                expense.parsedSplitsPaise().entries.sortedBy { names[it.key] ?: it.key }.map { (memberId, sharePaise) ->
+                    listOf(
+                        expenseDate,
+                        expense.title,
+                        expense.originalCycleId.ifBlank { expense.cycleId },
+                        expense.cycleId,
+                        names[expense.paidByMemberId] ?: expense.paidByMemberId,
+                        names[memberId] ?: memberId,
+                        PaiseFormatter.formatInr(sharePaise),
+                        PaiseFormatter.formatInr(
+                            (if (memberId == expense.paidByMemberId) expense.amountPaise else 0L) - sharePaise,
+                            showPlusSign = true
+                        )
+                    )
+                }
+            }
+            table(
+                listOf("Expense date", "Expense", "Original month", "Posted month", "Paid by", "Member", "Share", "Balance impact"),
+                lateRows,
+                listOf(0.9f, 1.4f, 0.9f, 0.9f, 1f, 1f, 0.8f, 1f)
+            )
+        }
 
         section("Settlements")
         if (detail.cycleSettlements.isEmpty()) note("No settlements recorded for this cycle.")
