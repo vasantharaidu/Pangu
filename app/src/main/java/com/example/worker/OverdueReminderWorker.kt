@@ -30,6 +30,7 @@ import com.example.domain.accounting.SettlementEngine
 import com.example.util.PanguIntentHelper
 import com.google.firebase.Firebase
 import com.google.firebase.FirebaseApp
+import com.google.firebase.firestore.FirebaseFirestoreException
 import com.google.firebase.auth.auth
 import java.util.Calendar
 import java.util.concurrent.TimeUnit
@@ -72,13 +73,17 @@ class OverdueReminderWorker(
             for (group in groups) {
                 val balances = group.parsedMemberBalances()
                 if (balances.values.sum() != 0L) continue
+                val members = group.parsedMembers()
+                val membersById = members.associateBy { it.memberId }
+                val currentMemberId = members.firstOrNull { it.active && it.uid == user.uid }?.memberId
+                // Debt endpoints use stable group member IDs, not Firebase auth UIDs.
+                // If this account is not linked to an active roster member, do not send
+                // a reminder for another member's debt.
+                if (currentMemberId.isNullOrBlank()) continue
                 val debts = SettlementEngine.simplifyDebts(balances)
-                val membersById = group.parsedMembers().associateBy { it.memberId }
                 val openings = group.parsedOpeningBalances(group.activeCycleId)
 
-                // Find debts owed to the signed-in user first, or any overdue group debt
-                val targetDebt = debts.firstOrNull { it.toMemberId == user.uid }
-                    ?: debts.firstOrNull()
+                val targetDebt = debts.firstOrNull { it.toMemberId == currentMemberId }
                     ?: continue
 
                 val debtor = membersById[targetDebt.fromMemberId] ?: continue
@@ -110,8 +115,22 @@ class OverdueReminderWorker(
                 if (posted >= 3) break
             }
             Result.success()
+        } catch (e: FirebaseFirestoreException) {
+            Log.e(TAG, "Overdue reminder Firestore failure: code=${e.code}, message=${e.message}", e)
+            if (e.code == FirebaseFirestoreException.Code.PERMISSION_DENIED ||
+                e.code == FirebaseFirestoreException.Code.UNAUTHENTICATED
+            ) {
+                // These are not transient network failures. Record the reason and wait
+                // for the next periodic execution instead of consuming retry attempts.
+                Result.failure(workDataOf(
+                    "failure_type" to e.code.name,
+                    "failure_message" to (e.message ?: "Firestore access denied").take(300)
+                ))
+            } else {
+                Result.retry()
+            }
         } catch (e: Exception) {
-            Log.w(TAG, "Overdue reminder check failed: ${e.message}", e)
+            Log.w(TAG, "Overdue reminder check failed: ${e.javaClass.simpleName}: ${e.message}", e)
             Result.retry()
         }
     }
