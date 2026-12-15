@@ -329,41 +329,41 @@ service cloud.firestore {
 
       allow update: if isSignedIn() &&
                        isValidId(groupId) &&
-                       isValidGroup(incoming()) &&
                        (!('archived' in existing()) || existing().archived == false) &&
-                       (request.auth.uid in existing().memberUids || canClaimManualMember() || isPublicGroupJoin()) &&
-                       incoming().createdBy == existing().createdBy &&
-                       incoming().createdAt == existing().createdAt &&
-                       incoming().currency == existing().currency && (
-                         // Action 0: Join through the permanent group link without reading group data.
+                       (
+                         // Evaluate narrow public join before the expensive full-group validator.
                          isPublicGroupJoin() ||
-
-                         // Action A: Ledger, Settlement, or Monthly Rollover update
-                         incoming().diff(existing()).affectedKeys().hasOnly([
-                           'memberBalancesPaise', 'processedTransactions', 'activeCycleId',
-                           'closedCycles', 'openingBalancesByCycle', 'updatedAt'
-                         ]) ||
-                         // Action B: Group metadata or member roster update
                          (
-                           incoming().diff(existing()).affectedKeys().hasOnly([
-                             'name', 'description', 'memberUids', 'activeMemberIds', 'memberEmails', 'memberIdentityByEmail', 'members',
-                             'memberBalancesPaise', 'openingBalancesByCycle', 'updatedAt'
-                           ]) &&
-                           incoming().memberUids.size() >= 1 &&
-                           (!('activeMemberIds' in incoming()) || incoming().activeMemberIds.size() >= 1)
-                         ) ||
-                         // Action C: Archive only when one active member remains
-                         (
-                           incoming().diff(existing()).affectedKeys().hasOnly([
-                             'activeMemberIds', 'archived', 'archivedAt', 'archivedBy', 'updatedAt'
-                           ]) &&
-                           incoming().archived == true &&
-                           incoming().activeMemberIds is list &&
-                           incoming().activeMemberIds.size() == 1 &&
-                           existing().activeMemberIds is list &&
-                           existing().activeMemberIds.size() == 1 &&
-                           request.auth.uid in incoming().activeMemberIds &&
-                           incoming().archivedBy == request.auth.uid
+                           isValidGroup(incoming()) &&
+                           (request.auth.uid in existing().memberUids || canClaimManualMember()) &&
+                           incoming().createdBy == existing().createdBy &&
+                           incoming().createdAt == existing().createdAt &&
+                           incoming().currency == existing().currency && (
+                             incoming().diff(existing()).affectedKeys().hasOnly([
+                               'memberBalancesPaise', 'processedTransactions', 'activeCycleId',
+                               'closedCycles', 'openingBalancesByCycle', 'updatedAt'
+                             ]) ||
+                             (
+                               incoming().diff(existing()).affectedKeys().hasOnly([
+                                 'name', 'description', 'memberUids', 'activeMemberIds', 'memberEmails', 'memberIdentityByEmail', 'members',
+                                 'memberBalancesPaise', 'openingBalancesByCycle', 'updatedAt'
+                               ]) &&
+                               incoming().memberUids.size() >= 1 &&
+                               (!('activeMemberIds' in incoming()) || incoming().activeMemberIds.size() >= 1)
+                             ) ||
+                             (
+                               incoming().diff(existing()).affectedKeys().hasOnly([
+                                 'activeMemberIds', 'archived', 'archivedAt', 'archivedBy', 'updatedAt'
+                               ]) &&
+                               incoming().archived == true &&
+                               incoming().activeMemberIds is list &&
+                               incoming().activeMemberIds.size() == 1 &&
+                               existing().activeMemberIds is list &&
+                               existing().activeMemberIds.size() == 1 &&
+                               request.auth.uid in incoming().activeMemberIds &&
+                               incoming().archivedBy == request.auth.uid
+                             )
+                           )
                          )
                        );
 
