@@ -526,49 +526,69 @@ class PanguRepository(
         }
     }
 
-    suspend fun addGroupMember(
-        groupId: String,
-        name: String,
-        phone: String,
-        upiId: String
-    ): Result<Unit> {
+    private fun normalizeMemberEmail(value: String): String = value.trim().lowercase()
+
+    private fun normalizeMemberPhone(value: String): String {
+        val digits = value.filter { it.isDigit() }
+        return if (digits.length == 12 && digits.startsWith("91")) digits.drop(2) else digits
+    }
+
+    private fun validateMemberContacts(members: Map<String, Map<String, Any>>, email: String, phone: String, excludeId: String? = null) {
+        val cleanEmail = normalizeMemberEmail(email)
+        val cleanPhone = normalizeMemberPhone(phone)
+        require(cleanEmail.isNotBlank() && cleanPhone.isNotBlank()) { "Both email address and mobile number are required." }
+        require(cleanEmail.matches(Regex("^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$"))) { "Enter a valid email address." }
+        require(cleanPhone.length in 10..13) { "Enter a valid mobile number." }
+        members.forEach { (id, raw) ->
+            if (id == excludeId) return@forEach
+            val other = GroupMember.fromRawMap(id, raw)
+            require(other.email.isBlank() || normalizeMemberEmail(other.email) != cleanEmail) { "This email address already belongs to ${other.name}." }
+            require(other.phone.isBlank() || normalizeMemberPhone(other.phone) != cleanPhone) { "This mobile number already belongs to ${other.name}." }
+        }
+    }
+
+    suspend fun addGroupMember(groupId: String, name: String, phone: String, email: String, upiId: String): Result<Unit> {
         val groupRef = db.collection("groups").document(groupId)
         return try {
             requireUserId()
             val cleanName = name.trim()
             require(cleanName.isNotEmpty() && cleanName.length <= 60) { "Member name required." }
             val newMemberId = "mem_${UUID.randomUUID().toString().take(8)}"
-
             db.runTransaction { tx ->
-                val groupSnap = tx.get(groupRef)
-                val group = groupSnap.toObject(PanguGroup::class.java)
-                    ?: throw IllegalStateException("Group not found")
+                val group = tx.get(groupRef).toObject(PanguGroup::class.java) ?: throw IllegalStateException("Group not found")
+                validateMemberContacts(group.members, email, phone)
                 val updatedMembers = group.members.toMutableMap()
-                updatedMembers[newMemberId] = GroupMember(
-                    memberId = newMemberId,
-                    name = cleanName,
-                    phone = phone.trim().take(20),
-                    upiId = upiId.trim().take(120),
-                    uid = "",
-                    active = true
-                ).toMap()
-
-                val updatedBalances = group.parsedMemberBalances().toMutableMap()
-                updatedBalances.putIfAbsent(newMemberId, 0L)
-
-                tx.update(
-                    groupRef,
-                    mapOf(
-                        "members" to updatedMembers,
-                        "memberBalancesPaise" to updatedBalances,
-                        "updatedAt" to FieldValue.serverTimestamp()
-                    )
-                )
+                updatedMembers[newMemberId] = GroupMember(memberId = newMemberId, name = cleanName, phone = phone.trim().take(20), email = normalizeMemberEmail(email).take(160), upiId = upiId.trim().take(120), uid = "", active = true).toMap()
+                val balances = group.parsedMemberBalances().toMutableMap()
+                balances.putIfAbsent(newMemberId, 0L)
+                tx.update(groupRef, mapOf("members" to updatedMembers, "memberBalancesPaise" to balances, "updatedAt" to FieldValue.serverTimestamp()))
             }.await()
             Result.success(Unit)
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
+        } catch (e: CancellationException) { throw e } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, groupRef.path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun updateGroupMember(groupId: String, memberId: String, name: String, phone: String, email: String, upiId: String): Result<Unit> {
+        val groupRef = db.collection("groups").document(groupId)
+        return try {
+            requireUserId()
+            val cleanName = name.trim()
+            require(cleanName.isNotBlank() && cleanName.length <= 60) { "Member name required." }
+            db.runTransaction { tx ->
+                val group = tx.get(groupRef).toObject(PanguGroup::class.java) ?: throw IllegalStateException("Group not found")
+                val raw = group.members[memberId] ?: throw IllegalArgumentException("Member not found.")
+                val existing = GroupMember.fromRawMap(memberId, raw)
+                require(existing.uid.isBlank()) { "Account-linked member details are managed by that member." }
+                validateMemberContacts(group.members, email, phone, memberId)
+                val updated = existing.copy(name = cleanName, phone = phone.trim().take(20), email = normalizeMemberEmail(email).take(160), upiId = upiId.trim().take(120))
+                val members = group.members.toMutableMap()
+                members[memberId] = updated.toMap()
+                tx.update(groupRef, mapOf("members" to members, "updatedAt" to FieldValue.serverTimestamp()))
+            }.await()
+            Result.success(Unit)
+        } catch (e: CancellationException) { throw e } catch (e: Exception) {
             handleFirestoreError(e, OperationType.UPDATE, groupRef.path)
             Result.failure(e)
         }
