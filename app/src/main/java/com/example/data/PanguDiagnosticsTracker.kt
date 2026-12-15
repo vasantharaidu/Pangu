@@ -1,5 +1,6 @@
 package com.example.data
 
+import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -87,8 +88,19 @@ object PanguDiagnosticsTracker {
         }
     }
 
-    fun onListenerError(key: String, path: String, errorMessage: String) {
+    fun onListenerError(key: String, path: String, error: Throwable) {
         val now = System.currentTimeMillis()
+        val firestoreCode = (error as? FirebaseFirestoreException)?.code?.name
+        val rootCause = generateSequence(error) { it.cause }.last()
+        val summary = buildString {
+            append(error.javaClass.simpleName)
+            if (!firestoreCode.isNullOrBlank()) append(" | FirestoreCode=").append(firestoreCode)
+            append(" | message=").append(error.message ?: "No message")
+            if (rootCause !== error) {
+                append(" | rootCause=").append(rootCause.javaClass.simpleName)
+                rootCause.message?.takeIf { it.isNotBlank() }?.let { append(": ").append(it) }
+            }
+        }.take(1200)
         _state.update { current ->
             val updated = current.listeners.toMutableMap()
             val prev = updated[key]
@@ -100,7 +112,7 @@ object PanguDiagnosticsTracker {
                 fromCache = prev?.fromCache ?: false,
                 hasPendingWrites = prev?.hasPendingWrites ?: false,
                 lastUpdatedEpochMs = now,
-                lastError = errorMessage
+                lastError = summary
             )
             current.copy(listeners = updated)
         }
