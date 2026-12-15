@@ -183,6 +183,39 @@ test("Groups enforce memberUids query alignment and block outsiders", async () =
   );
 });
 
+test("A group can be archived only when exactly one active member remains", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+
+  await assertSucceeds(
+    aliceDb.collection("groups").doc("grp_many").set(validGroupPayload())
+  );
+  await assertFails(
+    aliceDb.collection("groups").doc("grp_many").update({
+      activeMemberIds: [ALICE_UID],
+      archived: true,
+      archivedAt: pastDate(),
+      archivedBy: ALICE_UID,
+      updatedAt: pastDate(),
+    })
+  );
+
+  const singleMemberGroup = validGroupPayload([ALICE_UID]);
+  delete singleMemberGroup.members[BOB_UID];
+  delete singleMemberGroup.memberBalancesPaise[BOB_UID];
+  await assertSucceeds(
+    aliceDb.collection("groups").doc("grp_single").set(singleMemberGroup)
+  );
+  await assertSucceeds(
+    aliceDb.collection("groups").doc("grp_single").update({
+      activeMemberIds: [ALICE_UID],
+      archived: true,
+      archivedAt: pastDate(),
+      archivedBy: ALICE_UID,
+      updatedAt: pastDate(),
+    })
+  );
+});
+
 test("All active group members can create & correct expenses; audit logs are strictly immutable", async () => {
   const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
   const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
