@@ -418,6 +418,9 @@ private fun AuthenticatedPanguShell(
                             onRemoveMember = { memberId, reason ->
                                 viewModel.removeMember(detail.group.id, memberId, reason)
                             },
+                            onDeleteGroup = {
+                                viewModel.archiveGroup(detail.group.id) { viewModel.closeGroupDetail() }
+                            },
                             onSendMessage = { body ->
                                 viewModel.sendChatMessage(detail.group.id, body)
                             }
