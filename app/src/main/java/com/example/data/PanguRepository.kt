@@ -25,6 +25,7 @@ import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.FirebaseFirestoreException
 import com.google.firebase.firestore.snapshots
+import com.google.firebase.functions.FirebaseFunctions
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
@@ -570,6 +571,66 @@ class PanguRepository(
      * This direct group lookup is required because invited users are not in memberUids yet,
      * so observeGroups() cannot discover the group before the claim.
      */
+    suspend fun createSecureGroupInvite(groupId: String): Result<String> {
+        val user = auth.currentUser
+            ?: return Result.failure(IllegalStateException("Sign in before creating an invite."))
+        if (groupId.isBlank()) return Result.failure(IllegalArgumentException("Invalid group."))
+        return try {
+            user.getIdToken(true).await()
+            val response = FirebaseFunctions.getInstance("asia-south1")
+                .getHttpsCallable("createGroupInvite")
+                .call(mapOf("groupId" to groupId))
+                .await()
+            val payload = response.data as? Map<*, *>
+                ?: throw IllegalStateException("The invite service returned an invalid response.")
+            val link = payload["inviteLink"] as? String
+                ?: throw IllegalStateException("The invite service did not return a link.")
+            require(link.startsWith("https://gen-lang-client-0094084672.web.app/join?")) {
+                "The invite service returned an untrusted link."
+            }
+            Result.success(link)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    suspend fun claimSecureGroupInvite(
+        groupId: String,
+        inviteToken: String,
+        name: String,
+        phone: String
+    ): Result<String> {
+        val user = auth.currentUser
+            ?: return Result.failure(IllegalStateException("Sign in before accepting an invite."))
+        return try {
+            user.reload().await()
+            if (!user.isEmailVerified || user.email.isNullOrBlank()) {
+                throw IllegalStateException("Verify your email address before accepting this invitation.")
+            }
+            user.getIdToken(true).await()
+            val response = FirebaseFunctions.getInstance("asia-south1")
+                .getHttpsCallable("claimGroupInvite")
+                .call(mapOf(
+                    "groupId" to groupId,
+                    "inviteToken" to inviteToken,
+                    "name" to name.trim(),
+                    "phone" to phone.trim()
+                ))
+                .await()
+            val payload = response.data as? Map<*, *>
+                ?: throw IllegalStateException("The invite service returned an invalid response.")
+            val memberId = payload["memberId"] as? String
+                ?: throw IllegalStateException("The invite service did not confirm group membership.")
+            Result.success(memberId)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
     suspend fun claimInvitedGroup(groupId: String): Result<Boolean> {
         val user = auth.currentUser
             ?: return Result.failure(IllegalStateException("Sign in before opening a group invite."))

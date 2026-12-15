@@ -20,7 +20,7 @@
 <main>
   <div class="mark">PANGU · பங்கு</div>
   <h1>You're invited to a group</h1>
-  <p>Open Pangu to view your group. For security, you must sign in using the same verified email address already added as a member of this group.</p>
+  <p>Open Pangu to accept this secure invitation. Your verified email is required. If you are not already listed in the group, Pangu will ask you to verify your mobile number before creating a new member record.</p>
   <div class="group" id="group">Preparing your invite…</div>
   <a class="action" id="open" href="#">Open Pangu</a>
   <a class="action secondary" href="https://github.com/vasantharaidu/Pangu/releases/latest">Get Pangu</a>
@@ -39,7 +39,11 @@
     return;
   }
   group.textContent = "Group invitation ready";
-  open.href = "pangu://join?groupId=" + encodeURIComponent(groupId);
+  const inviteToken = params.get("inviteToken") || "";
+  const validToken = /^[A-Za-z0-9_-]{40,50}$/.test(inviteToken);
+  const query = "?groupId=" + encodeURIComponent(groupId) +
+    (validToken ? "&inviteToken=" + encodeURIComponent(inviteToken) : "");
+  open.href = "pangu://join" + query;
 })();
 </script>
 </body>

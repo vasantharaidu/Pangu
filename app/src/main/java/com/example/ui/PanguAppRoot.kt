@@ -59,6 +59,7 @@ import com.example.data.PanguFirestoreProvider
 import com.example.data.PanguPreferencesRepository
 import com.example.data.PanguRepository
 import com.example.ui.components.CreateGroupDialog
+import com.example.ui.components.SecureInviteClaimDialog
 import com.example.ui.components.PanguCard
 import com.example.ui.screens.ActivityTabScreen
 import com.example.ui.screens.AuthScreen
@@ -75,6 +76,7 @@ import com.example.ui.theme.LocalPanguTheme
 import com.example.ui.theme.PanguTheme
 import com.example.ui.viewmodel.PanguMainViewModel
 import com.example.ui.viewmodel.UiState
+import com.example.util.PanguIntentHelper
 import com.example.update.PlayUpdateUiState
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -83,6 +85,7 @@ import com.google.firebase.Firebase
 import com.google.firebase.FirebaseApp
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.auth
+import kotlinx.coroutines.launch
 
 private data class PanguNavTab(
     val label: String,
@@ -101,6 +104,7 @@ private val BOTTOM_TABS = listOf(
 fun PanguAppRoot(
     playUpdateState: PlayUpdateUiState = PlayUpdateUiState.Idle,
     pendingGroupId: String? = null,
+    pendingInviteToken: String? = null,
     onGroupLinkHandled: () -> Unit = {},
     onCheckPlayUpdate: () -> Unit = {},
     onStartPlayUpdate: () -> Unit = {},
@@ -149,6 +153,7 @@ fun PanguAppRoot(
                             userEmail = user.email ?: "",
                             playUpdateState = playUpdateState,
                             pendingGroupId = pendingGroupId,
+                            pendingInviteToken = pendingInviteToken,
                             onGroupLinkHandled = onGroupLinkHandled,
                             onCheckPlayUpdate = onCheckPlayUpdate,
                             onStartPlayUpdate = onStartPlayUpdate,
@@ -231,6 +236,7 @@ private fun AuthenticatedPanguShell(
     userEmail: String,
     playUpdateState: PlayUpdateUiState,
     pendingGroupId: String?,
+    pendingInviteToken: String?,
     onGroupLinkHandled: () -> Unit,
     onCheckPlayUpdate: () -> Unit,
     onStartPlayUpdate: () -> Unit,
@@ -270,6 +276,7 @@ private fun AuthenticatedPanguShell(
     var activeTabIndex by remember { mutableIntStateOf(0) }
     var showCreateGroupDialog by remember { mutableStateOf(false) }
     var showDiagnosticsScreen by remember { mutableStateOf(false) }
+    var showSecureInviteDialog by remember { mutableStateOf(false) }
 
     // Track the initial activity snapshot silently, then surface remote group changes
     // as in-app alerts while Pangu is open. This uses the existing Firestore stream only.
@@ -310,10 +317,32 @@ private fun AuthenticatedPanguShell(
         }
     }
 
-    LaunchedEffect(pendingGroupId, currentUserId) {
+    LaunchedEffect(pendingGroupId, pendingInviteToken, currentUserId) {
+        // Keep the deep link pending until the invitee has signed in.
+        if (currentUserId.isNullOrBlank()) return@LaunchedEffect
         val requestedGroupId = pendingGroupId ?: return@LaunchedEffect
-        // Claim by verified email first. Invitees are not in memberUids, so waiting
-        // for the UID-filtered groups stream here would create a circular dependency.
+        if (!pendingInviteToken.isNullOrBlank()) {
+            // First attempt the verified-email path without asking for mobile OTP.
+            // If no existing member matches, the callable rejects this attempt and
+            // the new-member flow collects a name and verified phone.
+            scope.launch {
+                val linkedExisting = viewModel.claimSecureGroupInvite(
+                    groupId = requestedGroupId,
+                    inviteToken = pendingInviteToken,
+                    name = "",
+                    phone = ""
+                )
+                if (linkedExisting) {
+                    activeTabIndex = 1
+                    viewModel.openGroup(requestedGroupId)
+                    onGroupLinkHandled()
+                } else {
+                    showSecureInviteDialog = true
+                }
+            }
+            return@LaunchedEffect
+        }
+        // Legacy group-only links can still link a pre-existing manual member by verified email.
         if (viewModel.claimInvitedGroup(requestedGroupId)) {
             activeTabIndex = 1
             viewModel.openGroup(requestedGroupId)
@@ -424,6 +453,16 @@ private fun AuthenticatedPanguShell(
                             },
                             onSendMessage = { body ->
                                 viewModel.sendChatMessage(detail.group.id, body)
+                            },
+                            onCreateInvite = {
+                                viewModel.createSecureGroupInvite(detail.group.id) { inviteLink ->
+                                    val launched = PanguIntentHelper.launchGroupInviteLink(
+                                        context = context,
+                                        groupName = detail.group.name,
+                                        inviteLink = inviteLink
+                                    )
+                                    if (!launched) viewModel.emitMessage("No compatible sharing app is available.")
+                                }
                             }
                         )
                     }
@@ -532,6 +571,38 @@ private fun AuthenticatedPanguShell(
         }
     }
 
+    if (showSecureInviteDialog) {
+        val inviteGroupId = pendingGroupId
+        val inviteToken = pendingInviteToken
+        if (!inviteGroupId.isNullOrBlank() && !inviteToken.isNullOrBlank()) {
+            SecureInviteClaimDialog(
+                onDismiss = {
+                    showSecureInviteDialog = false
+                    onGroupLinkHandled()
+                },
+                onVerified = { name, phone ->
+                    scope.launch {
+                        val claimed = viewModel.claimSecureGroupInvite(
+                            groupId = inviteGroupId,
+                            inviteToken = inviteToken,
+                            name = name,
+                            phone = phone
+                        )
+                        if (claimed) {
+                            activeTabIndex = 1
+                            viewModel.openGroup(inviteGroupId)
+                        } else {
+                            snackbarHostState.showSnackbar(
+                                "This invitation could not be accepted. Check that your email is verified and the invitation is still valid."
+                            )
+                        }
+                        showSecureInviteDialog = false
+                        onGroupLinkHandled()
+                    }
+                }
+            )
+        }
+    }
     if (showCreateGroupDialog) {
         CreateGroupDialog(
             onDismiss = { showCreateGroupDialog = false },

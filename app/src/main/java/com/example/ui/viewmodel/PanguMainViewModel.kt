@@ -215,6 +215,29 @@ class PanguMainViewModel(
         }
     }
 
+    fun createSecureGroupInvite(groupId: String, onCreated: (String) -> Unit) {
+        viewModelScope.launch {
+            _isBusy.value = true
+            val result = repository.createSecureGroupInvite(groupId)
+            _isBusy.value = false
+            result.onSuccess(onCreated).onFailure { error ->
+                emitMessage(error.message ?: "Unable to create group invitation.")
+            }
+        }
+    }
+
+    suspend fun claimSecureGroupInvite(
+        groupId: String,
+        inviteToken: String,
+        name: String,
+        phone: String
+    ): Boolean {
+        return repository.claimSecureGroupInvite(groupId, inviteToken, name, phone)
+            .onFailure { error ->
+                Log.w("PanguMainViewModel", "Secure invite claim failed for group $groupId", error)
+            }.isSuccess
+    }
+
     suspend fun claimInvitedGroup(groupId: String): Boolean {
         return repository.claimInvitedGroup(groupId).getOrElse { error ->
             Log.w("PanguMainViewModel", "Invite claim failed for group $groupId", error)

@@ -159,6 +159,44 @@ object PanguIntentHelper {
         }
     }
 
+    /** Shares a server-issued, single-use HTTPS group invitation. */
+    fun launchGroupInviteLink(
+        context: Context,
+        groupName: String,
+        inviteLink: String,
+        newTask: Boolean = false
+    ): Boolean {
+        val parsed = runCatching { Uri.parse(inviteLink) }.getOrNull() ?: return false
+        if (parsed.scheme != "https" ||
+            parsed.host != "gen-lang-client-0094084672.web.app" ||
+            parsed.path != "/join" ||
+            parsed.getQueryParameter("groupId").isNullOrBlank() ||
+            parsed.getQueryParameter("inviteToken").isNullOrBlank()
+        ) return false
+
+        val message = buildString {
+            appendLine("You're invited to join the Pangu (பங்கு) group \"$groupName\".")
+            appendLine()
+            appendLine("Accept your secure invitation: $inviteLink")
+            appendLine()
+            append("Sign in with your verified email. If you are not already listed as a member, Pangu will ask you to verify your mobile number.")
+        }
+        val intent = Intent(Intent.ACTION_SEND).apply {
+            type = "text/plain"
+            putExtra(Intent.EXTRA_SUBJECT, "Pangu group invite - $groupName")
+            putExtra(Intent.EXTRA_TEXT, message)
+            if (newTask) addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        return try {
+            context.startActivity(Intent.createChooser(intent, "Invite with").apply {
+                if (newTask) addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            })
+            true
+        } catch (_: ActivityNotFoundException) {
+            false
+        }
+    }
+
     /**
      * Opens the user's installed email app with a prefilled message.
      * Android owns account selection and delivery; Pangu never sends email in the background.
