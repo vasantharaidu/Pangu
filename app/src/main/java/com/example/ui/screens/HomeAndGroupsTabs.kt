@@ -544,6 +544,7 @@ private fun GroupSummaryRowCard(
     val myBalance = group.parsedMemberBalances()[currentUserId] ?: 0L
     val memberCount = group.members.size
     val hasCarryForward = group.parsedOpeningBalances(group.activeCycleId).values.any { it != 0L }
+    val isGlass = LocalPanguLayout.current.isGlassStyle || LocalPanguTheme.current.isGlassTheme
 
     val (badgeBg, badgeFg, statusLabel) = when {
         myBalance > 0L -> Triple(PanguCreditGreenContainer, PanguCreditGreen, "Owed to you")
@@ -555,20 +556,15 @@ private fun GroupSummaryRowCard(
         )
     }
 
-    PanguCard(
-        modifier = Modifier
-            .fillMaxWidth()
-            .testTag("group_card_${group.id}"),
-        onClick = onClick
-    ) {
+    val cardContent: @Composable () -> Unit = {
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Surface(
-                shape = CircleShape,
-                color = MaterialTheme.colorScheme.primaryContainer,
-                modifier = Modifier.size(46.dp)
+                shape = RoundedCornerShape(17.dp),
+                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = if (isGlass) 0.82f else 1f),
+                modifier = Modifier.size(48.dp)
             ) {
                 Box(contentAlignment = Alignment.Center) {
                     Icon(
@@ -583,7 +579,8 @@ private fun GroupSummaryRowCard(
                 Text(
                     text = group.name,
                     style = MaterialTheme.typography.titleMedium,
-                    color = MaterialTheme.colorScheme.onSurface
+                    color = MaterialTheme.colorScheme.onSurface,
+                    fontWeight = FontWeight.SemiBold
                 )
                 Text(
                     text = "${MonthlyRolloverManager.formatCycleLabel(group.activeCycleId)} • $memberCount members" +
@@ -594,18 +591,18 @@ private fun GroupSummaryRowCard(
             }
             Column(horizontalAlignment = Alignment.End) {
                 Surface(
-                    shape = RoundedCornerShape(10.dp),
-                    color = badgeBg
+                    shape = RoundedCornerShape(12.dp),
+                    color = badgeBg.copy(alpha = if (isGlass) 0.88f else 1f)
                 ) {
                     PanguAmountText(
                         text = PaiseFormatter.formatInr(myBalance, showPlusSign = true),
                         style = MaterialTheme.typography.titleSmall,
                         color = badgeFg,
                         fontWeight = FontWeight.Bold,
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
                     )
                 }
-                Spacer(Modifier.height(2.dp))
+                Spacer(Modifier.height(3.dp))
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(
                         text = statusLabel,
@@ -620,6 +617,29 @@ private fun GroupSummaryRowCard(
                     )
                 }
             }
+        }
+    }
+
+    if (isGlass) {
+        LiquidGlassSurface(
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("group_card_${group.id}"),
+            shape = RoundedCornerShape(25.dp),
+            elevation = 6.dp,
+            onClick = onClick,
+            contentPadding = 14.dp
+        ) {
+            cardContent()
+        }
+    } else {
+        PanguCard(
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("group_card_${group.id}"),
+            onClick = onClick
+        ) {
+            cardContent()
         }
     }
 }
