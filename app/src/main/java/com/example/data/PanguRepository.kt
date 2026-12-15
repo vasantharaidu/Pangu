@@ -501,6 +501,7 @@ class PanguRepository(
             balancesMap[selfMember.memberId] = 0L
 
             additionalMembers.forEach { m ->
+                validateMemberContacts(membersMap, m.email, m.phone)
                 val cleanId = m.memberId.ifBlank { "mem_${UUID.randomUUID().toString().take(8)}" }
                 val cleanMember = m.copy(memberId = cleanId, name = m.name.trim().ifBlank { "Member" })
                 membersMap[cleanId] = cleanMember.toMap()
