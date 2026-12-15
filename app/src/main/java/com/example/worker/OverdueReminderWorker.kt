@@ -120,9 +120,10 @@ class OverdueReminderWorker(
             if (e.code == FirebaseFirestoreException.Code.PERMISSION_DENIED ||
                 e.code == FirebaseFirestoreException.Code.UNAUTHENTICATED
             ) {
-                // These are not transient network failures. Record the reason and wait
-                // for the next periodic execution instead of consuming retry attempts.
-                Result.failure(workDataOf(
+                // These are not transient network failures. Finish this run with
+                // diagnostic output so the periodic request remains eligible for its
+                // next scheduled execution instead of entering an immediate retry loop.
+                Result.success(workDataOf(
                     "failure_type" to e.code.name,
                     "failure_message" to (e.message ?: "Firestore access denied").take(300)
                 ))
