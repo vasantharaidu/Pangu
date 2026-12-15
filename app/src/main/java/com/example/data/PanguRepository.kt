@@ -631,10 +631,19 @@ class PanguRepository(
         val uid = user.uid
         val groupRef = db.collection("groups").document(groupId)
         return try {
+            // Refresh Firebase Auth state before checking verification or reading the group.
+            // The cached user/token can lag immediately after email verification or account switch.
+            user.reload().await()
+            val refreshedUser = auth.currentUser
+                ?: throw IllegalStateException("Your sign-in session expired. Sign in again.")
+            refreshedUser.getIdToken(true).await()
+
             // Preserve a pre-existing manual member record when the signed-in account has
             // a verified matching email. If that does not apply, join as a new member.
             var linkedExisting = false
-            val email = if (user.isEmailVerified) normalizeMemberEmail(user.email.orEmpty()) else ""
+            val email = if (refreshedUser.isEmailVerified) {
+                normalizeMemberEmail(refreshedUser.email.orEmpty())
+            } else ""
             if (email.isNotBlank()) {
                 // Do not swallow Firestore errors here. A denied read/claim must not fall
                 // through to public join and create a second member beside the manual record.
