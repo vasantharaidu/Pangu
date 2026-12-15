@@ -28,7 +28,7 @@ android {
     targetSdk = 36
     versionCode = panguVersionCode
     versionName = panguVersionName
-    resValue("string", "app_name_versioned", "Pangu $panguVersionName")
+    manifestPlaceholders["appLabel"] = "Pangu $panguVersionName"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }
