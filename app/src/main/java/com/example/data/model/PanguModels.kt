@@ -75,6 +75,8 @@ data class PanguGroup(
     val currency: String = "INR",
     val createdBy: String = "",
     val memberUids: List<String> = emptyList(),
+    val activeMemberIds: List<String> = emptyList(),
+    val archived: Boolean = false,
     val members: Map<String, Map<String, Any>> = emptyMap(),
     val activeCycleId: String = MonthlyRolloverManager.currentCycleId(),
     val closedCycles: List<String> = emptyList(),
