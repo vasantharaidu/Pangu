@@ -123,6 +123,42 @@ object PanguIntentHelper {
     }
 
     /**
+     * Shares a group invite deep link through Android's native share sheet.
+     * Access is still granted only after the recipient signs in with a verified email
+     * already recorded on an active manual member entry in this group.
+     */
+    fun launchGroupInvite(context: Context, groupId: String, groupName: String, newTask: Boolean = false): Boolean {
+        if (!groupId.matches(Regex("^[A-Za-z0-9_-]{1,128}$"))) return false
+        val inviteLink = Uri.Builder()
+            .scheme("pangu")
+            .authority("join")
+            .appendQueryParameter("groupId", groupId)
+            .build()
+            .toString()
+        val message = buildString {
+            appendLine("You're invited to join the Pangu (பங்கு) group \"$groupName\".")
+            appendLine()
+            appendLine("Invite link: $inviteLink")
+            appendLine()
+            append("If you have been added as a member, install/open Pangu and sign in with the same verified email address registered by the group member.")
+        }
+        val intent = Intent(Intent.ACTION_SEND).apply {
+            type = "text/plain"
+            putExtra(Intent.EXTRA_SUBJECT, "Pangu group invite - $groupName")
+            putExtra(Intent.EXTRA_TEXT, message)
+            if (newTask) addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        return try {
+            context.startActivity(Intent.createChooser(intent, "Invite with").apply {
+                if (newTask) addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            })
+            true
+        } catch (_: ActivityNotFoundException) {
+            false
+        }
+    }
+
+    /**
      * Opens the user's installed email app with a prefilled message.
      * Android owns account selection and delivery; Pangu never sends email in the background.
      */
