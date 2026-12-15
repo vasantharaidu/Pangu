@@ -226,6 +226,7 @@ test("A group can be archived only when exactly one active member remains", asyn
       updatedAt: pastDate(),
     })
   );
+  await assertFails(aliceDb.collection("groups").doc("grp_single").delete());
 });
 
 test("Verified email can claim a manually added member without changing its member ID", async () => {
