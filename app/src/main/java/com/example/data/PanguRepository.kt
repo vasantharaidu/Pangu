@@ -601,6 +601,17 @@ class PanguRepository(
             val cleanReason = reason.trim().take(240)
             require(cleanReason.isNotBlank()) { "Please enter a reason for removing this member." }
 
+            val pendingSettlements = groupRef.collection("settlements")
+                .whereEqualTo("status", "PENDING_CONFIRMATION")
+                .get()
+                .await()
+            val hasPendingSettlement = pendingSettlements.documents.any { doc ->
+                doc.getString("fromMemberId") == memberId || doc.getString("toMemberId") == memberId
+            }
+            require(!hasPendingSettlement) {
+                "Cannot remove this member: a settlement is still awaiting confirmation."
+            }
+
             db.runTransaction { tx ->
                 val group = tx.get(groupRef).toObject(PanguGroup::class.java)
                     ?: throw IllegalStateException("Group not found")
@@ -614,17 +625,6 @@ class PanguRepository(
                 val balance = group.parsedMemberBalances()[memberId] ?: 0L
                 require(balance == 0L) {
                     "Cannot remove \${member.name}: settle their outstanding balance first (\${PaiseFormatter.formatInr(balance)})."
-                }
-
-                val pending = tx.get(
-                    groupRef.collection("settlements")
-                        .whereEqualTo("status", "PENDING_CONFIRMATION")
-                )
-                val hasPendingSettlement = pending.documents.any { doc ->
-                    doc.getString("fromMemberId") == memberId || doc.getString("toMemberId") == memberId
-                }
-                require(!hasPendingSettlement) {
-                    "Cannot remove \${member.name}: a settlement is still awaiting confirmation."
                 }
 
                 val updatedMember = rawMember.toMutableMap()
