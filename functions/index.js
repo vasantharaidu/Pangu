@@ -177,6 +177,8 @@ exports.claimGroupInvite = onCall({ region: "asia-south1" }, async (request) => 
   const token = String(request.data?.inviteToken || "");
   const name = String(request.data?.name || "").trim();
   const phone = normalizePhone(request.data?.phone);
+  const verifiedPhone = normalizePhone(request.auth.token.phone_number);
+  const phoneIsVerified = verifiedPhone.length >= 10 && verifiedPhone === phone;
   if (!email || email.length > 160 || !/^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(email)) {
     throw new HttpsError("failed-precondition", "A verified email address is required.");
   }
@@ -236,8 +238,29 @@ exports.claimGroupInvite = onCall({ region: "asia-south1" }, async (request) => 
       if (existing.uid && existing.uid !== uid) {
         throw new HttpsError("already-exists", "This member is already linked to another account.");
       }
+      const storedPhone = normalizePhone(existing.phone);
+      if (storedPhone && storedPhone !== phone) {
+        throw new HttpsError("failed-precondition", "The mobile number differs from the existing member record. Ask the group to update it after verifying ownership.");
+      }
+      if (!storedPhone) {
+        if (!phoneIsVerified) {
+          throw new HttpsError("failed-precondition", "Verify this mobile number with an OTP before adding it to your member record.");
+        }
+        const phoneUsed = activeEntries.some(
+          ([otherId, member]) => otherId !== memberId && normalizePhone(member.phone) === phone
+        );
+        if (phoneUsed) {
+          throw new HttpsError("already-exists", "This mobile number is already recorded for another member.");
+        }
+      }
       members[memberId] = { ...existing, uid, email, phone: existing.phone || phone };
     } else {
+      if (!phoneIsVerified) {
+        throw new HttpsError("failed-precondition", "Verify this mobile number with an OTP before creating a new group member.");
+      }
+      if (activeEntries.length >= 50) {
+        throw new HttpsError("resource-exhausted", "This group has reached the 50-member limit.");
+      }
       const phoneMatches = activeEntries.filter(
         ([, member]) => normalizePhone(member.phone) === phone
       );
