@@ -56,6 +56,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.work.WorkInfo
 import androidx.work.WorkManager
+import com.example.BuildConfig
 import com.example.R
 import com.example.data.PanguDiagnosticsTracker
 import com.example.data.PanguFirestoreProvider
