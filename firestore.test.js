@@ -293,6 +293,26 @@ test("Every active group member can add, edit, and remove roster members", async
   );
 });
 
+test("Group roster updates cannot remove the final active member", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const group = validGroupPayload([ALICE_UID]);
+  delete group.members[BOB_UID];
+  delete group.memberBalancesPaise[BOB_UID];
+  const groupRef = aliceDb.collection("groups").doc("grp_last_active");
+  await assertSucceeds(groupRef.set(group));
+
+  await assertFails(groupRef.update({
+    members: {
+      [ALICE_UID]: { ...group.members[ALICE_UID], active: false },
+    },
+    memberUids: [],
+    activeMemberIds: [],
+    memberEmails: [],
+    memberIdentityByEmail: {},
+    updatedAt: pastDate(),
+  }));
+});
+
 test("Verified email can claim a manually added member without changing its member ID", async () => {
   const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
   const verifiedDb = testEnv.authenticatedContext("manual_uid_001", {
