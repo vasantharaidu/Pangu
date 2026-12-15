@@ -30,6 +30,8 @@ function validGroupPayload(memberUids = [ALICE_UID, BOB_UID], createdBy = ALICE_
     currency: "INR",
     createdBy,
     memberUids,
+    activeMemberIds: memberUids,
+    archived: false,
     members: {
       [ALICE_UID]: { memberId: ALICE_UID, name: "Ananya", phone: "9876543210", upiId: "ananya@upi", uid: ALICE_UID, active: true },
       [BOB_UID]: { memberId: BOB_UID, name: "Karthik", phone: "9876501234", upiId: "karthik@okhdfcbank", uid: BOB_UID, active: true },
