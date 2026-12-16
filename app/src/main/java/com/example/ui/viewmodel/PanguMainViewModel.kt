@@ -492,6 +492,14 @@ class PanguMainViewModel(
         }
     }
 
+    fun sendSettlementReminder(groupId: String) {
+        viewModelScope.launch {
+            repository.sendSettlementReminder(groupId)
+                .onSuccess { count -> emitMessage("Settlement reminder posted for $count unsettled members") }
+                .onFailure { err -> emitMessage(err.message ?: "Failed to send settlement reminder") }
+        }
+    }
+
     fun updateTheme(theme: PanguColorTheme) {
         viewModelScope.launch {
             preferencesRepository.setTheme(theme)

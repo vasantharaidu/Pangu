@@ -34,7 +34,6 @@ import com.google.firebase.firestore.FirebaseFirestoreException
 import com.google.firebase.auth.auth
 import java.util.Calendar
 import java.util.concurrent.TimeUnit
-import kotlin.math.abs
 
 /**
  * Periodic WorkManager worker that inspects overdue unpaid group balances (respecting user
@@ -83,33 +82,62 @@ class OverdueReminderWorker(
                 val debts = SettlementEngine.simplifyDebts(balances)
                 val openings = group.parsedOpeningBalances(group.activeCycleId)
 
-                val targetDebt = debts.firstOrNull { it.toMemberId == currentMemberId }
-                    ?: continue
+                val debtsToPay = debts.filter { it.fromMemberId == currentMemberId }
+                val debtsToReceive = debts.filter { it.toMemberId == currentMemberId }
+                if (debtsToPay.isEmpty() && debtsToReceive.isEmpty()) continue
 
-                val debtor = membersById[targetDebt.fromMemberId] ?: continue
-                val receiver = membersById[targetDebt.toMemberId] ?: continue
-                val debtorOpening = openings[debtor.memberId] ?: 0L
-                val debtorClosing = balances[debtor.memberId] ?: -targetDebt.amountPaise
-                val monthDelta = debtorClosing - debtorOpening
+                val payablePaise = debtsToPay.sumOf { it.amountPaise }
+                val receivablePaise = debtsToReceive.sumOf { it.amountPaise }
+                val reminderLines = buildList {
+                    debtsToPay.forEach { debt ->
+                        val receiver = membersById[debt.toMemberId] ?: return@forEach
+                        add("You need to pay ${PaiseFormatter.formatInr(debt.amountPaise)} to ${receiver.name}.")
+                    }
+                    debtsToReceive.forEach { debt ->
+                        val debtor = membersById[debt.fromMemberId] ?: return@forEach
+                        add("You are due to receive ${PaiseFormatter.formatInr(debt.amountPaise)} from ${debtor.name}.")
+                    }
+                }
+                if (reminderLines.isEmpty()) continue
 
-                val reminderText = PanguIntentHelper.buildWhatsAppReminderText(
-                    groupName = group.name,
-                    cycleId = group.activeCycleId,
-                    debtorName = debtor.name,
-                    receiverName = receiver.name,
-                    carriedForwardPaise = debtorOpening,
-                    currentMonthDeltaPaise = monthDelta,
-                    netPayablePaise = abs(targetDebt.amountPaise),
-                    receiverUpiId = receiver.upiId
-                )
+                // WorkManager is device-local: personalize this notification for the
+                // signed-in member instead of notifying the creditor with a generic
+                // "debtor owes you" message as though it were a payment reminder.
+                val summary = buildString {
+                    if (payablePaise > 0L) append("Pay ${PaiseFormatter.formatInr(payablePaise)}")
+                    if (payablePaise > 0L && receivablePaise > 0L) append(" • ")
+                    if (receivablePaise > 0L) append("Receive ${PaiseFormatter.formatInr(receivablePaise)}")
+                }
+                val reminderText = "Settlement summary • ${group.name} • ${group.activeCycleId}\n" +
+                    reminderLines.joinToString("\n")
+
+                // Only a creditor can use the WhatsApp shortcut to nudge a debtor.
+                // A debtor's own reminder never suggests messaging the person they owe.
+                val receivableDebt = debtsToReceive.firstOrNull()
+                val debtor = receivableDebt?.let { membersById[it.fromMemberId] }
+                val receiver = receivableDebt?.let { membersById[it.toMemberId] }
+                val whatsappText = if (receivableDebt != null && debtor != null && receiver != null) {
+                    val debtorOpening = openings[debtor.memberId] ?: 0L
+                    val debtorClosing = balances[debtor.memberId] ?: -receivableDebt.amountPaise
+                    PanguIntentHelper.buildWhatsAppReminderText(
+                        groupName = group.name,
+                        cycleId = group.activeCycleId,
+                        debtorName = debtor.name,
+                        receiverName = receiver.name,
+                        carriedForwardPaise = debtorOpening,
+                        currentMonthDeltaPaise = debtorClosing - debtorOpening,
+                        netPayablePaise = receivableDebt.amountPaise,
+                        receiverUpiId = receiver.upiId
+                    )
+                } else null
 
                 postOverdueNotification(
                     notificationId = (group.id.hashCode() and 0x7FFFFFFF),
                     groupName = group.name,
-                    debtorName = debtor.name,
-                    debtorPhone = debtor.phone,
-                    amountPaise = targetDebt.amountPaise,
-                    reminderText = reminderText
+                    summary = summary,
+                    reminderText = reminderText,
+                    whatsappPhone = debtor?.phone?.takeIf { whatsappText != null && it.isNotBlank() },
+                    whatsappMessage = whatsappText
                 )
                 posted++
                 if (posted >= 3) break
@@ -139,10 +167,10 @@ class OverdueReminderWorker(
     private fun postOverdueNotification(
         notificationId: Int,
         groupName: String,
-        debtorName: String,
-        debtorPhone: String,
-        amountPaise: Long,
-        reminderText: String
+        summary: String,
+        reminderText: String,
+        whatsappPhone: String?,
+        whatsappMessage: String?
     ) {
         ensureNotificationChannel(applicationContext)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
@@ -165,32 +193,33 @@ class OverdueReminderWorker(
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
-        val whatsAppActionIntent = Intent(applicationContext, ReminderWhatsAppActionReceiver::class.java).apply {
-            putExtra(ReminderWhatsAppActionReceiver.EXTRA_NOTIFICATION_ID, notificationId)
-            putExtra(ReminderWhatsAppActionReceiver.EXTRA_PHONE, debtorPhone)
-            putExtra(ReminderWhatsAppActionReceiver.EXTRA_MESSAGE, reminderText)
-        }
-        val whatsAppPendingIntent = PendingIntent.getBroadcast(
-            applicationContext,
-            notificationId + 1000,
-            whatsAppActionIntent,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-        )
+        val whatsAppPendingIntent = if (!whatsappPhone.isNullOrBlank() && !whatsappMessage.isNullOrBlank()) {
+            val whatsAppActionIntent = Intent(applicationContext, ReminderWhatsAppActionReceiver::class.java).apply {
+                putExtra(ReminderWhatsAppActionReceiver.EXTRA_NOTIFICATION_ID, notificationId)
+                putExtra(ReminderWhatsAppActionReceiver.EXTRA_PHONE, whatsappPhone)
+                putExtra(ReminderWhatsAppActionReceiver.EXTRA_MESSAGE, whatsappMessage)
+            }
+            PendingIntent.getBroadcast(
+                applicationContext,
+                notificationId + 1000,
+                whatsAppActionIntent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+        } else null
 
-        val formattedAmount = PaiseFormatter.formatInr(amountPaise)
         val notification = NotificationCompat.Builder(applicationContext, CHANNEL_ID)
             .setSmallIcon(R.mipmap.ic_launcher)
             .setContentTitle("Pangu • $groupName")
-            .setContentText("$debtorName has an unpaid balance of $formattedAmount")
+            .setContentText(summary)
             .setStyle(NotificationCompat.BigTextStyle().bigText(reminderText))
             .setPriority(NotificationCompat.PRIORITY_DEFAULT)
             .setAutoCancel(true)
             .setContentIntent(contentPendingIntent)
-            .addAction(
-                0,
-                "Remind on WhatsApp",
-                whatsAppPendingIntent
-            )
+            .apply {
+                if (whatsAppPendingIntent != null) {
+                    addAction(0, "Remind on WhatsApp", whatsAppPendingIntent)
+                }
+            }
             .build()
 
         NotificationManagerCompat.from(applicationContext).notify(notificationId, notification)

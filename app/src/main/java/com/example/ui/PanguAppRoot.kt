@@ -462,6 +462,9 @@ private fun AuthenticatedPanguShell(
                             onSendMessage = { body ->
                                 viewModel.sendChatMessage(detail.group.id, body)
                             },
+                            onSendSettlementReminder = {
+                                viewModel.sendSettlementReminder(detail.group.id)
+                            },
                             onCreateInvite = {
                                 viewModel.createSecureGroupInvite(detail.group.id) { inviteLink ->
                                     val launched = PanguIntentHelper.launchGroupInviteLink(
