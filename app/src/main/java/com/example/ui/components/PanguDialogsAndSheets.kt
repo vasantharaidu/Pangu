@@ -426,6 +426,7 @@ fun ExpenseEditorSheet(
     members: List<GroupMember>,
     existingExpense: PanguExpense? = null,
     defaultPaidByMemberId: String,
+    initialExpenseDateMillis: Long = System.currentTimeMillis(),
     onDismiss: () -> Unit,
     onSave: (
         title: String,
@@ -454,11 +455,11 @@ fun ExpenseEditorSheet(
     var notes by remember { mutableStateOf(existingExpense?.notes.orEmpty()) }
     var reason by remember { mutableStateOf("") }
     val context = LocalContext.current
-    var expenseDateMillis by remember {
+    var expenseDateMillis by remember(existingExpense, initialExpenseDateMillis) {
         mutableStateOf(
             existingExpense?.expenseDateMillis
                 ?: existingExpense?.createdAt?.toDate()?.time
-                ?: System.currentTimeMillis()
+                ?: initialExpenseDateMillis
         )
     }
 
