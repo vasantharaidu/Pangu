@@ -33,7 +33,10 @@ recovery, and realistic integration tests are implemented.
 Firebase public signing keys and the short-lived Google OAuth access token are now cached
 in the Worker isolate when Cloudflare reuses it. This is a best-effort optimization only:
 isolates can be restarted, and cold invocations still perform authentication work. It does
-not increase the Free-plan CPU or subrequest limits.
+not increase the Free-plan CPU or subrequest limits. Cloudflare Free also allows only 10 ms
+CPU per invocation; cryptographic token verification/signing can be CPU-intensive, so cold
+and warm CPU usage must be measured on a deployed test Worker before any rollout. The current
+code is not certified to stay within that CPU ceiling.
 
 No paid Cloudflare plan, paid add-on, or usage-based product should be enabled for this project.
 Before connecting Android, redesign dispatch into bounded batches that stay within Free-plan
