@@ -495,7 +495,7 @@ class PanguMainViewModel(
     fun sendSettlementReminder(groupId: String) {
         viewModelScope.launch {
             repository.sendSettlementReminder(groupId)
-                .onSuccess { count -> emitMessage("Settlement reminder posted for $count unsettled members") }
+                .onSuccess { count -> emitMessage("Reminder message posted to the group chat for $count unsettled members. Push notifications are not connected yet.") }
                 .onFailure { err -> emitMessage(err.message ?: "Failed to send settlement reminder") }
         }
     }
