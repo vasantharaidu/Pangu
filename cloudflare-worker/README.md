@@ -10,6 +10,7 @@ This is an **undeployed proof of concept** for sending group settlement push not
 - Cloudflare Worker is only a potential trusted HTTP sender.
 - The Worker independently verifies the Firebase ID token, reads the stored reminder and group through Firestore REST, recomputes unsettled members from `memberBalancesPaise`, loads their registered FCM tokens, and sends FCM HTTP v1 messages.
 - The sender is excluded. Settled members are excluded because recipients are derived from the current outstanding balances, not from caller-supplied recipient IDs.
+- Before sending, the Worker creates a Firestore dispatch record at `groups/{groupId}/reminderDispatches/{messageId}` using a create-only precondition. Repeated or concurrent requests for the same message are rejected with HTTP 409.
 
 ## Important: not connected or deployed
 
@@ -48,13 +49,20 @@ The message must already exist at `groups/{groupId}/messages/{messageId}`, be au
 ## Test and rollout gaps before production
 
 1. Add request throttling and per-group/user rate limits.
-2. Add Firestore-backed idempotency/dispatch records to prevent duplicate sends on retries.
+2. Improve dispatch recovery and reporting. The current create-only claim is deliberately at-most-once: if the Worker stops after claiming but before all FCM sends finish, the same message cannot be retried automatically. Add an operator-safe recovery workflow before production.
 3. Add pagination for large FCM token collections and cleanup of invalid tokens.
 4. Add a robust allowlist for the Worker route and strict request-size limits.
 5. Add integration tests against Firebase emulators or a dedicated test project.
 6. Confirm FCM Android notification channel behavior and app notification permissions.
 7. Decide whether the Worker replaces the existing Cloud Function or remains a fallback. Never run both for one message.
 8. Configure Cloudflare secrets and deploy only after explicit approval.
+
+## Delivery semantics
+
+- The dispatch claim is created only after the group, message, active membership, outstanding balances, recipients, and notification tokens have been validated.
+- A second request for the same message returns HTTP 409 and does not send again.
+- The claim is fail-closed. If a Worker execution fails after the claim is created, the record remains `DISPATCH_STARTED`; this avoids duplicate pushes but may leave a partially delivered reminder. Do not automatically delete these records or retry the same message until a recovery process is implemented.
+- The Worker still remains an undeployed proof of concept. This change does not connect Android, configure secrets, or enable any production notification sender.
 
 ## Local checks
 
