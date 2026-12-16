@@ -668,7 +668,6 @@ class PanguRepository(
                 refreshedUser.email.orEmpty().trim().take(160)
             } else ""
             val email = normalizeMemberEmail(exactAuthEmail)
-            var rosterReadDenied = false
             if (email.isNotBlank()) {
                 // Existing manual members must be linked to their original Member ID.
                 // A new invitee whose email is not on the roster is intentionally unable
@@ -706,7 +705,6 @@ class PanguRepository(
                     }.await()
                 } catch (error: FirebaseFirestoreException) {
                     if (error.code == FirebaseFirestoreException.Code.PERMISSION_DENIED) {
-                        rosterReadDenied = true
                     } else {
                         throw error
                     }
