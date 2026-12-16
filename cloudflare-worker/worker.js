@@ -250,18 +250,24 @@ export default {
       if (debts.length === 0) return jsonResponse({ sent: 0, skipped: true, reason: "No outstanding balances." });
       const unsettledMemberIds = new Set(debts.flatMap((debt) => [debt.fromMemberId, debt.toMemberId]));
       const members = group.members || {};
+      const activeGroupUids = new Set(group.memberUids || []);
       const recipientUids = [...new Set([...unsettledMemberIds]
         .map((memberId) => members[memberId])
         .filter((member) => member && member.active !== false)
         .map((member) => member.uid)
-        .filter((recipientUid) => typeof recipientUid === "string" && recipientUid && recipientUid !== uid))];
+        .filter((recipientUid) =>
+          typeof recipientUid === "string" &&
+          recipientUid &&
+          recipientUid !== uid &&
+          activeGroupUids.has(recipientUid)
+        ))];
       if (recipientUids.length === 0) return jsonResponse({ sent: 0, skipped: true, reason: "No other unsettled members have linked accounts." });
 
       const title = `${String(group.name || "Pangu group")} settlement reminder`;
       const notificationBody = "Your group has an outstanding settlement. Open Pangu to view your payable or receivable amount.";
       const tokens = [];
       for (const recipientUid of recipientUids) {
-        const listUrl = `${root}/users/${recipientUid}/fcm_tokens?pageSize=100`;
+        const listUrl = `${root}/users/${encodeURIComponent(recipientUid)}/fcm_tokens?pageSize=100`;
         const tokenList = await firestoreList(listUrl, accessToken);
         for (const document of tokenList.documents || []) {
           const fields = firestoreFields(document.fields);
