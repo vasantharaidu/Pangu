@@ -196,6 +196,52 @@ test("Groups enforce memberUids query alignment and block outsiders", async () =
 });
 
 // Reusable group-link join regression coverage.
+test("Verified email matching an existing manual member cannot create a duplicate public-join member", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const charlieDb = testEnv.authenticatedContext(CHARLIE_UID, {
+    name: "Charlie",
+    email: "manual@example.com",
+    email_verified: true,
+  }).firestore();
+  const group = validGroupPayload();
+  group.members.manual_member = {
+    memberId: "manual_member",
+    name: "Charlie",
+    phone: "9876500000",
+    email: "manual@example.com",
+    upiId: "",
+    uid: "",
+    active: true,
+  };
+  group.activeMemberIds.push("manual_member");
+  group.memberEmails = ["manual@example.com"];
+  group.memberIdentityByEmail = {
+    "manual@example.com": { memberId: "manual_member", uid: "" },
+  };
+  group.memberBalancesPaise.manual_member = 0;
+  const groupRef = aliceDb.collection("groups").doc("grp_public_join_existing_email");
+  await assertSucceeds(groupRef.set(group));
+
+  // The matching verified email can read and must preserve the existing Member ID.
+  await assertSucceeds(charlieDb.collection("groups").doc("grp_public_join_existing_email").get());
+  await assertFails(charlieDb.collection("groups").doc("grp_public_join_existing_email").update({
+    "members.mem_duplicate": {
+      memberId: "mem_duplicate",
+      name: "Charlie Duplicate",
+      phone: "",
+      email: "",
+      upiId: "",
+      uid: CHARLIE_UID,
+      active: true,
+    },
+    memberUids: [...group.memberUids, CHARLIE_UID],
+    activeMemberIds: [...group.activeMemberIds, "mem_duplicate"],
+    "memberBalancesPaise.mem_duplicate": 0,
+    lastJoinedMemberId: "mem_duplicate",
+    updatedAt: pastDate(),
+  }));
+});
+
 test("Anyone with a permanent group link can join without reading private group data", async () => {
   const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
   const charlieDb = testEnv.authenticatedContext(CHARLIE_UID, {
