@@ -163,6 +163,49 @@ async function firestoreList(url, accessToken) {
   return response.json();
 }
 
+async function claimReminderDispatch(root, groupId, messageId, uid, accessToken) {
+  const documentPath = `groups/${encodeURIComponent(groupId)}/reminderDispatches/${encodeURIComponent(messageId)}`;
+  const url = `${root}/${documentPath}?currentDocument.exists=false`;
+  const response = await fetch(url, {
+    method: "PATCH",
+    headers: {
+      authorization: `Bearer ${accessToken}`,
+      "content-type": "application/json",
+    },
+    body: JSON.stringify({
+      fields: {
+        requesterUid: { stringValue: uid },
+        messageId: { stringValue: messageId },
+        status: { stringValue: "DISPATCH_STARTED" },
+        createdAt: { timestampValue: new Date().toISOString() },
+      },
+    }),
+  });
+  if (response.status === 409) return false;
+  if (!response.ok) throw new Error(`Unable to claim reminder dispatch (${response.status}).`);
+  return true;
+}
+
+async function completeReminderDispatch(root, groupId, messageId, sent, failed, accessToken) {
+  const documentPath = `groups/${encodeURIComponent(groupId)}/reminderDispatches/${encodeURIComponent(messageId)}`;
+  const url = `${root}/${documentPath}?updateMask.fieldPaths=status&updateMask.fieldPaths=sent&updateMask.fieldPaths=failed`;
+  const response = await fetch(url, {
+    method: "PATCH",
+    headers: {
+      authorization: `Bearer ${accessToken}`,
+      "content-type": "application/json",
+    },
+    body: JSON.stringify({
+      fields: {
+        status: { stringValue: "COMPLETED" },
+        sent: { integerValue: String(sent) },
+        failed: { integerValue: String(failed) },
+      },
+    }),
+  });
+  if (!response.ok) throw new Error(`Unable to record reminder dispatch result (${response.status}).`);
+}
+
 async function sendFcm(accessToken, projectId, token, title, body, data) {
   const response = await fetch(
     `https://fcm.googleapis.com/v1/projects/${projectId}/messages:send`,
@@ -203,15 +246,22 @@ export default {
       return jsonResponse({ error: "Not found." }, 404);
     }
     if (request.method !== "POST") return jsonResponse({ error: "Method not allowed." }, 405);
+    const declaredLength = Number(request.headers.get("content-length") || 0);
+    if (declaredLength > 4096) return jsonResponse({ error: "Request body is too large." }, 413);
     const authorization = request.headers.get("authorization") || "";
     const token = authorization.startsWith("Bearer ") ? authorization.slice(7) : "";
     if (!token) return jsonResponse({ error: "Authentication required." }, 401);
 
     let body;
     try {
-      body = await request.json();
+      const rawBody = await request.text();
+      if (rawBody.length > 4096) return jsonResponse({ error: "Request body is too large." }, 413);
+      body = JSON.parse(rawBody);
     } catch {
-      return jsonResponse({ error: "A JSON request body is required." }, 400);
+      return jsonResponse({ error: "A valid JSON request body is required." }, 400);
+    }
+    if (!body || typeof body !== "object" || Array.isArray(body)) {
+      return jsonResponse({ error: "A JSON object is required." }, 400);
     }
     const groupId = String(body.groupId || "");
     const messageId = String(body.messageId || "");
@@ -277,6 +327,17 @@ export default {
         }
       }
 
+      if (tokens.length === 0) {
+        return jsonResponse({ sent: 0, failed: 0, recipients: recipientUids.length, tokenCount: 0, skipped: true, reason: "No registered notification tokens." });
+      }
+
+      // Claim once per stored reminder message. The create-only precondition makes
+      // concurrent/retried requests fail closed instead of delivering duplicates.
+      const claimed = await claimReminderDispatch(root, groupId, messageId, uid, accessToken);
+      if (!claimed) {
+        return jsonResponse({ error: "This reminder has already been dispatched or attempted." }, 409);
+      }
+
       let sent = 0;
       let failed = 0;
       for (let index = 0; index < tokens.length; index += FCM_BATCH_SIZE) {
@@ -293,6 +354,7 @@ export default {
         // Invalid token cleanup is intentionally omitted from this first POC.
         void results;
       }
+      await completeReminderDispatch(root, groupId, messageId, sent, failed, accessToken);
       return jsonResponse({ sent, failed, recipients: recipientUids.length, tokenCount: tokens.length });
     } catch (error) {
       return jsonResponse({ error: error instanceof Error ? error.message : "Reminder dispatch failed." }, 500);
