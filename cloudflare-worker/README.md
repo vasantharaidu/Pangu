@@ -20,9 +20,15 @@ account-wide where specified and can change; check the official limits page befo
 https://developers.cloudflare.com/workers/platform/limits/
 
 This Worker performs one FCM HTTP v1 request per device token and reads token subcollections
-per recipient. A group with many linked members or multiple devices can exceed the 50-subrequest
-limit in a single invocation. The current proof of concept is therefore **not ready for
-production**, even though caching below reduces repeated authentication work.
+per recipient. To keep a cold invocation below the 50-subrequest ceiling, the prototype now
+fails closed before dispatch when there are more than 20 unsettled recipients or more than
+20 registered device tokens in total. Within those caps, the expected worst-case outbound
+request count is 46: up to two authentication requests, two Firestore document reads, 20
+recipient token-list reads, one dispatch claim, 20 FCM sends, and one completion update.
+These are deliberate safety caps, not a guarantee of delivery for larger groups. Oversized
+groups receive no push from this Worker and must continue to use the in-app group message.
+The Worker remains **not ready for production** until bounded multi-invocation dispatch,
+recovery, and realistic integration tests are implemented.
 
 Firebase public signing keys and the short-lived Google OAuth access token are now cached
 in the Worker isolate when Cloudflare reuses it. This is a best-effort optimization only:
@@ -73,7 +79,7 @@ The message must already exist at `groups/{groupId}/messages/{messageId}`, be au
 
 1. Add request throttling and per-group/user rate limits.
 2. Improve dispatch recovery and reporting. The current create-only claim is deliberately at-most-once: if the Worker stops after claiming but before all FCM sends finish, the same message cannot be retried automatically. Add an operator-safe recovery workflow before production.
-3. Add pagination for large FCM token collections and cleanup of invalid tokens.
+3. Add safe continuation/pagination for larger groups and device-token collections, plus cleanup of invalid tokens. Current hard caps intentionally skip oversized dispatches rather than risk exceeding the Free subrequest limit.
 4. Add a robust allowlist for the Worker route and strict request-size limits.
 5. Add integration tests against Firebase emulators or a dedicated test project.
 6. Confirm FCM Android notification channel behavior and app notification permissions.
