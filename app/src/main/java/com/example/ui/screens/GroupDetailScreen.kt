@@ -1112,8 +1112,12 @@ private fun buildGroupCycleEmailReport(detail: GroupDetailState): String {
         appendLine("Cycle: ${MonthlyRolloverManager.formatCycleLabel(detail.viewingCycleId)} (${detail.viewingCycleId})")
         appendLine("Generated: ${java.text.SimpleDateFormat("dd MMM yyyy, hh:mm a", java.util.Locale.getDefault()).format(java.util.Date())}")
         appendLine()
+        val postedExpenses = PanguReportExporter.postedExpenseTotalPaise(detail.cycleExpenses)
+        val lateExpensesTotal = PanguReportExporter.lateExpenseTotalPaise(detail.cycleExpenses)
         appendLine("GROUP SUMMARY")
-        appendLine("Total expenses: ${money(detail.cycleSummary.totalSpendPaise)}")
+        appendLine("Regular expenses: ${money(postedExpenses - lateExpensesTotal)}")
+        appendLine("Late expenses posted this month: ${money(lateExpensesTotal)}")
+        appendLine("Total posted expenses: ${money(postedExpenses)}")
         appendLine("Confirmed settlements: ${money(detail.cycleSummary.totalConfirmedSettlementsPaise)}")
         appendLine()
         appendLine("EXPENSE DETAILS")
@@ -1155,6 +1159,16 @@ private fun buildGroupCycleEmailReport(detail: GroupDetailState): String {
             appendLine("   Closing: ${money(breakdown.closingPaise)}")
         }
         appendLine()
+        appendLine("MONTHLY CARRY-FORWARD")
+        appendLine("Opening balances from ${MonthlyRolloverManager.formatCycleLabel(MonthlyRolloverManager.previousCycleId(detail.viewingCycleId))}:")
+        detail.cycleSummary.breakdowns.values.sortedBy { memberName(it.memberId).lowercase() }.forEach { row ->
+            appendLine("   ${memberName(row.memberId)}: ${money(row.openingPaise)}")
+        }
+        appendLine("Closing balances to ${MonthlyRolloverManager.formatCycleLabel(MonthlyRolloverManager.nextCycleId(detail.viewingCycleId))}:")
+        detail.cycleSummary.breakdowns.values.sortedBy { memberName(it.memberId).lowercase() }.forEach { row ->
+            appendLine("   ${memberName(row.memberId)}: ${money(row.closingPaise)}")
+        }
+        appendLine()
         appendLine("ADJUSTMENTS / CARRY-FORWARD")
         if (detail.cycleAdjustments.isEmpty()) appendLine("No ledger adjustments for this cycle.")
         detail.cycleAdjustments.forEachIndexed { index, adjustment ->
@@ -1164,6 +1178,17 @@ private fun buildGroupCycleEmailReport(detail: GroupDetailState): String {
             adjustment.parsedMemberDeltasPaise().toList().sortedBy { memberName(it.first).lowercase() }.forEach { (memberId, delta) ->
                 appendLine("   ${memberName(memberId)}: ${money(delta)}")
             }
+        }
+        appendLine()
+        appendLine("ACTIVITY / AUDIT HISTORY")
+        val cycleAudit = detail.auditLogs.filter { it.cycleId == detail.viewingCycleId }.sortedBy { it.timestamp?.toDate()?.time ?: 0L }
+        if (cycleAudit.isEmpty()) appendLine("No activity log entries for this month.")
+        cycleAudit.forEach { log ->
+            val timestamp = log.timestamp?.toDate()?.let { java.text.SimpleDateFormat("dd MMM yyyy, hh:mm a", java.util.Locale.getDefault()).format(it) }.orEmpty()
+            appendLine("$timestamp | ${log.actionType} | ${log.actorName} | ${log.targetLabel}")
+            if (log.reason.isNotBlank()) appendLine("   Reason: ${log.reason}")
+            if (log.beforeState.isNotEmpty()) appendLine("   Before: ${log.beforeState}")
+            if (log.afterState.isNotEmpty()) appendLine("   After: ${log.afterState}")
         }
         appendLine()
         appendLine("This report is generated from the Pangu group ledger for review by all members. Please report any discrepancy to the group members. A settlement is considered complete only after it is confirmed in Pangu.")
