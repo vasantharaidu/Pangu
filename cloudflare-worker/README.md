@@ -24,7 +24,9 @@ per recipient. To keep a cold invocation below the 50-subrequest ceiling, the pr
 fails closed before dispatch when there are more than 20 unsettled recipients or more than
 20 registered device tokens in total. Within those caps, the expected worst-case outbound
 request count is 46: up to two authentication requests, two Firestore document reads, 20
-recipient token-list reads, one dispatch claim, 20 FCM sends, and one completion update.
+recipient token-list reads, one dispatch claim, 20 FCM sends, and one completion update. The
+Worker also rejects any token-list response with a `nextPageToken` before creating the dispatch
+claim or sending notifications; later Firestore pages are not silently ignored.
 These are deliberate safety caps, not a guarantee of delivery for larger groups. Oversized
 groups receive no push from this Worker and must continue to use the in-app group message.
 The Worker remains **not ready for production** until bounded multi-invocation dispatch,
@@ -82,7 +84,7 @@ The message must already exist at `groups/{groupId}/messages/{messageId}`, be au
 
 1. Add request throttling and per-group/user rate limits.
 2. Improve dispatch recovery and reporting. The current create-only claim is deliberately at-most-once: if the Worker stops after claiming but before all FCM sends finish, the same message cannot be retried automatically. Add an operator-safe recovery workflow before production.
-3. Add safe continuation/pagination for larger groups and device-token collections, plus cleanup of invalid tokens. Current hard caps intentionally skip oversized dispatches rather than risk exceeding the Free subrequest limit.
+3. Implement safe continuation/pagination for larger groups and device-token collections, plus cleanup of invalid tokens. The current POC detects additional Firestore token pages and fails closed before sending; current hard caps intentionally skip oversized dispatches rather than risk exceeding the Free subrequest limit.
 4. Add a robust allowlist for the Worker route and strict request-size limits.
 5. Add integration tests against Firebase emulators or a dedicated test project.
 6. Confirm FCM Android notification channel behavior and app notification permissions.
