@@ -34,7 +34,6 @@ import com.google.firebase.firestore.FirebaseFirestoreException
 import com.google.firebase.auth.auth
 import java.util.Calendar
 import java.util.concurrent.TimeUnit
-import kotlin.math.abs
 
 /**
  * Periodic WorkManager worker that inspects overdue unpaid group balances (respecting user
