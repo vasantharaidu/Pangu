@@ -48,13 +48,6 @@ function firestoreFields(fields = {}) {
   return Object.fromEntries(Object.entries(fields).map(([key, value]) => [key, firestoreValue(value)]));
 }
 
-function toFirestoreValue(value) {
-  if (typeof value === "string") return { stringValue: value };
-  if (typeof value === "number") return { integerValue: String(Math.trunc(value)) };
-  if (typeof value === "boolean") return { booleanValue: value };
-  return { nullValue: null };
-}
-
 export function simplifyDebts(balances) {
   const values = Object.entries(balances || {}).map(([memberId, amount]) => ({
     memberId,
@@ -97,7 +90,8 @@ async function verifyFirebaseIdToken(token, projectId) {
     claims.aud !== projectId ||
     claims.iss !== `https://securetoken.google.com/${projectId}` ||
     typeof claims.sub !== "string" || claims.sub.length === 0 ||
-    claims.exp <= now || claims.iat > now + 60
+    typeof claims.exp !== "number" || claims.exp <= now ||
+    typeof claims.iat !== "number" || claims.iat > now + 60
   ) throw new Error("Firebase ID token claims are invalid or expired.");
 
   const keyResponse = await fetch(FIREBASE_ID_TOKEN_KEYS_URL);
@@ -205,6 +199,9 @@ function jsonResponse(body, status = 200) {
 
 export default {
   async fetch(request, env) {
+    if (new URL(request.url).pathname !== "/notify-group-message") {
+      return jsonResponse({ error: "Not found." }, 404);
+    }
     if (request.method !== "POST") return jsonResponse({ error: "Method not allowed." }, 405);
     const authorization = request.headers.get("authorization") || "";
     const token = authorization.startsWith("Bearer ") ? authorization.slice(7) : "";
