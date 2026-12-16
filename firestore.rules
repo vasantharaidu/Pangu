@@ -119,7 +119,7 @@ service cloud.firestore {
              incoming().memberIdentityByEmail[normalizedEmail].uid == request.auth.uid &&
              incoming().memberIdentityByEmail[normalizedEmail].memberId == existing().memberIdentityByEmail[normalizedEmail].memberId &&
              incoming().members[existing().memberIdentityByEmail[normalizedEmail].memberId].uid == request.auth.uid &&
-             incoming().members[existing().memberIdentityByEmail[normalizedEmail].memberId].email == request.auth.token.email &&
+             incoming().members[existing().memberIdentityByEmail[normalizedEmail].memberId].email.lower() == normalizedEmail &&
              request.auth.uid in incoming().memberUids &&
              incoming().diff(existing()).affectedKeys().hasOnly([
                'members', 'memberUids', 'memberEmails', 'memberIdentityByEmail', 'updatedAt'
