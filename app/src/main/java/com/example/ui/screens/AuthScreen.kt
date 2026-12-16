@@ -37,7 +37,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -58,7 +57,6 @@ import androidx.compose.ui.unit.dp
 import androidx.credentials.CredentialManager
 import com.example.R
 import com.google.firebase.auth.FirebaseUser
-import com.example.auth.attemptAutoSignIn
 import com.example.auth.onGoogleSignInClicked
 import com.example.ui.theme.LiquidGlassSurface
 import com.example.ui.theme.LocalPanguLayout
@@ -78,16 +76,11 @@ fun AuthScreen(
     var isLoading by remember { mutableStateOf(false) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
 
-    LaunchedEffect(Unit) {
-        attemptAutoSignIn(
-            context = context,
-            credentialManager = credentialManager,
-            onAuthSuccess = onAuthSuccess,
-            onUnauthenticated = { /* Wait for interactive button tap */ },
-            scope = scope
-        )
-    }
-
+    // Do not launch an automatic Credential Manager selector here.
+    // The user starts Google sign-in explicitly from the button below.
+    // This prevents an auto request racing with the interactive selector
+    // during sign-out/sign-in transitions.
+    
     val rootModifier = if (isGlass) {
         Modifier.fillMaxSize()
     } else {
