@@ -108,18 +108,18 @@ service cloud.firestore {
 
     function canClaimManualMember() {
       let normalizedEmail = request.auth.token.email.lower();
-      let memberId = existing().memberIdentityByEmail[normalizedEmail].memberId;
       return isSignedIn() &&
              ('email_verified' in request.auth.token) && request.auth.token.email_verified == true &&
              ('email' in request.auth.token) &&
              ('memberIdentityByEmail' in existing()) &&
              ('memberEmails' in existing()) &&
              normalizedEmail in existing().memberEmails &&
+             normalizedEmail in existing().memberIdentityByEmail &&
              existing().memberIdentityByEmail[normalizedEmail].uid == '' &&
              incoming().memberIdentityByEmail[normalizedEmail].uid == request.auth.uid &&
-             incoming().memberIdentityByEmail[normalizedEmail].memberId == memberId &&
-             incoming().members[memberId].uid == request.auth.uid &&
-             incoming().members[memberId].email == request.auth.token.email &&
+             incoming().memberIdentityByEmail[normalizedEmail].memberId == existing().memberIdentityByEmail[normalizedEmail].memberId &&
+             incoming().members[existing().memberIdentityByEmail[normalizedEmail].memberId].uid == request.auth.uid &&
+             incoming().members[existing().memberIdentityByEmail[normalizedEmail].memberId].email == request.auth.token.email &&
              request.auth.uid in incoming().memberUids &&
              incoming().diff(existing()).affectedKeys().hasOnly([
                'members', 'memberUids', 'memberEmails', 'memberIdentityByEmail', 'updatedAt'
