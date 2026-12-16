@@ -36,14 +36,20 @@ class MonthlyRolloverManagerTest {
             memberDeltasPaise = mapOf("alice" to 75_000L, "bob" to -75_000L),
             idempotencyKey = "late-expense:expense-1:revision-1"
         )
+        val lateExpense = ExpenseLedgerEntry(
+            id = "expense-1", cycleId = "2026-12", amountPaise = 150_000L,
+            paidByMemberId = "alice", splitsPaise = mapOf("alice" to 75_000L, "bob" to 75_000L),
+            isLateEntry = true
+        )
         val decSummary = MonthlyRolloverManager.computeCycleSummary(
             cycleId = "2026-12",
             memberIds = listOf("alice", "bob"),
             openingBalancesPaise = emptyMap(),
-            expenses = emptyList(),
+            expenses = listOf(lateExpense),
             settlements = emptyList(),
             adjustments = listOf(adjustment)
         )
+        assertEquals(150_000L, decSummary.totalSpendPaise)
         assertEquals(75_000L, decSummary.closingBalancesPaise["alice"])
         assertEquals(-75_000L, decSummary.closingBalancesPaise["bob"])
         assertEquals(75_000L, decSummary.totalAdjustmentsPaise)
