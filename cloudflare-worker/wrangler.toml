@@ -1,0 +1,5 @@
+name = "pangu-settlement-push-poc"
+main = "worker.js"
+compatibility_date = "2026-12-17"
+
+# Intentionally no production vars, secrets, routes, or deployment configuration.
