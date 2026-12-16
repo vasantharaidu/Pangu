@@ -12,6 +12,7 @@ import android.provider.MediaStore
 import com.example.data.model.PanguExpense
 import com.example.data.model.PanguLedgerAdjustment
 import com.example.data.model.PanguSettlement
+import com.example.domain.accounting.MonthlyRolloverManager
 import com.example.domain.accounting.PaiseFormatter
 import com.example.ui.viewmodel.GroupDetailState
 import java.text.SimpleDateFormat
@@ -195,13 +196,15 @@ object PanguReportExporter {
         beginPage()
         val names = detail.group.memberNamesMap()
         val activeExpenses = detail.cycleExpenses.filterNot { it.deleted }
-        val totalSpend = activeExpenses.sumOf { it.amountPaise }
+        val totalSpend = postedExpenseTotalPaise(detail.cycleExpenses)
+        val lateSpend = lateExpenseTotalPaise(detail.cycleExpenses)
+        val regularSpend = totalSpend - lateSpend
         val totalSettled = detail.cycleSettlements.sumOf { it.actualPaidPaise }
         val cardGap = 8f
         val cardWidth = (contentWidth - cardGap * 2) / 3f
         val metrics = listOf(
-            "TOTAL EXPENSES" to PaiseFormatter.formatInr(totalSpend),
-            "TRANSACTIONS" to activeExpenses.size.toString(),
+            "POSTED EXPENSES" to PaiseFormatter.formatInr(totalSpend),
+            "LATE EXPENSES" to PaiseFormatter.formatInr(lateSpend),
             "SETTLEMENTS PAID" to PaiseFormatter.formatInr(totalSettled)
         )
         metrics.forEachIndexed { index, metric ->
@@ -212,6 +215,7 @@ object PanguReportExporter {
             page.canvas.drawText(metric.second, left + 9f, y + 35f, bold)
         }
         y += 64f
+        note("Posted expenses include regular transactions (" + PaiseFormatter.formatInr(regularSpend) + ") plus late entries from earlier closed months (" + PaiseFormatter.formatInr(lateSpend) + "). Late-entry balances are posted once through adjustments.")
 
         val lateExpenseDeltas = detail.cycleAdjustments
             .filter { it.originalCycleId.isNotBlank() && it.originalCycleId != detail.viewingCycleId && it.sourceExpenseId.isNotBlank() }
@@ -238,15 +242,16 @@ object PanguReportExporter {
         )
 
         section("Category summary")
-        val categories = activeExpenses.filter { !it.isLateEntry }
-            .groupBy { it.category }
-            .mapValues { (_, expenses) -> expenses.sumOf { it.amountPaise } }
-            .toSortedMap()
+        val categories = activeExpenses.groupBy { it.category }.toSortedMap()
         if (categories.isEmpty()) note("No category expenses for this cycle.")
         else table(
-            listOf("Category", "Total spend"),
-            categories.map { (category, amount) -> listOf(category, PaiseFormatter.formatInr(amount)) },
-            listOf(2f, 1f)
+            listOf("Category", "Regular", "Late entries", "Posted total"),
+            categories.map { (category, items) ->
+                val late = items.filter { it.isLateEntry }.sumOf { it.amountPaise }
+                val regular = items.filterNot { it.isLateEntry }.sumOf { it.amountPaise }
+                listOf(category, PaiseFormatter.formatInr(regular), PaiseFormatter.formatInr(late), PaiseFormatter.formatInr(regular + late))
+            },
+            listOf(1.5f, 1f, 1f, 1.1f)
         )
 
         section("Expense transactions")
@@ -265,6 +270,23 @@ object PanguReportExporter {
             },
             listOf(0.9f, 2.1f, 1.1f, 1.25f, 0.9f)
         )
+
+        section("Expense shares by member")
+        val shareRows = activeExpenses.flatMap { expense ->
+            expense.parsedSplitsPaise().entries.sortedBy { names[it.key] ?: it.key }.map { (memberId, share) ->
+                listOf(
+                    expense.expenseDateMillis?.let { formatDate(Date(it)) } ?: expense.createdAt?.toDate()?.let(::formatDate).orEmpty(),
+                    expense.title,
+                    names[expense.paidByMemberId] ?: expense.paidByMemberId,
+                    names[memberId] ?: memberId,
+                    PaiseFormatter.formatInr(share),
+                    if (expense.isLateEntry) "Late • " + expense.originalCycleId else "Current month"
+                )
+            }
+        }
+        if (shareRows.isEmpty()) note("No member shares recorded.")
+        else table(listOf("Date", "Expense", "Paid by", "Member", "Share", "Posting"), shareRows,
+            listOf(0.85f, 1.5f, 1f, 1f, 0.8f, 1.1f))
 
         val lateExpenses = activeExpenses.filter { it.isLateEntry }
         section("Late expenses carried from previous months")
@@ -299,17 +321,32 @@ object PanguReportExporter {
         section("Settlements")
         if (detail.cycleSettlements.isEmpty()) note("No settlements recorded for this cycle.")
         else table(
-            listOf("From", "To", "Amount paid", "Status"),
+            listOf("Date", "From", "To", "Expected", "Paid", "Method / status", "UPI ref / note"),
             detail.cycleSettlements.map { settlement ->
                 listOf(
+                    settlement.createdAt?.toDate()?.let(::formatDate).orEmpty(),
                     names[settlement.fromMemberId] ?: settlement.fromMemberId,
                     names[settlement.toMemberId] ?: settlement.toMemberId,
+                    PaiseFormatter.formatInr(settlement.expectedAmountPaise),
                     PaiseFormatter.formatInr(settlement.actualPaidPaise),
-                    settlement.status
+                    settlement.paymentMethod + " / " + settlement.status,
+                    listOf(settlement.upiTxnId, settlement.note).filter { it.isNotBlank() }.joinToString(" • ").ifBlank { "—" }
                 )
             },
-            listOf(1.3f, 1.3f, 1f, 0.9f)
+            listOf(0.8f, 0.95f, 0.95f, 0.8f, 0.8f, 1.1f, 1.4f)
         )
+
+        section("Monthly carry-forward")
+        table(
+            listOf("Member", "From previous month", "To next month"),
+            detail.cycleSummary.breakdowns.values.sortedBy { names[it.memberId] ?: it.memberId }.map { row ->
+                listOf(names[row.memberId] ?: row.memberId,
+                    PaiseFormatter.formatInr(row.openingPaise, showPlusSign = true),
+                    PaiseFormatter.formatInr(row.closingPaise, showPlusSign = true))
+            },
+            listOf(1.4f, 1.1f, 1.1f)
+        )
+        note("Opening balances are carried from " + MonthlyRolloverManager.previousCycleId(detail.viewingCycleId) + ". Closing balances carry into " + MonthlyRolloverManager.nextCycleId(detail.viewingCycleId) + ".")
 
         section("Carry-forward and corrections")
         if (detail.cycleAdjustments.isEmpty()) note("No adjustments recorded for this cycle.")
@@ -355,6 +392,12 @@ object PanguReportExporter {
         )
     }
 
+    internal fun postedExpenseTotalPaise(expenses: List<PanguExpense>): Long =
+        expenses.filterNot { it.deleted }.sumOf { it.amountPaise }
+
+    internal fun lateExpenseTotalPaise(expenses: List<PanguExpense>): Long =
+        expenses.filter { !it.deleted && it.isLateEntry }.sumOf { it.amountPaise }
+
     internal fun buildCsv(detail: GroupDetailState): String =
         buildRows(detail).joinToString("\n") { row -> row.joinToString(",") { csvEscape(it) } }
 
@@ -363,6 +406,11 @@ object PanguReportExporter {
             add(listOf("Pangu Financial Report"))
             add(listOf("Group", detail.group.name))
             add(listOf("Cycle", detail.viewingCycleId))
+            val postedTotal = postedExpenseTotalPaise(detail.cycleExpenses)
+            val lateTotal = lateExpenseTotalPaise(detail.cycleExpenses)
+            add(listOf("Regular expenses (Paise)", (postedTotal - lateTotal).toString()))
+            add(listOf("Late expenses posted this month (Paise)", lateTotal.toString()))
+            add(listOf("Total posted expenses (Paise)", postedTotal.toString()))
             add(emptyList())
             add(listOf(
                 "Member", "Opening Balance (Paise)", "Paid (Paise)", "Actual Share (Paise)",
@@ -387,13 +435,20 @@ object PanguReportExporter {
                 ))
             }
             add(emptyList())
+            add(listOf("MONTHLY CARRY-FORWARD"))
+            add(listOf("Member", "Opening from previous month (Paise)", "Closing to next month (Paise)"))
+            detail.cycleSummary.breakdowns.values.forEach { row ->
+                add(listOf(names[row.memberId] ?: row.memberId, row.openingPaise.toString(), row.closingPaise.toString()))
+            }
+            add(emptyList())
             add(listOf("CATEGORY SUMMARY"))
-            add(listOf("Category", "Total Spend (Paise)"))
-            detail.cycleExpenses.filter { !it.deleted && !it.isLateEntry }
-                .groupBy { it.category }
-                .mapValues { (_, expenses) -> expenses.sumOf { it.amountPaise } }
-                .toSortedMap()
-                .forEach { (category, total) -> add(listOf(category, total.toString())) }
+            add(listOf("Category", "Regular spend (Paise)", "Late entries (Paise)", "Posted total (Paise)"))
+            detail.cycleExpenses.filterNot { it.deleted }.groupBy { it.category }.toSortedMap()
+                .forEach { (category, items) ->
+                    val late = items.filter { it.isLateEntry }.sumOf { it.amountPaise }
+                    val regular = items.filterNot { it.isLateEntry }.sumOf { it.amountPaise }
+                    add(listOf(category, regular.toString(), late.toString(), (regular + late).toString()))
+                }
             add(emptyList())
             add(listOf("EXPENSE TRANSACTIONS"))
             add(listOf("Expense ID", "Date", "Original Month", "Description", "Category", "Paid By", "Amount (Paise)", "Late Entry", "Split Type", "Split Details"))
@@ -457,8 +512,11 @@ object PanguReportExporter {
         val ledgerRows = buildList {
             add(title("PANGU FINANCIAL LEDGER"))
             add(listOf(t("Group"), t(detail.group.name), t("Cycle"), t(detail.viewingCycleId)))
-            add(listOf(t("Total expenses"), money(expenses.sumOf { it.amountPaise }), t("Transactions"), XCell(expenses.size.toString(), 5, true)))
             val lateExpenses = expenses.filter { it.isLateEntry }
+            val lateTotal = lateExpenses.sumOf { it.amountPaise }
+            val postedTotal = postedExpenseTotalPaise(detail.cycleExpenses)
+            add(listOf(t("Regular expenses"), money(postedTotal - lateTotal), t("Late expenses"), money(lateTotal)))
+            add(listOf(t("Total posted expenses"), money(postedTotal), t("Transactions"), XCell(expenses.size.toString(), 5, true)))
             add(listOf(t("Late expenses carried from prior months"), money(lateExpenses.sumOf { it.amountPaise }),
                 t("Late transactions"), XCell(lateExpenses.size.toString(), 5, true)))
             add(listOf(t("Settlements paid in this month"), money(detail.cycleSettlements.sumOf { it.actualPaidPaise })))
@@ -525,19 +583,39 @@ object PanguReportExporter {
                 add(title("PANGU FINANCIAL REPORT")); add(listOf(t("Group"), t(detail.group.name)))
                 add(listOf(t("Reporting cycle"), t(detail.viewingCycleId))); add(emptyList())
                 add(head("Metric", "Value"))
-                add(listOf(t("Total expenses"), money(expenses.sumOf { it.amountPaise })))
+                val lateTotal = lateExpenseTotalPaise(detail.cycleExpenses)
+                val postedTotal = postedExpenseTotalPaise(detail.cycleExpenses)
+                add(listOf(t("Regular expenses"), money(postedTotal - lateTotal)))
+                add(listOf(t("Late expenses posted this month"), money(lateTotal)))
+                add(listOf(t("Total posted expenses"), money(postedTotal)))
                 add(listOf(t("Transactions"), XCell(expenses.size.toString(), 5, true)))
                 add(listOf(t("Settlements paid"), money(detail.cycleSettlements.sumOf { it.actualPaidPaise })))
                 add(emptyList()); add(title("MEMBER CLOSING BALANCES"))
-                add(head("Member", "Opening", "Paid", "Actual share", "Settlements paid", "Settlements received", "Adjustments", "Owed", "Receivable", "Closing"))
+                add(head("Member", "Opening", "Paid", "Actual share", "Settlements paid", "Settlements received", "Late expense impact", "Other adjustments", "Owed", "Receivable", "Closing"))
                 addAll(balances)
             }),
             XSheet("Member Balances", listOf(title("MONTHLY MEMBER BALANCES"),
-                head("Member", "Opening", "Paid", "Actual share", "Settlements paid", "Settlements received", "Adjustments", "Owed", "Receivable", "Closing")) + balances),
-            XSheet("Categories", listOf(title("CATEGORY SUMMARY"), head("Category", "Total spend")) +
-                expenses.filterNot { it.isLateEntry }.groupBy { it.category }
-                    .mapValues { (_, es) -> es.sumOf { it.amountPaise } }.toSortedMap()
-                    .map { (k, v) -> listOf(t(k), money(v)) }),
+                head("Member", "Opening", "Paid", "Actual share", "Settlements paid", "Settlements received", "Late expense impact", "Other adjustments", "Owed", "Receivable", "Closing")) + balances),
+            XSheet("Categories", listOf(title("CATEGORY SUMMARY"), head("Category", "Regular spend", "Late entries", "Posted total")) +
+                expenses.groupBy { it.category }.toSortedMap().map { (category, es) ->
+                    val late = es.filter { it.isLateEntry }.sumOf { it.amountPaise }
+                    val regular = es.filterNot { it.isLateEntry }.sumOf { it.amountPaise }
+                    listOf(t(category), money(regular), money(late), money(regular + late))
+                }),
+            XSheet("Carry Forward", buildList {
+                add(title("MONTHLY CARRY-FORWARD"))
+                add(listOf(t("Reporting month"), t(detail.viewingCycleId)))
+                add(listOf(t("Previous month"), t(MonthlyRolloverManager.previousCycleId(detail.viewingCycleId))))
+                add(listOf(t("Next month"), t(MonthlyRolloverManager.nextCycleId(detail.viewingCycleId))))
+                add(emptyList())
+                add(head("Member", "Opening from previous month", "Closing carried to next month"))
+                detail.cycleSummary.breakdowns.values.sortedBy { who(it.memberId) }.forEach { row ->
+                    add(listOf(t(who(row.memberId)), money(row.openingPaise), money(row.closingPaise)))
+                }
+                add(emptyList())
+                add(listOf(t("Opening zero-sum check"), money(detail.cycleSummary.openingZeroSumPaise)))
+                add(listOf(t("Closing zero-sum check"), money(detail.cycleSummary.closingZeroSumPaise)))
+            }),
             XSheet("Expenses", buildList {
                 add(title("EXPENSE TRANSACTIONS"))
                 add(head("Date", "Description", "Category", "Paid by", "Amount", "Original month", "Late entry", "Split type", "Split details"))
@@ -687,7 +765,7 @@ object PanguReportExporter {
         }
         add("")
         add("CATEGORY SUMMARY")
-        detail.cycleExpenses.filter { !it.deleted && !it.isLateEntry }
+        detail.cycleExpenses.filterNot { it.deleted }
             .groupBy { it.category }
             .mapValues { (_, expenses) -> expenses.sumOf { it.amountPaise } }
             .toSortedMap()
