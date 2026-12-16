@@ -764,7 +764,7 @@ object PanguReportExporter {
         }
         add("")
         add("CATEGORY SUMMARY")
-        detail.cycleExpenses.filter { !it.deleted && !it.isLateEntry }
+        detail.cycleExpenses.filterNot { it.deleted }
             .groupBy { it.category }
             .mapValues { (_, expenses) -> expenses.sumOf { it.amountPaise } }
             .toSortedMap()
