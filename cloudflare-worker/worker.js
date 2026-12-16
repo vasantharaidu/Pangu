@@ -11,6 +11,8 @@ const GOOGLE_TOKEN_URL = "https://oauth2.googleapis.com/token";
 const FIREBASE_MESSAGING_SCOPE = "https://www.googleapis.com/auth/firebase.messaging";
 const FIRESTORE_SCOPE = "https://www.googleapis.com/auth/datastore";
 const FCM_BATCH_SIZE = 20;
+export const FREE_TIER_MAX_RECIPIENTS = 20;
+export const FREE_TIER_MAX_TOKENS = 20;
 
 // Cloudflare may reuse an isolate between requests. Cache public signing keys and
 // short-lived Google OAuth tokens to avoid repeating RSA work on every reminder.
@@ -56,6 +58,13 @@ function firestoreValue(value) {
 
 function firestoreFields(fields = {}) {
   return Object.fromEntries(Object.entries(fields).map(([key, value]) => [key, firestoreValue(value)]));
+}
+
+export function isWithinFreeTierDispatchLimits(recipientCount, tokenCount) {
+  return Number.isInteger(recipientCount) && Number.isInteger(tokenCount) &&
+    recipientCount > 0 && tokenCount > 0 &&
+    recipientCount <= FREE_TIER_MAX_RECIPIENTS &&
+    tokenCount <= FREE_TIER_MAX_TOKENS;
 }
 
 export function simplifyDebts(balances) {
@@ -341,6 +350,16 @@ export default {
           activeGroupUids.has(recipientUid)
         ))];
       if (recipientUids.length === 0) return jsonResponse({ sent: 0, skipped: true, reason: "No other unsettled members have linked accounts." });
+      // Bound Firestore token-list requests before making them. With at most 20
+      // recipients and 20 tokens, the complete cold-start path uses at most
+      // 46 outbound requests (2 auth + 2 document reads + 20 token lists +
+      // claim + 20 FCM sends + completion), below the Workers Free 50 limit.
+      if (recipientUids.length > FREE_TIER_MAX_RECIPIENTS) {
+        return jsonResponse({
+          sent: 0, skipped: true, reason: "FREE_TIER_RECIPIENT_LIMIT",
+          recipientCount: recipientUids.length, maximumRecipients: FREE_TIER_MAX_RECIPIENTS,
+        }, 422);
+      }
 
       const title = `${String(group.name || "Pangu group")} settlement reminder`;
       const notificationBody = "Your group has an outstanding settlement. Open Pangu to view your payable or receivable amount.";
@@ -354,6 +373,13 @@ export default {
             tokens.push({ token: fields.token, documentName: document.name });
           }
         }
+      }
+
+      if (tokens.length > FREE_TIER_MAX_TOKENS) {
+        return jsonResponse({
+          sent: 0, skipped: true, reason: "FREE_TIER_TOKEN_LIMIT",
+          tokenCount: tokens.length, maximumTokens: FREE_TIER_MAX_TOKENS,
+        }, 422);
       }
 
       if (tokens.length === 0) {
