@@ -1,13 +1,7 @@
 name: Publish Pangu APK Release
 
 on:
-  # Publish only when the release version is deliberately changed on main.
-  push:
-    branches: ["main"]
-    paths:
-      - "version.properties"
-
-  # Keep a manual fallback, but normal releases are automatic.
+  # Publishing a public APK is always a deliberate, manually approved action.
   workflow_dispatch:
 
 permissions:
