@@ -12,6 +12,29 @@ This is an **undeployed proof of concept** for sending group settlement push not
 - The sender is excluded. Settled members are excluded because recipients are derived from the current outstanding balances, not from caller-supplied recipient IDs.
 - Before sending, the Worker creates a Firestore dispatch record at `groups/{groupId}/reminderDispatches/{messageId}` using a create-only precondition. Repeated or concurrent requests for the same message are rejected with HTTP 409.
 
+## Cloudflare Workers Free-plan constraints
+
+The current Cloudflare Workers Free plan documents 100,000 incoming requests per day,
+10 ms CPU time per invocation, and 50 outgoing subrequests per invocation. Limits are
+account-wide where specified and can change; check the official limits page before rollout:
+https://developers.cloudflare.com/workers/platform/limits/
+
+This Worker performs one FCM HTTP v1 request per device token and reads token subcollections
+per recipient. A group with many linked members or multiple devices can exceed the 50-subrequest
+limit in a single invocation. The current proof of concept is therefore **not ready for
+production**, even though caching below reduces repeated authentication work.
+
+Firebase public signing keys and the short-lived Google OAuth access token are now cached
+in the Worker isolate when Cloudflare reuses it. This is a best-effort optimization only:
+isolates can be restarted, and cold invocations still perform authentication work. It does
+not increase the Free-plan CPU or subrequest limits.
+
+No paid Cloudflare plan, paid add-on, or usage-based product should be enabled for this project.
+Before connecting Android, redesign dispatch into bounded batches that stay within Free-plan
+limits, test with realistic group sizes and multiple device tokens, and verify the Worker
+CPU/subrequest metrics. If a safe design cannot fit those limits, keep push reminders disabled
+rather than incur charges.
+
 ## Important: not connected or deployed
 
 The Android app does not call this Worker. No Cloudflare account, Worker, secrets, Firebase IAM permissions, or production configuration were changed. Do not deploy until the proof of concept has been reviewed and tested against a separate Firebase test project.
