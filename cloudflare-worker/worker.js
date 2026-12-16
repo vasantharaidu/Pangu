@@ -109,7 +109,7 @@ async function verifyFirebaseIdToken(token, projectId) {
     const keyResponse = await fetch(FIREBASE_ID_TOKEN_KEYS_URL);
     if (!keyResponse.ok) throw new Error("Unable to retrieve Firebase token verification keys.");
     const cacheControl = keyResponse.headers.get("cache-control") || "";
-    const maxAge = Number(cacheControl.match(/max-age=(\\d+)/i)?.[1] || 300);
+    const maxAge = Number(cacheControl.match(/max-age=(\d+)/i)?.[1] || 300);
     cachedFirebaseJwks = await keyResponse.json();
     firebaseJwksExpiresAt = nowMs + Math.min(maxAge, 3600) * 1000;
     importedFirebaseKeys.clear();
