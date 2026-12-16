@@ -60,6 +60,10 @@ function firestoreFields(fields = {}) {
   return Object.fromEntries(Object.entries(fields).map(([key, value]) => [key, firestoreValue(value)]));
 }
 
+export function hasMoreFirestorePages(result) {
+  return Boolean(result && typeof result.nextPageToken === "string" && result.nextPageToken.length > 0);
+}
+
 export function isWithinFreeTierDispatchLimits(recipientCount, tokenCount) {
   return Number.isInteger(recipientCount) && Number.isInteger(tokenCount) &&
     recipientCount > 0 && tokenCount > 0 &&
@@ -367,6 +371,14 @@ export default {
       for (const recipientUid of recipientUids) {
         const listUrl = `${root}/users/${encodeURIComponent(recipientUid)}/fcm_tokens?pageSize=100`;
         const tokenList = await firestoreList(listUrl, accessToken);
+        // Never silently omit devices on later Firestore pages. This first POC
+        // rejects the whole dispatch before claiming it or sending any FCM message.
+        if (hasMoreFirestorePages(tokenList)) {
+          return jsonResponse({
+            sent: 0, skipped: true, reason: "FIRESTORE_TOKEN_PAGINATION_REQUIRED",
+            recipientUid,
+          }, 422);
+        }
         for (const document of tokenList.documents || []) {
           const fields = firestoreFields(document.fields);
           if (typeof fields.token === "string" && fields.token.length > 20) {
