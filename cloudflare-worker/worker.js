@@ -11,6 +11,18 @@ const GOOGLE_TOKEN_URL = "https://oauth2.googleapis.com/token";
 const FIREBASE_MESSAGING_SCOPE = "https://www.googleapis.com/auth/firebase.messaging";
 const FIRESTORE_SCOPE = "https://www.googleapis.com/auth/datastore";
 const FCM_BATCH_SIZE = 20;
+export const FREE_TIER_MAX_RECIPIENTS = 20;
+export const FREE_TIER_MAX_TOKENS = 20;
+
+// Cloudflare may reuse an isolate between requests. Cache public signing keys and
+// short-lived Google OAuth tokens to avoid repeating RSA work on every reminder.
+// These caches are best-effort only; correctness never depends on them.
+let cachedFirebaseJwks = null;
+let firebaseJwksExpiresAt = 0;
+const importedFirebaseKeys = new Map();
+let cachedGoogleAccessToken = "";
+let googleAccessTokenExpiresAt = 0;
+let googleAccessTokenOwner = "";
 
 function base64UrlToBytes(value) {
   const padded = value.replace(/-/g, "+").replace(/_/g, "/") + "=".repeat((4 - value.length % 4) % 4);
@@ -46,6 +58,17 @@ function firestoreValue(value) {
 
 function firestoreFields(fields = {}) {
   return Object.fromEntries(Object.entries(fields).map(([key, value]) => [key, firestoreValue(value)]));
+}
+
+export function hasMoreFirestorePages(result) {
+  return Boolean(result && typeof result.nextPageToken === "string" && result.nextPageToken.length > 0);
+}
+
+export function isWithinFreeTierDispatchLimits(recipientCount, tokenCount) {
+  return Number.isInteger(recipientCount) && Number.isInteger(tokenCount) &&
+    recipientCount > 0 && tokenCount > 0 &&
+    recipientCount <= FREE_TIER_MAX_RECIPIENTS &&
+    tokenCount <= FREE_TIER_MAX_TOKENS;
 }
 
 export function simplifyDebts(balances) {
@@ -94,14 +117,25 @@ async function verifyFirebaseIdToken(token, projectId) {
     typeof claims.iat !== "number" || claims.iat > now + 60
   ) throw new Error("Firebase ID token claims are invalid or expired.");
 
-  const keyResponse = await fetch(FIREBASE_ID_TOKEN_KEYS_URL);
-  if (!keyResponse.ok) throw new Error("Unable to retrieve Firebase token verification keys.");
-  const keySet = await keyResponse.json();
-  const jwk = keySet.keys.find((key) => key.kid === header.kid);
-  if (!jwk) throw new Error("Firebase token signing key was not found.");
-  const publicKey = await crypto.subtle.importKey(
-    "jwk", jwk, { name: "RSASSA-PKCS1-v1_5", hash: "SHA-256" }, false, ["verify"]
-  );
+  const nowMs = Date.now();
+  if (!cachedFirebaseJwks || firebaseJwksExpiresAt <= nowMs) {
+    const keyResponse = await fetch(FIREBASE_ID_TOKEN_KEYS_URL);
+    if (!keyResponse.ok) throw new Error("Unable to retrieve Firebase token verification keys.");
+    const cacheControl = keyResponse.headers.get("cache-control") || "";
+    const maxAge = Number(cacheControl.match(/max-age=(\d+)/i)?.[1] || 300);
+    cachedFirebaseJwks = await keyResponse.json();
+    firebaseJwksExpiresAt = nowMs + Math.min(maxAge, 3600) * 1000;
+    importedFirebaseKeys.clear();
+  }
+  let publicKey = importedFirebaseKeys.get(header.kid);
+  if (!publicKey) {
+    const jwk = cachedFirebaseJwks.keys.find((key) => key.kid === header.kid);
+    if (!jwk) throw new Error("Firebase token signing key was not found.");
+    publicKey = await crypto.subtle.importKey(
+      "jwk", jwk, { name: "RSASSA-PKCS1-v1_5", hash: "SHA-256" }, false, ["verify"]
+    );
+    importedFirebaseKeys.set(header.kid, publicKey);
+  }
   const signingInput = new TextEncoder().encode(`${parts[0]}.${parts[1]}`);
   const valid = await crypto.subtle.verify(
     "RSASSA-PKCS1-v1_5", publicKey, base64UrlToBytes(parts[2]), signingInput
@@ -116,6 +150,11 @@ function pemToArrayBuffer(pem) {
 }
 
 async function createGoogleAccessToken(serviceAccount) {
+  const owner = `${serviceAccount.client_email}:${serviceAccount.project_id}`;
+  if (cachedGoogleAccessToken && googleAccessTokenOwner === owner &&
+      googleAccessTokenExpiresAt > Date.now() + 60_000) {
+    return cachedGoogleAccessToken;
+  }
   const now = Math.floor(Date.now() / 1000);
   const header = encodeBase64UrlText(JSON.stringify({ alg: "RS256", typ: "JWT" }));
   const payload = encodeBase64UrlText(JSON.stringify({
@@ -147,7 +186,10 @@ async function createGoogleAccessToken(serviceAccount) {
   });
   if (!response.ok) throw new Error("Google service-account authentication failed.");
   const result = await response.json();
-  return result.access_token;
+  cachedGoogleAccessToken = result.access_token;
+  googleAccessTokenOwner = owner;
+  googleAccessTokenExpiresAt = Date.now() + Math.max(60, Number(result.expires_in || 3600) - 60) * 1000;
+  return cachedGoogleAccessToken;
 }
 
 async function firestoreGet(url, accessToken) {
@@ -312,6 +354,16 @@ export default {
           activeGroupUids.has(recipientUid)
         ))];
       if (recipientUids.length === 0) return jsonResponse({ sent: 0, skipped: true, reason: "No other unsettled members have linked accounts." });
+      // Bound Firestore token-list requests before making them. With at most 20
+      // recipients and 20 tokens, the complete cold-start path uses at most
+      // 46 outbound requests (2 auth + 2 document reads + 20 token lists +
+      // claim + 20 FCM sends + completion), below the Workers Free 50 limit.
+      if (recipientUids.length > FREE_TIER_MAX_RECIPIENTS) {
+        return jsonResponse({
+          sent: 0, skipped: true, reason: "FREE_TIER_RECIPIENT_LIMIT",
+          recipientCount: recipientUids.length, maximumRecipients: FREE_TIER_MAX_RECIPIENTS,
+        }, 422);
+      }
 
       const title = `${String(group.name || "Pangu group")} settlement reminder`;
       const notificationBody = "Your group has an outstanding settlement. Open Pangu to view your payable or receivable amount.";
@@ -319,10 +371,24 @@ export default {
       for (const recipientUid of recipientUids) {
         const listUrl = `${root}/users/${encodeURIComponent(recipientUid)}/fcm_tokens?pageSize=100`;
         const tokenList = await firestoreList(listUrl, accessToken);
+        // Never silently omit devices on later Firestore pages. This first POC
+        // rejects the whole dispatch before claiming it or sending any FCM message.
+        if (hasMoreFirestorePages(tokenList)) {
+          return jsonResponse({
+            sent: 0, skipped: true, reason: "FIRESTORE_TOKEN_PAGINATION_REQUIRED",
+            recipientUid,
+          }, 422);
+        }
         for (const document of tokenList.documents || []) {
           const fields = firestoreFields(document.fields);
           if (typeof fields.token === "string" && fields.token.length > 20) {
             tokens.push({ token: fields.token, documentName: document.name });
+            if (tokens.length > FREE_TIER_MAX_TOKENS) {
+              return jsonResponse({
+                sent: 0, skipped: true, reason: "FREE_TIER_TOKEN_LIMIT",
+                tokenCount: tokens.length, maximumTokens: FREE_TIER_MAX_TOKENS,
+              }, 422);
+            }
           }
         }
       }

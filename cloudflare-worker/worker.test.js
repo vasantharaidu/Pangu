@@ -1,6 +1,25 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import worker, { simplifyDebts } from "./worker.js";
+import worker, { simplifyDebts, hasMoreFirestorePages, isWithinFreeTierDispatchLimits, FREE_TIER_MAX_RECIPIENTS, FREE_TIER_MAX_TOKENS } from "./worker.js";
+
+test("detects additional Firestore token pages so dispatch can fail closed", () => {
+  assert.equal(hasMoreFirestorePages({ documents: [] }), false);
+  assert.equal(hasMoreFirestorePages({ nextPageToken: "" }), false);
+  assert.equal(hasMoreFirestorePages({ nextPageToken: "cursor-2" }), true);
+  assert.equal(hasMoreFirestorePages(null), false);
+});
+
+test("accepts dispatch sizes within the conservative Workers Free request budget", () => {
+  assert.equal(isWithinFreeTierDispatchLimits(1, 1), true);
+  assert.equal(isWithinFreeTierDispatchLimits(FREE_TIER_MAX_RECIPIENTS, FREE_TIER_MAX_TOKENS), true);
+});
+
+test("rejects recipient and device-token counts that could exceed the Free subrequest budget", () => {
+  assert.equal(isWithinFreeTierDispatchLimits(FREE_TIER_MAX_RECIPIENTS + 1, 1), false);
+  assert.equal(isWithinFreeTierDispatchLimits(1, FREE_TIER_MAX_TOKENS + 1), false);
+  assert.equal(isWithinFreeTierDispatchLimits(0, 0), false);
+  assert.equal(isWithinFreeTierDispatchLimits(1.5, 1), false);
+});
 
 test("simplifies a debtor and creditor into one exact transfer", () => {
   assert.deepEqual(simplifyDebts({ alice: -12500, bob: 12500 }), [
