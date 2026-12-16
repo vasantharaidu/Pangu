@@ -228,6 +228,29 @@ async function claimReminderDispatch(root, groupId, messageId, uid, accessToken)
   return true;
 }
 
+export function buildNeedsReviewFields(error) {
+  const message = error instanceof Error ? error.message : "Reminder dispatch interrupted.";
+  return {
+    status: { stringValue: "NEEDS_REVIEW" },
+    recoveryReason: { stringValue: message.slice(0, 300) },
+    updatedAt: { timestampValue: new Date().toISOString() },
+  };
+}
+
+async function markReminderDispatchNeedsReview(root, groupId, messageId, error, accessToken) {
+  const documentPath = `groups/${encodeURIComponent(groupId)}/reminderDispatches/${encodeURIComponent(messageId)}`;
+  const url = `${root}/${documentPath}?updateMask.fieldPaths=status&updateMask.fieldPaths=recoveryReason&updateMask.fieldPaths=updatedAt`;
+  const response = await fetch(url, {
+    method: "PATCH",
+    headers: {
+      authorization: `Bearer ${accessToken}`,
+      "content-type": "application/json",
+    },
+    body: JSON.stringify({ fields: buildNeedsReviewFields(error) }),
+  });
+  if (!response.ok) throw new Error(`Unable to flag interrupted reminder for review (${response.status}).`);
+}
+
 async function completeReminderDispatch(root, groupId, messageId, sent, failed, accessToken) {
   const documentPath = `groups/${encodeURIComponent(groupId)}/reminderDispatches/${encodeURIComponent(messageId)}`;
   const url = `${root}/${documentPath}?updateMask.fieldPaths=status&updateMask.fieldPaths=sent&updateMask.fieldPaths=failed`;
@@ -406,21 +429,34 @@ export default {
 
       let sent = 0;
       let failed = 0;
-      for (let index = 0; index < tokens.length; index += FCM_BATCH_SIZE) {
-        const results = await Promise.all(tokens.slice(index, index + FCM_BATCH_SIZE).map(async (entry) => {
-          const result = await sendFcm(accessToken, env.FIREBASE_PROJECT_ID, entry.token, title, notificationBody, {
-            type: "SETTLEMENT_REMINDER",
-            groupId,
-            messageId,
-          });
-          if (result.success) sent++;
-          else failed++;
-          return { ...result, documentName: entry.documentName };
-        }));
-        // Invalid token cleanup is intentionally omitted from this first POC.
-        void results;
+      try {
+        for (let index = 0; index < tokens.length; index += FCM_BATCH_SIZE) {
+          const results = await Promise.all(tokens.slice(index, index + FCM_BATCH_SIZE).map(async (entry) => {
+            const result = await sendFcm(accessToken, env.FIREBASE_PROJECT_ID, entry.token, title, notificationBody, {
+              type: "SETTLEMENT_REMINDER",
+              groupId,
+              messageId,
+            });
+            if (result.success) sent++;
+            else failed++;
+            return { ...result, documentName: entry.documentName };
+          }));
+          // Invalid token cleanup is intentionally omitted from this first POC.
+          void results;
+        }
+        await completeReminderDispatch(root, groupId, messageId, sent, failed, accessToken);
+      } catch (dispatchError) {
+        // FCM may have accepted some sends before an invocation failed. Never
+        // auto-retry this message: record an explicit review state to prevent
+        // an operator mistaking DISPATCH_STARTED for a safe retry.
+        try {
+          await markReminderDispatchNeedsReview(root, groupId, messageId, dispatchError, accessToken);
+        } catch {
+          // Preserve the original delivery error. The record may remain started
+          // if Firestore is also unavailable; that state is still fail-closed.
+        }
+        throw dispatchError;
       }
-      await completeReminderDispatch(root, groupId, messageId, sent, failed, accessToken);
       return jsonResponse({ sent, failed, recipients: recipientUids.length, tokenCount: tokens.length });
     } catch (error) {
       return jsonResponse({ error: error instanceof Error ? error.message : "Reminder dispatch failed." }, 500);
