@@ -369,6 +369,11 @@ object PanguReportExporter {
             add(listOf("Pangu Financial Report"))
             add(listOf("Group", detail.group.name))
             add(listOf("Cycle", detail.viewingCycleId))
+            val postedTotal = postedExpenseTotalPaise(detail.cycleExpenses)
+            val lateTotal = lateExpenseTotalPaise(detail.cycleExpenses)
+            add(listOf("Regular expenses (Paise)", (postedTotal - lateTotal).toString()))
+            add(listOf("Late expenses posted this month (Paise)", lateTotal.toString()))
+            add(listOf("Total posted expenses (Paise)", postedTotal.toString()))
             add(emptyList())
             add(listOf(
                 "Member", "Opening Balance (Paise)", "Paid (Paise)", "Actual Share (Paise)",
@@ -393,13 +398,20 @@ object PanguReportExporter {
                 ))
             }
             add(emptyList())
+            add(listOf("MONTHLY CARRY-FORWARD"))
+            add(listOf("Member", "Opening from previous month (Paise)", "Closing to next month (Paise)"))
+            detail.cycleSummary.breakdowns.values.forEach { row ->
+                add(listOf(names[row.memberId] ?: row.memberId, row.openingPaise.toString(), row.closingPaise.toString()))
+            }
+            add(emptyList())
             add(listOf("CATEGORY SUMMARY"))
-            add(listOf("Category", "Total Spend (Paise)"))
-            detail.cycleExpenses.filter { !it.deleted && !it.isLateEntry }
-                .groupBy { it.category }
-                .mapValues { (_, expenses) -> expenses.sumOf { it.amountPaise } }
-                .toSortedMap()
-                .forEach { (category, total) -> add(listOf(category, total.toString())) }
+            add(listOf("Category", "Regular spend (Paise)", "Late entries (Paise)", "Posted total (Paise)"))
+            detail.cycleExpenses.filterNot { it.deleted }.groupBy { it.category }.toSortedMap()
+                .forEach { (category, items) ->
+                    val late = items.filter { it.isLateEntry }.sumOf { it.amountPaise }
+                    val regular = items.filterNot { it.isLateEntry }.sumOf { it.amountPaise }
+                    add(listOf(category, regular.toString(), late.toString(), (regular + late).toString()))
+                }
             add(emptyList())
             add(listOf("EXPENSE TRANSACTIONS"))
             add(listOf("Expense ID", "Date", "Original Month", "Description", "Category", "Paid By", "Amount (Paise)", "Late Entry", "Split Type", "Split Details"))
