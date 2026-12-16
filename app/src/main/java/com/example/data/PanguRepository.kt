@@ -661,9 +661,13 @@ class PanguRepository(
             // Preserve a pre-existing manual member record when the signed-in account has
             // a verified matching email. If that does not apply, join as a new member.
             var linkedExisting = false
-            val email = if (refreshedUser.isEmailVerified) {
-                normalizeMemberEmail(refreshedUser.email.orEmpty())
+            // Keep both forms: normalized email is used for app-side matching,
+            // while the exact Firebase Auth spelling must be stored on the member
+            // because Firestore rules compare it to request.auth.token.email.
+            val exactAuthEmail = if (refreshedUser.isEmailVerified) {
+                refreshedUser.email.orEmpty().trim().take(160)
             } else ""
+            val email = normalizeMemberEmail(exactAuthEmail)
             if (email.isNotBlank()) {
                 // Do not swallow Firestore errors here. A denied read/claim must not fall
                 // through to public join and create a second member beside the manual record.
@@ -684,7 +688,7 @@ class PanguRepository(
                     val raw = updatedMembers[target.memberId]?.toMutableMap()
                         ?: return@runTransaction false
                     raw["uid"] = uid
-                    raw["email"] = email
+                    raw["email"] = exactAuthEmail
                     updatedMembers[target.memberId] = raw
                     val identityIndex = buildMemberIdentityIndex(updatedMembers)
                     tx.update(groupRef, mapOf(
