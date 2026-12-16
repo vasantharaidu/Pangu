@@ -371,15 +371,14 @@ export default {
           const fields = firestoreFields(document.fields);
           if (typeof fields.token === "string" && fields.token.length > 20) {
             tokens.push({ token: fields.token, documentName: document.name });
+            if (tokens.length > FREE_TIER_MAX_TOKENS) {
+              return jsonResponse({
+                sent: 0, skipped: true, reason: "FREE_TIER_TOKEN_LIMIT",
+                tokenCount: tokens.length, maximumTokens: FREE_TIER_MAX_TOKENS,
+              }, 422);
+            }
           }
         }
-      }
-
-      if (tokens.length > FREE_TIER_MAX_TOKENS) {
-        return jsonResponse({
-          sent: 0, skipped: true, reason: "FREE_TIER_TOKEN_LIMIT",
-          tokenCount: tokens.length, maximumTokens: FREE_TIER_MAX_TOKENS,
-        }, 422);
       }
 
       if (tokens.length === 0) {
