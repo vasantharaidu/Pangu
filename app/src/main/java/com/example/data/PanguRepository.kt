@@ -2084,6 +2084,81 @@ class PanguRepository(
 
     // --- Group Chat ---
 
+    /**
+     * Posts a group settlement reminder. The message targets only active members who
+     * participate in an outstanding simplified debt; settled members are excluded from
+     * the FCM recipient UID list. The reminder body shows each unsettled member's own
+     * payable and receivable totals.
+     */
+    suspend fun sendSettlementReminder(groupId: String): Result<Int> {
+        val groupRef = db.collection("groups").document(groupId)
+        return try {
+            val uid = requireUserId()
+            val actorName = currentActorName()
+            val group = groupRef.get().await().toObject(PanguGroup::class.java)
+                ?: throw IllegalStateException("Group not found")
+            require(uid in group.memberUids) { "Only active group members can send a settlement reminder." }
+
+            val activeMembers = group.parsedMembers().filter { it.active }
+            val balances = group.parsedMemberBalances()
+            val debts = SettlementEngine.simplifyDebts(balances)
+            require(debts.isNotEmpty()) { "Everyone in this group is settled. No reminder is needed." }
+
+            val unsettledIds = debts.flatMap { listOf(it.fromMemberId, it.toMemberId) }.toSet()
+            val unsettledMembers = activeMembers.filter { it.memberId in unsettledIds }
+            require(unsettledMembers.isNotEmpty()) { "No active unsettled members were found." }
+
+            val lines = unsettledMembers.map { member ->
+                val payable = debts.filter { it.fromMemberId == member.memberId }.sumOf { it.amountPaise }
+                val receivable = debts.filter { it.toMemberId == member.memberId }.sumOf { it.amountPaise }
+                val payText = PaiseFormatter.formatInr(payable)
+                val receiveText = PaiseFormatter.formatInr(receivable)
+                "${member.name}: Pay $payText • Receive $receiveText"
+            }
+            val header = "SETTLEMENT REMINDER • ${group.name} • ${group.activeCycleId}\n"
+            val fullBody = header + lines.joinToString("\n")
+            val cleanBody = if (fullBody.length <= 1500) {
+                fullBody
+            } else {
+                val included = mutableListOf<String>()
+                var used = header.length
+                for (line in lines) {
+                    val extra = line.length + if (included.isEmpty()) 0 else 1
+                    if (used + extra + 45 > 1500) break
+                    included += line
+                    used += extra
+                }
+                val omitted = lines.size - included.size
+                header + included.joinToString("\n") +
+                    "\n…and $omitted more unsettled members. Open the group for the full balance details."
+            }
+
+            // Include the sender for Firestore's sender-membership validation. The
+            // notification trigger excludes senderId and therefore pushes only to
+            // other unsettled members with registered FCM tokens.
+            val recipientUids = (unsettledMembers.map { it.uid }.filter { it.isNotBlank() } + uid).distinct()
+            val msgRef = groupRef.collection("messages").document()
+            msgRef.set(
+                mapOf(
+                    "groupId" to groupId,
+                    "cycleId" to group.activeCycleId,
+                    "type" to "TEXT",
+                    "senderId" to uid,
+                    "senderName" to actorName,
+                    "body" to cleanBody,
+                    "memberUids" to recipientUids,
+                    "createdAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(unsettledMembers.size)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, "${groupRef.path}/messages")
+            Result.failure(e)
+        }
+    }
+
     suspend fun sendChatMessage(
         groupId: String,
         body: String
