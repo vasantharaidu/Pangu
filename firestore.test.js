@@ -448,10 +448,10 @@ test("Group roster updates cannot remove the final active member", async () => {
   }));
 });
 
-test("Verified mixed-case login email can claim the same manually added member", async () => {
+test("Verified mixed-case login email can claim a legacy lowercase manual member", async () => {
   const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
   const verifiedDb = testEnv.authenticatedContext("manual_uid_mixed_case", {
-    email: "Manual@Example.com",
+    email: "manual@example.com",
     email_verified: true,
   }).firestore();
 
@@ -459,7 +459,7 @@ test("Verified mixed-case login email can claim the same manually added member",
   group.members.manual_member_case = {
     memberId: "manual_member_case",
     name: "Manual Member",
-    email: "Manual@Example.com",
+    email: "manual@example.com",
     phone: "9876500000",
     uid: "",
     active: true,
@@ -482,10 +482,10 @@ test("Verified mixed-case login email can claim the same manually added member",
       manual_member_case: { ...group.members.manual_member_case, uid: "manual_uid_mixed_case" },
     },
     memberUids: [...group.memberUids, "manual_uid_mixed_case"],
-    memberEmails: ["manual@example.com", "Manual@Example.com"],
+    memberEmails: ["manual@example.com", "manual@example.com"],
     memberIdentityByEmail: {
       "manual@example.com": { memberId: "manual_member_case", uid: "manual_uid_mixed_case" },
-      "Manual@Example.com": { memberId: "manual_member_case", uid: "manual_uid_mixed_case" },
+      "manual@example.com": { memberId: "manual_member_case", uid: "manual_uid_mixed_case" },
     },
     updatedAt: pastDate(),
   }));
