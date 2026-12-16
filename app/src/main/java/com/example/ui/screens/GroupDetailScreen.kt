@@ -99,6 +99,7 @@ import com.example.ui.theme.PanguWhatsAppGreen
 import com.example.ui.viewmodel.GroupDetailState
 import com.example.util.PanguIntentHelper
 import kotlin.math.abs
+import java.util.Calendar
 
 private val GROUP_TABS = listOf("Overview", "Activity", "Member", "Chat", "Chart")
 
@@ -152,6 +153,21 @@ fun GroupDetailScreen(
     val currentMemberId = activeMembers.firstOrNull { it.uid == currentUserId }?.memberId ?: currentUserId
     val membersById = remember(members) { members.associateBy { it.memberId } }
     val isViewingActiveCycle = detail.viewingCycleId == detail.group.activeCycleId
+    val defaultExpenseDateMillis = remember(detail.viewingCycleId, isViewingActiveCycle) {
+        if (isViewingActiveCycle) {
+            System.currentTimeMillis()
+        } else {
+            val parts = detail.viewingCycleId.split("-")
+            val year = parts.getOrNull(0)?.toIntOrNull()
+            val month = parts.getOrNull(1)?.toIntOrNull()
+            if (year != null && month != null && month in 1..12) {
+                Calendar.getInstance().apply {
+                    set(year, month - 1, 1, 12, 0, 0)
+                    set(Calendar.MILLISECOND, 0)
+                }.timeInMillis
+            } else System.currentTimeMillis()
+        }
+    }
     val isGlass = LocalPanguLayout.current.isGlassStyle || LocalPanguTheme.current.isGlassTheme
 
     Scaffold(
@@ -207,7 +223,7 @@ fun GroupDetailScreen(
             )
         },
         floatingActionButton = {
-            if (selectedTabIndex == 0 && isViewingActiveCycle) {
+            if (selectedTabIndex == 0) {
                 FloatingActionButton(
                     onClick = { showAddExpenseSheet = true },
                     modifier = Modifier.testTag("add_expense_fab")
@@ -375,6 +391,7 @@ fun GroupDetailScreen(
             members = activeMembers,
             existingExpense = null,
             defaultPaidByMemberId = currentMemberId,
+            initialExpenseDateMillis = defaultExpenseDateMillis,
             onDismiss = { showAddExpenseSheet = false },
             onSave = { title, cat, paise, paidBy, splitType, splits, notes, _, expenseDateMillis ->
                 onCreateExpense(title, cat, paise, paidBy, splitType, splits, notes, expenseDateMillis)
