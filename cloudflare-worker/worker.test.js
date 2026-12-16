@@ -1,6 +1,13 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import worker, { simplifyDebts, isWithinFreeTierDispatchLimits, FREE_TIER_MAX_RECIPIENTS, FREE_TIER_MAX_TOKENS } from "./worker.js";
+import worker, { simplifyDebts, hasMoreFirestorePages, isWithinFreeTierDispatchLimits, FREE_TIER_MAX_RECIPIENTS, FREE_TIER_MAX_TOKENS } from "./worker.js";
+
+test("detects additional Firestore token pages so dispatch can fail closed", () => {
+  assert.equal(hasMoreFirestorePages({ documents: [] }), false);
+  assert.equal(hasMoreFirestorePages({ nextPageToken: "" }), false);
+  assert.equal(hasMoreFirestorePages({ nextPageToken: "cursor-2" }), true);
+  assert.equal(hasMoreFirestorePages(null), false);
+});
 
 test("accepts dispatch sizes within the conservative Workers Free request budget", () => {
   assert.equal(isWithinFreeTierDispatchLimits(1, 1), true);
