@@ -451,7 +451,7 @@ test("Group roster updates cannot remove the final active member", async () => {
 test("Verified mixed-case login email can claim a legacy lowercase manual member", async () => {
   const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
   const verifiedDb = testEnv.authenticatedContext("manual_uid_mixed_case", {
-    email: "manual@example.com",
+    email: "Manual@Example.com",
     email_verified: true,
   }).firestore();
 
@@ -482,9 +482,8 @@ test("Verified mixed-case login email can claim a legacy lowercase manual member
       manual_member_case: { ...group.members.manual_member_case, uid: "manual_uid_mixed_case" },
     },
     memberUids: [...group.memberUids, "manual_uid_mixed_case"],
-    memberEmails: ["manual@example.com", "manual@example.com"],
+    memberEmails: ["manual@example.com"],
     memberIdentityByEmail: {
-      "manual@example.com": { memberId: "manual_member_case", uid: "manual_uid_mixed_case" },
       "manual@example.com": { memberId: "manual_member_case", uid: "manual_uid_mixed_case" },
     },
     updatedAt: pastDate(),
