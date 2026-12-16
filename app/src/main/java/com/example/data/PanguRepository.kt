@@ -669,40 +669,51 @@ class PanguRepository(
             } else ""
             val email = normalizeMemberEmail(exactAuthEmail)
             if (email.isNotBlank()) {
-                // Do not swallow Firestore errors here. A denied read/claim must not fall
-                // through to public join and create a second member beside the manual record.
-                linkedExisting = db.runTransaction { tx ->
-                    val snapshot = tx.get(groupRef)
-                    val group = snapshot.toObject(PanguGroup::class.java)
-                        ?: return@runTransaction false
-                    if (uid in group.memberUids) return@runTransaction true
-                    val matches = group.parsedMembers().filter {
-                        it.active && normalizeMemberEmail(it.email) == email
+                // Existing manual members must be linked to their original Member ID.
+                // A new invitee whose email is not on the roster is intentionally unable
+                // to read the private group document; in that one case, continue to the
+                // narrowly validated public-link join below.
+                try {
+                    linkedExisting = db.runTransaction { tx ->
+                        val snapshot = tx.get(groupRef)
+                        val group = snapshot.toObject(PanguGroup::class.java)
+                            ?: return@runTransaction false
+                        if (uid in group.memberUids) return@runTransaction true
+                        val matches = group.parsedMembers().filter {
+                            it.active && normalizeMemberEmail(it.email) == email
+                        }
+                        if (matches.size != 1) return@runTransaction false
+                        val target = matches.single()
+                        if (target.uid.isNotBlank() && target.uid != uid) {
+                            throw IllegalStateException("This email is already linked to another Pangu account.")
+                        }
+                        val updatedMembers = group.members.toMutableMap()
+                        val raw = updatedMembers[target.memberId]?.toMutableMap()
+                            ?: return@runTransaction false
+                        raw["uid"] = uid
+                        raw["email"] = exactAuthEmail
+                        updatedMembers[target.memberId] = raw
+                        val identityIndex = buildMemberIdentityIndex(updatedMembers)
+                        tx.update(groupRef, mapOf(
+                            "members" to updatedMembers,
+                            "memberUids" to (group.memberUids + uid).distinct(),
+                            "memberEmails" to identityIndex.keys.sorted(),
+                            "memberIdentityByEmail" to identityIndex,
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        ))
+                        true
+                    }.await()
+                } catch (error: FirebaseFirestoreException) {
+                    if (error.code == FirebaseFirestoreException.Code.PERMISSION_DENIED) {
+                    } else {
+                        throw error
                     }
-                    if (matches.size != 1) return@runTransaction false
-                    val target = matches.single()
-                    if (target.uid.isNotBlank() && target.uid != uid) {
-                        throw IllegalStateException("This email is already linked to another Pangu account.")
-                    }
-                    val updatedMembers = group.members.toMutableMap()
-                    val raw = updatedMembers[target.memberId]?.toMutableMap()
-                        ?: return@runTransaction false
-                    raw["uid"] = uid
-                    raw["email"] = exactAuthEmail
-                    updatedMembers[target.memberId] = raw
-                    val identityIndex = buildMemberIdentityIndex(updatedMembers)
-                    tx.update(groupRef, mapOf(
-                        "members" to updatedMembers,
-                        "memberUids" to (group.memberUids + uid).distinct(),
-                        "memberEmails" to identityIndex.keys.sorted(),
-                        "memberIdentityByEmail" to identityIndex,
-                        "updatedAt" to FieldValue.serverTimestamp()
-                    ))
-                    true
-                }.await()
+                }
             }
             if (linkedExisting) return Result.success(true)
 
+            // If the verified email was not authorized to read the roster, Firestore rules
+            // independently reject public join when that email already matches a manual member.
             val memberId = "mem_${UUID.randomUUID().toString().replace("-", "").take(8)}"
             val displayName = user.displayName?.trim()?.takeIf { it.isNotBlank() }
                 ?: user.email?.substringBefore("@")?.takeIf { it.isNotBlank() }

@@ -65,6 +65,8 @@ service cloud.firestore {
       let memberId = after.lastJoinedMemberId;
       return isSignedIn() &&
              !(request.auth.uid in before.memberUids) &&
+             // Verified users with an existing manual-email match must use the identity-link path.
+             !hasVerifiedGroupEmail(before) &&
              before.memberUids.size() < 50 &&
              before.activeMemberIds.size() < 50 &&
              before.members.size() < 50 &&
