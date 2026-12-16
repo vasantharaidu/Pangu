@@ -83,7 +83,7 @@ The message must already exist at `groups/{groupId}/messages/{messageId}`, be au
 ## Test and rollout gaps before production
 
 1. Add request throttling and per-group/user rate limits.
-2. Improve dispatch recovery and reporting. The current create-only claim is deliberately at-most-once: if the Worker stops after claiming but before all FCM sends finish, the same message cannot be retried automatically. Add an operator-safe recovery workflow before production.
+2. Improve dispatch recovery and reporting. If an exception interrupts sending after the create-only claim, the Worker now attempts to mark the record `NEEDS_REVIEW` with a bounded error reason. It never retries automatically because FCM may already have accepted some sends before the interruption. If Firestore is also unavailable, the record can remain `DISPATCH_STARTED`; both states must be reviewed manually. A true per-device resumable workflow is still required before production.
 3. Implement safe continuation/pagination for larger groups and device-token collections, plus cleanup of invalid tokens. The current POC detects additional Firestore token pages and fails closed before sending; current hard caps intentionally skip oversized dispatches rather than risk exceeding the Free subrequest limit.
 4. Add a robust allowlist for the Worker route and strict request-size limits.
 5. Add integration tests against Firebase emulators or a dedicated test project.
@@ -95,7 +95,7 @@ The message must already exist at `groups/{groupId}/messages/{messageId}`, be au
 
 - The dispatch claim is created only after the group, message, active membership, outstanding balances, recipients, and notification tokens have been validated.
 - A second request for the same message returns HTTP 409 and does not send again.
-- The claim is fail-closed. If a Worker execution fails after the claim is created, the record remains `DISPATCH_STARTED`; this avoids duplicate pushes but may leave a partially delivered reminder. Do not automatically delete these records or retry the same message until a recovery process is implemented.
+- The claim is fail-closed. If sending or completion throws after the claim is created, the Worker attempts to set status `NEEDS_REVIEW` and store a short recovery reason. This does not mean no notifications were sent: FCM may have accepted some requests before the interruption. If Firestore is unavailable, the record may remain `DISPATCH_STARTED`. Neither state is automatically retried; an operator must inspect delivery evidence before deciding what to do.
 - The Worker still remains an undeployed proof of concept. This change does not connect Android, configure secrets, or enable any production notification sender.
 
 ## Local checks
