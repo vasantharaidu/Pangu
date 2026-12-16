@@ -137,6 +137,7 @@ fun DeveloperDiagnosticsScreen(
             }
             appendLine()
             appendLine("WORKMANAGER LOGS (${workInfos.size})")
+            appendLine("Settlement reminders are evaluated locally for the signed-in member on this device; this queue does not itself send notifications to other group members.")
             workInfos.forEach { info ->
                 appendLine("${info.id} | ${info.state} | attempts=${info.runAttemptCount} | tags=${info.tags.joinToString()}")
                 info.outputData.getString("failure_type")?.let { appendLine("  FAILURE TYPE: $it") }
@@ -465,6 +466,13 @@ fun DeveloperDiagnosticsScreen(
             }
 
             // Section 3: WorkManager Task Queue
+            item {
+                Text(
+                    "This worker runs on this device and checks the signed-in member's own payable and receivable balances. It does not broadcast to other members; use the group reminder button for a group-wide reminder.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
             item {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
