@@ -355,6 +355,12 @@ object PanguReportExporter {
         )
     }
 
+    internal fun postedExpenseTotalPaise(expenses: List<PanguExpense>): Long =
+        expenses.filterNot { it.deleted }.sumOf { it.amountPaise }
+
+    internal fun lateExpenseTotalPaise(expenses: List<PanguExpense>): Long =
+        expenses.filter { !it.deleted && it.isLateEntry }.sumOf { it.amountPaise }
+
     internal fun buildCsv(detail: GroupDetailState): String =
         buildRows(detail).joinToString("\n") { row -> row.joinToString(",") { csvEscape(it) } }
 
