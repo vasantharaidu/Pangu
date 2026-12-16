@@ -49,7 +49,7 @@ service cloud.firestore {
              ('email_verified' in request.auth.token) && request.auth.token.email_verified == true &&
              ('email' in request.auth.token) &&
              ('memberEmails' in groupData) &&
-             request.auth.token.email in groupData.memberEmails;
+             request.auth.token.email.lower() in groupData.memberEmails;
     }
 
     function isGroupMember(groupId) {
@@ -107,17 +107,19 @@ service cloud.firestore {
     }
 
     function canClaimManualMember() {
+      let normalizedEmail = request.auth.token.email.lower();
       return isSignedIn() &&
              ('email_verified' in request.auth.token) && request.auth.token.email_verified == true &&
              ('email' in request.auth.token) &&
              ('memberIdentityByEmail' in existing()) &&
              ('memberEmails' in existing()) &&
-             request.auth.token.email in existing().memberEmails &&
-             existing().memberIdentityByEmail[request.auth.token.email].uid == '' &&
-             incoming().memberIdentityByEmail[request.auth.token.email].uid == request.auth.uid &&
-             incoming().memberIdentityByEmail[request.auth.token.email].memberId == existing().memberIdentityByEmail[request.auth.token.email].memberId &&
-             incoming().members[existing().memberIdentityByEmail[request.auth.token.email].memberId].uid == request.auth.uid &&
-             incoming().members[existing().memberIdentityByEmail[request.auth.token.email].memberId].email == request.auth.token.email &&
+             normalizedEmail in existing().memberEmails &&
+             normalizedEmail in existing().memberIdentityByEmail &&
+             existing().memberIdentityByEmail[normalizedEmail].uid == '' &&
+             incoming().memberIdentityByEmail[normalizedEmail].uid == request.auth.uid &&
+             incoming().memberIdentityByEmail[normalizedEmail].memberId == existing().memberIdentityByEmail[normalizedEmail].memberId &&
+             incoming().members[existing().memberIdentityByEmail[normalizedEmail].memberId].uid == request.auth.uid &&
+             incoming().members[existing().memberIdentityByEmail[normalizedEmail].memberId].email == request.auth.token.email &&
              request.auth.uid in incoming().memberUids &&
              incoming().diff(existing()).affectedKeys().hasOnly([
                'members', 'memberUids', 'memberEmails', 'memberIdentityByEmail', 'updatedAt'
