@@ -578,10 +578,10 @@ class PanguRepository(
                 val normalizedEmail = normalizeMemberEmail(enteredEmail)
                 if (member.active && normalizedEmail.isNotBlank()) {
                     val identity = mapOf("memberId" to memberId, "uid" to member.uid)
-                    // Keep the exact verified-login spelling for Firestore rules, while
-                    // retaining the lowercase key used by app-side identity matching.
+                    // Store one canonical lowercase key per active member. Firestore
+                    // rules normalize verified auth emails before lookup, so a second
+                    // exact-case alias is redundant and can exceed the 50-member index limit.
                     put(normalizedEmail, identity)
-                    put(enteredEmail, identity)
                 }
             }
         }
