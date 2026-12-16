@@ -88,6 +88,15 @@ jobs:
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
 
+      - name: Set up Node.js for Cloudflare Worker POC tests
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Test Cloudflare Worker settlement logic
+        run: npm test
+        working-directory: cloudflare-worker
+
       - name: Run unit tests, lint, and build debug APK
         run: ./gradlew :app:testDebugUnitTest :app:lintDebug :app:assembleDebug --stacktrace
 
