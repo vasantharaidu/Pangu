@@ -151,11 +151,13 @@ object MonthlyRolloverManager {
             allMemberIds.add(expense.paidByMemberId)
             allMemberIds.addAll(expense.splitsPaise.keys)
 
-            paidMap[expense.paidByMemberId] = (paidMap[expense.paidByMemberId] ?: 0L) + expense.amountPaise
-            expense.splitsPaise.forEach { (memberId, share) ->
-                shareMap[memberId] = (shareMap[memberId] ?: 0L) + share
-            }
             totalSpend += expense.amountPaise
+            if (!expense.isLateEntry) {
+                paidMap[expense.paidByMemberId] = (paidMap[expense.paidByMemberId] ?: 0L) + expense.amountPaise
+                expense.splitsPaise.forEach { (memberId, share) ->
+                    shareMap[memberId] = (shareMap[memberId] ?: 0L) + share
+                }
+            }
         }
 
         // Append-only corrections and late-entry effects are applied in the cycle they
