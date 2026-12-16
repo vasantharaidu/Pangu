@@ -1,8 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import worker, { simplifyDebts, hasMoreFirestorePages, isWithinFreeTierDispatchLimits, FREE_TIER_MAX_RECIPIENTS, FREE_TIER_MAX_TOKENS } from "./worker.js";
+import worker, { simplifyDebts, hasMoreFirestorePages, buildNeedsReviewFields, isWithinFreeTierDispatchLimits, FREE_TIER_MAX_RECIPIENTS, FREE_TIER_MAX_TOKENS } from "./worker.js";
 
-test("detects additional Firestore token pages so dispatch can fail closed", () => {
+test("records interrupted dispatches as requiring manual review without implying safe retry", () => {\n  const fields = buildNeedsReviewFields(new Error("FCM connection interrupted"));\n  assert.equal(fields.status.stringValue, "NEEDS_REVIEW");\n  assert.equal(fields.recoveryReason.stringValue, "FCM connection interrupted");\n  assert.equal(typeof fields.updatedAt.timestampValue, "string");\n  assert.equal(buildNeedsReviewFields("unknown").status.stringValue, "NEEDS_REVIEW");\n});\n\ntest("detects additional Firestore token pages so dispatch can fail closed", () => {
   assert.equal(hasMoreFirestorePages({ documents: [] }), false);
   assert.equal(hasMoreFirestorePages({ nextPageToken: "" }), false);
   assert.equal(hasMoreFirestorePages({ nextPageToken: "cursor-2" }), true);
