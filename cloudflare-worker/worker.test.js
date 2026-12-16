@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { simplifyDebts } from "./worker.js";
+import worker, { simplifyDebts } from "./worker.js";
 
 test("simplifies a debtor and creditor into one exact transfer", () => {
   assert.deepEqual(simplifyDebts({ alice: -12500, bob: 12500 }), [
@@ -24,4 +24,79 @@ test("rejects non-zero-sum group balances", () => {
 
 test("returns no debts when every member is settled", () => {
   assert.deepEqual(simplifyDebts({ alice: 0, bob: 0 }), []);
+});
+
+async function invokeWorker(path, options = {}) {
+  return worker.fetch(
+    new Request(`https://pangu-worker.example${path}`, options),
+    {}
+  );
+}
+
+test("rejects unknown routes before processing a request", async () => {
+  const response = await invokeWorker("/unexpected");
+  assert.equal(response.status, 404);
+  assert.deepEqual(await response.json(), { error: "Not found." });
+});
+
+test("allows only POST on the notification route", async () => {
+  const response = await invokeWorker("/notify-group-message", { method: "GET" });
+  assert.equal(response.status, 405);
+});
+
+test("requires a bearer Firebase token", async () => {
+  const response = await invokeWorker("/notify-group-message", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ groupId: "group1", messageId: "message1" }),
+  });
+  assert.equal(response.status, 401);
+});
+
+test("rejects malformed JSON without calling external services", async () => {
+  const response = await invokeWorker("/notify-group-message", {
+    method: "POST",
+    headers: { authorization: "Bearer test-token" },
+    body: "{",
+  });
+  assert.equal(response.status, 400);
+});
+
+test("requires a JSON object rather than an array or primitive", async () => {
+  const response = await invokeWorker("/notify-group-message", {
+    method: "POST",
+    headers: { authorization: "Bearer test-token" },
+    body: JSON.stringify(["group1", "message1"]),
+  });
+  assert.equal(response.status, 400);
+});
+
+test("rejects malformed document identifiers before token verification", async () => {
+  const response = await invokeWorker("/notify-group-message", {
+    method: "POST",
+    headers: { authorization: "Bearer test-token" },
+    body: JSON.stringify({ groupId: "../other", messageId: "message1" }),
+  });
+  assert.equal(response.status, 400);
+});
+
+test("rejects oversized declared request bodies", async () => {
+  const response = await invokeWorker("/notify-group-message", {
+    method: "POST",
+    headers: {
+      authorization: "Bearer test-token",
+      "content-length": "4097",
+    },
+    body: "{}",
+  });
+  assert.equal(response.status, 413);
+});
+
+test("rejects oversized streamed request bodies", async () => {
+  const response = await invokeWorker("/notify-group-message", {
+    method: "POST",
+    headers: { authorization: "Bearer test-token" },
+    body: "x".repeat(4097),
+  });
+  assert.equal(response.status, 413);
 });
