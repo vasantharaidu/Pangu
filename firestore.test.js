@@ -465,10 +465,11 @@ test("Verified mixed-case login email can claim the same manually added member",
     active: true,
   };
   group.activeMemberIds.push("manual_member_case");
-  group.memberEmails = ["manual@example.com", "Manual@Example.com"];
+  // Legacy/manual edits may have stored only the normalized lowercase key.
+  // A verified mixed-case Firebase email must still be able to discover the group.
+  group.memberEmails = ["manual@example.com"];
   group.memberIdentityByEmail = {
     "manual@example.com": { memberId: "manual_member_case", uid: "" },
-    "Manual@Example.com": { memberId: "manual_member_case", uid: "" },
   };
   group.memberBalancesPaise.manual_member_case = 0;
 
