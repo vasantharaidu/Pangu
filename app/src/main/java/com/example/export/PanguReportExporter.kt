@@ -195,13 +195,15 @@ object PanguReportExporter {
         beginPage()
         val names = detail.group.memberNamesMap()
         val activeExpenses = detail.cycleExpenses.filterNot { it.deleted }
-        val totalSpend = activeExpenses.sumOf { it.amountPaise }
+        val totalSpend = postedExpenseTotalPaise(detail.cycleExpenses)
+        val lateSpend = lateExpenseTotalPaise(detail.cycleExpenses)
+        val regularSpend = totalSpend - lateSpend
         val totalSettled = detail.cycleSettlements.sumOf { it.actualPaidPaise }
         val cardGap = 8f
         val cardWidth = (contentWidth - cardGap * 2) / 3f
         val metrics = listOf(
-            "TOTAL EXPENSES" to PaiseFormatter.formatInr(totalSpend),
-            "TRANSACTIONS" to activeExpenses.size.toString(),
+            "POSTED EXPENSES" to PaiseFormatter.formatInr(totalSpend),
+            "LATE EXPENSES" to PaiseFormatter.formatInr(lateSpend),
             "SETTLEMENTS PAID" to PaiseFormatter.formatInr(totalSettled)
         )
         metrics.forEachIndexed { index, metric ->
@@ -212,6 +214,7 @@ object PanguReportExporter {
             page.canvas.drawText(metric.second, left + 9f, y + 35f, bold)
         }
         y += 64f
+        note("Posted expenses include regular transactions (" + PaiseFormatter.formatInr(regularSpend) + ") plus late entries from earlier closed months (" + PaiseFormatter.formatInr(lateSpend) + "). Late-entry balances are posted once through adjustments.")
 
         val lateExpenseDeltas = detail.cycleAdjustments
             .filter { it.originalCycleId.isNotBlank() && it.originalCycleId != detail.viewingCycleId && it.sourceExpenseId.isNotBlank() }
@@ -238,15 +241,16 @@ object PanguReportExporter {
         )
 
         section("Category summary")
-        val categories = activeExpenses.filter { !it.isLateEntry }
-            .groupBy { it.category }
-            .mapValues { (_, expenses) -> expenses.sumOf { it.amountPaise } }
-            .toSortedMap()
+        val categories = activeExpenses.groupBy { it.category }.toSortedMap()
         if (categories.isEmpty()) note("No category expenses for this cycle.")
         else table(
-            listOf("Category", "Total spend"),
-            categories.map { (category, amount) -> listOf(category, PaiseFormatter.formatInr(amount)) },
-            listOf(2f, 1f)
+            listOf("Category", "Regular", "Late entries", "Posted total"),
+            categories.map { (category, items) ->
+                val late = items.filter { it.isLateEntry }.sumOf { it.amountPaise }
+                val regular = items.filterNot { it.isLateEntry }.sumOf { it.amountPaise }
+                listOf(category, PaiseFormatter.formatInr(regular), PaiseFormatter.formatInr(late), PaiseFormatter.formatInr(regular + late))
+            },
+            listOf(1.5f, 1f, 1f, 1.1f)
         )
 
         section("Expense transactions")
@@ -299,17 +303,32 @@ object PanguReportExporter {
         section("Settlements")
         if (detail.cycleSettlements.isEmpty()) note("No settlements recorded for this cycle.")
         else table(
-            listOf("From", "To", "Amount paid", "Status"),
+            listOf("Date", "From", "To", "Expected", "Paid", "Method / status", "UPI ref / note"),
             detail.cycleSettlements.map { settlement ->
                 listOf(
+                    settlement.createdAt?.toDate()?.let(::formatDate).orEmpty(),
                     names[settlement.fromMemberId] ?: settlement.fromMemberId,
                     names[settlement.toMemberId] ?: settlement.toMemberId,
+                    PaiseFormatter.formatInr(settlement.expectedAmountPaise),
                     PaiseFormatter.formatInr(settlement.actualPaidPaise),
-                    settlement.status
+                    settlement.paymentMethod + " / " + settlement.status,
+                    listOf(settlement.upiTxnId, settlement.note).filter { it.isNotBlank() }.joinToString(" • ").ifBlank { "—" }
                 )
             },
-            listOf(1.3f, 1.3f, 1f, 0.9f)
+            listOf(0.8f, 0.95f, 0.95f, 0.8f, 0.8f, 1.1f, 1.4f)
         )
+
+        section("Monthly carry-forward")
+        table(
+            listOf("Member", "From previous month", "To next month"),
+            detail.cycleSummary.breakdowns.values.sortedBy { names[it.memberId] ?: it.memberId }.map { row ->
+                listOf(names[row.memberId] ?: row.memberId,
+                    PaiseFormatter.formatInr(row.openingPaise, showPlusSign = true),
+                    PaiseFormatter.formatInr(row.closingPaise, showPlusSign = true))
+            },
+            listOf(1.4f, 1.1f, 1.1f)
+        )
+        note("Opening balances are carried from " + MonthlyRolloverManager.previousCycleId(detail.viewingCycleId) + ". Closing balances carry into " + MonthlyRolloverManager.nextCycleId(detail.viewingCycleId) + ".")
 
         section("Carry-forward and corrections")
         if (detail.cycleAdjustments.isEmpty()) note("No adjustments recorded for this cycle.")
