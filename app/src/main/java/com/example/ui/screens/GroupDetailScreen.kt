@@ -124,6 +124,7 @@ fun GroupDetailScreen(
     onRemoveMember: (memberId: String, reason: String) -> Unit,
     onDeleteGroup: () -> Unit,
     onSendMessage: (body: String) -> Unit,
+    onSendSettlementReminder: () -> Unit,
     onCreateInvite: () -> Unit
 ) {
     BackHandler(onBack = onBack)
@@ -341,7 +342,8 @@ fun GroupDetailScreen(
                     onCancelSettlement = { onCancelSettlement(it, "Cancelled from Group Overview") },
                     onOpenCloseMonth = { showCloseMonthDialog = true },
                     onEditExpense = { editingExpense = it },
-                    onDeleteExpense = { deletingExpense = it }
+                    onDeleteExpense = { deletingExpense = it },
+                    onSendSettlementReminder = onSendSettlementReminder
                 )
                 1 -> GroupActivityTab(detail = detail)
                 2 -> GroupMembersTab(
@@ -738,18 +740,40 @@ private fun GroupOverviewTab(
     onCancelSettlement: (String) -> Unit,
     onOpenCloseMonth: () -> Unit,
     onEditExpense: (PanguExpense) -> Unit,
-    onDeleteExpense: (PanguExpense) -> Unit
+    onDeleteExpense: (PanguExpense) -> Unit,
+    onSendSettlementReminder: () -> Unit
 ) {
     val layout = LocalPanguLayout.current
     val context = LocalContext.current
     val pendingSettlements = detail.cycleSettlements.filter { it.parsedStatus() == SettlementStatus.PENDING_CONFIRMATION }
     val confirmedSettlements = detail.cycleSettlements.filter { it.parsedStatus() == SettlementStatus.CONFIRMED }
 
+    val outstandingDebts = remember(detail.group.memberBalancesPaise) {
+        SettlementEngine.simplifyDebts(detail.group.parsedMemberBalances())
+    }
+    val unsettledMemberCount = outstandingDebts
+        .flatMap { listOf(it.fromMemberId, it.toMemberId) }
+        .distinct()
+        .size
+
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(layout.itemSpacing)
     ) {
+        if (outstandingDebts.isNotEmpty()) {
+            item {
+                OutlinedButton(
+                    onClick = onSendSettlementReminder,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Icon(Icons.AutoMirrored.Rounded.Send, contentDescription = null)
+                    Spacer(Modifier.width(8.dp))
+                    Text("Remind all unsettled members ($unsettledMemberCount)")
+                }
+            }
+        }
+
         // Monthly Cycle Summary & Rollover Card
         item {
             PanguCard(
