@@ -582,15 +582,19 @@ object PanguReportExporter {
                 add(title("PANGU FINANCIAL REPORT")); add(listOf(t("Group"), t(detail.group.name)))
                 add(listOf(t("Reporting cycle"), t(detail.viewingCycleId))); add(emptyList())
                 add(head("Metric", "Value"))
-                add(listOf(t("Total expenses"), money(expenses.sumOf { it.amountPaise })))
+                val lateTotal = lateExpenseTotalPaise(detail.cycleExpenses)
+                val postedTotal = postedExpenseTotalPaise(detail.cycleExpenses)
+                add(listOf(t("Regular expenses"), money(postedTotal - lateTotal)))
+                add(listOf(t("Late expenses posted this month"), money(lateTotal)))
+                add(listOf(t("Total posted expenses"), money(postedTotal)))
                 add(listOf(t("Transactions"), XCell(expenses.size.toString(), 5, true)))
                 add(listOf(t("Settlements paid"), money(detail.cycleSettlements.sumOf { it.actualPaidPaise })))
                 add(emptyList()); add(title("MEMBER CLOSING BALANCES"))
-                add(head("Member", "Opening", "Paid", "Actual share", "Settlements paid", "Settlements received", "Adjustments", "Owed", "Receivable", "Closing"))
+                add(head("Member", "Opening", "Paid", "Actual share", "Settlements paid", "Settlements received", "Late expense impact", "Other adjustments", "Owed", "Receivable", "Closing"))
                 addAll(balances)
             }),
             XSheet("Member Balances", listOf(title("MONTHLY MEMBER BALANCES"),
-                head("Member", "Opening", "Paid", "Actual share", "Settlements paid", "Settlements received", "Adjustments", "Owed", "Receivable", "Closing")) + balances),
+                head("Member", "Opening", "Paid", "Actual share", "Settlements paid", "Settlements received", "Late expense impact", "Other adjustments", "Owed", "Receivable", "Closing")) + balances),
             XSheet("Categories", listOf(title("CATEGORY SUMMARY"), head("Category", "Regular spend", "Late entries", "Posted total")) +
                 expenses.groupBy { it.category }.toSortedMap().map { (category, es) ->
                     val late = es.filter { it.isLateEntry }.sumOf { it.amountPaise }
