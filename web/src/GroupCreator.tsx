@@ -16,9 +16,9 @@ export default function GroupCreator({ busy, onClose, onCreate }: Props) {
     setError("");
     const clean = { name: memberDraft.name.trim(), phone: memberDraft.phone.trim(), email: memberDraft.email.trim().toLowerCase(), upiId: memberDraft.upiId.trim() };
     if (!clean.name) return setError("Enter the member's name.");
-    if (!/^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(clean.email)) return setError("Enter a valid email address.");
-    if (!/^\\+?[0-9]{10,13}$/.test(clean.phone.replace(/[\\s()-]/g, ""))) return setError("Enter a valid mobile number (10–13 digits).");
-    clean.phone = clean.phone.replace(/[\\s()-]/g, "");
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(clean.email)) return setError("Enter a valid email address.");
+    if (!/^\+?[0-9]{10,13}$/.test(clean.phone.replace(/[\s()-]/g, ""))) return setError("Enter a valid mobile number (10–13 digits).");
+    clean.phone = clean.phone.replace(/[\s()-]/g, "");
     if (members.length >= 49) return setError("A group can have up to 50 members, including you.");
     if (clean.email && members.some((m) => m.email.toLowerCase() === clean.email)) return setError("This email is already added.");
     if (clean.phone && members.some((m) => m.phone === clean.phone)) return setError("This phone number is already added.");
