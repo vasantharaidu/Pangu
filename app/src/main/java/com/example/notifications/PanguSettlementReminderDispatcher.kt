@@ -53,6 +53,7 @@ class PanguSettlementReminderDispatcher(
                 try {
                     connection = (URL(endpoint).openConnection() as HttpURLConnection).apply {
                         requestMethod = "POST"
+                        instanceFollowRedirects = false
                         connectTimeout = CONNECT_TIMEOUT_MS
                         readTimeout = READ_TIMEOUT_MS
                         doOutput = true
