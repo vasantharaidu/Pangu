@@ -7,17 +7,17 @@ This is the browser version of Pangu. It is designed to run in Safari on iPhone/
 - Firebase Authentication: same Firebase project and Google identity used by Pangu Android.
 - Cloud Firestore: same named Firestore database used by Android; no data migration.
 - Hosting: built files are emitted to `public/app/`, which keeps the existing invite landing page at `/` unchanged.
-- No Supabase migration, paid API, SMS sign-in, push notification or server function is required for this first web milestone.
+- No Supabase migration, paid API, SMS sign-in, push notification or server function is required for these PWA milestones.
 
 ## First milestone included
 
-- Google sign-in using Firebase Authentication redirect flow.
+- Google sign-in using Firebase Authentication popup flow with browser-local session persistence.
 - Live group list from the existing `groups` collection.
 - Personal payable/receivable reminders calculated from the signed-in member's group balances.
-- Group member overview and latest expense list.
+- Group member overview and latest expense list.\n- Add and correct expenses in the currently open accounting month, including equal or custom paise-accurate splits.\n- Expense changes run in a Firestore transaction that updates the expense, group balances, immutable audit log and group activity message together.
 - Responsive Liquid Glass-inspired layout and PWA shell.
 
-This milestone is intentionally read-only. Expense creation, settlements, member management, reports, exports and group administration will be ported in later steps with the same Firestore transaction and audit rules as Android. Do not write directly to production Firestore from a new web feature until its transaction behavior and security rules have been reviewed.
+This PWA branch is still a test build. Expense creation and correction are implemented for the currently open month only. Closed-month late entries, settlements, member management, reports, exports and group administration remain future milestones. Expense writes reuse the existing Firestore schema and security rules; they update the expense, group balances, immutable audit log and group activity message atomically. Do not merge or deploy this branch to production until the web workflow and test-account writes have been validated.
 
 ## Firebase Web app setup
 
