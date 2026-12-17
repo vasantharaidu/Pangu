@@ -708,7 +708,67 @@ export default function App() {
             </div>}
             {groupTab === "members" && <div className="member-directory">{readMembers(selectedGroup).map((member) => <article className="member-card glass" key={member.memberId}><span className="avatar">{initials(member.name)}</span><div><strong>{member.name}</strong><small>{member.active === false ? "Inactive member" : "Active member"}</small><small>{member.email || "No email recorded"}</small></div></article>)}</div>}
             {groupTab === "chat" && <div className="empty-card group-placeholder"><MessageCircle size={25}/><strong>Group chat</strong><span>Web chat is planned for a later PWA update.</span></div>}
-            {groupTab === "chart" && <div className="empty-card group-placeholder"><ChartNoAxesCombined size={25}/><strong>Group charts</strong><span>Detailed charts and monthly comparisons are planned for a later PWA update.</span></div>}
+
+            {groupTab === "chart" && (() => {
+              const cycle = selectedGroup.activeCycleId || "";
+              const currentExpenses = expenses.filter((item) =>
+                item.deleted !== true && (item.cycleId === cycle || item.originalCycleId === cycle)
+              );
+              const members = readMembers(selectedGroup).filter((member) => member.active !== false);
+              const total = currentExpenses.reduce((sum, item) => sum + (Number(item.amountPaise) || 0), 0);
+              const byCategory = Object.entries(currentExpenses.reduce((acc, item) => {
+                const key = item.category || "General";
+                acc[key] = (acc[key] || 0) + (Number(item.amountPaise) || 0);
+                return acc;
+              }, {} as Record<string, number>)).sort((a, b) => b[1] - a[1]);
+              const byMember = members.map((member) => {
+                const paid = currentExpenses.filter((item) => item.paidByMemberId === member.memberId)
+                  .reduce((sum, item) => sum + (Number(item.amountPaise) || 0), 0);
+                const share = currentExpenses.reduce((sum, item) =>
+                  sum + Math.round(Number(item.splitsPaise?.[member.memberId] || 0)), 0);
+                const balance = Math.round(Number(selectedGroup.memberBalancesPaise?.[member.memberId] || 0));
+                return { ...member, paid, share, balance };
+              }).sort((a, b) => b.paid - a.paid);
+              const fmt = (value: number) => money(value);
+              return (
+                <div className="group-report">
+                  <div className="section-heading compact">
+                    <div><p className="eyebrow">MONTHLY SUMMARY</p><h3>{cycleLabel(cycle)}</h3></div>
+                    <span className="count-pill">{currentExpenses.length} expenses</span>
+                  </div>
+                  <div className="report-total-card">
+                    <span>Total group spending</span><strong>{fmt(total)}</strong>
+                    <small>Based on expenses assigned to this accounting cycle.</small>
+                  </div>
+                  <section className="report-section">
+                    <h3>Spending by category</h3>
+                    {byCategory.length === 0 ? <p className="muted">No expenses recorded for this month.</p> :
+                      byCategory.map(([category, amount]) => (
+                        <div className="report-bar-row" key={category}>
+                          <div className="report-bar-label"><span>{category}</span><b>{fmt(amount)}</b></div>
+                          <div className="report-bar-track"><span style={{ width: (total > 0 ? Math.max(2, amount / total * 100) : 0) + "%" }} /></div>
+                        </div>
+                      ))
+                    }
+                  </section>
+                  <section className="report-section">
+                    <h3>Member-wise summary</h3>
+                    <div className="report-table-wrap">
+                      <table className="report-table">
+                        <thead><tr><th>Member</th><th>Paid</th><th>Share</th><th>Balance</th></tr></thead>
+                        <tbody>{byMember.map((member) => (
+                          <tr key={member.memberId}>
+                            <td>{member.name}</td><td>{fmt(member.paid)}</td><td>{fmt(member.share)}</td>
+                            <td className={member.balance > 0 ? "positive" : member.balance < 0 ? "negative" : ""}>{fmt(Math.abs(member.balance))}{member.balance > 0 ? " receivable" : member.balance < 0 ? " payable" : ""}</td>
+                          </tr>
+                        ))}</tbody>
+                      </table>
+                    </div>
+                  </section>
+                  <p className="tiny-note">Member balances are the group's current outstanding balances, which may include earlier-cycle carry-forward amounts.</p>
+                </div>
+              );
+            })()}
           </section>
         )}
 
