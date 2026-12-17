@@ -565,7 +565,7 @@ export default function App() {
             <div className="section-heading"><div><p className="eyebrow">ONLY VISIBLE TO YOU</p><h2>Your reminders</h2></div><span className="count-pill">{reminders.length}</span></div>
             <div className="reminder-grid">
               {reminders.map((item) => (
-                <button className="reminder-card glass" key={item.key} onClick={() => setSelectedGroupId(item.groupId)}>
+                <button className="reminder-card glass" key={item.key} onClick={() => { setSelectedGroupId(item.groupId); setGroupTab("overview"); setMainTab("groups"); }}>
                   <span className={item.receive ? "reminder-symbol receive" : "reminder-symbol pay"}>
                     {item.receive ? <ArrowDownLeft size={18} /> : <ArrowUpRight size={18} />}
                   </span>
@@ -588,7 +588,7 @@ export default function App() {
                 const members = readMembers(group).filter((member) => member.active !== false);
                 const net = Number(group.memberBalancesPaise?.[members.find((m) => m.uid === user.uid)?.memberId || ""] || 0);
                 return (
-                  <button className="group-card glass" key={group.id} onClick={() => setSelectedGroupId(group.id)}>
+                  <button className="group-card glass" key={group.id} onClick={() => { setSelectedGroupId(group.id); setGroupTab("overview"); }}>
                     <div className="group-card-top"><span className="group-icon"><Wallet size={19} /></span><ChevronRight size={17} /></div>
                     <strong>{group.name}</strong>
                     <span className="muted">{members.length} members • {cycleLabel(group.activeCycleId)}</span>
