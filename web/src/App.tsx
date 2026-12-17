@@ -598,8 +598,6 @@ export default function App() {
               })}
             </div>
           }
-        </section>
-
         </section>}
         {mainTab === "groups" && selectedGroup && (
           <section className="group-detail glass">
@@ -607,13 +605,32 @@ export default function App() {
               <button className="back-button" onClick={() => setSelectedGroupId(null)}><ArrowLeft size={17} /> Back to groups</button>
               <div><p className="eyebrow">GROUP OVERVIEW</p><h2>{selectedGroup.name}</h2><p className="muted">{cycleLabel(selectedGroup.activeCycleId)} • {readMembers(selectedGroup).filter((m) => m.active !== false).length} active members</p></div>
             </div>
-            <div className="member-row">
-              {readMembers(selectedGroup).filter((m) => m.active !== false).map((member) => (
-                <span className="member-pill" key={member.memberId}><span className="avatar tiny">{initials(member.name)}</span>{member.name}</span>
+            <div className="group-tabs" role="tablist" aria-label="Group sections">
+              {([
+                ["overview", "Overview", Wallet],
+                ["activity", "Activity", Activity],
+                ["members", "Member", ContactRound],
+                ["chat", "Chat", MessageCircle],
+                ["chart", "Chart", ChartNoAxesCombined],
+              ] as const).map(([key, label, Icon]) => (
+                <button key={key} className={groupTab === key ? "group-tab active" : "group-tab"} onClick={() => setGroupTab(key)} role="tab" aria-selected={groupTab === key}>
+                  <Icon size={15} /><span>{label}</span>
+                </button>
               ))}
             </div>
-            <div className="group-share-row"><button className="secondary-button" onClick={() => copyGroupInvite(selectedGroup.id)}><Share2 size={15} /> Copy invitation link</button>{inviteMessage && <span className="group-share-message">{inviteMessage}</span>}</div>
-            <div className="section-heading compact"><div><p className="eyebrow">LATEST ACTIVITY</p><h3>Expenses</h3></div><div className="expense-heading-actions"><span className="count-pill">{expenses.length}</span><button className="add-expense-button" onClick={() => { setEditingExpense(null); setEditorOpen(true); }}><Plus size={15} /> Add expense</button></div></div>
+            {groupTab === "overview" && <>
+              <div className="group-overview-grid">
+                <article className="mini-stat"><span>Active members</span><strong>{readMembers(selectedGroup).filter((m) => m.active !== false).length}</strong></article>
+                <article className="mini-stat"><span>Expenses</span><strong>{expenses.length}</strong></article>
+                <article className="mini-stat"><span>Current cycle</span><strong>{cycleLabel(selectedGroup.activeCycleId)}</strong></article>
+              </div>
+              <div className="member-row">{readMembers(selectedGroup).filter((m) => m.active !== false).map((member) => <span className="member-pill" key={member.memberId}><span className="avatar tiny">{initials(member.name)}</span>{member.name}</span>)}</div>
+              <div className="group-share-row"><button className="secondary-button" onClick={() => copyGroupInvite(selectedGroup.id)}><Share2 size={15} /> Copy invitation link</button>{inviteMessage && <span className="group-share-message">{inviteMessage}</span>}</div>
+              <div className="section-heading compact"><div><p className="eyebrow">QUICK VIEW</p><h3>Recent expenses</h3></div><button className="text-link" onClick={() => setGroupTab("activity")}>See all activity <ChevronRight size={14}/></button></div>
+              {expenses.slice(0, 3).map((expense) => <div className="expense-row" key={expense.id}><span className="expense-icon"><Coins size={17}/></span><span className="expense-copy"><strong>{expense.title || "Expense"}</strong><small>{expense.category || "General"}</small></span><b>{money(expense.amountPaise || 0)}</b></div>)}
+            </>}
+            {groupTab === "activity" && <div className="group-activity-panel">
+              <div className="section-heading compact"><div><p className="eyebrow">GROUP LEDGER</p><h3>Expenses</h3></div><div className="expense-heading-actions"><span className="count-pill">{expenses.length}</span><button className="add-expense-button" onClick={() => { setEditingExpense(null); setError(""); setEditorOpen(true); }}><Plus size={15} /> Add expense</button></div></div>
             {expensesLoading ? <div className="loading-card"><div className="loader" /> Loading expenses…</div> :
               expenses.length === 0 ? <div className="empty-card"><Coins size={26} /><strong>No expenses yet</strong><span>Expenses in this group will appear here.</span></div> :
               <div className="expense-list">
@@ -632,14 +649,29 @@ export default function App() {
                 })}
               </div>
             }
+            </div>}
+            {groupTab === "members" && <div className="member-directory">{readMembers(selectedGroup).map((member) => <article className="member-card glass" key={member.memberId}><span className="avatar">{initials(member.name)}</span><div><strong>{member.name}</strong><small>{member.active === false ? "Inactive member" : "Active member"}</small><small>{member.email || "No email recorded"}</small></div></article>)}</div>}
+            {groupTab === "chat" && <div className="empty-card group-placeholder"><MessageCircle size={25}/><strong>Group chat</strong><span>Web chat is planned for a later PWA update.</span></div>}
+            {groupTab === "chart" && <div className="empty-card group-placeholder"><ChartNoAxesCombined size={25}/><strong>Group charts</strong><span>Detailed charts and monthly comparisons are planned for a later PWA update.</span></div>}
           </section>
         )}
+
+        {mainTab === "activity" && <section className="section-block page-panel glass"><p className="eyebrow">YOUR GROUP LEDGER</p><h2>Activity</h2><p className="muted">{selectedGroup ? "Showing recent activity for " + selectedGroup.name + "." : "Choose a group to view its expense activity."}</p><div className="group-grid">{groups.map(group => <button className="group-card glass" key={group.id} onClick={() => { setSelectedGroupId(group.id); setMainTab("groups"); setGroupTab("activity"); }}><strong>{group.name}</strong><span className="muted">Open group activity</span></button>)}</div></section>}
+        {mainTab === "profile" && <section className="section-block page-panel glass"><p className="eyebrow">YOUR ACCOUNT</p><h2>Profile</h2><div className="profile-card"><span className="avatar profile-avatar">{initials(user.displayName || user.email || "P")}</span><div><strong>{user.displayName || "Pangu member"}</strong><small>{user.email || "Google account"}</small></div></div><div className="profile-facts"><span>Groups joined<strong>{groups.length}</strong></span><span>Sign-in<strong>Google</strong></span><span>Sync<strong>Live</strong></span></div><button className="secondary-button signout-button" onClick={handleSignOut}><LogOut size={16}/> Sign out</button></section>}
 
         {groupCreatorOpen && <GroupCreator busy={savingGroup} onClose={() => { if (!savingGroup) setGroupCreatorOpen(false); }} onCreate={createGroup} />}
         {selectedGroup && editorOpen && <ExpenseEditor group={selectedGroup} expense={editingExpense} busy={savingExpense} onClose={() => { if (!savingExpense) { setEditorOpen(false); setEditingExpense(null); } }} onSave={saveExpense} />}
 
         <footer className="footer-note"><ShieldCheck size={14} /> Your data stays in your existing Pangu Firebase project. This web version does not send notifications or SMS.</footer>
       </div>
+      <nav className="bottom-dock glass" aria-label="Main navigation">
+        {([
+          ["home", "Home", Home],
+          ["groups", "Groups", Users],
+          ["activity", "Activity", Activity],
+          ["profile", "Profile", UserRound],
+        ] as const).map(([key, label, Icon]) => <button key={key} className={mainTab === key ? "dock-item active" : "dock-item"} onClick={() => { setMainTab(key); if (key !== "groups") setSelectedGroupId(null); }} aria-current={mainTab === key ? "page" : undefined}><Icon size={19}/><span>{label}</span></button>)}
+      </nav>
     </main>
   );
 }
