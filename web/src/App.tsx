@@ -8,9 +8,12 @@ import {
 } from "firebase/auth";
 import {
   collection,
+  doc,
   onSnapshot,
   orderBy,
   query,
+  runTransaction,
+  serverTimestamp,
   where,
 } from "firebase/firestore";
 import {
@@ -20,11 +23,14 @@ import {
   ChevronRight,
   Coins,
   LogOut,
+  Pencil,
+  Plus,
   ShieldCheck,
   Users,
   Wallet,
 } from "lucide-react";
 import { auth, db, firebaseConfigReady, firebaseSetupHint } from "./firebase";
+import ExpenseEditor, { type ExpenseInput } from "./ExpenseEditor";
 
 type Member = {
   memberId: string;
@@ -60,6 +66,11 @@ type Expense = {
   expenseDateMillis?: number;
   isLateEntry?: boolean;
   deleted?: boolean;
+  splitType?: string;
+  splitsPaise?: Record<string, number | string>;
+  notes?: string;
+  originalCycleId?: string;
+  createdBy?: string;
   createdAt?: { toMillis?: () => number } | null;
 };
 
@@ -157,6 +168,9 @@ export default function App() {
   const [expenses, setExpenses] = useState<Expense[]>([]);
   const [expensesLoading, setExpensesLoading] = useState(false);
   const [error, setError] = useState("");
+  const [editorOpen, setEditorOpen] = useState(false);
+  const [editingExpense, setEditingExpense] = useState<Expense | null>(null);
+  const [savingExpense, setSavingExpense] = useState(false);
 
   useEffect(() => {
     if (!auth) {
@@ -217,6 +231,137 @@ export default function App() {
   );
   const totalReceivable = reminders.filter((item) => item.receive).reduce((sum, item) => sum + item.amountPaise, 0);
   const totalPayable = reminders.filter((item) => !item.receive).reduce((sum, item) => sum + item.amountPaise, 0);
+
+
+  async function saveExpense(input: ExpenseInput) {
+    if (!db || !user || !selectedGroup) return;
+    setSavingExpense(true);
+    setError("");
+    try {
+      const groupRef = doc(db, "groups", selectedGroup.id);
+      const expenseRef = editingExpense
+        ? doc(db, "groups", selectedGroup.id, "expenses", editingExpense.id)
+        : doc(collection(db, "groups", selectedGroup.id, "expenses"));
+      const auditRef = doc(collection(db, "groups", selectedGroup.id, "audit_logs"));
+      const messageRef = doc(collection(db, "groups", selectedGroup.id, "messages"));
+      const cycleFromDate = new Date(input.expenseDateMillis);
+      const dateCycle = cycleFromDate.getFullYear() + "-" + String(cycleFromDate.getMonth() + 1).padStart(2, "0");
+      await runTransaction(db, async (tx) => {
+        const groupSnap = await tx.get(groupRef);
+        if (!groupSnap.exists()) throw new Error("Group not found.");
+        const group = { id: groupSnap.id, ...groupSnap.data() } as PanguGroup;
+        if (group.archived) throw new Error("This group is archived.");
+        if (!group.memberUids?.includes(user.uid)) throw new Error("Your account is no longer an active group member.");
+        if (dateCycle !== group.activeCycleId) throw new Error("Only expenses dated in the currently open month can be added or edited in this PWA milestone.");
+        const activeMembers = readMembers(group).filter((member) => member.active !== false);
+        const activeIds = new Set(activeMembers.map((member) => member.memberId));
+        if (!activeIds.has(input.paidByMemberId)) throw new Error("Choose an active group member as payer.");
+        if (Object.keys(input.splitsPaise).some((id) => !activeIds.has(id))) throw new Error("A split refers to a member who is no longer active.");
+        if (Object.values(input.splitsPaise).some((share) => !Number.isSafeInteger(share) || share < 0)) throw new Error("Split shares must be valid non-negative paise amounts.");
+        if (Object.values(input.splitsPaise).reduce((sum, share) => sum + share, 0) !== input.amountPaise) throw new Error("Split shares must equal the expense amount.");
+
+        const balances: Record<string, number> = Object.fromEntries(
+          Object.entries(group.memberBalancesPaise || {}).map(([id, value]) => [id, Math.round(Number(value) || 0)])
+        );
+        const applyDelta = (amount: number, payer: string, splits: Record<string, number>, direction: 1 | -1) => {
+          balances[payer] = (balances[payer] || 0) + amount * direction;
+          Object.entries(splits).forEach(([id, share]) => {
+            balances[id] = (balances[id] || 0) - share * direction;
+          });
+        };
+        let beforeState: Record<string, string> = {};
+        if (editingExpense) {
+          const existingSnap = await tx.get(expenseRef);
+          if (!existingSnap.exists()) throw new Error("Expense not found.");
+          const existing = existingSnap.data() as Expense;
+          if (existing.deleted) throw new Error("This expense was already removed.");
+          if (existing.cycleId !== group.activeCycleId || existing.isLateEntry) {
+            throw new Error("Only expenses in the currently open month can be edited here. Closed-month corrections need the late-entry workflow.");
+          }
+          const oldSplits = Object.fromEntries(Object.entries(existing.splitsPaise || {}).map(([id, value]) => [id, Math.round(Number(value) || 0)]));
+          applyDelta(existing.amountPaise, existing.paidByMemberId, oldSplits, -1);
+          beforeState = {
+            title: existing.title || "",
+            amount: money(existing.amountPaise || 0),
+            category: existing.category || "General",
+            paidBy: activeMembers.find((m) => m.memberId === existing.paidByMemberId)?.name || existing.paidByMemberId,
+            splitType: existing.splitType || "EQUAL",
+          };
+        }
+        applyDelta(input.amountPaise, input.paidByMemberId, input.splitsPaise, 1);
+        if (Object.values(balances).reduce((sum, value) => sum + value, 0) !== 0) {
+          throw new Error("Balance validation failed. No changes were saved.");
+        }
+        const memberNames = Object.fromEntries(activeMembers.map((member) => [member.memberId, member.name]));
+        const actorName = (user.displayName || user.email || "Member").slice(0, 80);
+        const originalCycleId = editingExpense?.originalCycleId || group.activeCycleId || dateCycle;
+        const payload = {
+          groupId: selectedGroup.id,
+          cycleId: group.activeCycleId,
+          originalCycleId,
+          expenseDateMillis: input.expenseDateMillis,
+          isLateEntry: false,
+          title: input.title,
+          category: input.category,
+          amountPaise: input.amountPaise,
+          paidByMemberId: input.paidByMemberId,
+          splitType: input.splitType,
+          splitsPaise: input.splitsPaise,
+          notes: input.notes,
+          deleted: false,
+          createdBy: editingExpense?.createdBy || user.uid,
+          updatedBy: user.uid,
+          memberUids: group.memberUids || [],
+          ...(editingExpense ? {} : { createdAt: serverTimestamp() }),
+          updatedAt: serverTimestamp(),
+        };
+        const afterState = {
+          title: input.title,
+          amount: money(input.amountPaise),
+          category: input.category,
+          paidBy: memberNames[input.paidByMemberId] || input.paidByMemberId,
+          splitType: input.splitType,
+          cycleId: group.activeCycleId || dateCycle,
+          expenseDateMillis: String(input.expenseDateMillis),
+        };
+        tx.set(expenseRef, payload, { merge: Boolean(editingExpense) });
+        tx.update(groupRef, { memberBalancesPaise: balances, updatedAt: serverTimestamp() });
+        tx.set(auditRef, {
+          groupId: selectedGroup.id,
+          cycleId: group.activeCycleId,
+          actionType: editingExpense ? "EXPENSE_CORRECTED" : "EXPENSE_CREATED",
+          targetId: expenseRef.id,
+          targetLabel: input.title.slice(0, 160),
+          actorId: user.uid,
+          actorName,
+          reason: editingExpense ? "Corrected expense from Pangu Web" : "Added expense from Pangu Web",
+          beforeState,
+          afterState,
+          memberUids: group.memberUids || [],
+          timestamp: serverTimestamp(),
+        });
+        tx.set(messageRef, {
+          groupId: selectedGroup.id,
+          cycleId: group.activeCycleId,
+          type: "EXPENSE_UPDATE",
+          senderId: user.uid,
+          senderName: actorName,
+          body: editingExpense
+            ? "Expense \"" + input.title + "\" was corrected to " + money(input.amountPaise) + "."
+            : "Added \"" + input.title + "\" (" + money(input.amountPaise) + ") paid by " + (memberNames[input.paidByMemberId] || "Member") + ".",
+          metadata: { expenseId: expenseRef.id, action: editingExpense ? "CORRECTED" : "CREATED" },
+          memberUids: group.memberUids || [],
+          createdAt: serverTimestamp(),
+        });
+      });
+      setEditorOpen(false);
+      setEditingExpense(null);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Unable to save this expense.");
+    } finally {
+      setSavingExpense(false);
+    }
+  }
 
   async function handleGoogleSignIn() {
     if (!auth) return;
@@ -363,7 +508,7 @@ export default function App() {
                 <span className="member-pill" key={member.memberId}><span className="avatar tiny">{initials(member.name)}</span>{member.name}</span>
               ))}
             </div>
-            <div className="section-heading compact"><div><p className="eyebrow">LATEST ACTIVITY</p><h3>Expenses</h3></div><span className="count-pill">{expenses.length}</span></div>
+            <div className="section-heading compact"><div><p className="eyebrow">LATEST ACTIVITY</p><h3>Expenses</h3></div><div className="expense-heading-actions"><span className="count-pill">{expenses.length}</span><button className="add-expense-button" onClick={() => { setEditingExpense(null); setEditorOpen(true); }}><Plus size={15} /> Add expense</button></div></div>
             {expensesLoading ? <div className="loading-card"><div className="loader" /> Loading expenses…</div> :
               expenses.length === 0 ? <div className="empty-card"><Coins size={26} /><strong>No expenses yet</strong><span>Expenses in this group will appear here.</span></div> :
               <div className="expense-list">
@@ -384,7 +529,7 @@ export default function App() {
           </section>
         )}
 
-        <footer className="footer-note"><ShieldCheck size={14} /> Your data stays in your existing Pangu Firebase project. This web version does not send notifications or SMS.</footer>
+        {selectedGroup && editorOpen && <ExpenseEditor group={selectedGroup} expense={editingExpense} busy={savingExpense} onClose={() => { if (!savingExpense) { setEditorOpen(false); setEditingExpense(null); } }} onSave={saveExpense} />}\n\n        <footer className="footer-note"><ShieldCheck size={14} /> Your data stays in your existing Pangu Firebase project. This web version does not send notifications or SMS.</footer>
       </div>
     </main>
   );
