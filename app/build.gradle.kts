@@ -16,6 +16,7 @@ val panguVersion = Properties().apply {
 }
 val panguVersionCode = panguVersion.getProperty("VERSION_CODE").toInt()
 val panguVersionName = panguVersion.getProperty("VERSION_NAME")
+val panguReminderWorkerUrl = providers.gradleProperty("PANGU_REMINDER_WORKER_URL").orElse(providers.environmentVariable("PANGU_REMINDER_WORKER_URL")).getOrElse("")
 
 
 android {
@@ -28,6 +29,7 @@ android {
     targetSdk = 36
     versionCode = panguVersionCode
     versionName = panguVersionName
+    buildConfigField("String", "PANGU_REMINDER_WORKER_URL", "\"$panguReminderWorkerUrl\"")
     manifestPlaceholders["appLabel"] = "Pangu $panguVersionName"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
