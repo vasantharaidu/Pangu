@@ -367,9 +367,9 @@ export default function App() {
         tx.set(auditRef, {
           groupId: selectedGroup.id,
           cycleId: group.activeCycleId,
-          actionType: isLateEntry
-            ? (editingExpense ? "LATE_EXPENSE_CORRECTED" : "LATE_EXPENSE_CREATED")
-            : (editingExpense ? "EXPENSE_CORRECTED" : "EXPENSE_CREATED"),
+          // Keep action types within the immutable audit schema; the reason and
+          // message already identify late-entry creation/correction.
+          actionType: editingExpense ? "EXPENSE_CORRECTED" : "EXPENSE_CREATED",
           targetId: expenseRef.id,
           targetLabel: input.title.slice(0, 160),
           actorId: user.uid,
