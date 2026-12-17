@@ -1,6 +1,7 @@
 package com.example.data
 
 import android.content.Context
+import com.example.BuildConfig
 import android.util.Log
 import com.example.data.model.ActivityAuditLog
 import com.example.data.model.AuditActionType
@@ -27,6 +28,7 @@ import com.google.firebase.firestore.FirebaseFirestoreException
 import com.google.firebase.firestore.snapshots
 import com.google.firebase.functions.FirebaseFunctions
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
@@ -39,6 +41,10 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onCompletion
 import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.tasks.await
+import kotlinx.coroutines.withContext
+import org.json.JSONObject
+import java.net.HttpURLConnection
+import java.net.URL
 import java.util.UUID
 
 /**
@@ -2090,7 +2096,43 @@ class PanguRepository(
      * the FCM recipient UID list. The reminder body shows each unsettled member's own
      * payable and receivable totals.
      */
-    suspend fun sendSettlementReminder(groupId: String): Result<Int> {
+    private suspend fun requestSettlementPush(groupId: String, messageId: String): Boolean {
+        val endpoint = BuildConfig.PANGU_REMINDER_WORKER_URL.trim().trimEnd('/')
+        if (endpoint.isBlank()) return false
+
+        return try {
+            val idToken = auth.currentUser?.getIdToken(false)?.await()?.token
+                ?: throw IllegalStateException("Unable to obtain the signed-in Firebase token.")
+            withContext(Dispatchers.IO) {
+                val connection = URL(endpoint + "/notify-group-message").openConnection() as HttpURLConnection
+                try {
+                    connection.requestMethod = "POST"
+                    connection.connectTimeout = 5_000
+                    connection.readTimeout = 8_000
+                    connection.doOutput = true
+                    connection.setRequestProperty("Authorization", "Bearer " + idToken)
+                    connection.setRequestProperty("Content-Type", "application/json")
+                    val payload = JSONObject().put("groupId", groupId).put("messageId", messageId).toString()
+                    connection.outputStream.use { it.write(payload.toByteArray(Charsets.UTF_8)) }
+                    val status = connection.responseCode
+                    val responseStream = if (status in 200..299) connection.inputStream else connection.errorStream
+                    val responseText = responseStream?.bufferedReader()?.use { it.readText() }.orEmpty()
+                    if (status !in 200..299) throw IllegalStateException("Reminder push endpoint returned HTTP " + status + ".")
+                    val response = JSONObject(responseText)
+                    response.optInt("sent", 0) > 0 && !response.optBoolean("skipped", false)
+                } finally {
+                    connection.disconnect()
+                }
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.w("PanguRepository", "Settlement reminder push dispatch was not confirmed: " + e.message)
+            false
+        }
+    }
+
+    suspend fun sendSettlementReminder(groupId: String): Result<Pair<Int, Boolean>> {
         val groupRef = db.collection("groups").document(groupId)
         return try {
             val uid = requireUserId()
@@ -2150,7 +2192,8 @@ class PanguRepository(
                     "createdAt" to FieldValue.serverTimestamp()
                 )
             ).await()
-            Result.success(unsettledMembers.size)
+            val pushAccepted = requestSettlementPush(groupId, msgRef.id)
+            Result.success(unsettledMembers.size to pushAccepted)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
