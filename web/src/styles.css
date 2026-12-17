@@ -67,3 +67,5 @@
 @media (min-width: 1500px){
   .bottom-dock{width:600px}
 }
+
+.late-entry-note{padding:11px 13px;border:1px solid rgba(233,168,23,.28);border-radius:12px;background:rgba(233,168,23,.09);color:#f2d78a;font-size:11px;line-height:1.5}
