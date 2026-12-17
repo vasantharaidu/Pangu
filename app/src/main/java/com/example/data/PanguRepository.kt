@@ -1612,6 +1612,8 @@ class PanguRepository(
                 tx.set(settlementRef, payload)
                 tx.update(groupRef, mapOf(
                     "pendingSettlementMemberIds" to (pendingMemberIds + fromMemberId + toMemberId).distinct(),
+                    "lastPendingSettlementId" to settlementRef.id,
+                    "lastPendingSettlementOperation" to "ADD",
                     "updatedAt" to FieldValue.serverTimestamp()
                 ))
                 tx.set(
@@ -1734,6 +1736,8 @@ class PanguRepository(
                         "pendingSettlementMemberIds" to pendingMemberIds.filterNot {
                             it == settlement.fromMemberId || it == settlement.toMemberId
                         },
+                        "lastPendingSettlementId" to settlementId,
+                        "lastPendingSettlementOperation" to "REMOVE",
                         "updatedAt" to FieldValue.serverTimestamp()
                     )
                 )
@@ -1949,6 +1953,8 @@ class PanguRepository(
                     "pendingSettlementMemberIds" to pendingMemberIds.filterNot {
                         it == settlement.fromMemberId || it == settlement.toMemberId
                     },
+                    "lastPendingSettlementId" to settlementId,
+                    "lastPendingSettlementOperation" to "REMOVE",
                     "updatedAt" to FieldValue.serverTimestamp()
                 ))
                 tx.update(
