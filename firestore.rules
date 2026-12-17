@@ -144,6 +144,24 @@ service cloud.firestore {
              isValidTimestamp(data.updatedAt);
     }
 
+    // A removal must retain the member record and its zero balance.
+    function safeMemberRemoval() {
+      let before = existing();
+      let after = incoming();
+      let removed = before.activeMemberIds.removeAll(after.activeMemberIds);
+      return removed.size() == 0 ||
+             (removed.size() == 1 &&
+              after.activeMemberIds.size() == before.activeMemberIds.size() - 1 &&
+              removed[0] in before.members &&
+              removed[0] in before.memberBalancesPaise &&
+              before.memberBalancesPaise[removed[0]] == 0 &&
+              after.memberBalancesPaise == before.memberBalancesPaise &&
+              removed[0] in after.members &&
+              after.members[removed[0]].active == false &&
+              after.members[removed[0]].uid == before.members[removed[0]].uid &&
+              after.memberUids == before.memberUids.removeAll([before.members[removed[0]].uid]));
+    }
+
     function isValidGroup(data) {
       return isBoundedString(data.name, 1, 80) &&
              isOptionalString(data, 'description', 240) &&
@@ -348,6 +366,9 @@ service cloud.firestore {
                          isPublicGroupJoin() ||
                          (
                            isValidGroup(incoming()) &&
+                           ('activeMemberIds' in existing() && 'activeMemberIds' in incoming()
+                             ? safeMemberRemoval()
+                             : !incoming().diff(existing()).affectedKeys().hasAny(['members', 'memberUids', 'activeMemberIds'])) &&
                            (request.auth.uid in existing().memberUids || canClaimManualMember()) &&
                            incoming().createdBy == existing().createdBy &&
                            incoming().createdAt == existing().createdAt &&
