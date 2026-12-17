@@ -114,7 +114,9 @@ internal fun supabaseFunctionEndpoint(projectUrl: String): String? = try {
 /** A 2xx response is not success unless FCM accepted at least one device notification. */
 internal fun hasSuccessfulDispatch(responseBody: String): Boolean = try {
     val response = JSONObject(responseBody)
-    response.optInt("sent", 0) > 0 && !response.optBoolean("skipped", false)
+    val sent = response.opt("sent")?.toString()?.toIntOrNull() ?: 0
+    val skipped = response.opt("skipped")?.toString()?.equals("true", ignoreCase = true) == true
+    sent > 0 && !skipped
 } catch (_: Exception) {
     false
 }
