@@ -291,6 +291,22 @@ export default function App() {
   const totalReceivable = reminders.filter((item) => item.receive).reduce((sum, item) => sum + item.amountPaise, 0);
   const totalPayable = reminders.filter((item) => !item.receive).reduce((sum, item) => sum + item.amountPaise, 0);
 
+  async function shareReminder(item: Reminder) {
+    const message = item.receive
+      ? `Hi ${item.otherName}, a balance of ${money(item.amountPaise)} is pending with you in our Pangu group "${item.groupName}". Please settle it when convenient.`
+      : `Hi ${item.otherName}, I have a pending balance of ${money(item.amountPaise)} for our Pangu group "${item.groupName}". I'll settle it soon.`;
+    try {
+      if (navigator.share) {
+        await navigator.share({ title: "Pangu balance reminder", text: message });
+      } else {
+        window.open("https://wa.me/?text=" + encodeURIComponent(message), "_blank", "noopener,noreferrer");
+      }
+    } catch (err) {
+      if (err instanceof Error && err.name !== "AbortError") {
+        window.open("https://wa.me/?text=" + encodeURIComponent(message), "_blank", "noopener,noreferrer");
+      }
+    }
+  }
 
   async function saveExpense(input: ExpenseInput) {
     if (!db || !user || !selectedGroup) return;
@@ -621,7 +637,7 @@ export default function App() {
             <div className="section-heading"><div><p className="eyebrow">ONLY VISIBLE TO YOU</p><h2>Your reminders</h2></div><span className="count-pill">{reminders.length}</span></div>
             <div className="reminder-grid">
               {reminders.map((item) => (
-                <button className="reminder-card glass" key={item.key} onClick={() => { setSelectedGroupId(item.groupId); setGroupTab("overview"); setMainTab("groups"); }}>
+                <button className="reminder-card glass" key={item.key} onClick={() => { void shareReminder(item); }}>
                   <span className={item.receive ? "reminder-symbol receive" : "reminder-symbol pay"}>
                     {item.receive ? <ArrowDownLeft size={18} /> : <ArrowUpRight size={18} />}
                   </span>
