@@ -1,5 +1,5 @@
 import { assertEquals, assertThrows } from "https://deno.land/std@0.224.0/assert/mod.ts";
-import { firestoreFields, simplifyDebts, handleRequest } from "./index.ts";
+import { firestoreFields, simplifyDebts, handleRequest, activeLinkedMembers } from "./index.ts";
 
 Deno.test("decodes Firestore maps and arrays", () => {
   assertEquals(firestoreFields({
@@ -36,4 +36,19 @@ Deno.test("requires bearer authentication and validates identifiers before exter
     method: "POST", headers: { authorization: "Bearer dummy" }, body: JSON.stringify({ groupId: "../bad", messageId: "m" }),
   }));
   assertEquals(malformed.status, 400);
+});
+
+Deno.test("only active linked members can request or receive reminders", () => {
+  const group = {
+    activeMemberIds: ["a", "b", "c"], memberUids: ["uid-a", "uid-b", "uid-d"],
+    members: {
+      a: { uid: "uid-a", active: true },
+      b: { uid: "uid-b", active: false },
+      c: { uid: "uid-c", active: true },
+      d: { uid: "uid-d", active: true },
+    },
+  };
+  assertEquals(activeLinkedMembers(group), { a: "uid-a" });
+  assertEquals(activeLinkedMembers({ ...group, archived: true }), {});
+  assertEquals(activeLinkedMembers({ ...group, activeMemberIds: undefined }), {});
 });
