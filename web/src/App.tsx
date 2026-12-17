@@ -489,7 +489,7 @@ export default function App() {
     return (
       <main className="setup-screen">
         <div className="setup-card glass">
-          <img className="brand-mark" src="/app/pangu-icon.svg?v=2" alt="Pangu பங்கு" />
+          <img className="brand-mark" src="/app/pangu-icon.svg?v=4" alt="Pangu பங்கு" />
           <p className="eyebrow">PANGU WEB</p>
           <h1>One Pangu. Every screen.</h1>
           <p className="muted">{firebaseSetupHint}</p>
@@ -507,7 +507,7 @@ export default function App() {
     return (
       <main className="setup-screen">
         <div className="login-card glass">
-          <img className="brand-mark" src="/app/pangu-icon.svg?v=2" alt="Pangu பங்கு" />
+          <img className="brand-mark" src="/app/pangu-icon.svg?v=4" alt="Pangu பங்கு" />
           <p className="eyebrow">PANGU • பங்கு</p>
           <h1>Shared expenses, made simple.</h1>
           <p className="muted">Your groups, expenses and balances — synced with the same Pangu account you use on Android.</p>
@@ -525,7 +525,7 @@ export default function App() {
     <main className="app-shell">
       <header className="topbar glass">
         <button className="brand-button" onClick={() => { setSelectedGroupId(null); setMainTab("home"); }} aria-label="Pangu Home">
-          <img className="brand-mark small" src="/app/pangu-icon.svg?v=2" alt="" /><span className="brand-word">Pangu</span>
+          <img className="brand-mark small" src="/app/pangu-icon.svg?v=4" alt="" /><span className="brand-word">Pangu</span>
         </button>
         <div className="topbar-right">
           <span className="user-chip"><span className="avatar">{initials(user.displayName || user.email || "P")}</span><span>{user.displayName || user.email}</span></span>
