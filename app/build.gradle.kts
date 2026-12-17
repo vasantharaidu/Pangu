@@ -16,13 +16,34 @@ val panguVersion = Properties().apply {
 }
 val panguVersionCode = panguVersion.getProperty("VERSION_CODE").toInt()
 val panguVersionName = panguVersion.getProperty("VERSION_NAME")
-// Empty by default: reminder push dispatch remains disabled until a reviewed HTTPS Worker URL is supplied.
-val panguReminderWorkerUrl = providers.gradleProperty("PANGU_REMINDER_WORKER_URL")
-  .orElse(providers.environmentVariable("PANGU_REMINDER_WORKER_URL"))
-  .getOrElse("")
-val escapedPanguReminderWorkerUrl = panguReminderWorkerUrl
-  .replace("\\", "\\\\")
-  .replace("\"", "\\\"")
+
+// Read only the Pangu-specific public configuration from .env. The file itself is gitignored;
+// no secret values are printed or committed. Gradle properties and environment variables override it.
+val panguEnvProperties = Properties().apply {
+  rootProject.file(".env").takeIf { it.isFile }?.inputStream()?.use { load(it) }
+}
+fun panguConfigValue(name: String, fallback: String = ""): String {
+  val values = sequenceOf(
+    providers.gradleProperty(name).orNull,
+    providers.environmentVariable(name).orNull,
+    panguEnvProperties.getProperty(name)
+  )
+  return values.firstOrNull { !it.isNullOrBlank() } ?: fallback
+}
+fun buildConfigString(value: String): String =
+  "\"" + value.replace("\\", "\\\\").replace("\"", "\\\"") + "\""
+
+val panguReminderWorkerUrl = panguConfigValue("PANGU_REMINDER_WORKER_URL")
+val panguSupabaseUrl = panguConfigValue(
+  "PANGU_SUPABASE_URL",
+  "https://zeipzwpjvnkncbkijjdl.supabase.co"
+)
+val panguSupabasePublishableKey = panguConfigValue(
+  "PANGU_SUPABASE_PUBLISHABLE_KEY",
+  "sb_publishable_K_jNILXHvUDE4FkRzVygoQ_bnSXRIow"
+)
+val panguSupabaseRemindersEnabled =
+  panguConfigValue("PANGU_SUPABASE_REMINDERS_ENABLED", "false").toBooleanStrictOrNull() ?: false
 
 
 android {
@@ -36,7 +57,10 @@ android {
     versionCode = panguVersionCode
     versionName = panguVersionName
     manifestPlaceholders["appLabel"] = "Pangu $panguVersionName"
-    buildConfigField("String", "PANGU_REMINDER_WORKER_URL", "\"$escapedPanguReminderWorkerUrl\"")
+    buildConfigField("String", "PANGU_REMINDER_WORKER_URL", buildConfigString(panguReminderWorkerUrl))
+    buildConfigField("String", "PANGU_SUPABASE_URL", buildConfigString(panguSupabaseUrl))
+    buildConfigField("String", "PANGU_SUPABASE_PUBLISHABLE_KEY", buildConfigString(panguSupabasePublishableKey))
+    buildConfigField("boolean", "PANGU_SUPABASE_REMINDERS_ENABLED", panguSupabaseRemindersEnabled.toString())
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }
