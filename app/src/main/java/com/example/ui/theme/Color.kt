@@ -6,13 +6,13 @@ import androidx.compose.material3.lightColorScheme
 import androidx.compose.ui.graphics.Color
 
 // Semantic financial accents consistent across themes
-val PanguCreditGreen = Color(0xFF0E9F6E)
+val PanguCreditGreen = PanguBrandTokens.Positive
 val PanguCreditGreenContainer = Color(0xFFDEF7EC)
-val PanguDeficitCoral = Color(0xFFD9463E)
+val PanguDeficitCoral = PanguBrandTokens.Negative
 val PanguDeficitCoralContainer = Color(0xFFFDE8E8)
-val PanguExcessIndigo = Color(0xFF3F51B5)
+val PanguExcessIndigo = PanguBrandTokens.Info
 val PanguExcessIndigoContainer = Color(0xFFE8EAF6)
-val PanguWarningAmber = Color(0xFFD97706)
+val PanguWarningAmber = PanguBrandTokens.Warning
 val PanguWarningAmberContainer = Color(0xFFFEF3C7)
 val PanguWhatsAppGreen = Color(0xFF1FAF54)
 
@@ -28,11 +28,11 @@ enum class PanguColorTheme(
     LIQUID_GLASS(
         displayName = "Liquid Glass",
         tamilSubtitle = "திரவக் கண்ணாடி",
-        swatchPrimary = Color(0xFF0B4A46),
-        swatchAccent = Color(0xFFE9A817),
+        swatchPrimary = PanguBrandTokens.Teal,
+        swatchAccent = PanguBrandTokens.Gold,
         isDark = false,
         isGlassTheme = true,
-        glassOrbColors = Triple(Color(0xFF0B4A46), Color(0xFFE9A817), Color(0xFF7ECFC0))
+        glassOrbColors = Triple(PanguBrandTokens.Teal, PanguBrandTokens.Gold, Color(0xFF7ECFC0))
     ),
     AURORA_GLASS(
         displayName = "Aurora Glass",
@@ -136,15 +136,15 @@ enum class PanguColorTheme(
 
     fun toColorScheme(): ColorScheme = when (this) {
         LIQUID_GLASS -> lightColorScheme(
-            primary = Color(0xFF0B4A46),
+            primary = PanguBrandTokens.Teal,
             onPrimary = Color(0xFFFFFFFF),
             primaryContainer = Color(0xFFD9EFEC),
             onPrimaryContainer = Color(0xFF073E3C),
-            secondary = Color(0xFFE9A817),
-            onSecondary = Color(0xFFFFFFFF),
+            secondary = PanguBrandTokens.Gold,
+            onSecondary = Color(0xFF26312D),
             secondaryContainer = Color(0xFFFFF1C7),
             onSecondaryContainer = Color(0xFF553A00),
-            tertiary = Color(0xFF0E9F6E),
+            tertiary = PanguBrandTokens.Positive,
             onTertiary = Color(0xFFFFFFFF),
             background = Color(0xFFEEF4FC),
             onBackground = Color(0xFF0B172A),
@@ -153,7 +153,7 @@ enum class PanguColorTheme(
             surfaceVariant = Color(0xFFE6F0ED),
             onSurfaceVariant = Color(0xFF405653),
             outline = Color(0xFFB9CFCA),
-            error = PanguDeficitCoral,
+            error = PanguBrandTokens.Negative,
             errorContainer = PanguDeficitCoralContainer
         )
         AURORA_GLASS -> darkColorScheme(
