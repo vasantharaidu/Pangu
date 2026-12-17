@@ -187,6 +187,37 @@ function PanguLogo({ small = false }: { small?: boolean }) {
   );
 }
 
+function reportEscape(value: unknown) {
+  return String(value ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c] || c));
+}
+
+function exportGroupReport(format: "excel" | "pdf", groupName: string, cycle: string,
+  members: Array<{ name: string; paid: number; share: number; balance: number }>,
+  categories: Array<[string, number]>, items: Expense[]) {
+  const esc = reportEscape;
+  const amount = (n: number) => (Number(n || 0) / 100).toFixed(2);
+  const table = (headers: string[], rows: unknown[][]) => "<table><thead><tr>" +
+    headers.map(h => "<th>" + esc(h) + "</th>").join("") + "</tr></thead><tbody>" +
+    rows.map(row => "<tr>" + row.map(v => "<td>" + esc(v) + "</td>").join("") + "</tr>").join("") + "</tbody></table>";
+  const body = "<h1>" + esc(groupName) + " — Group report</h1><p>Accounting month: " + esc(cycle) + "</p>" +
+    "<h2>Members</h2>" + table(["Member", "Paid (INR)", "Share (INR)", "Outstanding (INR; + receivable)"],
+      members.map(m => [m.name, amount(m.paid), amount(m.share), amount(m.balance)])) +
+    "<p>Outstanding may include earlier months.</p><h2>Categories</h2>" +
+    table(["Category", "Amount (INR)"], categories.map(([name, n]) => [name, amount(n)])) +
+    "<h2>Expenses</h2>" + table(["Date", "Expense", "Category", "Amount (INR)", "Payer ID", "Split type"],
+      items.map(e => [e.expenseDateMillis ? new Date(e.expenseDateMillis).toLocaleDateString("en-IN") : "", e.title, e.category, amount(e.amountPaise), e.paidByMemberId, e.splitType]));
+  const html = '<!doctype html><html><head><meta charset="utf-8"><title>Pangu report</title><style>body{font-family:Arial,sans-serif;color:#172334;padding:20px}table{border-collapse:collapse;width:100%;margin-bottom:18px}th,td{border:1px solid #aab6c3;padding:8px;text-align:left}th{background:#dbeafe;color:#17375e}h2{font-size:18px}thead{display:table-header-group}tr{break-inside:avoid}@media print{body{padding:0}}</style></head><body>' + body + '</body></html>';
+  if (format === "excel") {
+    const url = URL.createObjectURL(new Blob(["\\ufeff", html], { type: "application/vnd.ms-excel;charset=utf-8" }));
+    const a = document.createElement("a"); a.href = url; a.download = "Pangu-report-" + cycle + ".xls"; a.click();
+    window.setTimeout(() => URL.revokeObjectURL(url), 10000);
+  } else {
+    const win = window.open("", "_blank");
+    if (!win) throw new Error("Allow pop-ups to open the PDF print preview.");
+    win.document.open(); win.document.write(html); win.document.close(); win.focus(); win.print();
+  }
+}
+
 export default function App() {
   const [user, setUser] = useState<User | null>(null);
   const [authReady, setAuthReady] = useState(false);
@@ -751,6 +782,12 @@ export default function App() {
                   <div className="section-heading compact">
                     <div><p className="eyebrow">MONTHLY SUMMARY</p><h3>{cycleLabel(cycle)}</h3></div>
                     <span className="count-pill">{currentExpenses.length} expenses</span>
+                  </div>
+                  <div className="group-share-row">
+                    {(["excel", "pdf"] as const).map(format => <button key={format} className="secondary-button" onClick={() => {
+                      try { exportGroupReport(format, selectedGroup.name, cycle, byMember, byCategory, currentExpenses); }
+                      catch (err) { setError(err instanceof Error ? err.message : "Report export failed."); }
+                    }}>{format === "excel" ? "Export Excel" : "Print / Save PDF"}</button>)}
                   </div>
                   <div className="report-total-card">
                     <span>Total group spending</span><strong>{fmt(total)}</strong>
