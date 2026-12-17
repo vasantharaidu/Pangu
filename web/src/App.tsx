@@ -265,7 +265,9 @@ export default function App() {
         const group = { id: groupSnap.id, ...groupSnap.data() } as PanguGroup;
         if (group.archived) throw new Error("This group is archived.");
         if (!group.memberUids?.includes(user.uid)) throw new Error("Your account is no longer an active group member.");
-        if (dateCycle !== group.activeCycleId) throw new Error("Only expenses dated in the currently open month can be added or edited in this PWA milestone.");
+        if (!group.activeCycleId) throw new Error("This group has no open accounting month.");
+        if (dateCycle > group.activeCycleId) throw new Error("Future-dated expenses cannot be added.");
+        const isLateEntry = dateCycle < group.activeCycleId;
         const activeMembers = readMembers(group).filter((member) => member.active !== false);
         const activeIds = new Set(activeMembers.map((member) => member.memberId));
         if (!activeIds.has(input.paidByMemberId)) throw new Error("Choose an active group member as payer.");
@@ -307,13 +309,13 @@ export default function App() {
         }
         const memberNames = Object.fromEntries(activeMembers.map((member) => [member.memberId, member.name]));
         const actorName = (user.displayName || user.email || "Member").slice(0, 80);
-        const originalCycleId = editingExpense?.originalCycleId || group.activeCycleId || dateCycle;
+        const originalCycleId = dateCycle;
         const payload = {
           groupId: selectedGroup.id,
           cycleId: group.activeCycleId,
           originalCycleId,
           expenseDateMillis: input.expenseDateMillis,
-          isLateEntry: false,
+          isLateEntry,
           title: input.title,
           category: input.category,
           amountPaise: input.amountPaise,
@@ -342,12 +344,16 @@ export default function App() {
         tx.set(auditRef, {
           groupId: selectedGroup.id,
           cycleId: group.activeCycleId,
-          actionType: editingExpense ? "EXPENSE_CORRECTED" : "EXPENSE_CREATED",
+          actionType: isLateEntry
+            ? (editingExpense ? "LATE_EXPENSE_CORRECTED" : "LATE_EXPENSE_CREATED")
+            : (editingExpense ? "EXPENSE_CORRECTED" : "EXPENSE_CREATED"),
           targetId: expenseRef.id,
           targetLabel: input.title.slice(0, 160),
           actorId: user.uid,
           actorName,
-          reason: editingExpense ? "Corrected expense from Pangu Web" : "Added expense from Pangu Web",
+          reason: isLateEntry
+            ? (editingExpense ? "Corrected late expense from Pangu Web" : "Added late expense from Pangu Web")
+            : (editingExpense ? "Corrected expense from Pangu Web" : "Added expense from Pangu Web"),
           beforeState,
           afterState,
           memberUids: group.memberUids || [],
@@ -359,9 +365,7 @@ export default function App() {
           type: "EXPENSE_UPDATE",
           senderId: user.uid,
           senderName: actorName,
-          body: editingExpense
-            ? "Expense \"" + input.title + "\" was corrected to " + money(input.amountPaise) + "."
-            : "Added \"" + input.title + "\" (" + money(input.amountPaise) + ") paid by " + (memberNames[input.paidByMemberId] || "Member") + ".",
+          body: (isLateEntry ? "Late expense" : "Expense") + (editingExpense ? " was corrected: " : " added: ") + "\"" + input.title + "\" (" + money(input.amountPaise) + ") dated " + dateCycle + ".",
           metadata: { expenseId: expenseRef.id, action: editingExpense ? "CORRECTED" : "CREATED" },
           memberUids: group.memberUids || [],
           createdAt: serverTimestamp(),
