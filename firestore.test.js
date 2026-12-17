@@ -778,6 +778,7 @@ test("Variable UPI settlements enforce PENDING_CONFIRMATION first and variance m
   await assertSucceeds(createPendingBatch.commit());
 
   // Alice confirms PENDING_CONFIRMATION -> CONFIRMED and clears the index atomically.
+  const aliceSettlementRef = groupRef.collection("settlements").doc("stl_1");
   const confirmPendingBatch = aliceDb.batch();
   confirmPendingBatch.update(groupRef, {
     pendingSettlementMemberIds: [],
@@ -785,7 +786,7 @@ test("Variable UPI settlements enforce PENDING_CONFIRMATION first and variance m
     lastPendingSettlementOperation: "REMOVE",
     updatedAt: pastDate(1000),
   });
-  confirmPendingBatch.update(pendingSettlementRef, {
+  confirmPendingBatch.update(aliceSettlementRef, {
     status: "CONFIRMED",
     confirmedBy: ALICE_UID,
     updatedAt: pastDate(1000),
