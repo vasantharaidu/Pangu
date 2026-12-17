@@ -1,0 +1,19 @@
+{
+  "name": "Pangu — Shared Expenses",
+  "short_name": "Pangu",
+  "description": "Simple shared expenses and balances.",
+  "start_url": "/app/",
+  "scope": "/app/",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#101a2a",
+  "theme_color": "#101a2a",
+  "icons": [
+    {
+      "src": "/app/pangu-icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}
