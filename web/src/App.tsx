@@ -485,7 +485,7 @@ export default function App() {
     return (
       <main className="setup-screen">
         <div className="setup-card glass">
-          <div className="brand-mark">ப</div>
+          <img className="brand-mark" src="/app/pangu-icon.svg" alt="Pangu பங்கு" />
           <p className="eyebrow">PANGU WEB</p>
           <h1>One Pangu. Every screen.</h1>
           <p className="muted">{firebaseSetupHint}</p>
@@ -521,7 +521,7 @@ export default function App() {
     <main className="app-shell">
       <header className="topbar glass">
         <button className="brand-button" onClick={() => { setSelectedGroupId(null); setMainTab("home"); }} aria-label="Pangu Home">
-          <span className="brand-mark small">ப</span><span className="brand-word">Pangu</span>
+          <img className="brand-mark small" src="/app/pangu-icon.svg" alt="" /><span className="brand-word">Pangu</span>
         </button>
         <div className="topbar-right">
           <span className="user-chip"><span className="avatar">{initials(user.displayName || user.email || "P")}</span><span>{user.displayName || user.email}</span></span>
