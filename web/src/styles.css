@@ -20,3 +20,38 @@
 .group-share-row{display:flex;align-items:center;flex-wrap:wrap;gap:10px;margin:-14px 0 22px}
 .group-share-row .secondary-button{display:inline-flex;align-items:center;gap:7px}
 .group-share-message{font-size:11px;color:#9ce5d2;overflow-wrap:anywhere}
+
+
+/* Native-inspired Pangu navigation and group sections */
+.app-shell{padding-bottom:calc(112px + env(safe-area-inset-bottom))}
+.bottom-dock{position:fixed;z-index:12;left:50%;bottom:calc(14px + env(safe-area-inset-bottom));transform:translateX(-50%);width:min(520px,calc(100% - 28px));display:grid;grid-template-columns:repeat(4,1fr);gap:5px;padding:8px;border-radius:24px;background:linear-gradient(145deg,rgba(31,53,72,.88),rgba(13,27,43,.82));border-color:rgba(204,239,239,.19);box-shadow:0 18px 55px rgba(0,0,0,.42),inset 0 1px rgba(255,255,255,.16)}
+.dock-item{min-height:54px;border:0;border-radius:17px;background:transparent;color:#91a8b9;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;font-size:10px;font-weight:650;transition:background .2s,color .2s,transform .2s}
+.dock-item.active{color:#a8f0dc;background:linear-gradient(145deg,rgba(126,223,201,.19),rgba(126,223,201,.07));box-shadow:inset 0 1px rgba(255,255,255,.12)}
+.dock-item:active{transform:scale(.96)}
+.groups-screen{margin-top:36px}
+.group-tabs{display:flex;gap:7px;overflow-x:auto;padding:5px 0 14px;margin:18px 0 18px;border-bottom:1px solid rgba(255,255,255,.08);scrollbar-width:none}
+.group-tabs::-webkit-scrollbar{display:none}
+.group-tab{flex:none;display:inline-flex;align-items:center;justify-content:center;gap:7px;padding:10px 13px;border:1px solid transparent;border-radius:13px;background:rgba(255,255,255,.035);color:#91a7b8;font-size:11px;font-weight:650}
+.group-tab.active{color:#a8efdc;background:rgba(126,223,201,.12);border-color:rgba(126,223,201,.25);box-shadow:inset 0 1px rgba(255,255,255,.1)}
+.group-overview-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;margin:12px 0 18px}
+.mini-stat{min-width:0;padding:14px;border-radius:16px;background:rgba(255,255,255,.045);border:1px solid rgba(255,255,255,.08);display:flex;flex-direction:column;gap:8px}
+.mini-stat span{font-size:10px;color:#91a7b8}
+.mini-stat strong{font-family:Manrope,sans-serif;font-size:16px;color:#e9f5f6;overflow-wrap:anywhere}
+.group-activity-panel{padding-top:2px}
+.member-directory{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+.member-card{display:flex;align-items:center;gap:11px;padding:13px;border-radius:16px;min-width:0}
+.member-card>div,.profile-card>div{display:flex;flex-direction:column;gap:4px;min-width:0}
+.member-card strong,.profile-card strong{font-size:12px}
+.member-card small,.profile-card small{font-size:10px;color:#91a7b8;overflow-wrap:anywhere}
+.group-placeholder{min-height:190px;margin-top:12px}
+.page-panel{padding:24px;border-radius:24px;min-height:250px}
+.page-panel h2{font-family:Manrope,sans-serif;font-size:27px;letter-spacing:-.04em;margin:0}
+.page-panel>.muted{font-size:12px}
+.profile-card{display:flex;align-items:center;gap:14px;margin:24px 0;padding:16px;border-radius:18px;background:rgba(255,255,255,.045);border:1px solid rgba(255,255,255,.08)}
+.profile-avatar{width:46px;height:46px;font-size:14px}
+.profile-facts{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:9px}
+.profile-facts span{display:flex;flex-direction:column;gap:6px;padding:12px;border-radius:14px;background:rgba(255,255,255,.04);color:#8fa5b6;font-size:10px}
+.profile-facts strong{font-size:13px;color:#dce9ef}
+.signout-button{display:inline-flex;align-items:center;gap:8px;margin-top:20px}
+.text-link{display:inline-flex;align-items:center;gap:3px;background:transparent;border:0;color:#a5e8d7;font-size:11px}
+@media(max-width:560px){.app-shell{padding-bottom:calc(104px + env(safe-area-inset-bottom))}.bottom-dock{bottom:calc(9px + env(safe-area-inset-bottom));width:calc(100% - 22px);padding:6px;border-radius:21px}.dock-item{min-height:51px;font-size:9px}.group-overview-grid{grid-template-columns:1fr 1fr}.mini-stat:last-child{grid-column:span 2}.mini-stat strong{font-size:14px}.member-directory{grid-template-columns:1fr}.page-panel{padding:18px}.profile-facts{gap:6px}.profile-facts span{padding:10px 8px}.group-tabs{margin-top:14px}.group-tab{padding:9px 11px}}
