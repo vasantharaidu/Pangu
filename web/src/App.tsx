@@ -266,6 +266,7 @@ export default function App() {
   const [savingGroup, setSavingGroup] = useState(false);
   const [inviteMessage, setInviteMessage] = useState("");
   const [mainTab, setMainTab] = useState<"home" | "groups" | "activity" | "reports" | "profile">("home");
+  const [reportCycle, setReportCycle] = useState("");
   const [groupTab, setGroupTab] = useState<"overview" | "activity" | "members" | "chat" | "chart">("overview");
 
   useEffect(() => {
@@ -789,7 +790,13 @@ export default function App() {
             {groupTab === "chat" && <div className="empty-card group-placeholder"><MessageCircle size={25}/><strong>Group chat</strong><span>Web chat is planned for a later PWA update.</span></div>}
 
             {groupTab === "chart" && (() => {
-              const cycle = selectedGroup.activeCycleId || "";
+              const availableCycles = Array.from(new Set([
+                selectedGroup.activeCycleId || "",
+                ...expenses.map((item) => item.cycleId).filter(Boolean),
+              ])).filter(Boolean).sort((a, b) => b.localeCompare(a));
+              const cycle = availableCycles.includes(reportCycle)
+                ? reportCycle
+                : (selectedGroup.activeCycleId || availableCycles[0] || "");
               const currentExpenses = expenses.filter((item) =>
                 item.deleted !== true && item.cycleId === cycle
               );
@@ -816,6 +823,11 @@ export default function App() {
                     <span className="count-pill">{currentExpenses.length} expenses</span>
                   </div>
                   <div className="group-share-row">
+                    <label className="report-cycle-picker">Accounting month
+                      <select value={cycle} onChange={(event) => setReportCycle(event.target.value)} aria-label="Report accounting month">
+                        {availableCycles.map((value) => <option key={value} value={value}>{cycleLabel(value)}</option>)}
+                      </select>
+                    </label>
                     {(["excel", "pdf"] as const).map(format => <button key={format} className="secondary-button" onClick={() => {
                       try { exportGroupReport(format, selectedGroup.name, cycle, byMember, byCategory, currentExpenses, Object.fromEntries(members.map(member => [member.memberId, member.name]))); }
                       catch (err) { setError(err instanceof Error ? err.message : "Report export failed."); }
