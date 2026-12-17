@@ -1,7 +1,6 @@
 package com.example.data
 
 import android.content.Context
-import com.example.BuildConfig
 import android.util.Log
 import com.example.data.model.ActivityAuditLog
 import com.example.data.model.AuditActionType
@@ -29,7 +28,6 @@ import com.google.firebase.firestore.FirebaseFirestoreException
 import com.google.firebase.firestore.snapshots
 import com.google.firebase.functions.FirebaseFunctions
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
@@ -42,10 +40,7 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onCompletion
 import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.tasks.await
-import kotlinx.coroutines.withContext
 import org.json.JSONObject
-import java.net.HttpURLConnection
-import java.net.URL
 import java.util.UUID
 
 /**
@@ -2091,12 +2086,6 @@ class PanguRepository(
 
     // --- Group Chat ---
 
-    /**
-     * Posts a group settlement reminder. The message targets only active members who
-     * participate in an outstanding simplified debt; settled members are excluded from
-     * the FCM recipient UID list. The reminder body shows each unsettled member's own
-     * payable and receivable totals.
-     */
     private val settlementReminderDispatcher = PanguSettlementReminderDispatcher(auth)
 
     private suspend fun requestSettlementPush(groupId: String, messageId: String): Boolean {
@@ -2107,6 +2096,12 @@ class PanguRepository(
         return result.status == PanguSettlementReminderDispatcher.Status.SENT
     }
 
+    /**
+     * Posts a group settlement reminder. The message targets only active members who
+     * participate in an outstanding simplified debt; settled members are excluded from
+     * the FCM recipient UID list. The reminder body shows each unsettled member's own
+     * payable and receivable totals.
+     */
     suspend fun sendSettlementReminder(groupId: String): Result<Pair<Int, Boolean>> {
         val groupRef = db.collection("groups").document(groupId)
         return try {
