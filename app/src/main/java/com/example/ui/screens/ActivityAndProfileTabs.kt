@@ -1,9 +1,5 @@
 package com.example.ui.screens
 
-import android.Manifest
-import android.os.Build
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -47,7 +43,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -77,7 +72,6 @@ import com.example.ui.theme.LocalPanguLayout
 import com.example.ui.theme.PanguColorTheme
 import com.example.ui.theme.PanguLayoutPreset
 import com.example.ui.viewmodel.UiState
-import com.example.worker.OverdueReminderWorker
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -225,19 +219,6 @@ fun ProfileTabScreen(
     }
     var phoneInput by remember(userProfile?.phone) { mutableStateOf(userProfile?.phone.orEmpty()) }
     var upiInput by remember(userProfile?.upiId) { mutableStateOf(userProfile?.upiId.orEmpty()) }
-
-    var remindersEnabled by remember(preferences.remindersEnabled) { mutableStateOf(preferences.remindersEnabled) }
-    var quietEnabled by remember(preferences.quietHoursEnabled) { mutableStateOf(preferences.quietHoursEnabled) }
-    var quietStart by remember(preferences.quietStartHour) { mutableIntStateOf(preferences.quietStartHour) }
-    var quietEnd by remember(preferences.quietEndHour) { mutableIntStateOf(preferences.quietEndHour) }
-
-    val notificationPermissionLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.RequestPermission()
-    ) { granted ->
-        if (granted) {
-            OverdueReminderWorker.schedulePeriodic(context, true)
-        }
-    }
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -426,93 +407,27 @@ fun ProfileTabScreen(
             }
         }
 
-        // Periodic Auto-Reminder Worker & Quiet Hours
+        // Personal reminders are displayed only on Home from the signed-in member's live balances.
         item {
             PanguCard(modifier = Modifier.fillMaxWidth()) {
-                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Rounded.NotificationsActive, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                        Icon(
+                            Icons.Rounded.NotificationsActive,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary
+                        )
                         Spacer(Modifier.width(8.dp))
                         Text(
-                            text = "Auto-Reminders & Quiet Hours",
+                            text = "Personal In-App Reminders",
                             style = MaterialTheme.typography.titleMedium
                         )
                     }
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text("Periodic Overdue Balance Checks", style = MaterialTheme.typography.titleSmall)
-                            Text(
-                                "Runs via WorkManager with 1-tap WhatsApp action",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                        Switch(
-                            checked = remindersEnabled,
-                            onCheckedChange = { checked ->
-                                remindersEnabled = checked
-                                if (checked && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                                    notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
-                                }
-                                OverdueReminderWorker.schedulePeriodic(context, checked)
-                                onUpdateReminders(checked, quietEnabled, quietStart, quietEnd)
-                            },
-                            modifier = Modifier.testTag("toggle_auto_reminders")
-                        )
-                    }
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text("Quiet Hours (${quietStart}:00 – ${quietEnd}:00)", style = MaterialTheme.typography.titleSmall)
-                            Text(
-                                "Silence overdue nudges during night hours",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                        Switch(
-                            checked = quietEnabled,
-                            onCheckedChange = { checked ->
-                                quietEnabled = checked
-                                onUpdateReminders(remindersEnabled, checked, quietStart, quietEnd)
-                            }
-                        )
-                    }
-                    if (quietEnabled) {
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            listOf(21 to 7, 22 to 8, 23 to 9).forEach { (start, end) ->
-                                FilterChip(
-                                    selected = quietStart == start && quietEnd == end,
-                                    onClick = {
-                                        quietStart = start
-                                        quietEnd = end
-                                        onUpdateReminders(remindersEnabled, true, start, end)
-                                    },
-                                    label = { Text("${start}:00–${end}:00") }
-                                )
-                            }
-                        }
-                    }
-                    OutlinedButton(
-                        onClick = {
-                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                                notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
-                            }
-                            onRunReminderTestNow()
-                        },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("test_reminder_worker_button")
-                    ) {
-                        Text("Check Overdue Balances & Send Reminder Now")
-                    }
+                    Text(
+                        text = "Your payable and receivable reminders appear on the Home screen and update when group balances change. They are visible only to your signed-in account. Pangu does not send push notifications, Android notifications, or messages to other members.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
                 }
             }
         }
