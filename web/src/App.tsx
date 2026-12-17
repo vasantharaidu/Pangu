@@ -306,11 +306,17 @@ export default function App() {
           });
         };
         let beforeState: Record<string, string> = {};
+        let originalCycleId = dateCycle;
         if (editingExpense) {
           const existingSnap = await tx.get(expenseRef);
           if (!existingSnap.exists()) throw new Error("Expense not found.");
           const existing = existingSnap.data() as Expense;
           if (existing.deleted) throw new Error("This expense was already removed.");
+          // Firestore rules require a closed-cycle expense to retain its original
+          // accounting cycle when it is moved into the current active cycle.
+          originalCycleId = existing.cycleId !== group.activeCycleId
+            ? existing.cycleId
+            : (existing.originalCycleId || dateCycle);
           const oldSplits = Object.fromEntries(Object.entries(existing.splitsPaise || {}).map(([id, value]) => [id, Math.round(Number(value) || 0)]));
           applyDelta(existing.amountPaise, existing.paidByMemberId, oldSplits, -1);
           beforeState = {
@@ -327,7 +333,6 @@ export default function App() {
         }
         const memberNames = Object.fromEntries(activeMembers.map((member) => [member.memberId, member.name]));
         const actorName = (user.displayName || user.email || "Member").slice(0, 80);
-        const originalCycleId = dateCycle;
         const payload = {
           groupId: selectedGroup.id,
           cycleId: group.activeCycleId,
