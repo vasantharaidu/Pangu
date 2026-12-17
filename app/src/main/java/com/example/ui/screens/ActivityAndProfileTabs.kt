@@ -1,9 +1,5 @@
 package com.example.ui.screens
 
-import android.Manifest
-import android.os.Build
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -47,7 +43,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -77,7 +72,6 @@ import com.example.ui.theme.LocalPanguLayout
 import com.example.ui.theme.PanguColorTheme
 import com.example.ui.theme.PanguLayoutPreset
 import com.example.ui.viewmodel.UiState
-import com.example.worker.OverdueReminderWorker
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
