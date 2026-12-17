@@ -64,7 +64,7 @@ export default function ExpenseEditor({ group, expense, busy, onClose, onSave }:
     if (splitTotal !== amountPaise) return setFormError("Split shares must add up exactly to the total amount.");
     if (Object.values(splits).some((share) => share < 0)) return setFormError("Split shares cannot be negative.");
     if (!date || !/^\d{4}-\d{2}-\d{2}$/.test(date)) return setFormError("Choose a valid expense date.");
-    if (cycle !== activeCycle) return setFormError("For this first web milestone, add or edit expenses dated in the group's currently open month only. Closed-month late entries will be added in a later step.");
+    if (cycle > activeCycle) return setFormError("Future-dated expenses cannot be added. Choose today or an earlier date.");
     onSave({ title: title.trim(), category, amountPaise, paidByMemberId: payer, splitType: splitMode, splitsPaise: splits, notes: notes.trim(), expenseDateMillis: dateMillis(date) });
   };
   return (
@@ -72,6 +72,7 @@ export default function ExpenseEditor({ group, expense, busy, onClose, onSave }:
       <section className="expense-editor glass" role="dialog" aria-modal="true" aria-labelledby="expense-editor-title">
         <div className="editor-heading"><div><p className="eyebrow">{expense ? "CORRECT EXPENSE" : "NEW GROUP EXPENSE"}</p><h2 id="expense-editor-title">{expense ? "Edit expense" : "Add expense"}</h2></div><button className="icon-button" onClick={onClose} disabled={busy} aria-label="Close">×</button></div>
         <label className="field-label">Description<input value={title} onChange={(e) => setTitle(e.target.value)} maxLength={120} placeholder="e.g. Monthly groceries" /></label>
+        {cycle < activeCycle && <div className="late-entry-note" role="status">Late entry for {cycle}. It will keep this original date and be included in the group's current outstanding balances.</div>}
         <div className="editor-two">
           <label className="field-label">Amount (₹)<input inputMode="decimal" type="number" min="0.01" step="0.01" value={amount} onChange={(e) => setAmount(e.target.value)} placeholder="0.00" /></label>
           <label className="field-label">Date<input type="date" value={date} onChange={(e) => setDate(e.target.value)} /></label>
