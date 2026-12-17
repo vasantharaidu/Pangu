@@ -8,7 +8,7 @@ permissions:
 
 jobs:
   deploy-hosting:
-    name: Build and deploy Pangu to pangu.web.app
+    name: Build and deploy Pangu to pangu-7e80b.web.app
     runs-on: ubuntu-latest
     environment: production
     steps:
@@ -49,10 +49,10 @@ jobs:
 
       - name: Create Pangu Hosting site if needed
         run: |
-          if firebase hosting:sites:get pangu --project gen-lang-client-0094084672 >/dev/null 2>&1; then
-            echo "The pangu Hosting site already exists in this Firebase project."
+          if firebase hosting:sites:get pangu-7e80b --project gen-lang-client-0094084672 >/dev/null 2>&1; then
+            echo "The pangu-7e80b Hosting site already exists in this Firebase project."
           else
-            firebase hosting:sites:create pangu --project gen-lang-client-0094084672 --non-interactive
+            firebase hosting:sites:create pangu-7e80b --project gen-lang-client-0094084672 --non-interactive
           fi
 
       - name: Configure deployment for Pangu URL
@@ -60,7 +60,7 @@ jobs:
           cat > firebase.pangu.json <<'EOF'
           {
             "hosting": {
-              "site": "pangu",
+              "site": "pangu-7e80b",
               "public": "public/app",
               "ignore": [
                 "firebase.pangu.json",
