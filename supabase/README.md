@@ -6,7 +6,8 @@ This is an undeployed, disabled-by-default proof of concept. It does not move Pa
 - Firebase Authentication remains the identity provider.
 - Firestore remains the Pangu database.
 - Firebase Cloud Messaging remains the Android push transport.
-- Supabase Edge Function is a possible trusted HTTP sender.
+- Supabase Edge Function is the optional trusted HTTP sender for settlement reminders.
+- Android calls `https://<project>.supabase.co/functions/v1/notify-group-message` with the public `apikey` header and the signed-in Firebase ID token in `Authorization: Bearer ...`.
 - The function independently verifies the Firebase ID token, reads the stored group and reminder, recomputes unsettled members, loads their FCM tokens, and sends notifications.
 - The sender is excluded. Recipients are derived from current outstanding balances and active linked group accounts, not caller-supplied UIDs.
 - A create-only Firestore dispatch record prevents duplicate dispatches for the same reminder message.
@@ -24,7 +25,7 @@ Never put service-account JSON/private keys in Git, Android, public variables, o
 - This implementation conservatively caps each reminder at 20 linked recipients and 20 device tokens. It rejects Firestore token pagination before dispatch.
 - The function is not yet approved for production: it needs integration testing against a separate Firebase test project, load/CPU measurements, rate limiting, and a review of IAM permissions.
 - The current Firebase Cloud Function `notifyGroupMembers` is also present in the repository. Never enable both senders for the same message, or duplicate notifications may occur.
-- No Supabase deployment, secrets, Firebase IAM changes, Android endpoint configuration, billing changes, or production data changes are part of this branch.
+- No Supabase deployment, secrets, Firebase IAM changes, enabling of the Android endpoint, billing changes, or production data changes are part of this branch.
 
 ## Deploy (do not run without explicit approval)
 After a separate test project is ready and the user explicitly approves deployment:
@@ -32,7 +33,7 @@ After a separate test project is ready and the user explicitly approves deployme
 supabase functions deploy notify-group-message --project-ref zeipzwpjvnkncbkijjdl
 supabase secrets set --project-ref zeipzwpjvnkncbkijjdl FIREBASE_PROJECT_ID=... FIRESTORE_DATABASE_ID=... FIREBASE_SERVICE_ACCOUNT_JSON='...'
 ```
-The Android endpoint remains blank until a separately approved configuration change. Keep the existing Firebase Cloud Function disabled if this function is selected as the sender.
+The Android client is wired in source but remains disabled by default. Configure `PANGU_SUPABASE_URL` and `PANGU_SUPABASE_PUBLISHABLE_KEY` in the ignored `.env` file (the public values are already documented in `.env.example`), then set `PANGU_SUPABASE_REMINDERS_ENABLED=true` only after the function and server secrets have been deployed and tested. The publishable key is public app configuration, not an authentication secret. The function validates the Firebase ID token itself because `verify_jwt = false` is required for the new `sb_publishable_...` key format. Keep the existing Firebase Cloud Function disabled if this function is selected as the sender.
 
 ## Local checks
 ```sh
