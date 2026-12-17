@@ -175,7 +175,8 @@ function useRedirectGoogleSignIn() {
   const ua = navigator.userAgent || "";
   const isIOS = /iPad|iPhone|iPod/i.test(ua) ||
     (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
-  // Android Chrome supports the Firebase popup flow without depending on\n  // redirect-session restoration across the Google consent round trip.\n  return isIOS;
+  // Android Chrome uses the popup flow to avoid redirect-session restoration issues.
+  return isIOS;
 }
 
 function PanguLogo({ small = false }: { small?: boolean }) {
