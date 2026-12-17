@@ -747,9 +747,10 @@ test("Variable UPI settlements enforce PENDING_CONFIRMATION first and variance m
 
   // UPI settlement with DEFICIT variance in PENDING_CONFIRMATION succeeds.
   // The group pending-member index and settlement document must be committed atomically.
-  const pendingSettlementRef = bobDb.collection("groups").doc("grp_adyar").collection("settlements").doc("stl_1");
+  const bobGroupRef = bobDb.collection("groups").doc("grp_adyar");
+  const pendingSettlementRef = bobGroupRef.collection("settlements").doc("stl_1");
   const createPendingBatch = bobDb.batch();
-  createPendingBatch.update(groupRef, {
+  createPendingBatch.update(bobGroupRef, {
     pendingSettlementMemberIds: [BOB_UID, ALICE_UID],
     lastPendingSettlementId: "stl_1",
     lastPendingSettlementOperation: "ADD",
