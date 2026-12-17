@@ -243,4 +243,4 @@ export async function handleRequest(request: Request): Promise<Response> {
   }
 }
 
-Deno.serve(handleRequest);
+if (import.meta.main) Deno.serve(handleRequest);
