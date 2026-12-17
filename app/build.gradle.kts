@@ -17,6 +17,14 @@ val panguVersion = Properties().apply {
 val panguVersionCode = panguVersion.getProperty("VERSION_CODE").toInt()
 val panguVersionName = panguVersion.getProperty("VERSION_NAME")
 
+// Empty by default: reminder push dispatch remains disabled until a reviewed HTTPS Worker URL is supplied.
+val panguReminderWorkerUrl = providers.gradleProperty("PANGU_REMINDER_WORKER_URL")
+  .orElse(providers.environmentVariable("PANGU_REMINDER_WORKER_URL"))
+  .getOrElse("")
+val escapedPanguReminderWorkerUrl = panguReminderWorkerUrl
+  .replace("\\", "\\\\")
+  .replace("\"", "\\\"")
+
 
 android {
   namespace = "com.example"
@@ -29,6 +37,7 @@ android {
     versionCode = panguVersionCode
     versionName = panguVersionName
     manifestPlaceholders["appLabel"] = "Pangu $panguVersionName"
+    buildConfigField("String", "PANGU_REMINDER_WORKER_URL", "\"$escapedPanguReminderWorkerUrl\"")
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }
