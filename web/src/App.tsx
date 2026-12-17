@@ -26,11 +26,13 @@ import {
   Pencil,
   Plus,
   ShieldCheck,
+  Share2,
   Users,
   Wallet,
 } from "lucide-react";
 import { auth, db, firebaseConfigReady, firebaseSetupHint } from "./firebase";
 import ExpenseEditor, { type ExpenseInput } from "./ExpenseEditor";
+import GroupCreator, { type NewGroupInput } from "./GroupCreator";
 
 type Member = {
   memberId: string;
@@ -171,6 +173,9 @@ export default function App() {
   const [editorOpen, setEditorOpen] = useState(false);
   const [editingExpense, setEditingExpense] = useState<Expense | null>(null);
   const [savingExpense, setSavingExpense] = useState(false);
+  const [groupCreatorOpen, setGroupCreatorOpen] = useState(false);
+  const [savingGroup, setSavingGroup] = useState(false);
+  const [inviteMessage, setInviteMessage] = useState("");
 
   useEffect(() => {
     if (!auth) {
@@ -363,6 +368,94 @@ export default function App() {
     }
   }
 
+  async function createGroup(input: NewGroupInput) {
+    if (!db || !user) return;
+    setSavingGroup(true);
+    setError("");
+    try {
+      const groupRef = doc(collection(db, "groups"));
+      const cycle = new Date();
+      const cycleId = cycle.getFullYear() + "-" + String(cycle.getMonth() + 1).padStart(2, "0");
+      const members: Record<string, Record<string, unknown>> = {};
+      const balances: Record<string, number> = {};
+      const identityByEmail: Record<string, { memberId: string; uid: string }> = {};
+      const selfId = user.uid;
+      const selfEmail = (user.email || "").trim().toLowerCase();
+      members[selfId] = {
+        memberId: selfId,
+        name: (user.displayName || user.email || "Member").trim().slice(0, 80),
+        phone: "",
+        email: selfEmail,
+        upiId: "",
+        uid: selfId,
+        active: true,
+      };
+      balances[selfId] = 0;
+      if (selfEmail) identityByEmail[selfEmail] = { memberId: selfId, uid: selfId };
+
+      for (const member of input.members) {
+        const email = member.email.trim().toLowerCase();
+        const phone = member.phone.trim();
+        if (Object.keys(members).length >= 50) throw new Error("A group can have up to 50 members.");
+        if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) throw new Error("Enter a valid email address for " + member.name + ".");
+        if (!/^\+?[0-9]{10,13}$/.test(phone)) throw new Error("Enter a valid 10–13 digit mobile number for " + member.name + ".");
+        if (identityByEmail[email]) throw new Error("This email address is already used in the group.");
+        if (Object.values(members).some((m) => m.phone === phone)) throw new Error("This mobile number is already used in the group.");
+        const memberId = "mem_" + crypto.randomUUID().replace(/-/g, "").slice(0, 8);
+        members[memberId] = {
+          memberId,
+          name: member.name.trim().slice(0, 80),
+          phone,
+          email,
+          upiId: member.upiId.trim().slice(0, 120),
+          uid: "",
+          active: true,
+        };
+        balances[memberId] = 0;
+        identityByEmail[email] = { memberId, uid: "" };
+      }
+
+      await runTransaction(db, async (tx) => {
+        tx.set(groupRef, {
+          name: input.name.trim(),
+          description: input.description.trim(),
+          currency: "INR",
+          createdBy: user.uid,
+          memberUids: [user.uid],
+          activeMemberIds: Object.keys(members),
+          memberEmails: Object.keys(identityByEmail).sort(),
+          memberIdentityByEmail: identityByEmail,
+          archived: false,
+          members,
+          activeCycleId: cycleId,
+          closedCycles: [],
+          processedTransactions: [],
+          openingBalancesByCycle: { [cycleId]: {} },
+          memberBalancesPaise: balances,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      });
+      setGroupCreatorOpen(false);
+      setSelectedGroupId(groupRef.id);
+      setInviteMessage("Group created. You can copy its invitation link below.");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Unable to create this group.");
+    } finally {
+      setSavingGroup(false);
+    }
+  }
+
+  async function copyGroupInvite(groupId: string) {
+    const url = "https://gen-lang-client-0094084672.web.app/join?groupId=" + encodeURIComponent(groupId);
+    try {
+      await navigator.clipboard.writeText(url);
+      setInviteMessage("Invitation link copied. Share it with your group members.");
+    } catch {
+      setInviteMessage("Copy was blocked by this browser. You can copy this link: " + url);
+    }
+  }
+
   async function handleGoogleSignIn() {
     if (!auth) return;
     setError("");
@@ -477,7 +570,7 @@ export default function App() {
         )}
 
         <section className="section-block">
-          <div className="section-heading"><div><p className="eyebrow">YOUR SHARED SPACES</p><h2>Groups</h2></div><span className="count-pill">{groups.length}</span></div>
+          <div className="section-heading"><div><p className="eyebrow">YOUR SHARED SPACES</p><h2>Groups</h2></div><div className="expense-heading-actions"><span className="count-pill">{groups.length}</span><button className="add-expense-button" onClick={() => { setError(""); setGroupCreatorOpen(true); }}><Plus size={15} /> Create group</button></div></div>
           {groupsLoading ? <div className="loading-card glass"><div className="loader" /> Loading your groups…</div> :
             groups.length === 0 ? <div className="empty-card glass"><Users size={28} /><strong>No groups found</strong><span>Groups linked to this Google account will appear here.</span></div> :
             <div className="group-grid">
@@ -508,6 +601,7 @@ export default function App() {
                 <span className="member-pill" key={member.memberId}><span className="avatar tiny">{initials(member.name)}</span>{member.name}</span>
               ))}
             </div>
+            <div className="group-share-row"><button className="secondary-button" onClick={() => copyGroupInvite(selectedGroup.id)}><Share2 size={15} /> Copy invitation link</button>{inviteMessage && <span className="group-share-message">{inviteMessage}</span>}</div>
             <div className="section-heading compact"><div><p className="eyebrow">LATEST ACTIVITY</p><h3>Expenses</h3></div><div className="expense-heading-actions"><span className="count-pill">{expenses.length}</span><button className="add-expense-button" onClick={() => { setEditingExpense(null); setEditorOpen(true); }}><Plus size={15} /> Add expense</button></div></div>
             {expensesLoading ? <div className="loading-card"><div className="loader" /> Loading expenses…</div> :
               expenses.length === 0 ? <div className="empty-card"><Coins size={26} /><strong>No expenses yet</strong><span>Expenses in this group will appear here.</span></div> :
@@ -530,6 +624,7 @@ export default function App() {
           </section>
         )}
 
+        {groupCreatorOpen && <GroupCreator busy={savingGroup} onClose={() => { if (!savingGroup) setGroupCreatorOpen(false); }} onCreate={createGroup} />}
         {selectedGroup && editorOpen && <ExpenseEditor group={selectedGroup} expense={editingExpense} busy={savingExpense} onClose={() => { if (!savingExpense) { setEditorOpen(false); setEditingExpense(null); } }} onSave={saveExpense} />}
 
         <footer className="footer-note"><ShieldCheck size={14} /> Your data stays in your existing Pangu Firebase project. This web version does not send notifications or SMS.</footer>
