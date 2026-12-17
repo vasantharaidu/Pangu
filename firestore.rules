@@ -187,10 +187,29 @@ service cloud.firestore {
     }
 
     function settlementIndexMatchesAfter(groupId, settlementId, operation) {
+      let groupPath = /databases/$(database)/documents/groups/$(groupId);
+      let groupBefore = get(groupPath).data;
+      let groupAfter = getAfter(groupPath).data;
+      return (
+               groupAfter.lastPendingSettlementId == settlementId &&
+               groupAfter.lastPendingSettlementOperation == operation &&
+               groupAfter.pendingSettlementMemberIds is list
+             ) ||
+             (
+               operation == 'REMOVE' &&
+               !('pendingSettlementMemberIds' in groupBefore) &&
+               !('pendingSettlementMemberIds' in groupAfter)
+             );
+    }
+
+    function settlementParticipantsNotIndexedAfter(groupId, fromMemberId, toMemberId) {
       let groupAfter = getAfter(/databases/$(database)/documents/groups/$(groupId)).data;
-      return groupAfter.lastPendingSettlementId == settlementId &&
-             groupAfter.lastPendingSettlementOperation == operation &&
-             groupAfter.pendingSettlementMemberIds is list;
+      return !('pendingSettlementMemberIds' in groupAfter) ||
+             (
+               groupAfter.pendingSettlementMemberIds is list &&
+               !(fromMemberId in groupAfter.pendingSettlementMemberIds) &&
+               !(toMemberId in groupAfter.pendingSettlementMemberIds)
+             );
     }
 
     // Require an explicit member ID when the active roster shrinks. The ID is
@@ -597,8 +616,7 @@ service cloud.firestore {
                          ) &&
                          isGroupMemberAfter(groupId) &&
                          settlementIndexMatchesAfter(groupId, settlementId, 'REMOVE') &&
-                         !(incoming().fromMemberId in getAfter(/databases/$(database)/documents/groups/$(groupId)).data.pendingSettlementMemberIds) &&
-                         !(incoming().toMemberId in getAfter(/databases/$(database)/documents/groups/$(groupId)).data.pendingSettlementMemberIds);
+                         settlementParticipantsNotIndexedAfter(groupId, incoming().fromMemberId, incoming().toMemberId);
         allow delete: if false;
       }
 
