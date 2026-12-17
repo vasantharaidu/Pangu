@@ -2,9 +2,8 @@ import { useEffect, useMemo, useState } from "react";
 import {
   GoogleAuthProvider,
   onAuthStateChanged,
-  signInWithRedirect,
+  signInWithPopup,
   signOut,
-  getRedirectResult,
   type User,
 } from "firebase/auth";
 import {
@@ -164,9 +163,6 @@ export default function App() {
       setAuthReady(true);
       return;
     }
-    void getRedirectResult(auth).catch((err: unknown) => {
-      setError(err instanceof Error ? err.message : "Google sign-in could not be completed.");
-    });
     return onAuthStateChanged(auth, (nextUser) => {
       setUser(nextUser);
       setAuthReady(true);
@@ -228,7 +224,7 @@ export default function App() {
     try {
       const provider = new GoogleAuthProvider();
       provider.setCustomParameters({ prompt: "select_account" });
-      await signInWithRedirect(auth, provider);
+      await signInWithPopup(auth, provider);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Unable to start Google sign-in.");
     }
