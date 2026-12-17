@@ -1575,7 +1575,8 @@ class PanguRepository(
                 val pendingMemberIds = (groupSnapshot.get("pendingSettlementMemberIds") as? List<*>)
                     ?.filterIsInstance<String>().orEmpty()
                 require(fromMemberId != toMemberId) { "Settlement payer and recipient must be different." }
-                require(fromMemberId in group.activeMemberIds && toMemberId in group.activeMemberIds) {
+                val activeMemberIds = group.parsedMembers().filter { it.active }.map { it.memberId }.toSet()
+                require(fromMemberId in activeMemberIds && toMemberId in activeMemberIds) {
                     "Both settlement members must still be active in this group."
                 }
                 require(fromMemberId !in pendingMemberIds && toMemberId !in pendingMemberIds) {
