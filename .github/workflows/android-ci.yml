@@ -94,12 +94,12 @@ jobs:
           node-version: "22"
 
       - name: Set up Deno for Supabase Edge Function tests
-      - name: Verify shared Pangu design tokens
-        run: node design-system/sync-tokens.mjs --check
-
         uses: denoland/setup-deno@v2
         with:
           deno-version: v2.x
+
+      - name: Verify shared Pangu design tokens
+        run: node design-system/sync-tokens.mjs --check
 
       - name: Test and type-check Supabase reminder Edge Function
         run: |
