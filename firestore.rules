@@ -144,22 +144,29 @@ service cloud.firestore {
              isValidTimestamp(data.updatedAt);
     }
 
-    // A removal must retain the member record and its zero balance.
+    // Require an explicit member ID when the active roster shrinks. The ID is
+    // checked against the pre-update balance and retained as an inactive record.
     function safeMemberRemoval() {
       let before = existing();
       let after = incoming();
-      let removed = before.activeMemberIds.removeAll(after.activeMemberIds);
-      return removed.size() == 0 ||
-             (removed.size() == 1 &&
-              after.activeMemberIds.size() == before.activeMemberIds.size() - 1 &&
-              removed[0] in before.members &&
-              removed[0] in before.memberBalancesPaise &&
-              before.memberBalancesPaise[removed[0]] == 0 &&
-              after.memberBalancesPaise == before.memberBalancesPaise &&
-              removed[0] in after.members &&
-              after.members[removed[0]].active == false &&
-              after.members[removed[0]].uid == before.members[removed[0]].uid &&
-              after.memberUids == before.memberUids.removeAll([before.members[removed[0]].uid]));
+      let memberId = after.lastRemovedMemberId;
+      let member = before.members[memberId];
+      return memberId is string &&
+             memberId in before.activeMemberIds &&
+             before.activeMemberIds.size() > 1 &&
+             after.activeMemberIds is list &&
+             before.activeMemberIds.hasAll(after.activeMemberIds) &&
+             after.activeMemberIds.size() == before.activeMemberIds.size() - 1 &&
+             memberId in before.memberBalancesPaise &&
+             before.memberBalancesPaise[memberId] == 0 &&
+             after.memberBalancesPaise == before.memberBalancesPaise &&
+             memberId in after.members &&
+             after.members[memberId].active == false &&
+             after.members.diff(before.members).affectedKeys().hasOnly([memberId]) &&
+             after.memberUids.size() <= before.memberUids.size() &&
+             before.memberUids.hasAll(after.memberUids) &&
+             after.memberUids.size() >= before.memberUids.size() - 1 &&
+             (member.uid == '' || !(member.uid in after.memberUids));
     }
 
     function isValidGroup(data) {
@@ -174,6 +181,7 @@ service cloud.firestore {
              (!('memberEmails' in data) || (data.memberEmails is list && data.memberEmails.size() <= 50)) &&
              (!('memberIdentityByEmail' in data) || data.memberIdentityByEmail is map) &&
              (!('archived' in data) || data.archived is bool) &&
+             isOptionalString(data, 'lastRemovedMemberId', 128) &&
              data.members is map &&
              data.members.size() >= 1 &&
              data.members.size() <= 50 &&
@@ -366,9 +374,10 @@ service cloud.firestore {
                          isPublicGroupJoin() ||
                          (
                            isValidGroup(incoming()) &&
-                           ('activeMemberIds' in existing() && 'activeMemberIds' in incoming()
+                           (incoming().diff(existing()).affectedKeys().hasAny(['lastRemovedMemberId'])
                              ? safeMemberRemoval()
-                             : !incoming().diff(existing()).affectedKeys().hasAny(['members', 'memberUids', 'activeMemberIds'])) &&
+                             : (!('activeMemberIds' in existing()) ||
+                                incoming().activeMemberIds.size() >= existing().activeMemberIds.size())) &&
                            (request.auth.uid in existing().memberUids || canClaimManualMember()) &&
                            incoming().createdBy == existing().createdBy &&
                            incoming().createdAt == existing().createdAt &&
@@ -379,7 +388,7 @@ service cloud.firestore {
                              ]) ||
                              (
                                incoming().diff(existing()).affectedKeys().hasOnly([
-                                 'name', 'description', 'memberUids', 'activeMemberIds', 'memberEmails', 'memberIdentityByEmail', 'members',
+                                 'name', 'description', 'memberUids', 'activeMemberIds', 'memberEmails', 'memberIdentityByEmail', 'members', 'lastRemovedMemberId',
                                  'memberBalancesPaise', 'openingBalancesByCycle', 'updatedAt'
                                ]) &&
                                incoming().memberUids.size() >= 1 &&
