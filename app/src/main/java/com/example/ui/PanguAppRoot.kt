@@ -50,6 +50,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.credentials.CredentialManager
 import androidx.lifecycle.ViewModelProvider.AndroidViewModelFactory.Companion.APPLICATION_KEY
+import androidx.work.WorkManager
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
@@ -284,8 +285,10 @@ private fun AuthenticatedPanguShell(
     var activityBaselineReady by remember(currentUserId) { mutableStateOf(false) }
 
     LaunchedEffect(Unit) {
-        OverdueReminderWorker.ensureNotificationChannel(context)
-        OverdueReminderWorker.schedulePeriodic(context, preferences.remindersEnabled)
+        // Settlement reminders are now shown inside Home for the signed-in member only.
+        // Cancel legacy device notifications; no notification permission or push transport is used.
+        WorkManager.getInstance(context.applicationContext)
+            .cancelAllWorkByTag(OverdueReminderWorker.WORK_TAG_REMINDERS)
     }
 
     LaunchedEffect(viewModel) {
