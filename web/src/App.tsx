@@ -1,8 +1,10 @@
 import { useEffect, useMemo, useState } from "react";
 import {
   GoogleAuthProvider,
+  browserLocalPersistence,
   getRedirectResult,
   onAuthStateChanged,
+  setPersistence,
   signInWithPopup,
   signInWithRedirect,
   signOut,
@@ -207,14 +209,36 @@ export default function App() {
       setAuthReady(true);
       return;
     }
-    // Consume the result when a mobile browser returns from Google's redirect flow.
-    void getRedirectResult(auth).catch((err) => {
-      setError(err instanceof Error ? err.message : "Google sign-in could not be completed.");
-    });
-    return onAuthStateChanged(auth, (nextUser) => {
-      setUser(nextUser);
-      setAuthReady(true);
-    });
+
+    let cancelled = false;
+    let unsubscribe: (() => void) | undefined;
+
+    // Complete persistence setup and consume Google's redirect result before
+    // observing the initial auth state. This avoids rendering the signed-out
+    // screen while the mobile redirect callback is still being restored.
+    void (async () => {
+      try {
+        await setPersistence(auth, browserLocalPersistence);
+        await getRedirectResult(auth);
+      } catch (err) {
+        const authError = err as { code?: string; message?: string };
+        setError(
+          (authError.code ? authError.code + ": " : "") +
+          (authError.message || "Google sign-in could not be completed.")
+        );
+      }
+
+      if (cancelled) return;
+      unsubscribe = onAuthStateChanged(auth, (nextUser) => {
+        setUser(nextUser);
+        setAuthReady(true);
+      });
+    })();
+
+    return () => {
+      cancelled = true;
+      unsubscribe?.();
+    };
   }, []);
 
   useEffect(() => {
