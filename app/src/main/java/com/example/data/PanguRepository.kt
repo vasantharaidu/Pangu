@@ -12,6 +12,7 @@ import com.example.data.model.PanguGroup
 import com.example.data.model.PanguLedgerAdjustment
 import com.example.data.model.PanguSettlement
 import com.example.data.model.UserProfile
+import com.example.notifications.PanguSettlementReminderDispatcher
 import com.example.domain.accounting.MonthlyCycleSummary
 import com.example.domain.accounting.MonthlyRolloverManager
 import com.example.domain.accounting.PaiseFormatter
@@ -2096,40 +2097,14 @@ class PanguRepository(
      * the FCM recipient UID list. The reminder body shows each unsettled member's own
      * payable and receivable totals.
      */
-    private suspend fun requestSettlementPush(groupId: String, messageId: String): Boolean {
-        val endpoint = BuildConfig.PANGU_REMINDER_WORKER_URL.trim().trimEnd('/')
-        if (endpoint.isBlank()) return false
+    private val settlementReminderDispatcher = PanguSettlementReminderDispatcher(auth)
 
-        return try {
-            val idToken = auth.currentUser?.getIdToken(false)?.await()?.token
-                ?: throw IllegalStateException("Unable to obtain the signed-in Firebase token.")
-            withContext(Dispatchers.IO) {
-                val connection = URL(endpoint + "/notify-group-message").openConnection() as HttpURLConnection
-                try {
-                    connection.requestMethod = "POST"
-                    connection.connectTimeout = 5_000
-                    connection.readTimeout = 8_000
-                    connection.doOutput = true
-                    connection.setRequestProperty("Authorization", "Bearer " + idToken)
-                    connection.setRequestProperty("Content-Type", "application/json")
-                    val payload = JSONObject().put("groupId", groupId).put("messageId", messageId).toString()
-                    connection.outputStream.use { it.write(payload.toByteArray(Charsets.UTF_8)) }
-                    val status = connection.responseCode
-                    val responseStream = if (status in 200..299) connection.inputStream else connection.errorStream
-                    val responseText = responseStream?.bufferedReader()?.use { it.readText() }.orEmpty()
-                    if (status !in 200..299) throw IllegalStateException("Reminder push endpoint returned HTTP " + status + ".")
-                    val response = JSONObject(responseText)
-                    response.optInt("sent", 0) > 0 && !response.optBoolean("skipped", false)
-                } finally {
-                    connection.disconnect()
-                }
-            }
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            Log.w("PanguRepository", "Settlement reminder push dispatch was not confirmed: " + e.message)
-            false
+    private suspend fun requestSettlementPush(groupId: String, messageId: String): Boolean {
+        val result = settlementReminderDispatcher.dispatch(groupId, messageId)
+        if (result.status != PanguSettlementReminderDispatcher.Status.SENT) {
+            Log.w("PanguRepository", "Settlement reminder push was not sent: ${result.detail}")
         }
+        return result.status == PanguSettlementReminderDispatcher.Status.SENT
     }
 
     suspend fun sendSettlementReminder(groupId: String): Result<Pair<Int, Boolean>> {
