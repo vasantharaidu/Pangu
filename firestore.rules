@@ -153,6 +153,8 @@ service cloud.firestore {
       let member = before.members[memberId];
       return memberId is string &&
              memberId in before.activeMemberIds &&
+             (!('pendingSettlementMemberIds' in before) ||
+               !(memberId in before.pendingSettlementMemberIds)) &&
              before.activeMemberIds.size() > 1 &&
              after.activeMemberIds is list &&
              before.activeMemberIds.hasAll(after.activeMemberIds) &&
@@ -182,6 +184,8 @@ service cloud.firestore {
              (!('memberIdentityByEmail' in data) || data.memberIdentityByEmail is map) &&
              (!('archived' in data) || data.archived is bool) &&
              isOptionalString(data, 'lastRemovedMemberId', 128) &&
+             (!('pendingSettlementMemberIds' in data) ||
+               (data.pendingSettlementMemberIds is list && data.pendingSettlementMemberIds.size() <= 100)) &&
              data.members is map &&
              data.members.size() >= 1 &&
              data.members.size() <= 50 &&
@@ -384,7 +388,7 @@ service cloud.firestore {
                            incoming().currency == existing().currency && (
                              incoming().diff(existing()).affectedKeys().hasOnly([
                                'memberBalancesPaise', 'processedTransactions', 'activeCycleId',
-                               'closedCycles', 'openingBalancesByCycle', 'updatedAt'
+                               'closedCycles', 'openingBalancesByCycle', 'pendingSettlementMemberIds', 'updatedAt'
                              ]) ||
                              (
                                incoming().diff(existing()).affectedKeys().hasOnly([
