@@ -414,7 +414,7 @@ service cloud.firestore {
                          'openingBalancesByCycle', 'memberBalancesPaise', 'createdAt', 'updatedAt'
                        ]) &&
                        incoming().keys().hasOnly([
-                         'name', 'description', 'currency', 'createdBy', 'memberUids', 'activeMemberIds', 'memberEmails', 'memberIdentityByEmail', 'archived', 'members',
+                         'name', 'description', 'currency', 'createdBy', 'memberUids', 'activeMemberIds', 'memberEmails', 'memberIdentityByEmail', 'pendingSettlementMemberIds', 'archived', 'members',
                          'activeCycleId', 'closedCycles', 'processedTransactions',
                          'openingBalancesByCycle', 'memberBalancesPaise', 'createdAt', 'updatedAt'
                        ]) &&
@@ -425,8 +425,6 @@ service cloud.firestore {
       allow update: if isSignedIn() &&
                        isValidId(groupId) &&
                        (!('archived' in existing()) || existing().archived == false) &&
-                       (!incoming().diff(existing()).affectedKeys().hasAny(['pendingSettlementMemberIds']) ||
-                         isPendingSettlementIndexMutation(groupId)) &&
                        (
                          // Evaluate narrow public join before the expensive full-group validator.
                          isPublicGroupJoin() ||
@@ -440,11 +438,15 @@ service cloud.firestore {
                            incoming().createdBy == existing().createdBy &&
                            incoming().createdAt == existing().createdAt &&
                            incoming().currency == existing().currency && (
-                             incoming().diff(existing()).affectedKeys().hasOnly([
-                               'memberBalancesPaise', 'processedTransactions', 'activeCycleId',
-                               'closedCycles', 'openingBalancesByCycle', 'pendingSettlementMemberIds',
-                               'lastPendingSettlementId', 'lastPendingSettlementOperation', 'updatedAt'
-                             ]) ||
+                             (
+                               incoming().diff(existing()).affectedKeys().hasOnly([
+                                 'memberBalancesPaise', 'processedTransactions', 'activeCycleId',
+                                 'closedCycles', 'openingBalancesByCycle', 'pendingSettlementMemberIds',
+                                 'lastPendingSettlementId', 'lastPendingSettlementOperation', 'updatedAt'
+                               ]) &&
+                               (!incoming().diff(existing()).affectedKeys().hasAny(['pendingSettlementMemberIds']) ||
+                                 isPendingSettlementIndexMutation(groupId))
+                             ) ||
                              (
                                incoming().diff(existing()).affectedKeys().hasOnly([
                                  'name', 'description', 'memberUids', 'activeMemberIds', 'memberEmails', 'memberIdentityByEmail', 'members', 'lastRemovedMemberId',
