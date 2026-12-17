@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="pangu_deep_teal">#073E3C</color>
+    <color name="pangu_teal">#0B4A46</color>
+    <color name="pangu_gold">#E9A817</color>
+    <color name="pangu_ivory">#FFF5D8</color>
+    <color name="pangu_positive">#0E9F6E</color>
+    <color name="pangu_negative">#D9463E</color>
+    <color name="pangu_warning">#D97706</color>
+    <color name="pangu_info">#3F51B5</color>
+</resources>
