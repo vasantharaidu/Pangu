@@ -57,6 +57,7 @@ import com.example.data.model.PanguGroup
 import com.example.data.model.PanguSettlement
 import com.example.domain.accounting.MonthlyRolloverManager
 import com.example.domain.accounting.PaiseFormatter
+import com.example.domain.accounting.SettlementEngine
 import com.example.ui.components.PanguCard
 import com.example.ui.theme.LiquidGlassPill
 import com.example.ui.theme.LiquidGlassSurface
@@ -70,6 +71,16 @@ import com.example.ui.theme.PanguDeficitCoralContainer
 import com.example.ui.theme.PanguWarningAmber
 import com.example.ui.theme.PanguWarningAmberContainer
 import com.example.ui.viewmodel.UiState
+
+private data class SelfReminderItem(
+    val groupId: String,
+    val groupName: String,
+    val cycleId: String,
+    val otherMemberId: String,
+    val otherMemberName: String,
+    val amountPaise: Long,
+    val isReceivable: Boolean
+)
 
 @Composable
 fun HomeTabScreen(
@@ -88,6 +99,44 @@ fun HomeTabScreen(
 
     val groups = (groupsState as? UiState.Success)?.data.orEmpty()
     val pendingList = (pendingSettlementsState as? UiState.Success)?.data.orEmpty()
+    // These reminders are derived from the signed-in member's own position in each group.
+    // They are rendered only in this account's Home screen and are never sent to other members.
+    val selfReminders = buildList {
+        groups.forEach { group ->
+            val self = group.parsedMembers().firstOrNull { it.active && it.uid == currentUserId }
+                ?: return@forEach
+            val names = group.memberNamesMap()
+            val debts = runCatching {
+                SettlementEngine.simplifyDebts(group.parsedMemberBalances())
+            }.getOrDefault(emptyList())
+            debts.forEach { debt ->
+                when (self.memberId) {
+                    debt.fromMemberId -> add(
+                        SelfReminderItem(
+                            groupId = group.id,
+                            groupName = group.name,
+                            cycleId = group.activeCycleId,
+                            otherMemberId = debt.toMemberId,
+                            otherMemberName = names[debt.toMemberId] ?: "Member",
+                            amountPaise = debt.amountPaise,
+                            isReceivable = false
+                        )
+                    )
+                    debt.toMemberId -> add(
+                        SelfReminderItem(
+                            groupId = group.id,
+                            groupName = group.name,
+                            cycleId = group.activeCycleId,
+                            otherMemberId = debt.fromMemberId,
+                            otherMemberName = names[debt.fromMemberId] ?: "Member",
+                            amountPaise = debt.amountPaise,
+                            isReceivable = true
+                        )
+                    )
+                }
+            }
+        }
+    }
 
     var totalOwedToYouPaise = 0L
     var totalYouOwePaise = 0L
@@ -296,6 +345,65 @@ fun HomeTabScreen(
                                 )
                             }
                         }
+                    }
+                }
+            }
+        }
+
+        // Private, self-only in-app reminders. This list is backed by the live group balance stream.
+        if (selfReminders.isNotEmpty()) {
+            item {
+                Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                    Text(
+                        text = "Your reminders",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = MaterialTheme.colorScheme.onBackground,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    Text(
+                        text = "Private to your account • updates automatically when balances change",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+            items(
+                selfReminders,
+                key = { reminder -> "${reminder.groupId}_${reminder.otherMemberId}_${reminder.isReceivable}" }
+            ) { reminder ->
+                val tint = if (reminder.isReceivable) PanguCreditGreen else PanguDeficitCoral
+                val container = if (reminder.isReceivable) PanguCreditGreenContainer else PanguDeficitCoralContainer
+                PanguCard(
+                    containerColor = container.copy(alpha = 0.55f),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("self_reminder_${reminder.groupId}_${reminder.otherMemberId}"),
+                    onClick = { onOpenGroup(reminder.groupId) }
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = reminder.groupName + " • " + MonthlyRolloverManager.formatCycleLabel(reminder.cycleId),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Text(
+                                text = if (reminder.isReceivable) "Receive from ${reminder.otherMemberName}" else "Pay to ${reminder.otherMemberName}",
+                                style = MaterialTheme.typography.titleSmall,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+                        PanguAmountText(
+                            text = PaiseFormatter.formatInr(reminder.amountPaise),
+                            style = MaterialTheme.typography.titleMedium,
+                            color = tint,
+                            fontWeight = FontWeight.Bold
+                        )
                     }
                 }
             }
