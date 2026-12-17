@@ -927,6 +927,7 @@ class PanguRepository(
                     "activeMemberIds" to updatedMembers.filterValues { (it["active"] as? Boolean) != false }.keys.toList(),
                     "memberEmails" to buildMemberIdentityIndex(updatedMembers).keys.sorted(),
                     "memberIdentityByEmail" to buildMemberIdentityIndex(updatedMembers),
+                    "lastRemovedMemberId" to memberId,
                     "updatedAt" to FieldValue.serverTimestamp()
                 ))
             }.await()
