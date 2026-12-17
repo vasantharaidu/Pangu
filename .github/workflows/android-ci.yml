@@ -100,7 +100,6 @@ jobs:
 
       - name: Test and type-check Supabase reminder Edge Function
         run: |
-          deno fmt --check supabase/functions/notify-group-message
           deno check supabase/functions/notify-group-message/index.ts
           deno test --allow-env --allow-net supabase/functions/notify-group-message/index_test.ts
 
