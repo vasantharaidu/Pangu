@@ -22,7 +22,7 @@ class PanguSettlementReminderDispatcher(
     private val auth: FirebaseAuth = FirebaseAuth.getInstance(),
     private val supabaseUrl: String = BuildConfig.PANGU_SUPABASE_URL,
     private val publishableKey: String = BuildConfig.PANGU_SUPABASE_PUBLISHABLE_KEY,
-    private val enabled: Boolean = BuildConfig.PANGU_SUPABASE_REMINDERS_ENABLED
+    private val enabled: Boolean = BuildConfig.PANGU_SUPABASE_REMINDERS_ENABLED.toBoolean()
 ) {
     enum class Status { DISABLED, SENT, FAILED }
 
