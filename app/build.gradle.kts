@@ -60,7 +60,7 @@ android {
     buildConfigField("String", "PANGU_REMINDER_WORKER_URL", buildConfigString(panguReminderWorkerUrl))
     buildConfigField("String", "PANGU_SUPABASE_URL", buildConfigString(panguSupabaseUrl))
     buildConfigField("String", "PANGU_SUPABASE_PUBLISHABLE_KEY", buildConfigString(panguSupabasePublishableKey))
-    buildConfigField("boolean", "PANGU_SUPABASE_REMINDERS_ENABLED", panguSupabaseRemindersEnabled.toString())
+    buildConfigField("String", "PANGU_SUPABASE_REMINDERS_ENABLED", buildConfigString(panguSupabaseRemindersEnabled.toString()))
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }
