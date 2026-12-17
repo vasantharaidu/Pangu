@@ -6,11 +6,11 @@
   "scope": "/",
   "display": "standalone",
   "orientation": "portrait",
-  "background_color": "#101a2a",
-  "theme_color": "#101a2a",
+  "background_color": "#073E3C",
+  "theme_color": "#073E3C",
   "icons": [
     {
-      "src": "/pangu-icon.svg",
+      "src": "/app/pangu-icon.svg",
       "sizes": "any",
       "type": "image/svg+xml",
       "purpose": "any maskable"
