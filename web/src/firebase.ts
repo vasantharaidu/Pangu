@@ -2,8 +2,6 @@ import { initializeApp, getApps } from "firebase/app";
 import {
   GoogleAuthProvider,
   getAuth,
-  browserLocalPersistence,
-  setPersistence,
 } from "firebase/auth";
 import { getFirestore } from "firebase/firestore";
 
@@ -35,7 +33,6 @@ export const db = getFirestore(
 );
 export const googleProvider = new GoogleAuthProvider();
 
-void setPersistence(auth, browserLocalPersistence);
 
 export const firebaseSetupHint =
   "Firebase Web is configured. If sign-in is blocked, check that your hosting domain is listed in Firebase Authentication's authorized domains.";
