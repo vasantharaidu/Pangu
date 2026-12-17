@@ -163,10 +163,10 @@ service cloud.firestore {
              memberId in after.members &&
              after.members[memberId].active == false &&
              after.members.diff(before.members).affectedKeys().hasOnly([memberId]) &&
-             after.memberUids.size() <= before.memberUids.size() &&
              before.memberUids.hasAll(after.memberUids) &&
-             after.memberUids.size() >= before.memberUids.size() - 1 &&
-             (member.uid == '' || !(member.uid in after.memberUids));
+             (member.uid == ''
+               ? after.memberUids.size() == before.memberUids.size()
+               : (after.memberUids.size() == before.memberUids.size() - 1 && !(member.uid in after.memberUids)));
     }
 
     function isValidGroup(data) {
