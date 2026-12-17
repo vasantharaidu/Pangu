@@ -728,7 +728,7 @@ export default function App() {
             {groupTab === "chart" && (() => {
               const cycle = selectedGroup.activeCycleId || "";
               const currentExpenses = expenses.filter((item) =>
-                item.deleted !== true && (item.cycleId === cycle || item.originalCycleId === cycle)
+                item.deleted !== true && item.cycleId === cycle
               );
               const members = readMembers(selectedGroup).filter((member) => member.active !== false);
               const total = currentExpenses.reduce((sum, item) => sum + (Number(item.amountPaise) || 0), 0);
