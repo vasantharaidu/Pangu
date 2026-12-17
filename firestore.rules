@@ -144,6 +144,101 @@ service cloud.firestore {
              isValidTimestamp(data.updatedAt);
     }
 
+    function pendingSettlementAddIsAtomic(groupId, settlementId, beforeIds, afterIds) {
+      let path = /databases/$(database)/documents/groups/$(groupId)/settlements/$(settlementId);
+      let settlement = getAfter(path).data;
+      return !exists(path) &&
+             settlement.status == 'PENDING_CONFIRMATION' &&
+             afterIds.size() == beforeIds.size() + 2 &&
+             afterIds.hasAll(beforeIds) &&
+             !(settlement.fromMemberId in beforeIds) &&
+             !(settlement.toMemberId in beforeIds) &&
+             afterIds.hasAll([settlement.fromMemberId, settlement.toMemberId]);
+    }
+
+    function pendingSettlementRemoveIsAtomic(groupId, settlementId, beforeIds, afterIds) {
+      let path = /databases/$(database)/documents/groups/$(groupId)/settlements/$(settlementId);
+      let settlementBefore = get(path).data;
+      let settlementAfter = getAfter(path).data;
+      return settlementBefore.status == 'PENDING_CONFIRMATION' &&
+             settlementAfter.status in ['CONFIRMED', 'CANCELLED'] &&
+             beforeIds.hasAll([settlementBefore.fromMemberId, settlementBefore.toMemberId]) &&
+             beforeIds.size() == afterIds.size() + 2 &&
+             beforeIds.hasAll(afterIds) &&
+             !(settlementBefore.fromMemberId in afterIds) &&
+             !(settlementBefore.toMemberId in afterIds);
+    }
+
+    function isPendingSettlementIndexMutation(groupId) {
+      let settlementId = incoming().lastPendingSettlementId;
+      let operation = incoming().lastPendingSettlementOperation;
+      let beforeIds = ('pendingSettlementMemberIds' in existing())
+        ? existing().pendingSettlementMemberIds : [];
+      let afterIds = incoming().pendingSettlementMemberIds;
+      return settlementId is string &&
+             isValidId(settlementId) &&
+             afterIds is list &&
+             (
+               (operation == 'ADD' &&
+                pendingSettlementAddIsAtomic(groupId, settlementId, beforeIds, afterIds)) ||
+               (operation == 'REMOVE' &&
+                pendingSettlementRemoveIsAtomic(groupId, settlementId, beforeIds, afterIds))
+             );
+    }
+
+    function settlementIndexMatchesAfter(groupId, settlementId, operation) {
+      let groupPath = /databases/$(database)/documents/groups/$(groupId);
+      let groupBefore = get(groupPath).data;
+      let groupAfter = getAfter(groupPath).data;
+      return (
+               groupAfter.lastPendingSettlementId == settlementId &&
+               groupAfter.lastPendingSettlementOperation == operation &&
+               groupAfter.pendingSettlementMemberIds is list
+             ) ||
+             (
+               operation == 'REMOVE' &&
+               !('pendingSettlementMemberIds' in groupBefore) &&
+               !('pendingSettlementMemberIds' in groupAfter)
+             );
+    }
+
+    function settlementParticipantsNotIndexedAfter(groupId, fromMemberId, toMemberId) {
+      let groupAfter = getAfter(/databases/$(database)/documents/groups/$(groupId)).data;
+      return !('pendingSettlementMemberIds' in groupAfter) ||
+             (
+               groupAfter.pendingSettlementMemberIds is list &&
+               !(fromMemberId in groupAfter.pendingSettlementMemberIds) &&
+               !(toMemberId in groupAfter.pendingSettlementMemberIds)
+             );
+    }
+
+    // Require an explicit member ID when the active roster shrinks. The ID is
+    // checked against the pre-update balance and retained as an inactive record.
+    function safeMemberRemoval() {
+      let before = existing();
+      let after = incoming();
+      let memberId = after.lastRemovedMemberId;
+      let member = before.members[memberId];
+      return memberId is string &&
+             memberId in before.activeMemberIds &&
+             (!('pendingSettlementMemberIds' in before) ||
+               !(memberId in before.pendingSettlementMemberIds)) &&
+             before.activeMemberIds.size() > 1 &&
+             after.activeMemberIds is list &&
+             before.activeMemberIds.hasAll(after.activeMemberIds) &&
+             after.activeMemberIds.size() == before.activeMemberIds.size() - 1 &&
+             memberId in before.memberBalancesPaise &&
+             before.memberBalancesPaise[memberId] == 0 &&
+             after.memberBalancesPaise == before.memberBalancesPaise &&
+             memberId in after.members &&
+             after.members[memberId].active == false &&
+             after.members.diff(before.members).affectedKeys().hasOnly([memberId]) &&
+             before.memberUids.hasAll(after.memberUids) &&
+             (member.uid == ''
+               ? after.memberUids.size() == before.memberUids.size()
+               : (after.memberUids.size() == before.memberUids.size() - 1 && !(member.uid in after.memberUids)));
+    }
+
     function isValidGroup(data) {
       return isBoundedString(data.name, 1, 80) &&
              isOptionalString(data, 'description', 240) &&
@@ -156,6 +251,12 @@ service cloud.firestore {
              (!('memberEmails' in data) || (data.memberEmails is list && data.memberEmails.size() <= 50)) &&
              (!('memberIdentityByEmail' in data) || data.memberIdentityByEmail is map) &&
              (!('archived' in data) || data.archived is bool) &&
+             isOptionalString(data, 'lastRemovedMemberId', 128) &&
+             isOptionalString(data, 'lastPendingSettlementId', 128) &&
+             (!('lastPendingSettlementOperation' in data) ||
+               data.lastPendingSettlementOperation in ['ADD', 'REMOVE']) &&
+             (!('pendingSettlementMemberIds' in data) ||
+               (data.pendingSettlementMemberIds is list && data.pendingSettlementMemberIds.size() <= 100)) &&
              data.members is map &&
              data.members.size() >= 1 &&
              data.members.size() <= 50 &&
@@ -332,7 +433,7 @@ service cloud.firestore {
                          'openingBalancesByCycle', 'memberBalancesPaise', 'createdAt', 'updatedAt'
                        ]) &&
                        incoming().keys().hasOnly([
-                         'name', 'description', 'currency', 'createdBy', 'memberUids', 'activeMemberIds', 'memberEmails', 'memberIdentityByEmail', 'archived', 'members',
+                         'name', 'description', 'currency', 'createdBy', 'memberUids', 'activeMemberIds', 'memberEmails', 'memberIdentityByEmail', 'pendingSettlementMemberIds', 'archived', 'members',
                          'activeCycleId', 'closedCycles', 'processedTransactions',
                          'openingBalancesByCycle', 'memberBalancesPaise', 'createdAt', 'updatedAt'
                        ]) &&
@@ -348,17 +449,26 @@ service cloud.firestore {
                          isPublicGroupJoin() ||
                          (
                            isValidGroup(incoming()) &&
+                           (incoming().diff(existing()).affectedKeys().hasAny(['lastRemovedMemberId'])
+                             ? safeMemberRemoval()
+                             : (!('activeMemberIds' in existing()) ||
+                                incoming().activeMemberIds.size() >= existing().activeMemberIds.size())) &&
                            (request.auth.uid in existing().memberUids || canClaimManualMember()) &&
                            incoming().createdBy == existing().createdBy &&
                            incoming().createdAt == existing().createdAt &&
                            incoming().currency == existing().currency && (
-                             incoming().diff(existing()).affectedKeys().hasOnly([
-                               'memberBalancesPaise', 'processedTransactions', 'activeCycleId',
-                               'closedCycles', 'openingBalancesByCycle', 'updatedAt'
-                             ]) ||
                              (
                                incoming().diff(existing()).affectedKeys().hasOnly([
-                                 'name', 'description', 'memberUids', 'activeMemberIds', 'memberEmails', 'memberIdentityByEmail', 'members',
+                                 'memberBalancesPaise', 'processedTransactions', 'activeCycleId',
+                                 'closedCycles', 'openingBalancesByCycle', 'pendingSettlementMemberIds',
+                                 'lastPendingSettlementId', 'lastPendingSettlementOperation', 'updatedAt'
+                               ]) &&
+                               (!incoming().diff(existing()).affectedKeys().hasAny(['pendingSettlementMemberIds']) ||
+                                 isPendingSettlementIndexMutation(groupId))
+                             ) ||
+                             (
+                               incoming().diff(existing()).affectedKeys().hasOnly([
+                                 'name', 'description', 'memberUids', 'activeMemberIds', 'memberEmails', 'memberIdentityByEmail', 'members', 'lastRemovedMemberId',
                                  'memberBalancesPaise', 'openingBalancesByCycle', 'updatedAt'
                                ]) &&
                                incoming().memberUids.size() >= 1 &&
@@ -468,7 +578,11 @@ service cloud.firestore {
                             incoming().paymentMethod == 'MANUAL' &&
                             incoming().confirmedBy == request.auth.uid)
                          ) &&
-                         isGroupMemberAfter(groupId);
+                         isGroupMemberAfter(groupId) &&
+                         settlementIndexMatchesAfter(groupId, settlementId, 'ADD') &&
+                         getAfter(/databases/$(database)/documents/groups/$(groupId)).data.pendingSettlementMemberIds.hasAll([
+                           incoming().fromMemberId, incoming().toMemberId
+                         ]);
 
         // Confirmed settlements are permanently immutable.
         allow update: if isSignedIn() &&
@@ -500,7 +614,9 @@ service cloud.firestore {
                              ])
                            )
                          ) &&
-                         isGroupMemberAfter(groupId);
+                         isGroupMemberAfter(groupId) &&
+                         settlementIndexMatchesAfter(groupId, settlementId, 'REMOVE') &&
+                         settlementParticipantsNotIndexedAfter(groupId, incoming().fromMemberId, incoming().toMemberId);
         allow delete: if false;
       }
 

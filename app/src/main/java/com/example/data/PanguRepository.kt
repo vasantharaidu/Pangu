@@ -898,8 +898,14 @@ class PanguRepository(
             }
 
             db.runTransaction { tx ->
-                val group = tx.get(groupRef).toObject(PanguGroup::class.java)
+                val groupSnapshot = tx.get(groupRef)
+                val group = groupSnapshot.toObject(PanguGroup::class.java)
                     ?: throw IllegalStateException("Group not found")
+                val pendingMemberIds = (groupSnapshot.get("pendingSettlementMemberIds") as? List<*>)
+                    ?.filterIsInstance<String>().orEmpty()
+                require(memberId !in pendingMemberIds) {
+                    "Cannot remove this member: a settlement is still awaiting confirmation."
+                }
                 val rawMember = group.members[memberId]
                     ?: throw IllegalArgumentException("Member not found.")
                 val member = GroupMember.fromRawMap(memberId, rawMember)
@@ -927,6 +933,7 @@ class PanguRepository(
                     "activeMemberIds" to updatedMembers.filterValues { (it["active"] as? Boolean) != false }.keys.toList(),
                     "memberEmails" to buildMemberIdentityIndex(updatedMembers).keys.sorted(),
                     "memberIdentityByEmail" to buildMemberIdentityIndex(updatedMembers),
+                    "lastRemovedMemberId" to memberId,
                     "updatedAt" to FieldValue.serverTimestamp()
                 ))
             }.await()
@@ -1562,8 +1569,19 @@ class PanguRepository(
 
             trackWrite("TX_INIT_SETTLEMENT", settlementRef.path, cleanTxnId) {
                 db.runTransaction { tx ->
-                    val group = tx.get(groupRef).toObject(PanguGroup::class.java)
+                    val groupSnapshot = tx.get(groupRef)
+                    val group = groupSnapshot.toObject(PanguGroup::class.java)
                         ?: throw IllegalStateException("Group not found")
+                val pendingMemberIds = (groupSnapshot.get("pendingSettlementMemberIds") as? List<*>)
+                    ?.filterIsInstance<String>().orEmpty()
+                require(fromMemberId != toMemberId) { "Settlement payer and recipient must be different." }
+                val activeMemberIds = group.parsedMembers().filter { it.active }.map { it.memberId }.toSet()
+                require(fromMemberId in activeMemberIds && toMemberId in activeMemberIds) {
+                    "Both settlement members must still be active in this group."
+                }
+                require(fromMemberId !in pendingMemberIds && toMemberId !in pendingMemberIds) {
+                    "A pending settlement already exists for one of these members. Confirm or cancel it first."
+                }
                 require(!SettlementEngine.isDuplicateTransaction(cleanTxnId, group.processedTransactions)) {
                     "Duplicate transaction ID '$cleanTxnId' already processed."
                 }
@@ -1592,6 +1610,12 @@ class PanguRepository(
                 )
 
                 tx.set(settlementRef, payload)
+                tx.update(groupRef, mapOf(
+                    "pendingSettlementMemberIds" to (pendingMemberIds + fromMemberId + toMemberId).distinct(),
+                    "lastPendingSettlementId" to settlementRef.id,
+                    "lastPendingSettlementOperation" to "ADD",
+                    "updatedAt" to FieldValue.serverTimestamp()
+                ))
                 tx.set(
                     auditRef,
                     buildAuditPayload(
@@ -1658,8 +1682,11 @@ class PanguRepository(
 
             trackWrite("TX_CONFIRM_SETTLEMENT", settlementRef.path, settlementId) {
                 db.runTransaction { tx ->
-                    val group = tx.get(groupRef).toObject(PanguGroup::class.java)
+                    val groupSnapshot = tx.get(groupRef)
+                    val group = groupSnapshot.toObject(PanguGroup::class.java)
                         ?: throw IllegalStateException("Group not found")
+                    val pendingMemberIds = (groupSnapshot.get("pendingSettlementMemberIds") as? List<*>)
+                        ?.filterIsInstance<String>().orEmpty()
                 val settlement = tx.get(settlementRef).toObject(PanguSettlement::class.java)
                     ?: throw IllegalStateException("Settlement not found")
 
@@ -1701,14 +1728,21 @@ class PanguRepository(
                         "updatedAt" to FieldValue.serverTimestamp()
                     )
                 )
-                tx.update(
-                    groupRef,
-                    mapOf(
-                        "memberBalancesPaise" to updatedBalances,
-                        "processedTransactions" to updatedProcessed,
-                        "updatedAt" to FieldValue.serverTimestamp()
-                    )
+                val groupUpdate = mutableMapOf<String, Any>(
+                    "memberBalancesPaise" to updatedBalances,
+                    "processedTransactions" to updatedProcessed,
+                    "updatedAt" to FieldValue.serverTimestamp()
                 )
+                // Legacy pending settlements created before the index existed can still
+                // be confirmed; new settlements always have both IDs in the index.
+                if (pendingMemberIds.containsAll(listOf(settlement.fromMemberId, settlement.toMemberId))) {
+                    groupUpdate["pendingSettlementMemberIds"] = pendingMemberIds.filterNot {
+                        it == settlement.fromMemberId || it == settlement.toMemberId
+                    }
+                    groupUpdate["lastPendingSettlementId"] = settlementId
+                    groupUpdate["lastPendingSettlementOperation"] = "REMOVE"
+                }
+                tx.update(groupRef, groupUpdate)
                 tx.set(
                     auditRef,
                     buildAuditPayload(
@@ -1904,8 +1938,11 @@ class PanguRepository(
 
             trackWrite("TX_CANCEL_SETTLEMENT", settlementRef.path, cleanReason) {
                 db.runTransaction { tx ->
-                    val group = tx.get(groupRef).toObject(PanguGroup::class.java)
+                    val groupSnapshot = tx.get(groupRef)
+                    val group = groupSnapshot.toObject(PanguGroup::class.java)
                         ?: throw IllegalStateException("Group not found")
+                    val pendingMemberIds = (groupSnapshot.get("pendingSettlementMemberIds") as? List<*>)
+                        ?.filterIsInstance<String>().orEmpty()
                 val settlement = tx.get(settlementRef).toObject(PanguSettlement::class.java)
                     ?: throw IllegalStateException("Settlement not found")
                 require(settlement.parsedStatus() == SettlementStatus.PENDING_CONFIRMATION) {
@@ -1914,6 +1951,19 @@ class PanguRepository(
                 val memberNames = group.memberNamesMap()
                 val label = "${memberNames[settlement.fromMemberId] ?: settlement.fromMemberId} → ${memberNames[settlement.toMemberId] ?: settlement.toMemberId}"
 
+                // Do not invent an index entry for a legacy pending settlement.
+                // It is safe to resolve because this transaction changes the settlement
+                // document itself; new settlements always carry the index marker.
+                if (pendingMemberIds.containsAll(listOf(settlement.fromMemberId, settlement.toMemberId))) {
+                    tx.update(groupRef, mapOf(
+                        "pendingSettlementMemberIds" to pendingMemberIds.filterNot {
+                            it == settlement.fromMemberId || it == settlement.toMemberId
+                        },
+                        "lastPendingSettlementId" to settlementId,
+                        "lastPendingSettlementOperation" to "REMOVE",
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    ))
+                }
                 tx.update(
                     settlementRef,
                     mapOf(

@@ -462,9 +462,10 @@ test("Every active group member can add, edit, and remove roster members", async
         ...membersAfterAdd,
         [manualId]: { ...membersAfterAdd[manualId], active: false, removedBy: BOB_UID, removalReason: "Duplicate entry" },
       },
-      activeMemberIds: group.activeMemberIds,
+      activeMemberIds: group.activeMemberIds.filter((id) => id !== manualId),
       memberEmails: [],
       memberIdentityByEmail: {},
+      lastRemovedMemberId: manualId,
       updatedAt: pastDate(),
     })
   );
@@ -472,6 +473,59 @@ test("Every active group member can add, edit, and remove roster members", async
     testEnv.authenticatedContext(CHARLIE_UID).firestore()
       .collection("groups").doc("grp_roster_equal").update({ name: "Outsider edit", updatedAt: pastDate() })
   );
+});
+
+test("Roster removal requires a zero stored balance and an explicit removal marker", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const groupRef = aliceDb.collection("groups").doc("grp_balance_guard");
+
+  for (const balance of [12500, -12500]) {
+    const group = validGroupPayload();
+    group.memberBalancesPaise[BOB_UID] = balance;
+    await assertSucceeds(groupRef.set(group));
+    await assertFails(groupRef.update({
+      members: {
+        ...group.members,
+        [BOB_UID]: { ...group.members[BOB_UID], active: false },
+      },
+      memberUids: [ALICE_UID],
+      activeMemberIds: [ALICE_UID],
+      lastRemovedMemberId: BOB_UID,
+      updatedAt: pastDate(),
+    }));
+    await testEnv.clearFirestore();
+  }
+
+  // Even a zero-balance member cannot be removed while a pending settlement is indexed.
+  const pendingGroup = validGroupPayload();
+  pendingGroup.pendingSettlementMemberIds = [BOB_UID, ALICE_UID];
+  await assertSucceeds(groupRef.set(pendingGroup));
+  await assertFails(groupRef.update({
+    members: {
+      ...pendingGroup.members,
+      [BOB_UID]: { ...pendingGroup.members[BOB_UID], active: false },
+    },
+    memberUids: [ALICE_UID],
+    activeMemberIds: [ALICE_UID],
+    lastRemovedMemberId: BOB_UID,
+    updatedAt: pastDate(),
+  }));
+});
+
+test("Roster removal cannot shrink active IDs without the validated removal marker", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const groupRef = aliceDb.collection("groups").doc("grp_marker_required");
+  const group = validGroupPayload();
+  await assertSucceeds(groupRef.set(group));
+  await assertFails(groupRef.update({
+    members: {
+      ...group.members,
+      [BOB_UID]: { ...group.members[BOB_UID], active: false },
+    },
+    memberUids: [ALICE_UID],
+    activeMemberIds: [ALICE_UID],
+    updatedAt: pastDate(),
+  }));
 });
 
 test("Group roster updates cannot remove the final active member", async () => {
@@ -663,7 +717,8 @@ test("All active group members can create & correct expenses; audit logs are str
 test("Variable UPI settlements enforce PENDING_CONFIRMATION first and variance math", async () => {
   const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
   const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
-  await assertSucceeds(aliceDb.collection("groups").doc("grp_adyar").set(validGroupPayload()));
+  const groupRef = aliceDb.collection("groups").doc("grp_adyar");
+  await assertSucceeds(groupRef.set(validGroupPayload()));
 
   const created = pastDate(5000);
   // UPI settlement CANNOT be created directly as CONFIRMED
@@ -690,9 +745,18 @@ test("Variable UPI settlements enforce PENDING_CONFIRMATION first and variance m
     })
   );
 
-  // UPI settlement with DEFICIT variance in PENDING_CONFIRMATION succeeds
-  await assertSucceeds(
-    bobDb.collection("groups").doc("grp_adyar").collection("settlements").doc("stl_1").set({
+  // UPI settlement with DEFICIT variance in PENDING_CONFIRMATION succeeds.
+  // The group pending-member index and settlement document must be committed atomically.
+  const bobGroupRef = bobDb.collection("groups").doc("grp_adyar");
+  const pendingSettlementRef = bobGroupRef.collection("settlements").doc("stl_1");
+  const createPendingBatch = bobDb.batch();
+  createPendingBatch.update(bobGroupRef, {
+    pendingSettlementMemberIds: [BOB_UID, ALICE_UID],
+    lastPendingSettlementId: "stl_1",
+    lastPendingSettlementOperation: "ADD",
+    updatedAt: pastDate(),
+  });
+  createPendingBatch.set(pendingSettlementRef, {
       groupId: "grp_adyar",
       cycleId: "2026-12",
       fromMemberId: BOB_UID,
@@ -710,17 +774,24 @@ test("Variable UPI settlements enforce PENDING_CONFIRMATION first and variance m
       memberUids: [ALICE_UID, BOB_UID],
       createdAt: created,
       updatedAt: created,
-    })
-  );
+  });
+  await assertSucceeds(createPendingBatch.commit());
 
-  // Alice confirms PENDING_CONFIRMATION -> CONFIRMED
-  await assertSucceeds(
-    aliceDb.collection("groups").doc("grp_adyar").collection("settlements").doc("stl_1").update({
-      status: "CONFIRMED",
-      confirmedBy: ALICE_UID,
-      updatedAt: pastDate(1000),
-    })
-  );
+  // Alice confirms PENDING_CONFIRMATION -> CONFIRMED and clears the index atomically.
+  const aliceSettlementRef = groupRef.collection("settlements").doc("stl_1");
+  const confirmPendingBatch = aliceDb.batch();
+  confirmPendingBatch.update(groupRef, {
+    pendingSettlementMemberIds: [],
+    lastPendingSettlementId: "stl_1",
+    lastPendingSettlementOperation: "REMOVE",
+    updatedAt: pastDate(1000),
+  });
+  confirmPendingBatch.update(aliceSettlementRef, {
+    status: "CONFIRMED",
+    confirmedBy: ALICE_UID,
+    updatedAt: pastDate(1000),
+  });
+  await assertSucceeds(confirmPendingBatch.commit());
 
   // A confirmed settlement is permanently immutable, including amount corrections.
   await assertFails(
