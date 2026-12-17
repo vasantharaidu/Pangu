@@ -7,4 +7,8 @@
     <color name="teal_700">#FF018786</color>
     <color name="black">#FF000000</color>
     <color name="white">#FFFFFFFF</color>
+    <color name="pangu_deep_teal">#073E3C</color>
+    <color name="pangu_teal">#0B4A46</color>
+    <color name="pangu_gold">#E9A817</color>
+    <color name="pangu_ivory">#FFF5D8</color>
 </resources>
