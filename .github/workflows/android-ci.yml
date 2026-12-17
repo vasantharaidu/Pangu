@@ -93,6 +93,17 @@ jobs:
         with:
           node-version: "22"
 
+      - name: Set up Deno for Supabase Edge Function tests
+        uses: denoland/setup-deno@v2
+        with:
+          deno-version: v2.x
+
+      - name: Test and type-check Supabase reminder Edge Function
+        run: |
+          deno fmt --check supabase/functions/notify-group-message
+          deno check supabase/functions/notify-group-message/index.ts
+          deno test --allow-env --allow-net supabase/functions/notify-group-message/index_test.ts
+
       - name: Test Cloudflare Worker settlement logic
         run: npm test
         working-directory: cloudflare-worker
