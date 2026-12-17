@@ -311,9 +311,6 @@ export default function App() {
           if (!existingSnap.exists()) throw new Error("Expense not found.");
           const existing = existingSnap.data() as Expense;
           if (existing.deleted) throw new Error("This expense was already removed.");
-          if (existing.cycleId !== group.activeCycleId || existing.isLateEntry) {
-            throw new Error("Only expenses in the currently open month can be edited here. Closed-month corrections need the late-entry workflow.");
-          }
           const oldSplits = Object.fromEntries(Object.entries(existing.splitsPaise || {}).map(([id, value]) => [id, Math.round(Number(value) || 0)]));
           applyDelta(existing.amountPaise, existing.paidByMemberId, oldSplits, -1);
           beforeState = {
@@ -663,7 +660,7 @@ export default function App() {
             {expensesLoading ? <div className="loading-card"><div className="loader" /> Loading expenses…</div> :
               expenses.length === 0 ? <div className="empty-card"><Coins size={26} /><strong>No expenses yet</strong><span>Expenses in this group will appear here.</span></div> :
               <div className="expense-list">
-                {expenses.slice(0, 30).map((expense) => {
+                {expenses.map((expense) => {
                   const payer = readMembers(selectedGroup).find((member) => member.memberId === expense.paidByMemberId)?.name || "Member";
                   const when = expense.expenseDateMillis ? new Date(expense.expenseDateMillis) :
                     expense.createdAt?.toMillis ? new Date(expense.createdAt.toMillis()) : null;
@@ -672,7 +669,7 @@ export default function App() {
                       <span className="expense-icon"><Coins size={17} /></span>
                       <span className="expense-copy"><strong>{expense.title || "Expense"}</strong><small>{expense.category || "General"} • Paid by {payer}{when ? " • " + when.toLocaleDateString("en-IN") : ""}{expense.isLateEntry ? " • Late entry" : ""}</small></span>
                       <b>{money(expense.amountPaise || 0)}</b>
-                      {expense.cycleId === selectedGroup.activeCycleId && !expense.isLateEntry && <button className="expense-edit-button" onClick={() => { setEditingExpense(expense); setEditorOpen(true); }} aria-label={"Edit " + expense.title} title="Edit expense"><Pencil size={15} /></button>}
+                      <button className="expense-edit-button" onClick={() => { setEditingExpense(expense); setError(""); setEditorOpen(true); }} aria-label={"Edit " + expense.title} title="Edit expense"><Pencil size={15} /></button>
                     </div>
                   );
                 })}
