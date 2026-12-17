@@ -1,8 +1,10 @@
 import { useEffect, useMemo, useState } from "react";
 import {
   GoogleAuthProvider,
+  getRedirectResult,
   onAuthStateChanged,
   signInWithPopup,
+  signInWithRedirect,
   signOut,
   type User,
 } from "firebase/auth";
@@ -167,6 +169,13 @@ function initials(name: string) {
   return name.trim().split(/\s+/).slice(0, 2).map((part) => part[0]?.toUpperCase() || "").join("") || "P";
 }
 
+function useRedirectGoogleSignIn() {
+  const ua = navigator.userAgent || "";
+  const isIOS = /iPad|iPhone|iPod/i.test(ua) ||
+    (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+  return isIOS || /Android/i.test(ua);
+}
+
 function PanguLogo({ small = false }: { small?: boolean }) {
   return (
     <svg className={small ? "brand-mark small" : "brand-mark"} viewBox="0 0 512 512" role="img" aria-label="Pangu பங்கு" xmlns="http://www.w3.org/2000/svg">
@@ -198,6 +207,10 @@ export default function App() {
       setAuthReady(true);
       return;
     }
+    // Consume the result when a mobile browser returns from Google's redirect flow.
+    void getRedirectResult(auth).catch((err) => {
+      setError(err instanceof Error ? err.message : "Google sign-in could not be completed.");
+    });
     return onAuthStateChanged(auth, (nextUser) => {
       setUser(nextUser);
       setAuthReady(true);
@@ -482,7 +495,11 @@ export default function App() {
     try {
       const provider = new GoogleAuthProvider();
       provider.setCustomParameters({ prompt: "select_account" });
-      await signInWithPopup(auth, provider);
+      if (useRedirectGoogleSignIn()) {
+        await signInWithRedirect(auth, provider);
+      } else {
+        await signInWithPopup(auth, provider);
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : "Unable to start Google sign-in.");
     }
