@@ -495,6 +495,21 @@ test("Roster removal requires a zero stored balance and an explicit removal mark
     }));
     await testEnv.clearFirestore();
   }
+
+  // Even a zero-balance member cannot be removed while a pending settlement is indexed.
+  const pendingGroup = validGroupPayload();
+  pendingGroup.pendingSettlementMemberIds = [BOB_UID, ALICE_UID];
+  await assertSucceeds(groupRef.set(pendingGroup));
+  await assertFails(groupRef.update({
+    members: {
+      ...pendingGroup.members,
+      [BOB_UID]: { ...pendingGroup.members[BOB_UID], active: false },
+    },
+    memberUids: [ALICE_UID],
+    activeMemberIds: [ALICE_UID],
+    lastRemovedMemberId: BOB_UID,
+    updatedAt: pastDate(),
+  }));
 });
 
 test("Roster removal cannot shrink active IDs without the validated removal marker", async () => {
