@@ -59,6 +59,18 @@ export function simplifyDebts(balances: Record<string, unknown>) {
   return debts;
 }
 
+// Require agreement between the active ID list, member record and linked UID list.
+export function activeLinkedMembers(group: Json): Record<string, string> {
+  if (group.archived === true || !Array.isArray(group.activeMemberIds) || !Array.isArray(group.memberUids)) return {};
+  const ids = new Set(group.activeMemberIds);
+  const uids = new Set(group.memberUids);
+  const members = (group.members || {}) as Record<string, any>;
+  return Object.fromEntries(Object.entries(members)
+    .filter(([id, member]) => ids.has(id) && member && member.active !== false &&
+      typeof member.uid === "string" && member.uid.length > 0 && uids.has(member.uid))
+    .map(([id, member]) => [id, member.uid]));
+}
+
 async function firebaseUid(token: string): Promise<string> {
   const { payload } = await jwtVerify(token, FIREBASE_JWKS, {
     algorithms: ["RS256"],
@@ -155,11 +167,8 @@ export async function handleRequest(request: Request): Promise<Response> {
     if (!groupDoc || !messageDoc) return json({ error: "Group or reminder message not found." }, 404);
     const group = firestoreFields(groupDoc.fields || {});
     const message = firestoreFields(messageDoc.fields || {});
-    const members = (group.members || {}) as Record<string, any>;
-    const activeMember = group.archived !== true && (
-      ((group.memberUids || []) as string[]).includes(uid) ||
-      Object.values(members).some((member: any) => member?.uid === uid && member.active !== false)
-    );
+    const linkedMembers = activeLinkedMembers(group);
+    const activeMember = Object.values(linkedMembers).includes(uid);
     if (!activeMember || message.senderId !== uid || message.groupId !== groupId) {
       return json({ error: "Not authorized to dispatch this group reminder." }, 403);
     }
@@ -170,11 +179,8 @@ export async function handleRequest(request: Request): Promise<Response> {
     const debts = simplifyDebts((group.memberBalancesPaise || {}) as Record<string, unknown>);
     if (!debts.length) return json({ sent: 0, skipped: true, reason: "No outstanding balances." });
     const unsettled = new Set(debts.flatMap((debt) => [debt.fromMemberId, debt.toMemberId]));
-    const activeUids = new Set((group.memberUids || []) as string[]);
-    const recipients = [...new Set([...unsettled].map((id) => members[id])
-      .filter((member: any) => member && member.active !== false)
-      .map((member: any) => member.uid)
-      .filter((recipient: any) => typeof recipient === "string" && recipient && recipient !== uid && activeUids.has(recipient)))];
+    const recipients = [...new Set([...unsettled].map((id) => linkedMembers[id])
+      .filter((recipient) => typeof recipient === "string" && recipient !== uid))];
     if (!recipients.length) return json({ sent: 0, skipped: true, reason: "No other unsettled members have linked accounts." });
     if (recipients.length > MAX_RECIPIENTS) return json({ sent: 0, skipped: true, reason: "FREE_TIER_RECIPIENT_LIMIT" }, 422);
 
