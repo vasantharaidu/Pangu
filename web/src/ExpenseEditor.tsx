@@ -6,6 +6,7 @@ type Expense = {
   id: string; title: string; category: string; amountPaise: number; paidByMemberId: string;
   splitType?: string; splitsPaise?: Record<string, number | string>; notes?: string;
   expenseDateMillis?: number; cycleId: string; originalCycleId?: string; isLateEntry?: boolean;
+  createdAt?: { toMillis?: () => number } | null;
 };
 export type ExpenseInput = {
   title: string; category: string; amountPaise: number; paidByMemberId: string;
@@ -39,7 +40,7 @@ export default function ExpenseEditor({ group, expense, busy, onClose, onSave }:
     members.map((m) => [m.memberId, rupees(Number(expense?.splitsPaise?.[m.memberId] || 0))])
   ));
   const [notes, setNotes] = useState(expense?.notes || "");
-  const [date, setDate] = useState(localDate(expense?.expenseDateMillis));
+  const [date, setDate] = useState(localDate(expense?.expenseDateMillis ?? expense?.createdAt?.toMillis?.()));
   const [formError, setFormError] = useState("");
   const amountPaise = toPaise(amount);
   const splits = useMemo(() => {
