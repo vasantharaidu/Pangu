@@ -521,6 +521,7 @@ export default function App() {
                       <span className="expense-icon"><Coins size={17} /></span>
                       <span className="expense-copy"><strong>{expense.title || "Expense"}</strong><small>{expense.category || "General"} • Paid by {payer}{when ? " • " + when.toLocaleDateString("en-IN") : ""}{expense.isLateEntry ? " • Late entry" : ""}</small></span>
                       <b>{money(expense.amountPaise || 0)}</b>
+                      {expense.cycleId === selectedGroup.activeCycleId && !expense.isLateEntry && <button className="expense-edit-button" onClick={() => { setEditingExpense(expense); setEditorOpen(true); }} aria-label={"Edit " + expense.title} title="Edit expense"><Pencil size={15} /></button>}
                     </div>
                   );
                 })}
