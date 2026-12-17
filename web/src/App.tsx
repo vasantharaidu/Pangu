@@ -530,7 +530,9 @@ export default function App() {
           </section>
         )}
 
-        {selectedGroup && editorOpen && <ExpenseEditor group={selectedGroup} expense={editingExpense} busy={savingExpense} onClose={() => { if (!savingExpense) { setEditorOpen(false); setEditingExpense(null); } }} onSave={saveExpense} />}\n\n        <footer className="footer-note"><ShieldCheck size={14} /> Your data stays in your existing Pangu Firebase project. This web version does not send notifications or SMS.</footer>
+        {selectedGroup && editorOpen && <ExpenseEditor group={selectedGroup} expense={editingExpense} busy={savingExpense} onClose={() => { if (!savingExpense) { setEditorOpen(false); setEditingExpense(null); } }} onSave={saveExpense} />}
+
+        <footer className="footer-note"><ShieldCheck size={14} /> Your data stays in your existing Pangu Firebase project. This web version does not send notifications or SMS.</footer>
       </div>
     </main>
   );
