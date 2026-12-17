@@ -29,6 +29,9 @@ jobs:
       - name: Install dependencies
         run: npm install --no-audit --no-fund
 
+      - name: Verify shared Pangu design tokens
+        run: node ../design-system/sync-tokens.mjs --check
+
       - name: Type-check and build PWA
         run: npm run build
 
