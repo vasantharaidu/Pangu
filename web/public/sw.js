@@ -1,5 +1,5 @@
-const CACHE = "pangu-shell-v1";
-const SHELL = ["/app/", "/app/manifest.webmanifest", "/app/pangu-icon.svg"];
+const CACHE = "pangu-shell-v2";
+const SHELL = ["/", "/manifest.webmanifest", "/pangu-icon.svg"];
 self.addEventListener("install", (event) => {
   event.waitUntil(caches.open(CACHE).then((cache) => cache.addAll(SHELL)));
   self.skipWaiting();
@@ -13,7 +13,7 @@ self.addEventListener("activate", (event) => {
 self.addEventListener("fetch", (event) => {
   const url = new URL(event.request.url);
   if (event.request.method !== "GET" || url.origin !== self.location.origin) return;
-  if (url.pathname.startsWith("/app/") && !url.pathname.includes("/assets/")) {
-    event.respondWith(fetch(event.request).catch(() => caches.match(event.request).then((cached) => cached || caches.match("/app/"))));
+  if (url.pathname === "/" || url.pathname.endsWith(".html")) {
+    event.respondWith(fetch(event.request).catch(() => caches.match(event.request).then((cached) => cached || caches.match("/"))));
   }
 });
