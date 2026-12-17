@@ -1,0 +1,21 @@
+:root {
+  color-scheme: dark;
+  --pangu-brand-deep: #073E3C;
+  --pangu-brand-teal: #0B4A46;
+  --pangu-brand-gold: #E9A817;
+  --pangu-brand-ivory: #FFF5D8;
+  --pangu-bg: #0B1523;
+  --pangu-surface: #132238;
+  --pangu-surface-raised: #1A2B40;
+  --pangu-text: #EEF6FB;
+  --pangu-text-muted: #AAB9C9;
+  --pangu-positive: #0E9F6E;
+  --pangu-negative: #D9463E;
+  --pangu-warning: #D97706;
+  --pangu-info: #3F51B5;
+  --pangu-radius-card: 22px;
+  --pangu-radius-large: 30px;
+  --pangu-radius-control: 14px;
+  --pangu-motion-standard: 180ms;
+  --pangu-motion-emphasized: 260ms;
+}
