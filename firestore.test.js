@@ -717,7 +717,8 @@ test("All active group members can create & correct expenses; audit logs are str
 test("Variable UPI settlements enforce PENDING_CONFIRMATION first and variance math", async () => {
   const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
   const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
-  await assertSucceeds(aliceDb.collection("groups").doc("grp_adyar").set(validGroupPayload()));
+  const groupRef = aliceDb.collection("groups").doc("grp_adyar");
+  await assertSucceeds(groupRef.set(validGroupPayload()));
 
   const created = pastDate(5000);
   // UPI settlement CANNOT be created directly as CONFIRMED
@@ -744,9 +745,17 @@ test("Variable UPI settlements enforce PENDING_CONFIRMATION first and variance m
     })
   );
 
-  // UPI settlement with DEFICIT variance in PENDING_CONFIRMATION succeeds
-  await assertSucceeds(
-    bobDb.collection("groups").doc("grp_adyar").collection("settlements").doc("stl_1").set({
+  // UPI settlement with DEFICIT variance in PENDING_CONFIRMATION succeeds.
+  // The group pending-member index and settlement document must be committed atomically.
+  const pendingSettlementRef = bobDb.collection("groups").doc("grp_adyar").collection("settlements").doc("stl_1");
+  const createPendingBatch = bobDb.batch();
+  createPendingBatch.update(groupRef, {
+    pendingSettlementMemberIds: [BOB_UID, ALICE_UID],
+    lastPendingSettlementId: "stl_1",
+    lastPendingSettlementOperation: "ADD",
+    updatedAt: pastDate(),
+  });
+  createPendingBatch.set(pendingSettlementRef, {
       groupId: "grp_adyar",
       cycleId: "2026-12",
       fromMemberId: BOB_UID,
@@ -764,17 +773,23 @@ test("Variable UPI settlements enforce PENDING_CONFIRMATION first and variance m
       memberUids: [ALICE_UID, BOB_UID],
       createdAt: created,
       updatedAt: created,
-    })
-  );
+  });
+  await assertSucceeds(createPendingBatch.commit());
 
-  // Alice confirms PENDING_CONFIRMATION -> CONFIRMED
-  await assertSucceeds(
-    aliceDb.collection("groups").doc("grp_adyar").collection("settlements").doc("stl_1").update({
-      status: "CONFIRMED",
-      confirmedBy: ALICE_UID,
-      updatedAt: pastDate(1000),
-    })
-  );
+  // Alice confirms PENDING_CONFIRMATION -> CONFIRMED and clears the index atomically.
+  const confirmPendingBatch = aliceDb.batch();
+  confirmPendingBatch.update(groupRef, {
+    pendingSettlementMemberIds: [],
+    lastPendingSettlementId: "stl_1",
+    lastPendingSettlementOperation: "REMOVE",
+    updatedAt: pastDate(1000),
+  });
+  confirmPendingBatch.update(pendingSettlementRef, {
+    status: "CONFIRMED",
+    confirmedBy: ALICE_UID,
+    updatedAt: pastDate(1000),
+  });
+  await assertSucceeds(confirmPendingBatch.commit());
 
   // A confirmed settlement is permanently immutable, including amount corrections.
   await assertFails(
