@@ -462,9 +462,10 @@ test("Every active group member can add, edit, and remove roster members", async
         ...membersAfterAdd,
         [manualId]: { ...membersAfterAdd[manualId], active: false, removedBy: BOB_UID, removalReason: "Duplicate entry" },
       },
-      activeMemberIds: group.activeMemberIds,
+      activeMemberIds: group.activeMemberIds.filter((id) => id !== manualId),
       memberEmails: [],
       memberIdentityByEmail: {},
+      lastRemovedMemberId: manualId,
       updatedAt: pastDate(),
     })
   );
@@ -472,6 +473,44 @@ test("Every active group member can add, edit, and remove roster members", async
     testEnv.authenticatedContext(CHARLIE_UID).firestore()
       .collection("groups").doc("grp_roster_equal").update({ name: "Outsider edit", updatedAt: pastDate() })
   );
+});
+
+test("Roster removal requires a zero stored balance and an explicit removal marker", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const groupRef = aliceDb.collection("groups").doc("grp_balance_guard");
+
+  for (const balance of [12500, -12500]) {
+    const group = validGroupPayload();
+    group.memberBalancesPaise[BOB_UID] = balance;
+    await assertSucceeds(groupRef.set(group));
+    await assertFails(groupRef.update({
+      members: {
+        ...group.members,
+        [BOB_UID]: { ...group.members[BOB_UID], active: false },
+      },
+      memberUids: [ALICE_UID],
+      activeMemberIds: [ALICE_UID],
+      lastRemovedMemberId: BOB_UID,
+      updatedAt: pastDate(),
+    }));
+    await testEnv.clearFirestore();
+  }
+});
+
+test("Roster removal cannot shrink active IDs without the validated removal marker", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const groupRef = aliceDb.collection("groups").doc("grp_marker_required");
+  const group = validGroupPayload();
+  await assertSucceeds(groupRef.set(group));
+  await assertFails(groupRef.update({
+    members: {
+      ...group.members,
+      [BOB_UID]: { ...group.members[BOB_UID], active: false },
+    },
+    memberUids: [ALICE_UID],
+    activeMemberIds: [ALICE_UID],
+    updatedAt: pastDate(),
+  }));
 });
 
 test("Group roster updates cannot remove the final active member", async () => {
