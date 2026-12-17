@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
+import * as XLSX from "xlsx";
 import {
   GoogleAuthProvider,
   browserLocalPersistence,
@@ -193,24 +194,55 @@ function reportEscape(value: unknown) {
 
 function exportGroupReport(format: "excel" | "pdf", groupName: string, cycle: string,
   members: Array<{ name: string; paid: number; share: number; balance: number }>,
-  categories: Array<[string, number]>, items: Expense[]) {
+  categories: Array<[string, number]>, items: Expense[], memberNames: Record<string, string> = {}) {
   const esc = reportEscape;
   const amount = (n: number) => (Number(n || 0) / 100).toFixed(2);
   const table = (headers: string[], rows: unknown[][]) => "<table><thead><tr>" +
     headers.map(h => "<th>" + esc(h) + "</th>").join("") + "</tr></thead><tbody>" +
     rows.map(row => "<tr>" + row.map(v => "<td>" + esc(v) + "</td>").join("") + "</tr>").join("") + "</tbody></table>";
+  const expenseRows = items.map(e => ({
+    "Original expense date": e.expenseDateMillis ? new Date(e.expenseDateMillis).toLocaleDateString("en-IN") : "",
+    "Accounting month": e.cycleId || cycle,
+    "Original month": e.originalCycleId || e.cycleId || cycle,
+    "Expense": e.title || "Expense",
+    "Category": e.category || "General",
+    "Amount (INR)": amount(e.amountPaise),
+    "Payer": memberNames[e.paidByMemberId] || e.paidByMemberId,
+    "Split type": e.splitType || "EQUAL",
+    "Individual shares": Object.entries(e.splitsPaise || {}).map(([id, value]) =>
+      (memberNames[id] || id) + ": ₹" + amount(Math.round(Number(value) || 0))).join("; "),
+    "Notes": e.notes || "",
+  }));
   const body = "<h1>" + esc(groupName) + " — Group report</h1><p>Accounting month: " + esc(cycle) + "</p>" +
     "<h2>Members</h2>" + table(["Member", "Paid (INR)", "Share (INR)", "Outstanding (INR; + receivable)"],
       members.map(m => [m.name, amount(m.paid), amount(m.share), amount(m.balance)])) +
     "<p>Outstanding may include earlier months.</p><h2>Categories</h2>" +
     table(["Category", "Amount (INR)"], categories.map(([name, n]) => [name, amount(n)])) +
-    "<h2>Expenses</h2>" + table(["Date", "Expense", "Category", "Amount (INR)", "Payer ID", "Split type"],
-      items.map(e => [e.expenseDateMillis ? new Date(e.expenseDateMillis).toLocaleDateString("en-IN") : "", e.title, e.category, amount(e.amountPaise), e.paidByMemberId, e.splitType]));
+    "<h2>Expenses</h2>" + table(["Original date", "Accounting month", "Expense", "Category", "Amount (INR)", "Payer", "Individual shares", "Split type", "Notes"],
+      expenseRows.map(e => [e["Original expense date"], e["Accounting month"], e.Expense, e.Category, e["Amount (INR)"], e.Payer, e["Individual shares"], e["Split type"], e.Notes]));
   const html = '<!doctype html><html><head><meta charset="utf-8"><title>Pangu report</title><style>body{font-family:Arial,sans-serif;color:#172334;padding:20px}table{border-collapse:collapse;width:100%;margin-bottom:18px}th,td{border:1px solid #aab6c3;padding:8px;text-align:left}th{background:#dbeafe;color:#17375e}h2{font-size:18px}thead{display:table-header-group}tr{break-inside:avoid}@media print{body{padding:0}}</style></head><body>' + body + '</body></html>';
   if (format === "excel") {
-    const url = URL.createObjectURL(new Blob(["\ufeff", html], { type: "application/vnd.ms-excel;charset=utf-8" }));
-    const a = document.createElement("a"); a.href = url; a.download = "Pangu-report-" + cycle + ".xls"; a.click();
-    window.setTimeout(() => URL.revokeObjectURL(url), 10000);
+    const workbook = XLSX.utils.book_new();
+    const summarySheet = XLSX.utils.aoa_to_sheet([
+      ["Pangu Group Report"], ["Group", groupName], ["Accounting month", cycle],
+      ["Total spending (INR)", amount(items.reduce((sum, item) => sum + (Number(item.amountPaise) || 0), 0))],
+      ["Expense count", items.length], ["Outstanding balances may include earlier accounting months."],
+    ]);
+    const memberSheet = XLSX.utils.json_to_sheet(members.map(m => ({
+      "Member": m.name, "Paid (INR)": amount(m.paid), "Share (INR)": amount(m.share),
+      "Outstanding (INR)": amount(Math.abs(m.balance)), "Status": m.balance > 0 ? "Receivable" : m.balance < 0 ? "Payable" : "Settled",
+    })));
+    const categorySheet = XLSX.utils.json_to_sheet(categories.map(([name, value]) => ({ "Category": name, "Amount (INR)": amount(value) })));
+    const expenseSheet = XLSX.utils.json_to_sheet(expenseRows);
+    summarySheet["!cols"] = [{ wch: 32 }, { wch: 36 }];
+    memberSheet["!cols"] = [{ wch: 24 }, { wch: 18 }, { wch: 18 }, { wch: 22 }, { wch: 16 }];
+    categorySheet["!cols"] = [{ wch: 24 }, { wch: 18 }];
+    expenseSheet["!cols"] = [{ wch: 18 }, { wch: 18 }, { wch: 28 }, { wch: 18 }, { wch: 16 }, { wch: 22 }, { wch: 18 }, { wch: 52 }, { wch: 16 }, { wch: 32 }];
+    XLSX.utils.book_append_sheet(workbook, summarySheet, "Summary");
+    XLSX.utils.book_append_sheet(workbook, memberSheet, "Members");
+    XLSX.utils.book_append_sheet(workbook, categorySheet, "Categories");
+    XLSX.utils.book_append_sheet(workbook, expenseSheet, "Expenses");
+    XLSX.writeFile(workbook, "Pangu-" + groupName.replace(/[^a-z0-9-_]+/gi, "-") + "-" + cycle + ".xlsx", { compression: true });
   } else {
     const win = window.open("", "_blank");
     if (!win) throw new Error("Allow pop-ups to open the PDF print preview.");
@@ -233,7 +265,7 @@ export default function App() {
   const [groupCreatorOpen, setGroupCreatorOpen] = useState(false);
   const [savingGroup, setSavingGroup] = useState(false);
   const [inviteMessage, setInviteMessage] = useState("");
-  const [mainTab, setMainTab] = useState<"home" | "groups" | "activity" | "profile">("home");
+  const [mainTab, setMainTab] = useState<"home" | "groups" | "activity" | "reports" | "profile">("home");
   const [groupTab, setGroupTab] = useState<"overview" | "activity" | "members" | "chat" | "chart">("overview");
 
   useEffect(() => {
@@ -785,9 +817,24 @@ export default function App() {
                   </div>
                   <div className="group-share-row">
                     {(["excel", "pdf"] as const).map(format => <button key={format} className="secondary-button" onClick={() => {
-                      try { exportGroupReport(format, selectedGroup.name, cycle, byMember, byCategory, currentExpenses); }
+                      try { exportGroupReport(format, selectedGroup.name, cycle, byMember, byCategory, currentExpenses, Object.fromEntries(members.map(member => [member.memberId, member.name]))); }
                       catch (err) { setError(err instanceof Error ? err.message : "Report export failed."); }
-                    }}>{format === "excel" ? "Export Excel" : "Print / Save PDF"}</button>)}
+                    }}>{format === "excel" ? "Export Excel" : "Save PDF"}</button>)}
+                  </div>
+                  <div className="group-share-row">
+                    <button className="secondary-button" onClick={async () => {
+                      const reportText = [
+                        "Pangu report — " + selectedGroup.name,
+                        "Accounting month: " + cycleLabel(cycle),
+                        "Total spending: " + money(total),
+                        ...byCategory.map(([name, value]) => name + ": " + money(value)),
+                        ...byMember.map(member => member.name + " — paid " + money(member.paid) + ", share " + money(member.share) + ", balance " + (member.balance > 0 ? "receivable " : member.balance < 0 ? "payable " : "") + money(Math.abs(member.balance))),
+                      ].join("\n");
+                      try {
+                        if (navigator.share) await navigator.share({ title: "Pangu group report", text: reportText });
+                        else { await navigator.clipboard.writeText(reportText); setInviteMessage("Report copied. You can paste it into WhatsApp or another app."); }
+                      } catch (err) { if (!(err instanceof Error) || err.name !== "AbortError") setError("Unable to share the report from this browser."); }
+                    }}>Share report</button>
                   </div>
                   <div className="report-total-card">
                     <span>Total group spending</span><strong>{fmt(total)}</strong>
@@ -825,6 +872,7 @@ export default function App() {
           </section>
         )}
 
+        {mainTab === "reports" && <section className="section-block page-panel glass"><p className="eyebrow">GROUP FINANCES</p><h2>Reports</h2><p className="muted">Choose a group to view monthly spending, categories and member balances, then export or share its report.</p><div className="group-grid">{groups.map(group => <button className="group-card glass" key={group.id} onClick={() => { setSelectedGroupId(group.id); setMainTab("groups"); setGroupTab("chart"); }}><span className="group-card-top"><span className="group-icon"><ChartNoAxesCombined size={19}/></span><ChevronRight size={17}/></span><strong>{group.name}</strong><span className="muted">{cycleLabel(group.activeCycleId)}</span></button>)}</div>{groups.length === 0 && <div className="empty-card"><ChartNoAxesCombined size={25}/><strong>No group reports yet</strong><span>Create or join a group to see reports.</span></div>}</section>}
         {mainTab === "activity" && <section className="section-block page-panel glass"><p className="eyebrow">YOUR GROUP LEDGER</p><h2>Activity</h2><p className="muted">{selectedGroup ? "Showing recent activity for " + selectedGroup.name + "." : "Choose a group to view its expense activity."}</p><div className="group-grid">{groups.map(group => <button className="group-card glass" key={group.id} onClick={() => { setSelectedGroupId(group.id); setMainTab("groups"); setGroupTab("activity"); }}><strong>{group.name}</strong><span className="muted">Open group activity</span></button>)}</div></section>}
         {mainTab === "profile" && <section className="section-block page-panel glass"><p className="eyebrow">YOUR ACCOUNT</p><h2>Profile</h2><div className="profile-card"><span className="avatar profile-avatar">{initials(user.displayName || user.email || "P")}</span><div><strong>{user.displayName || "Pangu member"}</strong><small>{user.email || "Google account"}</small></div></div><div className="profile-facts"><span>Groups joined<strong>{groups.length}</strong></span><span>Sign-in<strong>Google</strong></span><span>Sync<strong>Live</strong></span></div><button className="secondary-button signout-button" onClick={handleSignOut}><LogOut size={16}/> Sign out</button></section>}
 
@@ -838,6 +886,7 @@ export default function App() {
           ["home", "Home", Home],
           ["groups", "Groups", Users],
           ["activity", "Activity", Activity],
+          ["reports", "Reports", ChartNoAxesCombined],
           ["profile", "Profile", UserRound],
         ] as const).map(([key, label, Icon]) => <button key={key} className={mainTab === key ? "dock-item active" : "dock-item"} onClick={() => { setMainTab(key); if (key !== "groups") setSelectedGroupId(null); }} aria-current={mainTab === key ? "page" : undefined}><Icon size={19}/><span>{label}</span></button>)}
       </nav>
