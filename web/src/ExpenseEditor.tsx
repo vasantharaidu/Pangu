@@ -15,7 +15,7 @@ type Props = {
   group: Group; expense?: Expense | null; busy: boolean; onClose: () => void;
   onSave: (input: ExpenseInput) => void;
 };
-const categories = ["Groceries", "Food", "Travel", "Shopping", "Rent", "Utilities", "Medical", "Education", "Transport", "Other"];
+const categories = ["Groceries", "Rent & Utilities", "Dining & Chai", "Travel & Auto", "Bills & Wi-Fi", "Shopping", "General"];
 const rupees = (paise: number) => (paise / 100).toFixed(2);
 const toPaise = (value: string) => Math.round(Number(value) * 100);
 const localDate = (millis?: number) => {
@@ -34,7 +34,7 @@ export default function ExpenseEditor({ group, expense, busy, onClose, onSave }:
   const [category, setCategory] = useState(expense?.category || "Groceries");
   const [amount, setAmount] = useState(expense ? rupees(expense.amountPaise) : "");
   const [payer, setPayer] = useState(expense?.paidByMemberId || members[0]?.memberId || "");
-  const [splitMode, setSplitMode] = useState<"EQUAL" | "EXACT">(expense?.splitType === "EXACT" ? "EXACT" : "EQUAL");
+  const [splitMode, setSplitMode] = useState<"EQUAL" | "EXACT">(expense?.splitType && expense.splitType !== "EQUAL" ? "EXACT" : "EQUAL");
   const [custom, setCustom] = useState<Record<string, string>>(() => Object.fromEntries(
     members.map((m) => [m.memberId, rupees(Number(expense?.splitsPaise?.[m.memberId] || 0))])
   ));
