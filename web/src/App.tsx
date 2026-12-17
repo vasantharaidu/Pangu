@@ -167,6 +167,18 @@ function initials(name: string) {
   return name.trim().split(/\s+/).slice(0, 2).map((part) => part[0]?.toUpperCase() || "").join("") || "P";
 }
 
+function PanguLogo({ small = false }: { small?: boolean }) {
+  return (
+    <svg className={small ? "brand-mark small" : "brand-mark"} viewBox="0 0 512 512" role="img" aria-label="Pangu பங்கு" xmlns="http://www.w3.org/2000/svg">
+      <defs><linearGradient id="pangu-logo-bg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stopColor="#0B4A46" /><stop offset="1" stopColor="#073E3C" /></linearGradient></defs>
+      <rect width="512" height="512" rx="112" fill="url(#pangu-logo-bg)" />
+      <circle cx="256" cy="226" r="142" fill="none" stroke="#E9A817" strokeWidth="16" />
+      <path d="M180 168h105c48 0 78 27 78 70s-30 70-78 70h-35v48h-70V168zm70 58v54h29c17 0 27-10 27-27s-10-27-27-27h-29z" fill="#FFF5D8" />
+      <path d="M150 390h212" stroke="#E9A817" strokeWidth="16" strokeLinecap="round" />
+    </svg>
+  );
+}
+
 export default function App() {
   const [user, setUser] = useState<User | null>(null);
   const [authReady, setAuthReady] = useState(false);
@@ -489,7 +501,7 @@ export default function App() {
     return (
       <main className="setup-screen">
         <div className="setup-card glass">
-          <img className="brand-mark" src="/app/pangu-icon.svg?v=4" alt="Pangu பங்கு" />
+          <PanguLogo />
           <p className="eyebrow">PANGU WEB</p>
           <h1>One Pangu. Every screen.</h1>
           <p className="muted">{firebaseSetupHint}</p>
@@ -507,7 +519,7 @@ export default function App() {
     return (
       <main className="setup-screen">
         <div className="login-card glass">
-          <img className="brand-mark" src="/app/pangu-icon.svg?v=4" alt="Pangu பங்கு" />
+          <PanguLogo />
           <p className="eyebrow">PANGU • பங்கு</p>
           <h1>Shared expenses, made simple.</h1>
           <p className="muted">Your groups, expenses and balances — synced with the same Pangu account you use on Android.</p>
@@ -525,7 +537,7 @@ export default function App() {
     <main className="app-shell">
       <header className="topbar glass">
         <button className="brand-button" onClick={() => { setSelectedGroupId(null); setMainTab("home"); }} aria-label="Pangu Home">
-          <img className="brand-mark small" src="/app/pangu-icon.svg?v=4" alt="" /><span className="brand-word">Pangu</span>
+          <PanguLogo small /><span className="brand-word">Pangu</span>
         </button>
         <div className="topbar-right">
           <span className="user-chip"><span className="avatar">{initials(user.displayName || user.email || "P")}</span><span>{user.displayName || user.email}</span></span>
