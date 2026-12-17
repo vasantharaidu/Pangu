@@ -812,7 +812,9 @@ export default function App() {
                   .reduce((sum, item) => sum + (Number(item.amountPaise) || 0), 0);
                 const share = currentExpenses.reduce((sum, item) =>
                   sum + Math.round(Number(item.splitsPaise?.[member.memberId] || 0)), 0);
-                const balance = Math.round(Number(selectedGroup.memberBalancesPaise?.[member.memberId] || 0));
+                // Report the selected accounting cycle, not the group's live
+                // outstanding balance (which may include carry-forward months).
+                const balance = paid - share;
                 return { ...member, paid, share, balance };
               }).sort((a, b) => b.paid - a.paid);
               const fmt = (value: number) => money(value);
@@ -877,7 +879,7 @@ export default function App() {
                       </table>
                     </div>
                   </section>
-                  <p className="tiny-note">Member balances are the group's current outstanding balances, which may include earlier-cycle carry-forward amounts.</p>
+                  <p className="tiny-note">Cycle balance is calculated as paid minus share for the selected accounting month. It excludes carry-forward balances from other months.</p>
                 </div>
               );
             })()}
