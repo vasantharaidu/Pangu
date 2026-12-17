@@ -12,16 +12,17 @@ import java.net.URI
 import java.net.URL
 
 /**
- * Optional client for the Pangu Cloudflare reminder Worker.
+ * Optional Pangu Supabase Edge Function client for settlement push notifications.
  *
- * Dispatch is deliberately disabled unless a valid HTTPS endpoint is explicitly supplied
- * through the PANGU_REMINDER_WORKER_URL Gradle property or environment variable.
- * Never put service-account credentials in the Android app; the client sends only the
- * signed-in user's short-lived Firebase ID token.
+ * Supabase's publishable key identifies this public app; the Firebase ID token identifies
+ * the signed-in Pangu user. The Edge Function verifies that Firebase token itself.
+ * Never place Firebase service-account JSON or Supabase secret keys in the Android app.
  */
 class PanguSettlementReminderDispatcher(
     private val auth: FirebaseAuth = FirebaseAuth.getInstance(),
-    private val endpoint: String = BuildConfig.PANGU_REMINDER_WORKER_URL
+    private val supabaseUrl: String = BuildConfig.PANGU_SUPABASE_URL,
+    private val publishableKey: String = BuildConfig.PANGU_SUPABASE_PUBLISHABLE_KEY,
+    private val enabled: Boolean = BuildConfig.PANGU_SUPABASE_REMINDERS_ENABLED.toBoolean()
 ) {
     enum class Status { DISABLED, SENT, FAILED }
 
@@ -32,12 +33,11 @@ class PanguSettlementReminderDispatcher(
     )
 
     suspend fun dispatch(groupId: String, messageId: String): DispatchResult {
-        if (endpoint.isBlank()) {
-            return DispatchResult(Status.DISABLED, detail = "Push notifications are not configured.")
+        if (!enabled || publishableKey.isBlank() || supabaseUrl.isBlank()) {
+            return DispatchResult(Status.DISABLED, detail = "Supabase push notifications are not enabled yet.")
         }
-        if (!isAllowedEndpoint(endpoint)) {
-            return DispatchResult(Status.FAILED, detail = "Reminder service endpoint must be a valid HTTPS URL.")
-        }
+        val endpoint = supabaseFunctionEndpoint(supabaseUrl)
+            ?: return DispatchResult(Status.FAILED, detail = "Supabase URL must be a valid HTTPS project URL.")
         if (!DOCUMENT_ID.matches(groupId) || !DOCUMENT_ID.matches(messageId)) {
             return DispatchResult(Status.FAILED, detail = "Invalid reminder reference.")
         }
@@ -56,6 +56,7 @@ class PanguSettlementReminderDispatcher(
                         connectTimeout = CONNECT_TIMEOUT_MS
                         readTimeout = READ_TIMEOUT_MS
                         doOutput = true
+                        setRequestProperty("apikey", publishableKey)
                         setRequestProperty("Authorization", "Bearer $idToken")
                         setRequestProperty("Content-Type", "application/json; charset=utf-8")
                         setRequestProperty("Accept", "application/json")
@@ -68,10 +69,15 @@ class PanguSettlementReminderDispatcher(
                         output.write(payload.toByteArray(Charsets.UTF_8))
                     }
                     val code = connection.responseCode
-                    if (code in 200..299) {
-                        DispatchResult(Status.SENT, code, "Reminder push request accepted.")
+                    val responseStream = if (code in 200..299) connection.inputStream else connection.errorStream
+                    val responseBody = responseStream?.bufferedReader()?.use { it.readText() }.orEmpty()
+                    if (code !in 200..299) {
+                        DispatchResult(Status.FAILED, code, "Supabase rejected the reminder request (HTTP $code).")
+                    } else if (hasSuccessfulDispatch(responseBody)) {
+                        val sent = JSONObject(responseBody).optInt("sent", 0)
+                        DispatchResult(Status.SENT, code, "Push notification accepted for $sent device(s).")
                     } else {
-                        DispatchResult(Status.FAILED, code, "Reminder push request was rejected (HTTP $code).")
+                        DispatchResult(Status.FAILED, code, "The reminder service did not send a push notification.")
                     }
                 } finally {
                     connection?.disconnect()
@@ -80,18 +86,8 @@ class PanguSettlementReminderDispatcher(
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (_: Exception) {
-            DispatchResult(Status.FAILED, detail = "Unable to contact the reminder service.")
+            DispatchResult(Status.FAILED, detail = "Unable to contact the Supabase reminder service.")
         }
-    }
-
-    private fun isAllowedEndpoint(value: String): Boolean = try {
-        val uri = URI(value)
-        uri.scheme.equals("https", ignoreCase = true) &&
-            !uri.host.isNullOrBlank() &&
-            uri.userInfo == null &&
-            uri.fragment == null
-    } catch (_: Exception) {
-        false
     }
 
     private companion object {
@@ -99,4 +95,29 @@ class PanguSettlementReminderDispatcher(
         const val CONNECT_TIMEOUT_MS = 10_000
         const val READ_TIMEOUT_MS = 15_000
     }
+}
+
+/** Build the only endpoint this client is allowed to call. */
+internal fun supabaseFunctionEndpoint(projectUrl: String): String? = try {
+    val uri = URI(projectUrl.trim().trimEnd('/'))
+    val valid = uri.scheme.equals("https", ignoreCase = true) &&
+        !uri.host.isNullOrBlank() &&
+        uri.userInfo == null &&
+        uri.query == null &&
+        uri.fragment == null &&
+        (uri.path.isNullOrBlank() || uri.path == "/")
+    if (valid) "${uri.toASCIIString().trimEnd('/')}/functions/v1/notify-group-message" else null
+} catch (_: Exception) {
+    null
+}
+
+/** A 2xx response is not success unless FCM accepted at least one device notification. */
+internal fun hasSuccessfulDispatch(responseBody: String): Boolean {
+    // Parse only the two primitive response fields used by the contract. This also keeps
+    // the pure JVM unit test independent of Android's mocked org.json implementation.
+    val sent = Regex("""\"sent\"\s*:\s*(\d+)""")
+        .find(responseBody)?.groupValues?.getOrNull(1)?.toIntOrNull() ?: 0
+    val skipped = Regex("""\"skipped\"\s*:\s*true""", RegexOption.IGNORE_CASE)
+        .containsMatchIn(responseBody)
+    return sent > 0 && !skipped
 }
