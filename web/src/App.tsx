@@ -22,6 +22,12 @@ import {
   ArrowUpRight,
   ChevronRight,
   Coins,
+  Home,
+  Activity,
+  UserRound,
+  ChartNoAxesCombined,
+  MessageCircle,
+  ContactRound,
   LogOut,
   Pencil,
   Plus,
@@ -176,6 +182,8 @@ export default function App() {
   const [groupCreatorOpen, setGroupCreatorOpen] = useState(false);
   const [savingGroup, setSavingGroup] = useState(false);
   const [inviteMessage, setInviteMessage] = useState("");
+  const [mainTab, setMainTab] = useState<"home" | "groups" | "activity" | "profile">("home");
+  const [groupTab, setGroupTab] = useState<"overview" | "activity" | "members" | "chat" | "chart">("overview");
 
   useEffect(() => {
     if (!auth) {
@@ -512,7 +520,7 @@ export default function App() {
   return (
     <main className="app-shell">
       <header className="topbar glass">
-        <button className="brand-button" onClick={() => setSelectedGroupId(null)} aria-label="Pangu Home">
+        <button className="brand-button" onClick={() => { setSelectedGroupId(null); setMainTab("home"); }} aria-label="Pangu Home">
           <span className="brand-mark small">ப</span><span className="brand-word">Pangu</span>
         </button>
         <div className="topbar-right">
@@ -522,6 +530,7 @@ export default function App() {
       </header>
 
       <div className="content-wrap">
+        {mainTab === "home" && <>
         <section className="welcome-row">
           <div>
             <p className="eyebrow">YOUR MONEY, IN BALANCE</p>
@@ -569,7 +578,8 @@ export default function App() {
           </section>
         )}
 
-        <section className="section-block">
+        </>}
+        {mainTab === "groups" && <section className="section-block groups-screen">
           <div className="section-heading"><div><p className="eyebrow">YOUR SHARED SPACES</p><h2>Groups</h2></div><div className="expense-heading-actions"><span className="count-pill">{groups.length}</span><button className="add-expense-button" onClick={() => { setError(""); setGroupCreatorOpen(true); }}><Plus size={15} /> Create group</button></div></div>
           {groupsLoading ? <div className="loading-card glass"><div className="loader" /> Loading your groups…</div> :
             groups.length === 0 ? <div className="empty-card glass"><Users size={28} /><strong>No groups found</strong><span>Groups linked to this Google account will appear here.</span></div> :
@@ -590,7 +600,8 @@ export default function App() {
           }
         </section>
 
-        {selectedGroup && (
+        </section>}
+        {mainTab === "groups" && selectedGroup && (
           <section className="group-detail glass">
             <div className="detail-heading">
               <button className="back-button" onClick={() => setSelectedGroupId(null)}><ArrowLeft size={17} /> Back to groups</button>
