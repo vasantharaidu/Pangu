@@ -144,6 +144,55 @@ service cloud.firestore {
              isValidTimestamp(data.updatedAt);
     }
 
+    function pendingSettlementAddIsAtomic(groupId, settlementId, beforeIds, afterIds) {
+      let path = /databases/$(database)/documents/groups/$(groupId)/settlements/$(settlementId);
+      let settlement = getAfter(path).data;
+      return !exists(path) &&
+             settlement.status == 'PENDING_CONFIRMATION' &&
+             afterIds.size() == beforeIds.size() + 2 &&
+             afterIds.hasAll(beforeIds) &&
+             !(settlement.fromMemberId in beforeIds) &&
+             !(settlement.toMemberId in beforeIds) &&
+             afterIds.hasAll([settlement.fromMemberId, settlement.toMemberId]);
+    }
+
+    function pendingSettlementRemoveIsAtomic(groupId, settlementId, beforeIds, afterIds) {
+      let path = /databases/$(database)/documents/groups/$(groupId)/settlements/$(settlementId);
+      let settlementBefore = get(path).data;
+      let settlementAfter = getAfter(path).data;
+      return settlementBefore.status == 'PENDING_CONFIRMATION' &&
+             settlementAfter.status in ['CONFIRMED', 'CANCELLED'] &&
+             beforeIds.hasAll([settlementBefore.fromMemberId, settlementBefore.toMemberId]) &&
+             beforeIds.size() == afterIds.size() + 2 &&
+             beforeIds.hasAll(afterIds) &&
+             !(settlementBefore.fromMemberId in afterIds) &&
+             !(settlementBefore.toMemberId in afterIds);
+    }
+
+    function isPendingSettlementIndexMutation(groupId) {
+      let settlementId = incoming().lastPendingSettlementId;
+      let operation = incoming().lastPendingSettlementOperation;
+      let beforeIds = ('pendingSettlementMemberIds' in existing())
+        ? existing().pendingSettlementMemberIds : [];
+      let afterIds = incoming().pendingSettlementMemberIds;
+      return settlementId is string &&
+             isValidId(settlementId) &&
+             afterIds is list &&
+             (
+               (operation == 'ADD' &&
+                pendingSettlementAddIsAtomic(groupId, settlementId, beforeIds, afterIds)) ||
+               (operation == 'REMOVE' &&
+                pendingSettlementRemoveIsAtomic(groupId, settlementId, beforeIds, afterIds))
+             );
+    }
+
+    function settlementIndexMatchesAfter(groupId, settlementId, operation) {
+      let groupAfter = getAfter(/databases/$(database)/documents/groups/$(groupId)).data;
+      return groupAfter.lastPendingSettlementId == settlementId &&
+             groupAfter.lastPendingSettlementOperation == operation &&
+             groupAfter.pendingSettlementMemberIds is list;
+    }
+
     // Require an explicit member ID when the active roster shrinks. The ID is
     // checked against the pre-update balance and retained as an inactive record.
     function safeMemberRemoval() {
@@ -184,6 +233,9 @@ service cloud.firestore {
              (!('memberIdentityByEmail' in data) || data.memberIdentityByEmail is map) &&
              (!('archived' in data) || data.archived is bool) &&
              isOptionalString(data, 'lastRemovedMemberId', 128) &&
+             isOptionalString(data, 'lastPendingSettlementId', 128) &&
+             (!('lastPendingSettlementOperation' in data) ||
+               data.lastPendingSettlementOperation in ['ADD', 'REMOVE']) &&
              (!('pendingSettlementMemberIds' in data) ||
                (data.pendingSettlementMemberIds is list && data.pendingSettlementMemberIds.size() <= 100)) &&
              data.members is map &&
@@ -373,6 +425,8 @@ service cloud.firestore {
       allow update: if isSignedIn() &&
                        isValidId(groupId) &&
                        (!('archived' in existing()) || existing().archived == false) &&
+                       (!incoming().diff(existing()).affectedKeys().hasAny(['pendingSettlementMemberIds']) ||
+                         isPendingSettlementIndexMutation(groupId)) &&
                        (
                          // Evaluate narrow public join before the expensive full-group validator.
                          isPublicGroupJoin() ||
@@ -388,7 +442,8 @@ service cloud.firestore {
                            incoming().currency == existing().currency && (
                              incoming().diff(existing()).affectedKeys().hasOnly([
                                'memberBalancesPaise', 'processedTransactions', 'activeCycleId',
-                               'closedCycles', 'openingBalancesByCycle', 'pendingSettlementMemberIds', 'updatedAt'
+                               'closedCycles', 'openingBalancesByCycle', 'pendingSettlementMemberIds',
+                               'lastPendingSettlementId', 'lastPendingSettlementOperation', 'updatedAt'
                              ]) ||
                              (
                                incoming().diff(existing()).affectedKeys().hasOnly([
@@ -502,7 +557,11 @@ service cloud.firestore {
                             incoming().paymentMethod == 'MANUAL' &&
                             incoming().confirmedBy == request.auth.uid)
                          ) &&
-                         isGroupMemberAfter(groupId);
+                         isGroupMemberAfter(groupId) &&
+                         settlementIndexMatchesAfter(groupId, settlementId, 'ADD') &&
+                         getAfter(/databases/$(database)/documents/groups/$(groupId)).data.pendingSettlementMemberIds.hasAll([
+                           incoming().fromMemberId, incoming().toMemberId
+                         ]);
 
         // Confirmed settlements are permanently immutable.
         allow update: if isSignedIn() &&
@@ -534,7 +593,10 @@ service cloud.firestore {
                              ])
                            )
                          ) &&
-                         isGroupMemberAfter(groupId);
+                         isGroupMemberAfter(groupId) &&
+                         settlementIndexMatchesAfter(groupId, settlementId, 'REMOVE') &&
+                         !(incoming().fromMemberId in getAfter(/databases/$(database)/documents/groups/$(groupId)).data.pendingSettlementMemberIds) &&
+                         !(incoming().toMemberId in getAfter(/databases/$(database)/documents/groups/$(groupId)).data.pendingSettlementMemberIds);
         allow delete: if false;
       }
 
