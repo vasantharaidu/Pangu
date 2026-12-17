@@ -503,7 +503,7 @@ export default function App() {
     return (
       <main className="setup-screen">
         <div className="login-card glass">
-          <div className="brand-mark">ப</div>
+          <img className="brand-mark" src="/app/pangu-icon.svg" alt="Pangu பங்கு" />
           <p className="eyebrow">PANGU • பங்கு</p>
           <h1>Shared expenses, made simple.</h1>
           <p className="muted">Your groups, expenses and balances — synced with the same Pangu account you use on Android.</p>
