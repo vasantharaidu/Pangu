@@ -27,6 +27,8 @@ This folder is the brand and UI source of truth for Android, PWA and desktop web
 
 ## Update workflow
 - Edit `pangu.tokens.json` first when a design token changes.
+- Run `node design-system/sync-tokens.mjs` from the repository root to regenerate web CSS, Android Compose constants and Android XML colours.
+- Run `node design-system/sync-tokens.mjs --check` to verify generated files are synchronized; both platform CI workflows validate this.
 - Update Android Compose theme resources and web CSS from the same values.
 - Update the browser logo/manifest when brand artwork changes.
 - Verify Android build and PWA build; manually compare phone, tablet and desktop layouts.
