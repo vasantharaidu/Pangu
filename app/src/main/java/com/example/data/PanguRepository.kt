@@ -16,6 +16,7 @@ import com.example.domain.accounting.MonthlyRolloverManager
 import com.example.domain.accounting.PaiseFormatter
 import com.example.domain.accounting.SettlementEngine
 import com.example.domain.accounting.SettlementStatus
+import com.example.notifications.PanguSettlementReminderDispatcher
 import com.google.firebase.Firebase
 import com.google.firebase.Timestamp
 import com.google.firebase.auth.FirebaseAuth
@@ -51,6 +52,13 @@ class PanguRepository(
     private val db: FirebaseFirestore,
     private val auth: FirebaseAuth = Firebase.auth
 ) {
+    data class SettlementReminderResult(
+        val unsettledMemberCount: Int,
+        val pushStatus: PanguSettlementReminderDispatcher.Status
+    )
+
+    private val settlementReminderDispatcher = PanguSettlementReminderDispatcher(auth)
+
     constructor(context: Context) : this(PanguFirestoreProvider.getInstance(context))
 
     private fun requireUserId(): String =
@@ -2090,7 +2098,7 @@ class PanguRepository(
      * the FCM recipient UID list. The reminder body shows each unsettled member's own
      * payable and receivable totals.
      */
-    suspend fun sendSettlementReminder(groupId: String): Result<Int> {
+    suspend fun sendSettlementReminder(groupId: String): Result<SettlementReminderResult> {
         val groupRef = db.collection("groups").document(groupId)
         return try {
             val uid = requireUserId()
@@ -2150,7 +2158,11 @@ class PanguRepository(
                     "createdAt" to FieldValue.serverTimestamp()
                 )
             ).await()
-            Result.success(unsettledMembers.size)
+
+            // The chat post is the durable user-visible reminder. Push dispatch is
+            // best-effort and must never turn a successful post into a failed result.
+            val pushResult = settlementReminderDispatcher.dispatch(groupId, msgRef.id)
+            Result.success(SettlementReminderResult(unsettledMembers.size, pushResult.status))
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
