@@ -1095,7 +1095,7 @@ class PanguRepository(
                     val chatPayload = mapOf(
                         "groupId" to groupId,
                         "cycleId" to cycleId,
-                        "type" to if (isLateEntry) "LATE_EXPENSE_ADJUSTMENT" else "EXPENSE_UPDATE",
+                        "type" to "EXPENSE_UPDATE",
                         "senderId" to uid,
                         "senderName" to actorName,
                         "body" to if (isLateEntry) {
