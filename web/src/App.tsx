@@ -208,7 +208,7 @@ function exportGroupReport(format: "excel" | "pdf", groupName: string, cycle: st
       items.map(e => [e.expenseDateMillis ? new Date(e.expenseDateMillis).toLocaleDateString("en-IN") : "", e.title, e.category, amount(e.amountPaise), e.paidByMemberId, e.splitType]));
   const html = '<!doctype html><html><head><meta charset="utf-8"><title>Pangu report</title><style>body{font-family:Arial,sans-serif;color:#172334;padding:20px}table{border-collapse:collapse;width:100%;margin-bottom:18px}th,td{border:1px solid #aab6c3;padding:8px;text-align:left}th{background:#dbeafe;color:#17375e}h2{font-size:18px}thead{display:table-header-group}tr{break-inside:avoid}@media print{body{padding:0}}</style></head><body>' + body + '</body></html>';
   if (format === "excel") {
-    const url = URL.createObjectURL(new Blob(["\\ufeff", html], { type: "application/vnd.ms-excel;charset=utf-8" }));
+    const url = URL.createObjectURL(new Blob(["\ufeff", html], { type: "application/vnd.ms-excel;charset=utf-8" }));
     const a = document.createElement("a"); a.href = url; a.download = "Pangu-report-" + cycle + ".xls"; a.click();
     window.setTimeout(() => URL.revokeObjectURL(url), 10000);
   } else {
