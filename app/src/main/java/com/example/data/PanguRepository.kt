@@ -1728,19 +1728,21 @@ class PanguRepository(
                         "updatedAt" to FieldValue.serverTimestamp()
                     )
                 )
-                tx.update(
-                    groupRef,
-                    mapOf(
-                        "memberBalancesPaise" to updatedBalances,
-                        "processedTransactions" to updatedProcessed,
-                        "pendingSettlementMemberIds" to pendingMemberIds.filterNot {
-                            it == settlement.fromMemberId || it == settlement.toMemberId
-                        },
-                        "lastPendingSettlementId" to settlementId,
-                        "lastPendingSettlementOperation" to "REMOVE",
-                        "updatedAt" to FieldValue.serverTimestamp()
-                    )
+                val groupUpdate = mutableMapOf<String, Any>(
+                    "memberBalancesPaise" to updatedBalances,
+                    "processedTransactions" to updatedProcessed,
+                    "updatedAt" to FieldValue.serverTimestamp()
                 )
+                // Legacy pending settlements created before the index existed can still
+                // be confirmed; new settlements always have both IDs in the index.
+                if (pendingMemberIds.containsAll(listOf(settlement.fromMemberId, settlement.toMemberId))) {
+                    groupUpdate["pendingSettlementMemberIds"] = pendingMemberIds.filterNot {
+                        it == settlement.fromMemberId || it == settlement.toMemberId
+                    }
+                    groupUpdate["lastPendingSettlementId"] = settlementId
+                    groupUpdate["lastPendingSettlementOperation"] = "REMOVE"
+                }
+                tx.update(groupRef, groupUpdate)
                 tx.set(
                     auditRef,
                     buildAuditPayload(
@@ -1949,14 +1951,19 @@ class PanguRepository(
                 val memberNames = group.memberNamesMap()
                 val label = "${memberNames[settlement.fromMemberId] ?: settlement.fromMemberId} → ${memberNames[settlement.toMemberId] ?: settlement.toMemberId}"
 
-                tx.update(groupRef, mapOf(
-                    "pendingSettlementMemberIds" to pendingMemberIds.filterNot {
-                        it == settlement.fromMemberId || it == settlement.toMemberId
-                    },
-                    "lastPendingSettlementId" to settlementId,
-                    "lastPendingSettlementOperation" to "REMOVE",
-                    "updatedAt" to FieldValue.serverTimestamp()
-                ))
+                // Do not invent an index entry for a legacy pending settlement.
+                // It is safe to resolve because this transaction changes the settlement
+                // document itself; new settlements always carry the index marker.
+                if (pendingMemberIds.containsAll(listOf(settlement.fromMemberId, settlement.toMemberId))) {
+                    tx.update(groupRef, mapOf(
+                        "pendingSettlementMemberIds" to pendingMemberIds.filterNot {
+                            it == settlement.fromMemberId || it == settlement.toMemberId
+                        },
+                        "lastPendingSettlementId" to settlementId,
+                        "lastPendingSettlementOperation" to "REMOVE",
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    ))
+                }
                 tx.update(
                     settlementRef,
                     mapOf(
