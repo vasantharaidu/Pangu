@@ -92,3 +92,10 @@
 .report-table tbody tr:last-child td { border-bottom: 0; }
 
 @media(max-width:560px){.bottom-dock{gap:2px}.dock-item{font-size:8px}.dock-item svg{width:17px;height:17px}}
+
+
+/* Historical accounting-month selector in group reports */
+.report-cycle-picker{display:inline-flex;align-items:center;gap:9px;color:var(--muted,#9aabba);font-size:11px;font-weight:650}
+.report-cycle-picker select{max-width:190px;min-height:40px;padding:9px 30px 9px 11px;border:1px solid rgba(255,255,255,.14);border-radius:12px;background:rgba(5,14,24,.62);color:#e7f1f5;font:inherit;font-size:12px}
+.report-cycle-picker select:focus{outline:2px solid rgba(126,223,201,.45);outline-offset:2px}
+@media(max-width:560px){.report-cycle-picker{width:100%;justify-content:space-between}.report-cycle-picker select{flex:1;max-width:none}}
