@@ -1,0 +1,3 @@
+[functions.notify-group-message]
+# This endpoint validates Firebase ID tokens itself; Supabase JWT validation is not applicable.
+verify_jwt = false
