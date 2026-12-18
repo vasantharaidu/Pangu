@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import * as XLSX from "xlsx";
+import * as XLSX from "xlsx-js-style";
 import { jsPDF } from "jspdf";
 import {
   GoogleAuthProvider,
@@ -261,6 +261,37 @@ function exportGroupReport(format: "excel" | "pdf", groupName: string, cycle: st
       "Action": log.actionType || "", "Member": log.actorName || "",
       "Details": log.reason || log.targetLabel || "", "Cycle": log.cycleId || "",
     })));
+    const styleReportSheet = (sheet: XLSX.WorkSheet, headerRow: number, options: { filter?: boolean; widths?: number[] } = {}) => {
+      const range = XLSX.utils.decode_range(sheet["!ref"] || "A1:A1");
+      const headerFill = { fgColor: { rgb: "1B304E" } };
+      const border = {
+        top: { style: "thin", color: { rgb: "D7DFEA" } },
+        bottom: { style: "thin", color: { rgb: "D7DFEA" } },
+        left: { style: "thin", color: { rgb: "D7DFEA" } },
+        right: { style: "thin", color: { rgb: "D7DFEA" } },
+      };
+      for (let row = range.s.r; row <= range.e.r; row++) {
+        for (let col = range.s.c; col <= range.e.c; col++) {
+          const address = XLSX.utils.encode_cell({ r: row, c: col });
+          const cell = sheet[address];
+          if (!cell) continue;
+          const isHeader = row === headerRow;
+          const isTitle = row === 0 && headerRow > 0;
+          cell.s = {
+            font: { name: "Aptos", sz: isTitle ? 16 : isHeader ? 11 : 10, bold: isTitle || isHeader, color: { rgb: isHeader ? "FFFFFF" : "243247" } },
+            fill: isHeader ? headerFill : isTitle ? { fgColor: { rgb: "EAF1FA" } } : row % 2 === 0 ? { fgColor: { rgb: "F4F7FB" } } : { fgColor: { rgb: "FFFFFF" } },
+            alignment: { vertical: "center", horizontal: isHeader ? "center" : "left", wrapText: true },
+            border,
+          };
+          if (typeof cell.v === "number" && col > 0) cell.z = '#,##0.00;[Red]-#,##0.00;–';
+        }
+      }
+      sheet["!rows"] = Array.from({ length: range.e.r + 1 }, (_, row) => ({ hpt: row === headerRow ? 30 : row === 0 && headerRow > 0 ? 28 : 22 }));
+      if (options.filter && range.e.r > headerRow) {
+        sheet["!autofilter"] = { ref: XLSX.utils.encode_range({ s: { r: headerRow, c: range.s.c }, e: range.e }) };
+      }
+      if (options.widths) sheet["!cols"] = options.widths.map(wch => ({ wch }));
+    };
     const adjustmentSheet = XLSX.utils.json_to_sheet(adjustments.map(a => ({
       "Accounting month": a.cycleId, "Original month": a.originalCycleId || "", "Type": a.type || "",
       "Amount (INR)": amount(a.amountPaise || 0), "Reason": a.reason || "",
@@ -270,6 +301,14 @@ function exportGroupReport(format: "excel" | "pdf", groupName: string, cycle: st
     memberSheet["!cols"] = [{ wch: 24 }, { wch: 18 }, { wch: 18 }, { wch: 22 }, { wch: 16 }];
     categorySheet["!cols"] = [{ wch: 24 }, { wch: 18 }];
     expenseSheet["!cols"] = [{ wch: 18 }, { wch: 18 }, { wch: 28 }, { wch: 18 }, { wch: 16 }, { wch: 22 }, { wch: 18 }, { wch: 52 }, { wch: 16 }, { wch: 32 }];
+    // Consistent, readable workbook styling: branded headers, alternating rows, wrapped text and filters.
+    styleReportSheet(summarySheet, 0, { widths: [34, 42] });
+    styleReportSheet(memberSheet, 0, { filter: true, widths: [26, 18, 18, 18, 22, 24, 18, 22, 28] });
+    styleReportSheet(categorySheet, 0, { filter: true, widths: [30, 20] });
+    styleReportSheet(expenseSheet, 0, { filter: true, widths: [20, 18, 30, 20, 18, 26, 18, 18, 58, 36] });
+    styleReportSheet(settlementSheet, 0, { filter: true, widths: [18, 26, 26, 20, 20, 18, 30] });
+    styleReportSheet(adjustmentSheet, 0, { filter: true, widths: [18, 18, 20, 18, 42, 52] });
+    styleReportSheet(activitySheet, 0, { filter: true, widths: [24, 24, 26, 58, 18] });
     XLSX.utils.book_append_sheet(workbook, summarySheet, "Summary");
     XLSX.utils.book_append_sheet(workbook, memberSheet, "Members");
     XLSX.utils.book_append_sheet(workbook, categorySheet, "Categories");
