@@ -902,7 +902,7 @@ const [expenses, setExpenses] = useState<Expense[]>([]);
               const openingSum = Object.values(opening).reduce((sum, value) => sum + value, 0);
               const closingSum = byMember.reduce((sum, member) => sum + member.balance, 0);
               const totalAdjustments = currentAdjustments.reduce((sum, item) =>
-                sum + Object.values(item.memberDeltasPaise || {}).reduce((s, value) => s + Math.abs(toPaise(value)), 0) / 2, 0);
+                sum + Object.values(item.memberDeltasPaise || {}).reduce<number>((s, value) => s + Math.abs(toPaise(value)), 0) / 2, 0);
               const fmt = (value: number) => money(value);
               const maxAbs = Math.max(1, ...byMember.map((m) => Math.abs(m.balance)));
               return (
@@ -927,7 +927,7 @@ const [expenses, setExpenses] = useState<Expense[]>([]);
                     <h3>Category Spend · {cycleLabel(cycle)}</h3>
                     {total <= 0 ? <p className="muted">Add expenses in this cycle to visualize category splits.</p> : (
                       <div className="report-donut-layout">
-                        <div className="report-donut" style={{ background: "conic-gradient(" + byCategory.map(([name, value], i) => {
+                        <div className="report-donut" style={{ background: "conic-gradient(" + byCategory.map(([, value], i) => {
                           const start = byCategory.slice(0, i).reduce((s, entry) => s + entry[1], 0) / total * 100;
                           const end = start + value / total * 100;
                           return categoryPalette[i % categoryPalette.length] + " " + start + "% " + end + "%";
