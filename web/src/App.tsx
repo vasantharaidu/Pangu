@@ -218,7 +218,7 @@ function reportEscape(value: unknown) {
 function exportGroupReport(format: "excel" | "pdf", groupName: string, cycle: string,
   members: Array<{ name: string; paid: number; share: number; balance: number }>,
   categories: Array<[string, number]>, items: Expense[], memberNames: Record<string, string> = {},
-  settlements: Settlement[] = [], adjustments: LedgerAdjustment[] = []) {
+  settlements: Settlement[] = [], adjustments: LedgerAdjustment[] = [], downloadExcel = true): Blob | void {
   const esc = reportEscape;
   const amount = (n: number) => (Number(n || 0) / 100).toFixed(2);
   const table = (headers: string[], rows: unknown[][]) => "<table><thead><tr>" +
@@ -290,7 +290,16 @@ function exportGroupReport(format: "excel" | "pdf", groupName: string, cycle: st
     XLSX.utils.book_append_sheet(workbook, expenseSheet, "Expenses");
     XLSX.utils.book_append_sheet(workbook, settlementSheet, "Settlements");
     XLSX.utils.book_append_sheet(workbook, adjustmentSheet, "Adjustments");
-    XLSX.writeFile(workbook, "Pangu-" + groupName.replace(/[^a-z0-9-_]+/gi, "-") + "-" + cycle + ".xlsx", { compression: true });
+    const fileName = "Pangu-" + groupName.replace(/[^a-z0-9-_]+/gi, "-") + "-" + cycle + ".xlsx";
+    const workbookBytes = XLSX.write(workbook, { bookType: "xlsx", type: "array", compression: true }) as ArrayBuffer;
+    const reportBlob = new Blob([workbookBytes], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" });
+    if (!downloadExcel) return reportBlob;
+    const downloadUrl = URL.createObjectURL(reportBlob);
+    const downloadLink = document.createElement("a");
+    downloadLink.href = downloadUrl;
+    downloadLink.download = fileName;
+    downloadLink.click();
+    window.setTimeout(() => URL.revokeObjectURL(downloadUrl), 1000);
   } else {
     const win = window.open("", "_blank");
     if (!win) throw new Error("Allow pop-ups to open the PDF print preview.");
@@ -1564,7 +1573,34 @@ const [expenses, setExpenses] = useState<Expense[]>([]);
                         {availableCycles.map((value) => <option key={value} value={value}>{cycleLabel(value)}</option>)}
                       </select>
                     </label>
-                    <button className="secondary-button" onClick={() => { const subject = encodeURIComponent(selectedGroup.name + " · Pangu group report · " + cycle); const categorySummary = byCategory.map(([name, amount]) => name + ": " + money(amount)).join("\\n"); const memberSummary = byMember.map(member => member.name + ": " + (member.balance >= 0 ? "Receivable " : "Payable ") + money(Math.abs(member.balance))).join("\\n"); const body = encodeURIComponent("Pangu group report\\nGroup: " + selectedGroup.name + "\\nAccounting month: " + cycle + "\\nTotal spending: " + money(total) + "\\n\\nCategory summary\\n" + categorySummary + "\\n\\nMember balances\\n" + memberSummary + "\\n\\nPlease attach the PDF exported from Pangu before sending."); window.location.href = "mailto:?subject=" + subject + "&body=" + body; }}>Email report</button>
+                    <button className="secondary-button" onClick={async () => {
+                      const subject = selectedGroup.name + " · Pangu group report · " + cycle;
+                      const categorySummary = byCategory.map(([name, amount]) => name + ": " + money(amount)).join("\n");
+                      const memberSummary = byMember.map(member => member.name + ": " + (member.balance >= 0 ? "Receivable " : "Payable ") + money(Math.abs(member.balance))).join("\n");
+                      const body = ["Pangu group report", "Group: " + selectedGroup.name, "Accounting month: " + cycle, "Total spending: " + money(total), "", "Category summary", categorySummary, "", "Member balances", memberSummary].join("\n");
+                      try {
+                        const reportBlob = exportGroupReport("excel", selectedGroup.name, cycle, byMember, byCategory, currentExpenses,
+                          Object.fromEntries(members.map(member => [member.memberId, member.name])), currentSettlements, currentAdjustments, false) as Blob;
+                        const safeGroup = selectedGroup.name.replace(/[^a-z0-9-_]+/gi, "-");
+                        const fileName = "Pangu-" + safeGroup + "-" + cycle + ".xlsx";
+                        const reportFile = new File([reportBlob], fileName, { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" });
+                        if (navigator.share && navigator.canShare?.({ files: [reportFile] })) {
+                          await navigator.share({ files: [reportFile], title: subject, text: body });
+                        } else {
+                          const downloadUrl = URL.createObjectURL(reportBlob);
+                          const link = document.createElement("a");
+                          link.href = downloadUrl;
+                          link.download = fileName;
+                          link.click();
+                          window.setTimeout(() => URL.revokeObjectURL(downloadUrl), 1000);
+                          window.location.href = "mailto:?subject=" + encodeURIComponent(subject) + "&body=" +
+                            encodeURIComponent(body + "\n\nThe Excel report was downloaded. Please attach " + fileName + " before sending.");
+                        }
+                      } catch (err) {
+                        if (err instanceof Error && err.name === "AbortError") return;
+                        setError(err instanceof Error ? err.message : "Unable to prepare the email report.");
+                      }
+                    }}>Email report</button>
                     {(["excel", "pdf"] as const).map(format => <button key={format} className="secondary-button" onClick={() => {
                       try { exportGroupReport(format, selectedGroup.name, cycle, byMember, byCategory, currentExpenses, Object.fromEntries(members.map(member => [member.memberId, member.name])), currentSettlements, currentAdjustments); }
                       catch (err) { setError(err instanceof Error ? err.message : "Report export failed."); }
