@@ -198,7 +198,8 @@ function reportEscape(value: unknown) {
 
 function exportGroupReport(format: "excel" | "pdf", groupName: string, cycle: string,
   members: Array<{ name: string; paid: number; share: number; balance: number }>,
-  categories: Array<[string, number]>, items: Expense[], memberNames: Record<string, string> = {}) {
+  categories: Array<[string, number]>, items: Expense[], memberNames: Record<string, string> = {},
+  settlements: Settlement[] = [], adjustments: LedgerAdjustment[] = []) {
   const esc = reportEscape;
   const amount = (n: number) => (Number(n || 0) / 100).toFixed(2);
   const table = (headers: string[], rows: unknown[][]) => "<table><thead><tr>" +
@@ -218,9 +219,15 @@ function exportGroupReport(format: "excel" | "pdf", groupName: string, cycle: st
     "Notes": e.notes || "",
   }));
   const body = "<h1>" + esc(groupName) + " — Group report</h1><p>Accounting month: " + esc(cycle) + "</p>" +
-    "<h2>Members</h2>" + table(["Member", "Paid (INR)", "Share (INR)", "Outstanding (INR; + receivable)"],
-      members.map(m => [m.name, amount(m.paid), amount(m.share), amount(m.balance)])) +
-    "<p>Outstanding may include earlier months.</p><h2>Categories</h2>" +
+    "<h2>Member ledger</h2>" + table(["Member", "Opening", "Paid", "Share", "Settlements paid", "Settlements received", "Adjustments", "Closing"],
+      members.map(m => { const row = m as typeof m & { opening?: number; settlementsPaid?: number; settlementsReceived?: number; adjustment?: number };
+        return [m.name, amount(row.opening || 0), amount(m.paid), amount(m.share), amount(row.settlementsPaid || 0),
+          amount(row.settlementsReceived || 0), amount(row.adjustment || 0), amount(m.balance)]; })) +
+    "<h2>Confirmed settlements</h2>" + table(["Cycle", "From", "To", "Actual paid (INR)", "UPI transaction ID"],
+      settlements.map(s => [s.cycleId, memberNames[s.fromMemberId] || s.fromMemberId, memberNames[s.toMemberId] || s.toMemberId, amount(s.actualPaidPaise || 0), s.upiTxnId || ""])) +
+    "<h2>Ledger adjustments</h2>" + table(["Cycle", "Original cycle", "Type", "Amount (INR)", "Reason"],
+      adjustments.map(a => [a.cycleId, a.originalCycleId || "", a.type || "", amount(a.amountPaise || 0), a.reason || ""])) +
+    "<h2>Categories</h2>" +
     table(["Category", "Amount (INR)"], categories.map(([name, n]) => [name, amount(n)])) +
     "<h2>Expenses</h2>" + table(["Original date", "Accounting month", "Expense", "Category", "Amount (INR)", "Payer", "Individual shares", "Split type", "Notes"],
       expenseRows.map(e => [e["Original expense date"], e["Accounting month"], e.Expense, e.Category, e["Amount (INR)"], e.Payer, e["Individual shares"], e["Split type"], e.Notes]));
@@ -238,6 +245,16 @@ function exportGroupReport(format: "excel" | "pdf", groupName: string, cycle: st
     })));
     const categorySheet = XLSX.utils.json_to_sheet(categories.map(([name, value]) => ({ "Category": name, "Amount (INR)": amount(value) })));
     const expenseSheet = XLSX.utils.json_to_sheet(expenseRows);
+    const settlementSheet = XLSX.utils.json_to_sheet(settlements.map(s => ({
+      "Accounting month": s.cycleId, "From": memberNames[s.fromMemberId] || s.fromMemberId,
+      "To": memberNames[s.toMemberId] || s.toMemberId, "Expected (INR)": amount(s.expectedAmountPaise || 0),
+      "Actual paid (INR)": amount(s.actualPaidPaise || 0), "Status": s.status, "UPI transaction ID": s.upiTxnId || "",
+    })));
+    const adjustmentSheet = XLSX.utils.json_to_sheet(adjustments.map(a => ({
+      "Accounting month": a.cycleId, "Original month": a.originalCycleId || "", "Type": a.type || "",
+      "Amount (INR)": amount(a.amountPaise || 0), "Reason": a.reason || "",
+      "Member deltas (paise)": Object.entries(a.memberDeltasPaise || {}).map(([id, value]) => (memberNames[id] || id) + ": " + value).join("; "),
+    })));
     summarySheet["!cols"] = [{ wch: 32 }, { wch: 36 }];
     memberSheet["!cols"] = [{ wch: 24 }, { wch: 18 }, { wch: 18 }, { wch: 22 }, { wch: 16 }];
     categorySheet["!cols"] = [{ wch: 24 }, { wch: 18 }];
@@ -246,6 +263,8 @@ function exportGroupReport(format: "excel" | "pdf", groupName: string, cycle: st
     XLSX.utils.book_append_sheet(workbook, memberSheet, "Members");
     XLSX.utils.book_append_sheet(workbook, categorySheet, "Categories");
     XLSX.utils.book_append_sheet(workbook, expenseSheet, "Expenses");
+    XLSX.utils.book_append_sheet(workbook, settlementSheet, "Settlements");
+    XLSX.utils.book_append_sheet(workbook, adjustmentSheet, "Adjustments");
     XLSX.writeFile(workbook, "Pangu-" + groupName.replace(/[^a-z0-9-_]+/gi, "-") + "-" + cycle + ".xlsx", { compression: true });
   } else {
     const win = window.open("", "_blank");
@@ -893,7 +912,7 @@ const [expenses, setExpenses] = useState<Expense[]>([]);
                       </select>
                     </label>
                     {(["excel", "pdf"] as const).map(format => <button key={format} className="secondary-button" onClick={() => {
-                      try { exportGroupReport(format, selectedGroup.name, cycle, byMember, byCategory, currentExpenses, Object.fromEntries(members.map(member => [member.memberId, member.name]))); }
+                      try { exportGroupReport(format, selectedGroup.name, cycle, byMember, byCategory, currentExpenses, Object.fromEntries(members.map(member => [member.memberId, member.name])), currentSettlements, currentAdjustments); }
                       catch (err) { setError(err instanceof Error ? err.message : "Report export failed."); }
                     }}>{format === "excel" ? "Export Excel" : "Save PDF"}</button>)}
                   </div>
