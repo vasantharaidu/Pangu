@@ -92,6 +92,7 @@ type Expense = {
 type Settlement = { id: string; groupId?: string; cycleId: string; fromMemberId: string; toMemberId: string; expectedAmountPaise?: number; actualPaidPaise?: number; variancePaise?: number; varianceType?: string; status: string; paymentMethod?: string; upiId?: string; upiTxnId?: string; note?: string; initiatedBy?: string; confirmedBy?: string; };
 
 type LedgerAdjustment = { id: string; cycleId: string; originalCycleId?: string; type?: string; amountPaise?: number; memberDeltasPaise?: Record<string, number | string>; idempotencyKey?: string; reason?: string; };
+type AuditLog = { id: string; cycleId: string; actionType: string; targetId: string; targetLabel: string; actorId: string; actorName: string; reason: string; beforeState?: Record<string, string>; afterState?: Record<string, string>; timestamp?: { toMillis?: () => number } | null; };
 
 type Reminder = {
   key: string;
@@ -289,6 +290,7 @@ export default function App() {
   const [selectedGroupId, setSelectedGroupId] = useState<string | null>(null);
     const [settlements, setSettlements] = useState<Settlement[]>([]);
   const [adjustments, setAdjustments] = useState<LedgerAdjustment[]>([]);
+  const [auditLogs, setAuditLogs] = useState<AuditLog[]>([]);
 const [expenses, setExpenses] = useState<Expense[]>([]);
   const [expensesLoading, setExpensesLoading] = useState(false);
   const [error, setError] = useState("");
@@ -703,7 +705,7 @@ const [expenses, setExpenses] = useState<Expense[]>([]);
 
   useEffect(() => {
     if (!db || !selectedGroup) {
-      setSettlements([]); setAdjustments([]);
+      setSettlements([]); setAdjustments([]); setAuditLogs([]);
       return;
     }
     const stopSettlements = onSnapshot(collection(db, "groups", selectedGroup.id, "settlements"), (snapshot) => {
@@ -712,7 +714,11 @@ const [expenses, setExpenses] = useState<Expense[]>([]);
     const stopAdjustments = onSnapshot(collection(db, "groups", selectedGroup.id, "adjustments"), (snapshot) => {
       setAdjustments(snapshot.docs.map((item) => ({ id: item.id, ...item.data() } as LedgerAdjustment)));
     }, (err) => setError(err.message || "Unable to load ledger adjustments for reports."));
-    return () => { stopSettlements(); stopAdjustments(); };
+    const stopAudit = onSnapshot(collection(db, "groups", selectedGroup.id, "audit_logs"), (snapshot) => {
+      setAuditLogs(snapshot.docs.map((item) => ({ id: item.id, ...item.data() } as AuditLog))
+        .sort((a, b) => (b.timestamp?.toMillis?.() || 0) - (a.timestamp?.toMillis?.() || 0)));
+    }, (err) => setError(err.message || "Unable to load group activity history."));
+    return () => { stopSettlements(); stopAdjustments(); stopAudit(); };
   }, [selectedGroup?.id]);
 
   const reminders = useMemo(
@@ -1153,6 +1159,14 @@ const [expenses, setExpenses] = useState<Expense[]>([]);
                 })}
               </div>
             }
+              <section className="audit-trail-section">
+                <div className="section-heading compact"><div><p className="eyebrow">IMMUTABLE HISTORY</p><h3>Activity log</h3></div><span className="count-pill">{auditLogs.length}</span></div>
+                {auditLogs.length === 0 ? <p className="muted">Expense and settlement changes will appear here.</p> : <div className="audit-trail-list">{auditLogs.slice(0, 40).map(log => {
+                  const labels: Record<string, string> = { EXPENSE_CREATED: "Expense added", EXPENSE_CORRECTED: "Expense corrected", EXPENSE_DELETED: "Expense removed", SETTLEMENT_INITIATED: "Settlement initiated", SETTLEMENT_CONFIRMED: "Settlement confirmed", SETTLEMENT_UPDATED: "Settlement corrected", MONTHLY_ROLLOVER: "Monthly rollover" };
+                  const date = log.timestamp?.toMillis ? new Date(log.timestamp.toMillis()) : null;
+                  return <article className="audit-trail-item" key={log.id}><span className="audit-trail-dot" /><div><strong>{labels[log.actionType] || log.actionType.replaceAll("_", " ")}</strong><small>{log.targetLabel} · {log.actorName}{date ? " · " + date.toLocaleString("en-IN") : ""}</small>{log.reason && <p>{log.reason}</p>}</div></article>;
+                })}</div>}
+              </section>
             </div>}
             {groupTab === "members" && <div className="member-directory">{readMembers(selectedGroup).map((member) => <article className="member-card glass" key={member.memberId}><span className="avatar">{initials(member.name)}</span><div><strong>{member.name}</strong><small>{member.active === false ? "Inactive member" : "Active member"}</small><small>{member.email || "No email recorded"}</small></div></article>)}</div>}
             {groupTab === "chat" && <div className="empty-card group-placeholder"><MessageCircle size={25}/><strong>Group chat</strong><span>Web chat is planned for a later PWA update.</span></div>}
