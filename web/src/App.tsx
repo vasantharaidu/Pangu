@@ -904,6 +904,17 @@ const [expenses, setExpenses] = useState<Expense[]>([]);
               const confirmedSettlementTotal = Object.values(settlementPaid).reduce<number>((sum, value) => sum + value, 0);
               const totalAdjustments = currentAdjustments.reduce((sum, item) =>
                 sum + Object.values(item.memberDeltasPaise || {}).reduce<number>((s, value) => s + Math.abs(toPaise(value)), 0) / 2, 0);
+              const adjustmentKeys = adjustments.map((item) => (item.idempotencyKey || "").trim()).filter(Boolean);
+              const adjustmentKeysValid = adjustmentKeys.length === adjustments.length &&
+                new Set(adjustmentKeys).size === adjustmentKeys.length;
+              const adjustmentEntriesValid = currentAdjustments.every((item) => {
+                const deltas = Object.values(item.memberDeltasPaise || {}).map(toPaise);
+                return deltas.length > 0 && deltas.reduce((sum, value) => sum + value, 0) === 0;
+              });
+              const expenseSplitsValid = currentExpenses.every((item) =>
+                Object.values(item.splitsPaise || {}).map(toPaise).reduce((sum, value) => sum + value, 0) === toPaise(item.amountPaise));
+              const zeroSumVerified = openingSum === 0 && closingSum === 0 &&
+                adjustmentKeysValid && adjustmentEntriesValid && expenseSplitsValid;
               const fmt = (value: number) => money(value);
               const maxAbs = Math.max(1, ...byMember.map((m) => Math.abs(m.balance)));
               return (
@@ -938,7 +949,7 @@ const [expenses, setExpenses] = useState<Expense[]>([]);
                     )}
                   </section>
                   <section className="report-section">
-                    <h3>Member Net Positions ({closingSum === 0 ? "Zero-Sum Verified" : "Zero-Sum Check Failed"})</h3>
+                    <h3>Member Net Positions ({zeroSumVerified ? "Zero-Sum Verified" : "Zero-Sum Check Failed"})</h3>
                     {byMember.map((member) => <div className="report-net-row" key={member.memberId}>
                       <div className="report-bar-label"><span>{member.name}</span><b className={member.balance > 0 ? "positive" : member.balance < 0 ? "negative" : ""}>{member.balance > 0 ? "+" : ""}{fmt(member.balance)}</b></div>
                       <div className="report-bar-track"><span className={member.balance < 0 ? "negative-bar" : ""} style={{ width: Math.max(member.balance === 0 ? 0 : 3, Math.abs(member.balance) / maxAbs * 100) + "%" }} /></div>
