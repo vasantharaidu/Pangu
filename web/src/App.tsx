@@ -318,7 +318,7 @@ function exportGroupReport(format: "excel" | "pdf", groupName: string, cycle: st
     let y = margin;
     const write = (value: string, size = 8, bold = false) => {
       pdf.setFont("helvetica", bold ? "bold" : "normal"); pdf.setFontSize(size);
-      const safeValue = String(value || "-").replace(/[^\\x20-\\x7E\\xA0-\\xFF]/g, "?");
+      const safeValue = String(value || "-").replace(/[^\x20-\x7E\xA0-\xFF]/g, "?");
       for (const line of pdf.splitTextToSize(safeValue, pageWidth - margin * 2)) {
         if (y > pageHeight - margin) { pdf.addPage(); y = margin; }
         pdf.text(line, margin, y); y += size + 4;
