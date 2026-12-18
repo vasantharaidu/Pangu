@@ -392,6 +392,7 @@ const [expenses, setExpenses] = useState<Expense[]>([]);
   const [settlementDraft, setSettlementDraft] = useState<{ from: string; to: string; expected: number; upiId: string } | null>(null);
   const [settlementAmount, setSettlementAmount] = useState("");
   const [settlementTxnId, setSettlementTxnId] = useState("");
+  const [settlementPaymentMethod, setSettlementPaymentMethod] = useState<"UPI" | "MANUAL">("MANUAL");
   const [settlementNote, setSettlementNote] = useState("");
   const [settlementSaving, setSettlementSaving] = useState(false);
   const [settlementMessage, setSettlementMessage] = useState("");
@@ -529,7 +530,15 @@ const [expenses, setExpenses] = useState<Expense[]>([]);
     const expected = settlementDraft.expected;
     const txn = settlementTxnId.trim();
     if (!Number.isSafeInteger(amountPaise) || amountPaise <= 0) { setSettlementMessage("Enter a valid payment amount."); return; }
-    if (txn.length < 4 || txn.length > 120) { setSettlementMessage("Transaction reference must be 4–120 characters."); return; }
+    if (launchUpi) {
+      if (!settlementDraft.upiId.trim()) { setSettlementMessage("Enter the receiver UPI ID before opening the UPI app."); return; }
+      setSettlementPaymentMethod("UPI");
+      const params = new URLSearchParams({ pa: settlementDraft.upiId.trim(), pn: readMembers(selectedGroup).find(m => m.memberId === settlementDraft.to)?.name || "Pangu member", am: (amountPaise / 100).toFixed(2), cu: "INR", tr: txn || ("PGU" + Date.now().toString().slice(-9)), tn: settlementNote.trim() || ("Pangu settlement · " + selectedGroup.name) });
+      setSettlementMessage("UPI app opened. Complete the payment, return here, enter the bank UTR/reference, then record it for receiver confirmation.");
+      window.location.href = "upi://pay?" + params.toString();
+      return;
+    }
+    if (txn.length < 4 || txn.length > 120) { setSettlementMessage("Enter the UPI bank UTR/reference (4–120 characters) before recording the payment."); return; }
     if (settlements.some(item => item.upiTxnId?.trim().toLowerCase() === txn.toLowerCase())) { setSettlementMessage("This transaction reference is already recorded in this group."); return; }
     const variance = amountPaise - expected;
     const varianceType = variance === 0 ? "EXACT" : variance < 0 ? "DEFICIT" : "EXCESS";
@@ -563,7 +572,7 @@ const [expenses, setExpenses] = useState<Expense[]>([]);
           fromMemberId: settlementDraft.from, toMemberId: settlementDraft.to,
           expectedAmountPaise: expected, actualPaidPaise: amountPaise,
           variancePaise: variance, varianceType, status: "PENDING_CONFIRMATION",
-          paymentMethod: launchUpi ? "UPI" : "MANUAL", upiId: settlementDraft.upiId,
+          paymentMethod: settlementPaymentMethod, upiId: settlementDraft.upiId,
           upiTxnId: txn, note: settlementNote.trim().slice(0, 240),
           initiatedBy: user.uid, memberUids,
           createdAt: serverTimestamp(), updatedAt: serverTimestamp(),
@@ -586,11 +595,7 @@ const [expenses, setExpenses] = useState<Expense[]>([]);
           memberUids, createdAt: serverTimestamp(),
         });
       });
-      if (launchUpi && settlementDraft.upiId) {
-        const params = new URLSearchParams({ pa: settlementDraft.upiId, pn: receiver.name, am: (amountPaise / 100).toFixed(2), cu: "INR", tr: txn, tn: settlementNote.trim() || ("Pangu settlement · " + selectedGroup.name) });
-        window.location.href = "upi://pay?" + params.toString();
-      }
-      setSettlementMessage("Settlement recorded as PENDING_CONFIRMATION. The receiver must confirm receipt before balances change.");
+            setSettlementMessage("Settlement recorded as PENDING_CONFIRMATION. The receiver must confirm receipt before balances change.");
       setSettlementDraft(null);
     } catch (err) {
       setSettlementMessage(err instanceof Error ? err.message : "Unable to record settlement.");
@@ -1648,7 +1653,7 @@ const [expenses, setExpenses] = useState<Expense[]>([]);
                     </div>
                     <div className="report-table-wrap"><table className="report-table">
                       <thead><tr><th>Member</th><th>Opening</th><th>Paid</th><th>Share</th><th>Settlements paid</th><th>Settlements received</th><th>Adjustments</th><th>Closing</th><th>Settlement / Reminder</th></tr></thead>
-                      <tbody>{byMember.map((member) => <tr key={member.memberId}><td>{member.name}</td><td>{fmt(member.opening)}</td><td>{fmt(member.paid)}</td><td>{fmt(member.share)}</td><td>{fmt(member.settlementsPaid)}</td><td>{fmt(member.settlementsReceived)}</td><td>{fmt(member.adjustment)}</td><td className={member.balance > 0 ? "positive" : member.balance < 0 ? "negative" : ""}>{fmt(member.balance)}</td><td>{member.balance < 0 ? <div className="report-row-actions"><button className="secondary-button" onClick={() => { const receiver = byMember.filter(row => row.balance > 0).sort((a,b) => b.balance-a.balance)[0]; if (!receiver) { setSettlementMessage("No member currently has a receivable balance."); return; } const amount = Math.min(Math.abs(member.balance), receiver.balance); setSettlementDraft({ from: member.memberId, to: receiver.memberId, expected: amount, upiId: members.find(m => m.memberId === receiver.memberId)?.upiId || "" }); setSettlementAmount((amount / 100).toFixed(2)); setSettlementTxnId("PGU" + Date.now().toString().slice(-9)); setSettlementNote("Pangu settlement · " + selectedGroup.name); setSettlementMessage(""); }}>Pay / Record</button><button className="secondary-button" onClick={() => { void shareOutstandingReminder(member); }}>Reminder</button></div> : "—"}</td></tr>)}</tbody>
+                      <tbody>{byMember.map((member) => <tr key={member.memberId}><td>{member.name}</td><td>{fmt(member.opening)}</td><td>{fmt(member.paid)}</td><td>{fmt(member.share)}</td><td>{fmt(member.settlementsPaid)}</td><td>{fmt(member.settlementsReceived)}</td><td>{fmt(member.adjustment)}</td><td className={member.balance > 0 ? "positive" : member.balance < 0 ? "negative" : ""}>{fmt(member.balance)}</td><td>{member.balance < 0 ? <div className="report-row-actions"><button className="secondary-button" onClick={() => { const receiver = byMember.filter(row => row.balance > 0).sort((a,b) => b.balance-a.balance)[0]; if (!receiver) { setSettlementMessage("No member currently has a receivable balance."); return; } const amount = Math.min(Math.abs(member.balance), receiver.balance); setSettlementDraft({ from: member.memberId, to: receiver.memberId, expected: amount, upiId: members.find(m => m.memberId === receiver.memberId)?.upiId || "" }); setSettlementAmount((amount / 100).toFixed(2)); setSettlementTxnId(""); setSettlementPaymentMethod("MANUAL"); setSettlementNote("Pangu settlement · " + selectedGroup.name); setSettlementMessage(""); }}>Pay / Record</button><button className="secondary-button" onClick={() => { void shareOutstandingReminder(member); }}>Reminder</button></div> : "—"}</td></tr>)}</tbody>
                     </table></div>
                   </section>
                   <section className="report-section">
@@ -1658,7 +1663,7 @@ const [expenses, setExpenses] = useState<Expense[]>([]);
                     {settlementMessage && <p className="profile-save-message" role="status">{settlementMessage}</p>}
                     {createPortal(<>
 {correctionDraft && <div className="settlement-modal-backdrop" role="presentation"><section className="settlement-modal glass" role="dialog" aria-modal="true" aria-label="Correct confirmed settlement"><button className="modal-close" type="button" onClick={() => setCorrectionDraft(null)}>×</button><p className="eyebrow">APPEND-ONLY CORRECTION</p><h3>Correct confirmed settlement</h3><p className="muted">Original: {fmt(correctionDraft.actualPaidPaise || 0)} · {cycleLabel(correctionDraft.cycleId)}</p><label className="profile-field"><span>Correct paid amount (₹)</span><input inputMode="decimal" value={correctionAmount} onChange={e => setCorrectionAmount(e.target.value)} /></label><label className="profile-field"><span>Reason for correction</span><input value={correctionReason} onChange={e => setCorrectionReason(e.target.value)} maxLength={300} placeholder="Explain the adjustment" /></label><p className="tiny-note">The confirmed settlement is never overwritten. Pangu posts the difference as a separate, zero-sum adjustment. Closed-month corrections post to the active month.</p><div className="settlement-modal-actions"><button className="secondary-button" onClick={() => setCorrectionDraft(null)}>Cancel</button><button className="primary-button" disabled={correctionSaving} onClick={() => { void saveSettlementCorrection(); }}>{correctionSaving ? "Saving…" : "Post correction"}</button></div></section></div>}
-                                    {settlementDraft && <div className="settlement-modal-backdrop" role="presentation"><section className="settlement-modal glass" role="dialog" aria-modal="true" aria-label="Record settlement"><button className="modal-close" type="button" onClick={() => setSettlementDraft(null)}>×</button><p className="eyebrow">PANGU SETTLEMENT</p><h3>{members.find(m => m.memberId === settlementDraft.from)?.name} → {members.find(m => m.memberId === settlementDraft.to)?.name}</h3><p className="muted">Expected debt: {fmt(settlementDraft.expected)}. Partial and excess payments are supported.</p><label className="profile-field"><span>Actual amount paid (₹)</span><input inputMode="decimal" value={settlementAmount} onChange={e => setSettlementAmount(e.target.value)} /></label><label className="profile-field"><span>Receiver UPI ID</span><input value={settlementDraft.upiId} onChange={e => setSettlementDraft({...settlementDraft,upiId:e.target.value})} placeholder="name@bank" /></label><label className="profile-field"><span>Unique transaction reference</span><input value={settlementTxnId} onChange={e => setSettlementTxnId(e.target.value)} maxLength={120} /></label><label className="profile-field"><span>Note</span><input value={settlementNote} onChange={e => setSettlementNote(e.target.value)} maxLength={240} /></label><p className="tiny-note">Opening UPI does not prove payment. Pangu records it as pending; balances update only after the receiver confirms.</p><div className="settlement-modal-actions"><button className="secondary-button" disabled={settlementSaving || !settlementDraft.upiId} onClick={() => { void submitSettlement(true); }}>Pay via UPI · Pending</button><button className="primary-button" disabled={settlementSaving} onClick={() => { void submitSettlement(false); }}>Record manual pending</button></div></section></div>}
+                                    {settlementDraft && <div className="settlement-modal-backdrop" role="presentation"><section className="settlement-modal glass" role="dialog" aria-modal="true" aria-label="Record settlement"><button className="modal-close" type="button" onClick={() => setSettlementDraft(null)}>×</button><p className="eyebrow">PANGU SETTLEMENT</p><h3>{members.find(m => m.memberId === settlementDraft.from)?.name} → {members.find(m => m.memberId === settlementDraft.to)?.name}</h3><p className="muted">Expected debt: {fmt(settlementDraft.expected)}. Partial and excess payments are supported.</p><label className="profile-field"><span>Actual amount paid (₹)</span><input inputMode="decimal" value={settlementAmount} onChange={e => setSettlementAmount(e.target.value)} /></label><label className="profile-field"><span>Receiver UPI ID</span><input value={settlementDraft.upiId} onChange={e => setSettlementDraft({...settlementDraft,upiId:e.target.value})} placeholder="name@bank" /></label><label className="profile-field"><span>UPI bank UTR / transaction reference</span><input value={settlementTxnId} onChange={e => setSettlementTxnId(e.target.value)} maxLength={120} placeholder="Enter after payment (e.g. 4-digit+ UTR)" /></label><label className="profile-field"><span>Note</span><input value={settlementNote} onChange={e => setSettlementNote(e.target.value)} maxLength={240} /></label><p className="tiny-note">First open UPI and complete payment. Return here and enter the bank UTR before recording. Pangu never treats opening a UPI app as proof of payment; the receiver must confirm before balances change.</p><div className="settlement-modal-actions"><button className="secondary-button" disabled={settlementSaving || !settlementDraft.upiId} onClick={() => { void submitSettlement(true); }}>Open UPI app</button><button className="primary-button" disabled={settlementSaving || settlementTxnId.trim().length < 4} onClick={() => { void submitSettlement(false); }}>Record payment for confirmation</button></div></section></div>}
                                     
                     </>, document.body)}
                   </section>
