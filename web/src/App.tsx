@@ -1685,7 +1685,30 @@ const [expenses, setExpenses] = useState<Expense[]>([]);
                         }
                       } catch (err) {
                         if (err instanceof Error && err.name === "AbortError") return;
-                        setError(err instanceof Error ? err.message : "Unable to prepare the email report.");
+                        const message = err instanceof Error ? err.message : String(err || "");
+                        const isSharePermissionError = /permission denied|not allowed|notallowederror|securityerror/i.test(message) ||
+                          (err instanceof DOMException && (err.name === "NotAllowedError" || err.name === "SecurityError"));
+                        if (isSharePermissionError) {
+                          try {
+                            const fallbackBlob = exportGroupReport("excel", selectedGroup.name, cycle, byMember, byCategory, currentExpenses,
+                              Object.fromEntries(members.map(member => [member.memberId, member.name])), currentSettlements, currentAdjustments, false) as Blob;
+                            const safeGroup = selectedGroup.name.replace(/[^a-z0-9-_]+/gi, "-");
+                            const fileName = "Pangu-" + safeGroup + "-" + cycle + ".xlsx";
+                            const downloadUrl = URL.createObjectURL(fallbackBlob);
+                            const link = document.createElement("a");
+                            link.href = downloadUrl;
+                            link.download = fileName;
+                            link.click();
+                            window.setTimeout(() => URL.revokeObjectURL(downloadUrl), 1000);
+                            window.location.href = "mailto:?subject=" + encodeURIComponent(subject) + "&body=" +
+                              encodeURIComponent(body + "\\n\\nThe Excel report was downloaded. Please attach " + fileName + " before sending.");
+                            return;
+                          } catch (fallbackError) {
+                            setError(fallbackError instanceof Error ? fallbackError.message : "Unable to download the report.");
+                            return;
+                          }
+                        }
+                        setError(message || "Unable to prepare the email report.");
                       }
                     }}>Email report</button>
                     {(["excel", "pdf"] as const).map(format => <button key={format} className="secondary-button" onClick={() => {
