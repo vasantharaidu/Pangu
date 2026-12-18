@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import * as XLSX from "xlsx";
+import { jsPDF } from "jspdf";
 import {
   GoogleAuthProvider,
   browserLocalPersistence,
@@ -219,7 +220,7 @@ function reportEscape(value: unknown) {
 function exportGroupReport(format: "excel" | "pdf", groupName: string, cycle: string,
   members: Array<{ name: string; paid: number; share: number; balance: number }>,
   categories: Array<[string, number]>, items: Expense[], memberNames: Record<string, string> = {},
-  settlements: Settlement[] = [], adjustments: LedgerAdjustment[] = [], downloadExcel = true): Blob | void {
+  settlements: Settlement[] = [], adjustments: LedgerAdjustment[] = [], downloadExcel = true, auditLogs: AuditLog[] = []): Blob | void {
   const esc = reportEscape;
   const amount = (n: number) => (Number(n || 0) / 100).toFixed(2);
   const table = (headers: string[], rows: unknown[][]) => "<table><thead><tr>" +
@@ -250,7 +251,11 @@ function exportGroupReport(format: "excel" | "pdf", groupName: string, cycle: st
     "<h2>Categories</h2>" +
     table(["Category", "Amount (INR)"], categories.map(([name, n]) => [name, amount(n)])) +
     "<h2>Expenses</h2>" + table(["Original date", "Accounting month", "Expense", "Category", "Amount (INR)", "Payer", "Individual shares", "Split type", "Notes"],
-      expenseRows.map(e => [e["Original expense date"], e["Accounting month"], e.Expense, e.Category, e["Amount (INR)"], e.Payer, e["Individual shares"], e["Split type"], e.Notes]));
+      expenseRows.map(e => [e["Original expense date"], e["Accounting month"], e.Expense, e.Category, e["Amount (INR)"], e.Payer, e["Individual shares"], e["Split type"], e.Notes])) +
+    "<h2>Activity history</h2>" + table(["Date", "Action", "Member", "Details"], auditLogs.map(log => [
+      log.timestamp?.toDate ? log.timestamp.toDate().toLocaleString("en-IN") : "", log.actionType || "",
+      log.actorName || "", log.reason || log.targetLabel || ""
+    ]));
   const html = '<!doctype html><html><head><meta charset="utf-8"><title>Pangu report</title><style>body{font-family:Arial,sans-serif;color:#172334;padding:20px}table{border-collapse:collapse;width:100%;margin-bottom:18px}th,td{border:1px solid #aab6c3;padding:8px;text-align:left}th{background:#dbeafe;color:#17375e}h2{font-size:18px}thead{display:table-header-group}tr{break-inside:avoid}@media print{body{padding:0}}</style></head><body>' + body + '</body></html>';
   if (format === "excel") {
     const workbook = XLSX.utils.book_new();
@@ -276,6 +281,11 @@ function exportGroupReport(format: "excel" | "pdf", groupName: string, cycle: st
       "To": memberNames[s.toMemberId] || s.toMemberId, "Expected (INR)": amount(s.expectedAmountPaise || 0),
       "Actual paid (INR)": amount(s.actualPaidPaise || 0), "Status": s.status, "UPI transaction ID": s.upiTxnId || "",
     })));
+    const activitySheet = XLSX.utils.json_to_sheet(auditLogs.map(log => ({
+      "Date": log.timestamp?.toDate ? log.timestamp.toDate().toLocaleString("en-IN") : "",
+      "Action": log.actionType || "", "Member": log.actorName || "",
+      "Details": log.reason || log.targetLabel || "", "Cycle": log.cycleId || "",
+    })));
     const adjustmentSheet = XLSX.utils.json_to_sheet(adjustments.map(a => ({
       "Accounting month": a.cycleId, "Original month": a.originalCycleId || "", "Type": a.type || "",
       "Amount (INR)": amount(a.amountPaise || 0), "Reason": a.reason || "",
@@ -291,6 +301,7 @@ function exportGroupReport(format: "excel" | "pdf", groupName: string, cycle: st
     XLSX.utils.book_append_sheet(workbook, expenseSheet, "Expenses");
     XLSX.utils.book_append_sheet(workbook, settlementSheet, "Settlements");
     XLSX.utils.book_append_sheet(workbook, adjustmentSheet, "Adjustments");
+    XLSX.utils.book_append_sheet(workbook, activitySheet, "Activity");
     const fileName = "Pangu-" + groupName.replace(/[^a-z0-9-_]+/gi, "-") + "-" + cycle + ".xlsx";
     const workbookBytes = XLSX.write(workbook, { bookType: "xlsx", type: "array", compression: true }) as ArrayBuffer;
     const reportBlob = new Blob([workbookBytes], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" });
@@ -302,9 +313,33 @@ function exportGroupReport(format: "excel" | "pdf", groupName: string, cycle: st
     downloadLink.click();
     window.setTimeout(() => URL.revokeObjectURL(downloadUrl), 1000);
   } else {
-    const win = window.open("", "_blank");
-    if (!win) throw new Error("Allow pop-ups to open the PDF print preview.");
-    win.document.open(); win.document.write(html); win.document.close(); win.focus(); win.print();
+    const pdf = new jsPDF({ orientation: "landscape", unit: "pt", format: "a4" });
+    const pageWidth = pdf.internal.pageSize.getWidth(), pageHeight = pdf.internal.pageSize.getHeight(), margin = 36;
+    let y = margin;
+    const write = (value: string, size = 8, bold = false) => {
+      pdf.setFont("helvetica", bold ? "bold" : "normal"); pdf.setFontSize(size);
+      for (const line of pdf.splitTextToSize(String(value || "-"), pageWidth - margin * 2)) {
+        if (y > pageHeight - margin) { pdf.addPage(); y = margin; }
+        pdf.text(line, margin, y); y += size + 4;
+      }
+    };
+    const section = (name: string, headers: string[], rows: unknown[][]) => {
+      y += 8; write(name, 12, true); write(headers.join(" | "), 7, true);
+      rows.forEach(row => write(row.map(v => String(v ?? "")).join(" | "), 7));
+    };
+    write(groupName + " — Pangu Group Report", 18, true);
+    write("Accounting month: " + cycle + "    Generated: " + new Date().toLocaleString("en-IN"), 9);
+    write("Total spending: INR " + amount(items.reduce((sum, item) => sum + (Number(item.amountPaise) || 0), 0)) + "    Expenses: " + items.length, 9, true);
+    section("Member balances — positive = owed to member; negative = member owes", ["Member","Opening","Paid","Share","Settlements paid","Settlements received","Adjustments","Closing","Position"],
+      members.map(m => { const row = m as typeof m & { opening?:number; settlementsPaid?:number; settlementsReceived?:number; adjustment?:number }; return [m.name,amount(row.opening||0),amount(m.paid),amount(m.share),amount(row.settlementsPaid||0),amount(row.settlementsReceived||0),amount(row.adjustment||0),amount(m.balance),m.balance>0?"Owed":m.balance<0?"Owes":"Settled"]; }));
+    section("Categories", ["Category","INR"], categories.map(([name,value]) => [name,amount(value)]));
+    section("Expenses and individual shares", ["Date","Month","Expense","Category","INR","Payer","Shares","Split","Notes"],
+      expenseRows.map(e => [e["Original expense date"],e["Accounting month"],e.Expense,e.Category,e["Amount (INR)"],e.Payer,e["Individual shares"],e["Split type"],e.Notes]));
+    section("Settlements — confirmed and pending", ["Month","From","To","Expected","Paid","Status","UPI reference"],
+      settlements.map(s => [s.cycleId,memberNames[s.fromMemberId]||s.fromMemberId,memberNames[s.toMemberId]||s.toMemberId,amount(s.expectedAmountPaise||0),amount(s.actualPaidPaise||0),s.status,s.upiTxnId||""]));
+    section("Adjustments", ["Month","Original month","Type","INR","Reason"], adjustments.map(a => [a.cycleId,a.originalCycleId||"",a.type||"",amount(a.amountPaise||0),a.reason||""]));
+    section("Activity history", ["Date","Action","Member","Details"], auditLogs.map(log => [log.timestamp?.toDate ? log.timestamp.toDate().toLocaleString("en-IN") : "",log.actionType||"",log.actorName||"",log.reason||log.targetLabel||""]));
+    return pdf.output("blob") as Blob;
   }
 }
 
@@ -1666,22 +1701,27 @@ const [expenses, setExpenses] = useState<Expense[]>([]);
                       const memberSummary = byMember.map(member => member.name + ": " + (member.balance >= 0 ? "Receivable " : "Payable ") + money(Math.abs(member.balance))).join("\n");
                       const body = ["Pangu group report", "Group: " + selectedGroup.name, "Accounting month: " + cycle, "Total spending: " + money(total), "", "Category summary", categorySummary, "", "Member balances", memberSummary].join("\n");
                       try {
-                        const reportBlob = exportGroupReport("excel", selectedGroup.name, cycle, byMember, byCategory, currentExpenses,
-                          Object.fromEntries(members.map(member => [member.memberId, member.name])), currentSettlements, currentAdjustments, false) as Blob;
+                        const names = Object.fromEntries(members.map(member => [member.memberId, member.name]));
+                        const excelBlob = exportGroupReport("excel", selectedGroup.name, cycle, byMember, byCategory, currentExpenses, names, settlementHistory, currentAdjustments, false, auditLogs) as Blob;
+                        const pdfBlob = exportGroupReport("pdf", selectedGroup.name, cycle, byMember, byCategory, currentExpenses, names, settlementHistory, currentAdjustments, false, auditLogs) as Blob;
                         const safeGroup = selectedGroup.name.replace(/[^a-z0-9-_]+/gi, "-");
-                        const fileName = "Pangu-" + safeGroup + "-" + cycle + ".xlsx";
-                        const reportFile = new File([reportBlob], fileName, { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" });
-                        if (navigator.share && navigator.canShare?.({ files: [reportFile] })) {
-                          await navigator.share({ files: [reportFile], title: subject, text: body });
+                        const excelName = "Pangu-" + safeGroup + "-" + cycle + ".xlsx";
+                        const pdfName = "Pangu-" + safeGroup + "-" + cycle + ".pdf";
+                        const files = [
+                          new File([excelBlob], excelName, { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" }),
+                          new File([pdfBlob], pdfName, { type: "application/pdf" }),
+                        ];
+                        if (navigator.share && navigator.canShare?.({ files })) {
+                          await navigator.share({ files, title: subject, text: body });
                         } else {
-                          const downloadUrl = URL.createObjectURL(reportBlob);
-                          const link = document.createElement("a");
-                          link.href = downloadUrl;
-                          link.download = fileName;
-                          link.click();
-                          window.setTimeout(() => URL.revokeObjectURL(downloadUrl), 1000);
+                          files.forEach(file => {
+                            const url = URL.createObjectURL(file); const link = document.createElement("a");
+                            link.href = url; link.download = file.name; link.click();
+                            window.setTimeout(() => URL.revokeObjectURL(url), 1500);
+                          });
                           window.location.href = "mailto:?subject=" + encodeURIComponent(subject) + "&body=" +
-                            encodeURIComponent(body + "\n\nThe Excel report was downloaded. Please attach " + fileName + " before sending.");
+                            encodeURIComponent(body + "\n\nBoth reports were downloaded. Please attach " + excelName + " and " + pdfName + " before sending.");
+                        }
                         }
                       } catch (err) {
                         if (err instanceof Error && err.name === "AbortError") return;
@@ -1712,7 +1752,7 @@ const [expenses, setExpenses] = useState<Expense[]>([]);
                       }
                     }}>Email report</button>
                     {(["excel", "pdf"] as const).map(format => <button key={format} className="secondary-button" onClick={() => {
-                      try { exportGroupReport(format, selectedGroup.name, cycle, byMember, byCategory, currentExpenses, Object.fromEntries(members.map(member => [member.memberId, member.name])), currentSettlements, currentAdjustments); }
+                      try { exportGroupReport(format, selectedGroup.name, cycle, byMember, byCategory, currentExpenses, Object.fromEntries(members.map(member => [member.memberId, member.name])), settlementHistory, currentAdjustments, true, auditLogs); }
                       catch (err) { setError(err instanceof Error ? err.message : "Report export failed."); }
                     }}>{format === "excel" ? "Export Excel" : "Save PDF"}</button>)}
                   </div>
