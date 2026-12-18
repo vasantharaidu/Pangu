@@ -302,6 +302,13 @@ export default function App() {
   const [chatMessages, setChatMessages] = useState<GroupMessage[]>([]);
   const [chatDraft, setChatDraft] = useState("");
   const [chatSending, setChatSending] = useState(false);
+  const [memberDraft, setMemberDraft] = useState<Member | null>(null);
+  const [memberEditName, setMemberEditName] = useState("");
+  const [memberEditEmail, setMemberEditEmail] = useState("");
+  const [memberEditPhone, setMemberEditPhone] = useState("");
+  const [memberEditUpi, setMemberEditUpi] = useState("");
+  const [memberSaving, setMemberSaving] = useState(false);
+  const [memberMessage, setMemberMessage] = useState("");
 const [expenses, setExpenses] = useState<Expense[]>([]);
   const [expensesLoading, setExpensesLoading] = useState(false);
   const [error, setError] = useState("");
@@ -625,6 +632,39 @@ const [expenses, setExpenses] = useState<Expense[]>([]);
     } catch (err) {
       setSettlementMessage(err instanceof Error ? err.message : "Unable to confirm settlement.");
     }
+  }
+
+  async function saveGroupMemberDetails() {
+    if (!db || !user || !selectedGroup || !memberDraft) return;
+    const name = memberEditName.trim();
+    const email = memberEditEmail.trim().toLowerCase();
+    const phone = memberEditPhone.trim();
+    const upiId = memberEditUpi.trim();
+    if (!name || name.length > 80) { setMemberMessage("Enter a member name (up to 80 characters)."); return; }
+    if (email && !/^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(email)) { setMemberMessage("Enter a valid email address."); return; }
+    if (phone && !/^[+0-9 ()-]{7,20}$/.test(phone)) { setMemberMessage("Enter a valid mobile number."); return; }
+    if (upiId && !/^[a-zA-Z0-9._-]{2,256}@[a-zA-Z0-9.-]{2,64}$/.test(upiId)) { setMemberMessage("Enter a valid UPI ID."); return; }
+    setMemberSaving(true); setMemberMessage("");
+    try {
+      const groupRef = doc(db, "groups", selectedGroup.id);
+      await runTransaction(db, async transaction => {
+        const snapshot = await transaction.get(groupRef);
+        if (!snapshot.exists()) throw new Error("Group not found.");
+        const data = snapshot.data() as PanguGroup;
+        const entries = Object.entries(data.members || {});
+        const match = entries.find(([key, raw]) => (raw.memberId || key) === memberDraft.memberId);
+        if (!match) throw new Error("Group member no longer exists.");
+        const [memberKey, raw] = match;
+        const updatedMembers = {
+          ...(data.members || {}),
+          [memberKey]: { ...raw, memberId: memberDraft.memberId, name, email, phone, upiId },
+        };
+        transaction.update(groupRef, { members: updatedMembers, updatedAt: serverTimestamp() });
+      });
+      setMemberDraft(null); setMemberMessage("Group member details updated.");
+    } catch (err) {
+      setMemberMessage(err instanceof Error ? err.message : "Unable to update group member.");
+    } finally { setMemberSaving(false); }
   }
 
   async function sendChatMessage() {
@@ -1244,7 +1284,7 @@ const [expenses, setExpenses] = useState<Expense[]>([]);
                 })}</div>}
               </section>
             </div>}
-            {groupTab === "members" && <div className="member-directory">{readMembers(selectedGroup).map((member) => <article className="member-card glass" key={member.memberId}><span className="avatar">{initials(member.name)}</span><div><strong>{member.name}</strong><small>{member.active === false ? "Inactive member" : "Active member"}</small><small>{member.email || "No email recorded"}</small></div></article>)}</div>}
+            {groupTab === "members" && <div className="member-directory">{readMembers(selectedGroup).map((member) => <article className="member-card glass" key={member.memberId}><span className="avatar">{initials(member.name)}</span><div><strong>{member.name}</strong><small>{member.active === false ? "Inactive member" : "Active member"}</small><small>{member.email || "No email recorded"}</small><small>{member.phone || "No mobile"} · {member.upiId || "No UPI ID"}</small></div><button className="secondary-button" onClick={() => { setMemberDraft(member); setMemberEditName(member.name); setMemberEditEmail(member.email || ""); setMemberEditPhone(member.phone || ""); setMemberEditUpi(member.upiId || ""); setMemberMessage(""); }}>Edit details</button></article>)}</div>}
             {groupTab === "chat" && <div className="group-chat-panel"><div className="section-heading compact"><div><p className="eyebrow">GROUP CONVERSATION</p><h3>Chat</h3></div><span className="count-pill">{chatMessages.length}</span></div><div className="group-chat-messages">{chatMessages.length === 0 ? <div className="empty-card"><MessageCircle size={25}/><strong>No messages yet</strong><span>Start the conversation with your group.</span></div> : chatMessages.map(message => { const own = message.senderId === user?.uid; const when = message.createdAt?.toMillis ? new Date(message.createdAt.toMillis()) : null; return <article className={own ? "group-chat-message own" : "group-chat-message"} key={message.id}><div><strong>{message.senderName || "Member"}</strong><small>{when ? when.toLocaleString("en-IN") : ""}</small></div><p>{message.body}</p></article>; })}</div><form className="group-chat-composer" onSubmit={event => { event.preventDefault(); void sendChatMessage(); }}><input value={chatDraft} onChange={event => setChatDraft(event.target.value)} maxLength={1500} placeholder="Write a message…" aria-label="Group message" /><button className="primary-button" type="submit" disabled={chatSending || !chatDraft.trim()}>{chatSending ? "Sending…" : "Send"}</button></form></div>}
 
             {groupTab === "chart" && (() => {
@@ -1406,6 +1446,7 @@ const [expenses, setExpenses] = useState<Expense[]>([]);
                     {settlements.filter(item => item.cycleId === cycle && item.status === "PENDING_CONFIRMATION").map(item => <div className="pending-settlement-row" key={item.id}><span><strong>{members.find(m => m.memberId === item.fromMemberId)?.name || item.fromMemberId} → {members.find(m => m.memberId === item.toMemberId)?.name || item.toMemberId}</strong><small>{fmt(item.actualPaidPaise || 0)} · {item.varianceType || "Pending"} · Ref {item.upiTxnId}</small></span>{members.find(m => m.memberId === item.toMemberId)?.uid === user?.uid || (Boolean(user?.email) && members.find(m => m.memberId === item.toMemberId)?.email?.toLowerCase() === user?.email?.toLowerCase()) ? <button className="secondary-button" onClick={() => { void confirmSettlementReceipt(item); }}>Confirm received</button> : <small>Awaiting receiver confirmation</small>}<button className="secondary-button" onClick={() => { void cancelPendingSettlement(item); }}>Cancel</button></div>)}
                     {settlementMessage && <p className="profile-save-message" role="status">{settlementMessage}</p>}
                   </section>
+                  {memberDraft && <div className="settlement-modal-backdrop" role="presentation"><section className="settlement-modal glass" role="dialog" aria-modal="true" aria-label="Edit group member"><button className="modal-close" type="button" onClick={() => setMemberDraft(null)}>×</button><p className="eyebrow">GROUP MEMBER</p><h3>Edit member details</h3><label className="profile-field"><span>Name</span><input value={memberEditName} onChange={e => setMemberEditName(e.target.value)} maxLength={80} /></label><label className="profile-field"><span>Email</span><input value={memberEditEmail} onChange={e => setMemberEditEmail(e.target.value)} maxLength={160} inputMode="email" /></label><label className="profile-field"><span>Mobile</span><input value={memberEditPhone} onChange={e => setMemberEditPhone(e.target.value)} maxLength={20} inputMode="tel" /></label><label className="profile-field"><span>UPI ID</span><input value={memberEditUpi} onChange={e => setMemberEditUpi(e.target.value)} maxLength={120} /></label>{memberMessage && <p className="profile-save-message" role="status">{memberMessage}</p>}<div className="settlement-modal-actions"><button className="secondary-button" onClick={() => setMemberDraft(null)}>Cancel</button><button className="primary-button" disabled={memberSaving} onClick={() => { void saveGroupMemberDetails(); }}>{memberSaving ? "Saving…" : "Save details"}</button></div></section></div>}
                   {correctionDraft && <div className="settlement-modal-backdrop" role="presentation"><section className="settlement-modal glass" role="dialog" aria-modal="true" aria-label="Correct confirmed settlement"><button className="modal-close" type="button" onClick={() => setCorrectionDraft(null)}>×</button><p className="eyebrow">APPEND-ONLY CORRECTION</p><h3>Correct confirmed settlement</h3><p className="muted">Original: {fmt(correctionDraft.actualPaidPaise || 0)} · {cycleLabel(correctionDraft.cycleId)}</p><label className="profile-field"><span>Correct paid amount (₹)</span><input inputMode="decimal" value={correctionAmount} onChange={e => setCorrectionAmount(e.target.value)} /></label><label className="profile-field"><span>Reason for correction</span><input value={correctionReason} onChange={e => setCorrectionReason(e.target.value)} maxLength={300} placeholder="Explain the adjustment" /></label><p className="tiny-note">The confirmed settlement is never overwritten. Pangu posts the difference as a separate, zero-sum adjustment. Closed-month corrections post to the active month.</p><div className="settlement-modal-actions"><button className="secondary-button" onClick={() => setCorrectionDraft(null)}>Cancel</button><button className="primary-button" disabled={correctionSaving} onClick={() => { void saveSettlementCorrection(); }}>{correctionSaving ? "Saving…" : "Post correction"}</button></div></section></div>}
                   {settlementDraft && <div className="settlement-modal-backdrop" role="presentation"><section className="settlement-modal glass" role="dialog" aria-modal="true" aria-label="Record settlement"><button className="modal-close" type="button" onClick={() => setSettlementDraft(null)}>×</button><p className="eyebrow">PANGU SETTLEMENT</p><h3>{members.find(m => m.memberId === settlementDraft.from)?.name} → {members.find(m => m.memberId === settlementDraft.to)?.name}</h3><p className="muted">Expected debt: {fmt(settlementDraft.expected)}. Partial and excess payments are supported.</p><label className="profile-field"><span>Actual amount paid (₹)</span><input inputMode="decimal" value={settlementAmount} onChange={e => setSettlementAmount(e.target.value)} /></label><label className="profile-field"><span>Receiver UPI ID</span><input value={settlementDraft.upiId} onChange={e => setSettlementDraft({...settlementDraft,upiId:e.target.value})} placeholder="name@bank" /></label><label className="profile-field"><span>Unique transaction reference</span><input value={settlementTxnId} onChange={e => setSettlementTxnId(e.target.value)} maxLength={120} /></label><label className="profile-field"><span>Note</span><input value={settlementNote} onChange={e => setSettlementNote(e.target.value)} maxLength={240} /></label><p className="tiny-note">Opening UPI does not prove payment. Pangu records it as pending; balances update only after the receiver confirms.</p><div className="settlement-modal-actions"><button className="secondary-button" disabled={settlementSaving || !settlementDraft.upiId} onClick={() => { void submitSettlement(true); }}>Pay via UPI · Pending</button><button className="primary-button" disabled={settlementSaving} onClick={() => { void submitSettlement(false); }}>Record manual pending</button></div></section></div>}
                 </div>
