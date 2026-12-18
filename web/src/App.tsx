@@ -709,7 +709,7 @@ const [expenses, setExpenses] = useState<Expense[]>([]);
     const phone = memberEditPhone.trim();
     const upiId = memberEditUpi.trim();
     if (!name || name.length > 60) { setMemberMessage("Enter a member name (up to 60 characters)."); return; }
-    if (!email || !/^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(email)) { setMemberMessage("A valid email address is required."); return; }
+    if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) { setMemberMessage("A valid email address is required."); return; }
     if (!phone || !/^[+0-9 ()-]{7,20}$/.test(phone)) { setMemberMessage("A valid mobile number is required."); return; }
     if (upiId && !/^[a-zA-Z0-9._-]{2,256}@[a-zA-Z0-9.-]{2,64}$/.test(upiId)) { setMemberMessage("Enter a valid UPI ID."); return; }
     setMemberSaving(true); setMemberMessage("");
@@ -725,7 +725,7 @@ const [expenses, setExpenses] = useState<Expense[]>([]);
         const [memberKey, raw] = match;
         if (raw.active === false) throw new Error("Removed members cannot be edited.");
         const normalizePhone = (value: string) => {
-          const digits = value.replace(/\\D/g, "");
+          const digits = value.replace(/\D/g, "");
           return digits.length === 12 && digits.startsWith("91") ? digits.slice(2) : digits;
         };
         entries.forEach(([key, existing]) => {
@@ -1539,7 +1539,7 @@ const [expenses, setExpenses] = useState<Expense[]>([]);
               async function shareOutstandingReminder(member: typeof byMember[number]) {
                 const contact = members.find((item) => item.memberId === member.memberId);
                 const message = `Hi ${member.name}, a balance of ${money(Math.abs(member.balance))} is still pending from you in the Pangu group "${reminderGroupName}" for ${cycleLabel(cycle)}. Please settle it when convenient. Thank you.`;
-                const digits = (contact?.phone || "").replace(/\\D/g, "");
+                const digits = (contact?.phone || "").replace(/\D/g, "");
                 const phone = digits.length === 10 ? "91" + digits : digits;
                 const whatsappUrl = "https://wa.me/" + phone + "?text=" + encodeURIComponent(message);
                 if (phone) {
