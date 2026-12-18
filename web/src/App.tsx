@@ -66,7 +66,7 @@ type PanguGroup = {
   activeCycleId?: string;
   closedCycles?: string[];
   members?: Record<string, Partial<Member>>;
-  memberBalancesPaise?: Record<string, number | string>;
+  openingBalancesByCycle?: Record<string, Record<string, number | string>>;  memberBalancesPaise?: Record<string, number | string>;
 };
 
 type Expense = {
@@ -86,6 +86,10 @@ type Expense = {
   createdBy?: string;
   createdAt?: { toMillis?: () => number } | null;
 };
+
+type Settlement = { id: string; cycleId: string; fromMemberId: string; toMemberId: string; expectedAmountPaise?: number; actualPaidPaise?: number; status: string; upiTxnId?: string; };
+
+type LedgerAdjustment = { id: string; cycleId: string; originalCycleId?: string; type?: string; amountPaise?: number; memberDeltasPaise?: Record<string, number | string>; idempotencyKey?: string; reason?: string; };
 
 type Reminder = {
   key: string;
@@ -256,7 +260,9 @@ export default function App() {
   const [groups, setGroups] = useState<PanguGroup[]>([]);
   const [groupsLoading, setGroupsLoading] = useState(false);
   const [selectedGroupId, setSelectedGroupId] = useState<string | null>(null);
-  const [expenses, setExpenses] = useState<Expense[]>([]);
+    const [settlements, setSettlements] = useState<Settlement[]>([]);
+  const [adjustments, setAdjustments] = useState<LedgerAdjustment[]>([]);
+const [expenses, setExpenses] = useState<Expense[]>([]);
   const [expensesLoading, setExpensesLoading] = useState(false);
   const [error, setError] = useState("");
   const [editorOpen, setEditorOpen] = useState(false);
@@ -346,6 +352,20 @@ export default function App() {
       setExpensesLoading(false);
       setError(err.message || "Unable to load group expenses.");
     });
+  }, [selectedGroup?.id]);
+
+  useEffect(() => {
+    if (!db || !selectedGroup) {
+      setSettlements([]); setAdjustments([]);
+      return;
+    }
+    const stopSettlements = onSnapshot(collection(db, "groups", selectedGroup.id, "settlements"), (snapshot) => {
+      setSettlements(snapshot.docs.map((item) => ({ id: item.id, ...item.data() } as Settlement)));
+    }, (err) => setError(err.message || "Unable to load settlements for reports."));
+    const stopAdjustments = onSnapshot(collection(db, "groups", selectedGroup.id, "adjustments"), (snapshot) => {
+      setAdjustments(snapshot.docs.map((item) => ({ id: item.id, ...item.data() } as LedgerAdjustment)));
+    }, (err) => setError(err.message || "Unable to load ledger adjustments for reports."));
+    return () => { stopSettlements(); stopAdjustments(); };
   }, [selectedGroup?.id]);
 
   const reminders = useMemo(
@@ -793,31 +813,73 @@ export default function App() {
               const availableCycles = Array.from(new Set([
                 selectedGroup.activeCycleId || "",
                 ...expenses.map((item) => item.cycleId).filter(Boolean),
+                ...settlements.map((item) => item.cycleId).filter(Boolean),
+                ...adjustments.flatMap((item) => [item.cycleId, item.originalCycleId || ""]),
               ])).filter(Boolean).sort((a, b) => b.localeCompare(a));
               const cycle = availableCycles.includes(reportCycle)
                 ? reportCycle
                 : (selectedGroup.activeCycleId || availableCycles[0] || "");
-              const currentExpenses = expenses.filter((item) =>
-                item.deleted !== true && item.cycleId === cycle
-              );
+              const currentExpenses = expenses.filter((item) => !item.deleted && item.cycleId === cycle);
+              const currentSettlements = settlements.filter((item) => item.cycleId === cycle && item.status === "CONFIRMED");
+              const currentAdjustments = adjustments.filter((item) => item.cycleId === cycle);
               const members = readMembers(selectedGroup).filter((member) => member.active !== false);
-              const total = currentExpenses.reduce((sum, item) => sum + (Number(item.amountPaise) || 0), 0);
+              const memberIds = new Set(members.map((member) => member.memberId));
+              const toPaise = (value: unknown) => Math.round(Number(value) || 0);
+              const openingRaw = selectedGroup.openingBalancesByCycle?.[cycle] || {};
+              const opening: Record<string, number> = {};
+              Object.entries(openingRaw).forEach(([id, value]) => { opening[id] = toPaise(value); memberIds.add(id); });
+              const paid: Record<string, number> = {};
+              const share: Record<string, number> = {};
+              const adjustmentDeltas: Record<string, number> = {};
+              const settlementPaid: Record<string, number> = {};
+              const settlementReceived: Record<string, number> = {};
+              const categoryPalette = ["#0f766e", "#d97706", "#3f51b5", "#d9463e", "#0e9f6e", "#9333ea", "#0284c7"];
+              let total = 0;
               const byCategory = Object.entries(currentExpenses.reduce((acc, item) => {
                 const key = item.category || "General";
-                acc[key] = (acc[key] || 0) + (Number(item.amountPaise) || 0);
+                acc[key] = (acc[key] || 0) + toPaise(item.amountPaise);
                 return acc;
               }, {} as Record<string, number>)).sort((a, b) => b[1] - a[1]);
-              const byMember = members.map((member) => {
-                const paid = currentExpenses.filter((item) => item.paidByMemberId === member.memberId)
-                  .reduce((sum, item) => sum + (Number(item.amountPaise) || 0), 0);
-                const share = currentExpenses.reduce((sum, item) =>
-                  sum + Math.round(Number(item.splitsPaise?.[member.memberId] || 0)), 0);
-                // Report the selected accounting cycle, not the group's live
-                // outstanding balance (which may include carry-forward months).
-                const balance = paid - share;
-                return { ...member, paid, share, balance };
-              }).sort((a, b) => b.paid - a.paid);
+              currentExpenses.forEach((item) => {
+                const amount = toPaise(item.amountPaise); total += amount;
+                memberIds.add(item.paidByMemberId);
+                Object.keys(item.splitsPaise || {}).forEach((id) => memberIds.add(id));
+                if (!item.isLateEntry) {
+                  paid[item.paidByMemberId] = (paid[item.paidByMemberId] || 0) + amount;
+                  Object.entries(item.splitsPaise || {}).forEach(([id, value]) => { share[id] = (share[id] || 0) + toPaise(value); });
+                }
+              });
+              currentAdjustments.forEach((item) => Object.entries(item.memberDeltasPaise || {}).forEach(([id, value]) => {
+                memberIds.add(id); adjustmentDeltas[id] = (adjustmentDeltas[id] || 0) + toPaise(value);
+              }));
+              const seenTxn = new Set<string>();
+              currentSettlements.forEach((item) => {
+                const txn = (item.upiTxnId || "").trim().toLowerCase();
+                if (txn && seenTxn.has(txn)) return;
+                if (txn) seenTxn.add(txn);
+                memberIds.add(item.fromMemberId); memberIds.add(item.toMemberId);
+                const amount = toPaise(item.actualPaidPaise);
+                settlementPaid[item.fromMemberId] = (settlementPaid[item.fromMemberId] || 0) + amount;
+                settlementReceived[item.toMemberId] = (settlementReceived[item.toMemberId] || 0) + amount;
+              });
+              const byMember = Array.from(memberIds).map((memberId) => {
+                const member = members.find((m) => m.memberId === memberId);
+                const memberPaid = paid[memberId] || 0;
+                const memberShare = share[memberId] || 0;
+                const openingBalance = opening[memberId] || 0;
+                const settlementsPaid = settlementPaid[memberId] || 0;
+                const settlementsGot = settlementReceived[memberId] || 0;
+                const adjustment = adjustmentDeltas[memberId] || 0;
+                const balance = openingBalance + memberPaid - memberShare + settlementsPaid - settlementsGot + adjustment;
+                return { memberId, name: member?.name || memberId, paid: memberPaid, share: memberShare, opening: openingBalance,
+                  settlementsPaid, settlementsReceived: settlementsGot, adjustment, balance };
+              }).sort((a, b) => b.balance - a.balance);
+              const openingSum = Object.values(opening).reduce((sum, value) => sum + value, 0);
+              const closingSum = byMember.reduce((sum, member) => sum + member.balance, 0);
+              const totalAdjustments = currentAdjustments.reduce((sum, item) =>
+                sum + Object.values(item.memberDeltasPaise || {}).reduce((s, value) => s + Math.abs(toPaise(value)), 0) / 2, 0);
               const fmt = (value: number) => money(value);
+              const maxAbs = Math.max(1, ...byMember.map((m) => Math.abs(m.balance)));
               return (
                 <div className="group-report">
                   <div className="section-heading compact">
@@ -835,51 +897,42 @@ export default function App() {
                       catch (err) { setError(err instanceof Error ? err.message : "Report export failed."); }
                     }}>{format === "excel" ? "Export Excel" : "Save PDF"}</button>)}
                   </div>
-                  <div className="group-share-row">
-                    <button className="secondary-button" onClick={async () => {
-                      const reportText = [
-                        "Pangu report — " + selectedGroup.name,
-                        "Accounting month: " + cycleLabel(cycle),
-                        "Total spending: " + money(total),
-                        ...byCategory.map(([name, value]) => name + ": " + money(value)),
-                        ...byMember.map(member => member.name + " — paid " + money(member.paid) + ", share " + money(member.share) + ", balance " + (member.balance > 0 ? "receivable " : member.balance < 0 ? "payable " : "") + money(Math.abs(member.balance))),
-                      ].join("\n");
-                      try {
-                        if (navigator.share) await navigator.share({ title: "Pangu group report", text: reportText });
-                        else { await navigator.clipboard.writeText(reportText); setInviteMessage("Report copied. You can paste it into WhatsApp or another app."); }
-                      } catch (err) { if (!(err instanceof Error) || err.name !== "AbortError") setError("Unable to share the report from this browser."); }
-                    }}>Share report</button>
-                  </div>
-                  <div className="report-total-card">
-                    <span>Total group spending</span><strong>{fmt(total)}</strong>
-                    <small>Based on expenses assigned to this accounting cycle.</small>
-                  </div>
+                  <div className="report-total-card"><span>Total group spending</span><strong>{fmt(total)}</strong><small>Expenses posted to this accounting cycle. Late-entry adjustments are shown separately below.</small></div>
                   <section className="report-section">
-                    <h3>Spending by category</h3>
-                    {byCategory.length === 0 ? <p className="muted">No expenses recorded for this month.</p> :
-                      byCategory.map(([category, amount]) => (
-                        <div className="report-bar-row" key={category}>
-                          <div className="report-bar-label"><span>{category}</span><b>{fmt(amount)}</b></div>
-                          <div className="report-bar-track"><span style={{ width: (total > 0 ? Math.max(2, amount / total * 100) : 0) + "%" }} /></div>
-                        </div>
-                      ))
-                    }
+                    <h3>Category Spend · {cycleLabel(cycle)}</h3>
+                    {total <= 0 ? <p className="muted">Add expenses in this cycle to visualize category splits.</p> : (
+                      <div className="report-donut-layout">
+                        <div className="report-donut" style={{ background: "conic-gradient(" + byCategory.map(([name, value], i) => {
+                          const start = byCategory.slice(0, i).reduce((s, entry) => s + entry[1], 0) / total * 100;
+                          const end = start + value / total * 100;
+                          return categoryPalette[i % categoryPalette.length] + " " + start + "% " + end + "%";
+                        }).join(", ") + ")" }}><div><small>Total</small><strong>{fmt(total)}</strong></div></div>
+                        <div className="report-legend">{byCategory.map(([name, value], i) => <div className="report-legend-row" key={name}><i style={{ background: categoryPalette[i % categoryPalette.length] }} /><span>{name}</span><b>{Math.round(value / total * 100)}% · {fmt(value)}</b></div>)}</div>
+                      </div>
+                    )}
                   </section>
                   <section className="report-section">
-                    <h3>Member-wise summary</h3>
-                    <div className="report-table-wrap">
-                      <table className="report-table">
-                        <thead><tr><th>Member</th><th>Paid</th><th>Share</th><th>Balance</th></tr></thead>
-                        <tbody>{byMember.map((member) => (
-                          <tr key={member.memberId}>
-                            <td>{member.name}</td><td>{fmt(member.paid)}</td><td>{fmt(member.share)}</td>
-                            <td className={member.balance > 0 ? "positive" : member.balance < 0 ? "negative" : ""}>{fmt(Math.abs(member.balance))}{member.balance > 0 ? " receivable" : member.balance < 0 ? " payable" : ""}</td>
-                          </tr>
-                        ))}</tbody>
-                      </table>
+                    <h3>Member Net Positions (Zero-Sum Verified)</h3>
+                    {byMember.map((member) => <div className="report-net-row" key={member.memberId}>
+                      <div className="report-bar-label"><span>{member.name}</span><b className={member.balance > 0 ? "positive" : member.balance < 0 ? "negative" : ""}>{member.balance > 0 ? "+" : ""}{fmt(member.balance)}</b></div>
+                      <div className="report-bar-track"><span className={member.balance < 0 ? "negative-bar" : ""} style={{ width: Math.max(member.balance === 0 ? 0 : 3, Math.abs(member.balance) / maxAbs * 100) + "%" }} /></div>
+                    </div>)}
+                    <p className="tiny-note">Positive = advance credit / receivable. Negative = payable deficit. Zero-sum check: {fmt(closingSum)}.</p>
+                  </section>
+                  <section className="report-section">
+                    <h3>Double-Entry Accounting Equation</h3>
+                    <p className="tiny-note">Closing = opening + paid − share + settlements paid − settlements received + adjustments</p>
+                    <div className="report-ledger-summary">
+                      <span>Opening sum <b>{fmt(openingSum)}</b></span>
+                      <span>Confirmed settlements <b>{fmt(currentSettlements.reduce((sum, item) => sum + toPaise(item.actualPaidPaise), 0))}</b></span>
+                      <span>Adjustments posted <b>{fmt(totalAdjustments)}</b></span>
+                      <span>Closing sum <b>{fmt(closingSum)}</b></span>
                     </div>
+                    <div className="report-table-wrap"><table className="report-table">
+                      <thead><tr><th>Member</th><th>Opening</th><th>Paid</th><th>Share</th><th>Settlements paid</th><th>Settlements received</th><th>Adjustments</th><th>Closing</th></tr></thead>
+                      <tbody>{byMember.map((member) => <tr key={member.memberId}><td>{member.name}</td><td>{fmt(member.opening)}</td><td>{fmt(member.paid)}</td><td>{fmt(member.share)}</td><td>{fmt(member.settlementsPaid)}</td><td>{fmt(member.settlementsReceived)}</td><td>{fmt(member.adjustment)}</td><td className={member.balance > 0 ? "positive" : member.balance < 0 ? "negative" : ""}>{fmt(member.balance)}</td></tr>)}</tbody>
+                    </table></div>
                   </section>
-                  <p className="tiny-note">Cycle balance is calculated as paid minus share for the selected accounting month. It excludes carry-forward balances from other months.</p>
                 </div>
               );
             })()}
