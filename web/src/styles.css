@@ -227,3 +227,16 @@ html[data-pangu-layout="SWISS_GRID"] .summary-card,html[data-pangu-layout="SWISS
 .profile-save-button:disabled{opacity:.6;cursor:wait}
 .profile-save-message{font-size:12px;color:var(--pangu-brand-gold);margin:12px 0 0}
 html[data-theme="light"] .profile-field input{background:rgba(255,255,255,.86);border-color:rgba(7,62,60,.18);color:#152b2a}
+
+.report-row-actions{display:flex;flex-wrap:wrap;gap:6px}
+.pending-settlement-row{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:12px 0;border-bottom:1px solid rgba(255,255,255,.1)}
+.pending-settlement-row>span{display:flex;flex-direction:column;gap:4px;min-width:0}
+.pending-settlement-row strong{font-size:12px}
+.pending-settlement-row small{font-size:10px;color:var(--pangu-text-muted);overflow-wrap:anywhere}
+.settlement-modal-backdrop{position:fixed;inset:0;z-index:1000;display:flex;align-items:center;justify-content:center;padding:18px;background:rgba(5,12,22,.68);backdrop-filter:blur(10px)}
+.settlement-modal{position:relative;width:min(100%,520px);max-height:min(90vh,760px);overflow:auto;padding:24px;border-radius:24px}
+.settlement-modal h3{margin:4px 0 8px}
+.modal-close{position:absolute;right:16px;top:12px;border:0;background:transparent;color:var(--pangu-text);font-size:28px;line-height:1}
+.settlement-modal-actions{display:flex;flex-wrap:wrap;gap:9px;margin-top:18px}
+.settlement-modal-actions button{flex:1;min-width:170px}
+@media(max-width:560px){.settlement-modal{padding:19px}.pending-settlement-row{align-items:flex-start;flex-direction:column}.report-row-actions{flex-direction:column}}
