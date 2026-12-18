@@ -349,6 +349,10 @@ const [expenses, setExpenses] = useState<Expense[]>([]);
   const [settlementNote, setSettlementNote] = useState("");
   const [settlementSaving, setSettlementSaving] = useState(false);
   const [settlementMessage, setSettlementMessage] = useState("");
+  const [correctionDraft, setCorrectionDraft] = useState<Settlement | null>(null);
+  const [correctionAmount, setCorrectionAmount] = useState("");
+  const [correctionReason, setCorrectionReason] = useState("");
+  const [correctionSaving, setCorrectionSaving] = useState(false);
   const [groupTab, setGroupTab] = useState<"overview" | "activity" | "members" | "chat" | "chart">("overview");
 
   useEffect(() => {
@@ -548,6 +552,66 @@ const [expenses, setExpenses] = useState<Expense[]>([]);
     } catch (err) {
       setSettlementMessage(err instanceof Error ? err.message : "Unable to confirm settlement.");
     }
+  }
+
+  async function saveSettlementCorrection() {
+    if (!db || !user || !selectedGroup || !correctionDraft) return;
+    const newPaid = Math.round(Number(correctionAmount) * 100);
+    const reason = correctionReason.trim();
+    if (!Number.isSafeInteger(newPaid) || newPaid <= 0) { setSettlementMessage("Enter a valid corrected amount."); return; }
+    if (!reason || reason.length > 300) { setSettlementMessage("Enter a correction reason (up to 300 characters)."); return; }
+    const groupRef = doc(db, "groups", selectedGroup.id);
+    const settlementRef = doc(db, "groups", selectedGroup.id, "settlements", correctionDraft.id);
+    const adjustmentRef = doc(collection(db, "groups", selectedGroup.id, "adjustments"));
+    const auditRef = doc(collection(db, "groups", selectedGroup.id, "audit_logs"));
+    setCorrectionSaving(true);
+    try {
+      await runTransaction(db, async (transaction) => {
+        const [groupSnapshot, settlementSnapshot] = await Promise.all([
+          transaction.get(groupRef), transaction.get(settlementRef),
+        ]);
+        if (!groupSnapshot.exists() || !settlementSnapshot.exists()) throw new Error("Group or settlement not found.");
+        const groupData = groupSnapshot.data() as PanguGroup;
+        const current = settlementSnapshot.data() as Settlement;
+        if (current.status !== "CONFIRMED") throw new Error("Only confirmed settlements can be corrected.");
+        if (current.fromMemberId === current.toMemberId) throw new Error("Payer and receiver must be different.");
+        const delta = newPaid - Math.round(Number(current.actualPaidPaise) || 0);
+        if (delta === 0) throw new Error("The corrected amount is unchanged.");
+        const closedCycles = groupData.closedCycles || [];
+        const targetCycle = closedCycles.includes(current.cycleId) ? groupData.activeCycleId : current.cycleId;
+        if (!targetCycle) throw new Error("No active accounting cycle is available for this correction.");
+        const memberDeltas = { [current.fromMemberId]: delta, [current.toMemberId]: -delta };
+        const balances = Object.fromEntries(Object.entries(groupData.memberBalancesPaise || {})
+          .map(([memberId, value]) => [memberId, Math.round(Number(value) || 0)])) as Record<string, number>;
+        if (targetCycle === groupData.activeCycleId) {
+          balances[current.fromMemberId] = (balances[current.fromMemberId] || 0) + delta;
+          balances[current.toMemberId] = (balances[current.toMemberId] || 0) - delta;
+          if (Object.values(balances).reduce((sum, value) => sum + value, 0) !== 0) {
+            throw new Error("Zero-sum balance check failed. No changes were saved.");
+          }
+          transaction.update(groupRef, { memberBalancesPaise: balances, updatedAt: serverTimestamp() });
+        }
+        transaction.set(adjustmentRef, {
+          groupId: selectedGroup.id, cycleId: targetCycle, originalCycleId: current.cycleId,
+          type: "SETTLEMENT_CORRECTION", sourceSettlementId: current.id, amountPaise: delta,
+          memberDeltasPaise: memberDeltas,
+          idempotencyKey: "settlement-correction:" + current.id + ":" + adjustmentRef.id,
+          reason, createdBy: user.uid, memberUids: groupData.memberUids || [], createdAt: serverTimestamp(),
+        });
+        const actor = readMembers(selectedGroup).find(m => m.uid === user.uid || m.email?.toLowerCase() === user.email?.toLowerCase());
+        transaction.set(auditRef, {
+          groupId: selectedGroup.id, cycleId: targetCycle, actionType: "SETTLEMENT_UPDATED",
+          targetId: current.id, targetLabel: "Settlement correction",
+          actorId: user.uid, actorName: actor?.name || user.displayName || "Pangu member",
+          reason, beforeState: { actualPaidPaise: String(current.actualPaidPaise || 0) },
+          afterState: { adjustmentPaise: String(delta), newEffectivePaidPaise: String(newPaid), postedCycleId: targetCycle },
+          memberUids: groupData.memberUids || [], timestamp: serverTimestamp(),
+        });
+      });
+      setCorrectionDraft(null); setCorrectionReason(""); setSettlementMessage("Correction posted as a separate ledger adjustment. The original settlement remains unchanged.");
+    } catch (err) {
+      setSettlementMessage(err instanceof Error ? err.message : "Unable to correct settlement.");
+    } finally { setCorrectionSaving(false); }
   }
 
   async function cancelPendingSettlement(item: Settlement) {
@@ -1222,10 +1286,11 @@ const [expenses, setExpenses] = useState<Expense[]>([]);
                   </section>
                   <section className="report-section">
                     <h3>Settlement History · {cycleLabel(cycle)}</h3>
-                    {currentSettlements.length === 0 ? <p className="muted">No confirmed settlements in this month yet. Pending payments appear below.</p> : <div className="report-table-wrap"><table className="report-table"><thead><tr><th>From</th><th>To</th><th>Paid</th><th>Reference</th><th>Status</th></tr></thead><tbody>{currentSettlements.map(item => <tr key={item.id}><td>{members.find(m => m.memberId === item.fromMemberId)?.name || item.fromMemberId}</td><td>{members.find(m => m.memberId === item.toMemberId)?.name || item.toMemberId}</td><td>{fmt(item.actualPaidPaise || 0)}</td><td>{item.upiTxnId || "—"}</td><td>{item.status}</td></tr>)}</tbody></table></div>}
+                    {currentSettlements.length === 0 ? <p className="muted">No confirmed settlements in this month yet. Pending payments appear below.</p> : <div className="report-table-wrap"><table className="report-table"><thead><tr><th>From</th><th>To</th><th>Paid</th><th>Reference</th><th>Status</th><th>Correction</th></tr></thead><tbody>{currentSettlements.map(item => <tr key={item.id}><td>{members.find(m => m.memberId === item.fromMemberId)?.name || item.fromMemberId}</td><td>{members.find(m => m.memberId === item.toMemberId)?.name || item.toMemberId}</td><td>{fmt(item.actualPaidPaise || 0)}</td><td>{item.upiTxnId || "—"}</td><td>{item.status}</td><td><button className="secondary-button" onClick={() => { setCorrectionDraft(item); setCorrectionAmount(((item.actualPaidPaise || 0) / 100).toFixed(2)); setCorrectionReason(""); }}>Correct</button></td></tr>)}</tbody></table></div>}
                     {settlements.filter(item => item.cycleId === cycle && item.status === "PENDING_CONFIRMATION").map(item => <div className="pending-settlement-row" key={item.id}><span><strong>{members.find(m => m.memberId === item.fromMemberId)?.name || item.fromMemberId} → {members.find(m => m.memberId === item.toMemberId)?.name || item.toMemberId}</strong><small>{fmt(item.actualPaidPaise || 0)} · {item.varianceType || "Pending"} · Ref {item.upiTxnId}</small></span>{members.find(m => m.memberId === item.toMemberId)?.uid === user?.uid || (Boolean(user?.email) && members.find(m => m.memberId === item.toMemberId)?.email?.toLowerCase() === user?.email?.toLowerCase()) ? <button className="secondary-button" onClick={() => { void confirmSettlementReceipt(item); }}>Confirm received</button> : <small>Awaiting receiver confirmation</small>}<button className="secondary-button" onClick={() => { void cancelPendingSettlement(item); }}>Cancel</button></div>)}
                     {settlementMessage && <p className="profile-save-message" role="status">{settlementMessage}</p>}
                   </section>
+                  {correctionDraft && <div className="settlement-modal-backdrop" role="presentation"><section className="settlement-modal glass" role="dialog" aria-modal="true" aria-label="Correct confirmed settlement"><button className="modal-close" type="button" onClick={() => setCorrectionDraft(null)}>×</button><p className="eyebrow">APPEND-ONLY CORRECTION</p><h3>Correct confirmed settlement</h3><p className="muted">Original: {fmt(correctionDraft.actualPaidPaise || 0)} · {cycleLabel(correctionDraft.cycleId)}</p><label className="profile-field"><span>Correct paid amount (₹)</span><input inputMode="decimal" value={correctionAmount} onChange={e => setCorrectionAmount(e.target.value)} /></label><label className="profile-field"><span>Reason for correction</span><input value={correctionReason} onChange={e => setCorrectionReason(e.target.value)} maxLength={300} placeholder="Explain the adjustment" /></label><p className="tiny-note">The confirmed settlement is never overwritten. Pangu posts the difference as a separate, zero-sum adjustment. Closed-month corrections post to the active month.</p><div className="settlement-modal-actions"><button className="secondary-button" onClick={() => setCorrectionDraft(null)}>Cancel</button><button className="primary-button" disabled={correctionSaving} onClick={() => { void saveSettlementCorrection(); }}>{correctionSaving ? "Saving…" : "Post correction"}</button></div></section></div>}
                   {settlementDraft && <div className="settlement-modal-backdrop" role="presentation"><section className="settlement-modal glass" role="dialog" aria-modal="true" aria-label="Record settlement"><button className="modal-close" type="button" onClick={() => setSettlementDraft(null)}>×</button><p className="eyebrow">PANGU SETTLEMENT</p><h3>{members.find(m => m.memberId === settlementDraft.from)?.name} → {members.find(m => m.memberId === settlementDraft.to)?.name}</h3><p className="muted">Expected debt: {fmt(settlementDraft.expected)}. Partial and excess payments are supported.</p><label className="profile-field"><span>Actual amount paid (₹)</span><input inputMode="decimal" value={settlementAmount} onChange={e => setSettlementAmount(e.target.value)} /></label><label className="profile-field"><span>Receiver UPI ID</span><input value={settlementDraft.upiId} onChange={e => setSettlementDraft({...settlementDraft,upiId:e.target.value})} placeholder="name@bank" /></label><label className="profile-field"><span>Unique transaction reference</span><input value={settlementTxnId} onChange={e => setSettlementTxnId(e.target.value)} maxLength={120} /></label><label className="profile-field"><span>Note</span><input value={settlementNote} onChange={e => setSettlementNote(e.target.value)} maxLength={240} /></label><p className="tiny-note">Opening UPI does not prove payment. Pangu records it as pending; balances update only after the receiver confirms.</p><div className="settlement-modal-actions"><button className="secondary-button" disabled={settlementSaving || !settlementDraft.upiId} onClick={() => { void submitSettlement(true); }}>Pay via UPI · Pending</button><button className="primary-button" disabled={settlementSaving} onClick={() => { void submitSettlement(false); }}>Record manual pending</button></div></section></div>}
                 </div>
               );
