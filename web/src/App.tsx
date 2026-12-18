@@ -319,6 +319,7 @@ export default function App() {
   const [chatMessages, setChatMessages] = useState<GroupMessage[]>([]);
   const [chatDraft, setChatDraft] = useState("");
   const [chatSending, setChatSending] = useState(false);
+  const [chatStatus, setChatStatus] = useState("");
   const [memberDraft, setMemberDraft] = useState<Member | null>(null);
   const [memberEditName, setMemberEditName] = useState("");
   const [memberEditEmail, setMemberEditEmail] = useState("");
@@ -788,6 +789,7 @@ const [expenses, setExpenses] = useState<Expense[]>([]);
       return;
     }
     setChatSending(true);
+    setChatStatus("Sending message…");
     try {
       await setDoc(doc(collection(db, "groups", selectedGroup.id, "messages")), {
         groupId: selectedGroup.id,
@@ -800,8 +802,11 @@ const [expenses, setExpenses] = useState<Expense[]>([]);
         createdAt: serverTimestamp(),
       });
       setChatDraft("");
+      setChatStatus("Message sent.");
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Unable to send group message.");
+      const message = err instanceof Error ? err.message : "Unable to send group message.";
+      setChatStatus(message + " Your draft is still here; check your connection and try again.");
+      setError(message);
     } finally { setChatSending(false); }
   }
 
@@ -1473,7 +1478,7 @@ const [expenses, setExpenses] = useState<Expense[]>([]);
               </section>
             </div>}
             {groupTab === "members" && <div className="member-directory">{readMembers(selectedGroup).map((member) => <article className="member-card glass" key={member.memberId}><span className="avatar">{initials(member.name)}</span><div><strong>{member.name}</strong><small>{member.active === false ? "Inactive member" : "Active member"}</small><small>{member.email || "No email recorded"}</small><small>{member.phone || "No mobile"} · {member.upiId || "No UPI ID"}</small></div><div className="member-card-actions">{member.active !== false && <><button className="secondary-button" onClick={() => { setMemberDraft(member); setMemberEditName(member.name); setMemberEditEmail(member.email || ""); setMemberEditPhone(member.phone || ""); setMemberEditUpi(member.upiId || ""); setMemberMessage(""); }}>Edit details</button><button className="secondary-button" onClick={() => { setMemberRemoveDraft(member); setMemberRemoveReason(""); setMemberMessage(""); }}>Remove</button></>}</div></article>)}</div>}
-            {groupTab === "chat" && <div className="group-chat-panel"><div className="section-heading compact"><div><p className="eyebrow">GROUP CONVERSATION</p><h3>Chat</h3></div><span className="count-pill">{chatMessages.length}</span></div><div className="group-chat-messages">{chatMessages.length === 0 ? <div className="empty-card"><MessageCircle size={25}/><strong>No messages yet</strong><span>Start the conversation with your group.</span></div> : chatMessages.map(message => { const own = message.senderId === user?.uid; const when = message.createdAt?.toMillis ? new Date(message.createdAt.toMillis()) : null; return <article className={own ? "group-chat-message own" : "group-chat-message"} key={message.id}><div><strong>{message.senderName || "Member"}</strong><small>{when ? when.toLocaleString("en-IN") : ""}</small></div><p>{message.body}</p></article>; })}</div><form className="group-chat-composer" onSubmit={event => { event.preventDefault(); void sendChatMessage(); }}><input value={chatDraft} onChange={event => setChatDraft(event.target.value)} maxLength={1500} placeholder="Write a message…" aria-label="Group message" /><button className="primary-button" type="submit" disabled={chatSending || !chatDraft.trim()}>{chatSending ? "Sending…" : "Send"}</button></form></div>}
+            {groupTab === "chat" && <div className="group-chat-panel"><div className="section-heading compact"><div><p className="eyebrow">GROUP CONVERSATION</p><h3>Chat</h3><p className="tiny-note">Messages are visible to active members of this group.</p></div><span className="count-pill">{chatMessages.length} recent</span></div><div className="group-chat-messages" aria-live="polite" aria-relevant="additions text">{chatMessages.length === 0 ? <div className="empty-card"><MessageCircle size={25}/><strong>No messages yet</strong><span>Start the conversation with your group.</span></div> : chatMessages.map(message => { const own = message.senderId === user?.uid; const when = message.createdAt?.toMillis ? new Date(message.createdAt.toMillis()) : null; return <article className={own ? "group-chat-message own" : "group-chat-message"} key={message.id}><div><strong>{message.senderName || "Member"}</strong><small>{when ? when.toLocaleString("en-IN") : ""}</small></div><p>{message.body}</p></article>; })}</div>{chatStatus && <p className="group-chat-status" role="status">{chatStatus}</p>}<form className="group-chat-composer" onSubmit={event => { event.preventDefault(); void sendChatMessage(); }}><label className="sr-only" htmlFor="pangu-group-message">Group message</label><input id="pangu-group-message" value={chatDraft} onChange={event => { setChatDraft(event.target.value); if (chatStatus && !chatSending) setChatStatus(""); }} maxLength={1500} placeholder="Write a message…" aria-describedby="pangu-chat-help" /><span id="pangu-chat-help" className="group-chat-counter">{chatDraft.length}/1500</span><button className="primary-button" type="submit" disabled={chatSending || !chatDraft.trim()}>{chatSending ? "Sending…" : "Send"}</button></form></div>}
 
             {groupTab === "chart" && (() => {
               const availableCycles = Array.from(new Set([
