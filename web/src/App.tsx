@@ -1728,7 +1728,6 @@ const [expenses, setExpenses] = useState<Expense[]>([]);
                           window.location.href = "mailto:?subject=" + encodeURIComponent(subject) + "&body=" +
                             encodeURIComponent(body + "\n\nBoth reports were downloaded. Please attach " + excelName + " and " + pdfName + " before sending.");
                         }
-                        }
                       } catch (err) {
                         if (err instanceof Error && err.name === "AbortError") return;
                         const message = err instanceof Error ? err.message : String(err || "");
