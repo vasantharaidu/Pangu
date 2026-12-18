@@ -453,19 +453,26 @@ const [expenses, setExpenses] = useState<Expense[]>([]);
     setProfileSaving(true);
     setProfileMessage("");
     try {
-      await setDoc(doc(db, "users", user.uid), {
-        userId: user.uid,
-        displayName: cleanName.slice(0, 80),
-        email: (user.email || "").slice(0, 160),
-        phone: profilePhone.trim().slice(0, 20),
-        upiId: profileUpi.trim().slice(0, 120),
-        notificationsEnabled: remindersEnabled,
-        quietStartHour: Number(quietHours.split("-")[0]) || 22,
-        quietEndHour: Number(quietHours.split("-")[1]) || 8,
-        selectedTheme: themePreference,
-        selectedLayout: layoutPreference,
-        updatedAt: serverTimestamp(),
-      }, { merge: true });
+      const profileRef = doc(db, "users", user.uid);
+      await runTransaction(db, async (transaction) => {
+        const existing = await transaction.get(profileRef);
+        const profileData = {
+          userId: user.uid,
+          displayName: cleanName.slice(0, 80),
+          email: (user.email || "").slice(0, 160),
+          phone: profilePhone.trim().slice(0, 20),
+          upiId: profileUpi.trim().slice(0, 120),
+          notificationsEnabled: remindersEnabled,
+          quietStartHour: Number(quietHours.split("-")[0]) || 22,
+          quietEndHour: Number(quietHours.split("-")[1]) || 8,
+          selectedTheme: themePreference,
+          selectedLayout: layoutPreference,
+          updatedAt: serverTimestamp(),
+        };
+        transaction.set(profileRef, existing.exists()
+          ? profileData
+          : { ...profileData, createdAt: serverTimestamp() }, { merge: true });
+      });
       setProfileMessage("Profile and UPI details saved.");
     } catch (err) {
       setProfileMessage(err instanceof Error ? err.message : "Unable to save profile details.");
