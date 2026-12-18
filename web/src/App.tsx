@@ -14,6 +14,7 @@ import {
 import {
   collection,
   doc,
+  limit,
   onSnapshot,
   orderBy,
   query,
@@ -93,6 +94,7 @@ type Settlement = { id: string; groupId?: string; cycleId: string; fromMemberId:
 
 type LedgerAdjustment = { id: string; cycleId: string; originalCycleId?: string; type?: string; amountPaise?: number; memberDeltasPaise?: Record<string, number | string>; idempotencyKey?: string; reason?: string; };
 type AuditLog = { id: string; cycleId: string; actionType: string; targetId: string; targetLabel: string; actorId: string; actorName: string; reason: string; beforeState?: Record<string, string>; afterState?: Record<string, string>; timestamp?: { toMillis?: () => number } | null; };
+type GroupMessage = { id: string; cycleId: string; type: string; senderId: string; senderName: string; body: string; createdAt?: { toMillis?: () => number } | null; };
 
 type Reminder = {
   key: string;
@@ -291,6 +293,9 @@ export default function App() {
     const [settlements, setSettlements] = useState<Settlement[]>([]);
   const [adjustments, setAdjustments] = useState<LedgerAdjustment[]>([]);
   const [auditLogs, setAuditLogs] = useState<AuditLog[]>([]);
+  const [chatMessages, setChatMessages] = useState<GroupMessage[]>([]);
+  const [chatDraft, setChatDraft] = useState("");
+  const [chatSending, setChatSending] = useState(false);
 const [expenses, setExpenses] = useState<Expense[]>([]);
   const [expensesLoading, setExpensesLoading] = useState(false);
   const [error, setError] = useState("");
@@ -582,6 +587,33 @@ const [expenses, setExpenses] = useState<Expense[]>([]);
     }
   }
 
+  async function sendChatMessage() {
+    if (!db || !user || !selectedGroup || chatSending) return;
+    const body = chatDraft.trim();
+    if (!body || body.length > 1500) return;
+    const actor = readMembers(selectedGroup).find(m => m.uid === user.uid || (user.email && m.email?.toLowerCase() === user.email.toLowerCase()));
+    if (!actor || !(selectedGroup.memberUids || []).includes(user.uid)) {
+      setError("Your signed-in account is not linked to an active group member.");
+      return;
+    }
+    setChatSending(true);
+    try {
+      await setDoc(doc(collection(db, "groups", selectedGroup.id, "messages")), {
+        groupId: selectedGroup.id,
+        cycleId: selectedGroup.activeCycleId || new Date().toISOString().slice(0, 7),
+        type: "TEXT",
+        senderId: user.uid,
+        senderName: (actor.name || user.displayName || "Pangu member").slice(0, 80),
+        body,
+        memberUids: selectedGroup.memberUids || [],
+        createdAt: serverTimestamp(),
+      });
+      setChatDraft("");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Unable to send group message.");
+    } finally { setChatSending(false); }
+  }
+
   async function saveSettlementCorrection() {
     if (!db || !user || !selectedGroup || !correctionDraft) return;
     const newPaid = Math.round(Number(correctionAmount) * 100);
@@ -705,7 +737,7 @@ const [expenses, setExpenses] = useState<Expense[]>([]);
 
   useEffect(() => {
     if (!db || !selectedGroup) {
-      setSettlements([]); setAdjustments([]); setAuditLogs([]);
+      setSettlements([]); setAdjustments([]); setAuditLogs([]); setChatMessages([]);
       return;
     }
     const stopSettlements = onSnapshot(collection(db, "groups", selectedGroup.id, "settlements"), (snapshot) => {
@@ -718,7 +750,11 @@ const [expenses, setExpenses] = useState<Expense[]>([]);
       setAuditLogs(snapshot.docs.map((item) => ({ id: item.id, ...item.data() } as AuditLog))
         .sort((a, b) => (b.timestamp?.toMillis?.() || 0) - (a.timestamp?.toMillis?.() || 0)));
     }, (err) => setError(err.message || "Unable to load group activity history."));
-    return () => { stopSettlements(); stopAdjustments(); stopAudit(); };
+    const messageQuery = query(collection(db, "groups", selectedGroup.id, "messages"), orderBy("createdAt", "desc"), limit(100));
+    const stopMessages = onSnapshot(messageQuery, (snapshot) => {
+      setChatMessages(snapshot.docs.map((item) => ({ id: item.id, ...item.data() } as GroupMessage)).reverse());
+    }, (err) => setError(err.message || "Unable to load group chat."));
+    return () => { stopSettlements(); stopAdjustments(); stopAudit(); stopMessages(); };
   }, [selectedGroup?.id]);
 
   const reminders = useMemo(
@@ -1169,7 +1205,7 @@ const [expenses, setExpenses] = useState<Expense[]>([]);
               </section>
             </div>}
             {groupTab === "members" && <div className="member-directory">{readMembers(selectedGroup).map((member) => <article className="member-card glass" key={member.memberId}><span className="avatar">{initials(member.name)}</span><div><strong>{member.name}</strong><small>{member.active === false ? "Inactive member" : "Active member"}</small><small>{member.email || "No email recorded"}</small></div></article>)}</div>}
-            {groupTab === "chat" && <div className="empty-card group-placeholder"><MessageCircle size={25}/><strong>Group chat</strong><span>Web chat is planned for a later PWA update.</span></div>}
+            {groupTab === "chat" && <div className="group-chat-panel"><div className="section-heading compact"><div><p className="eyebrow">GROUP CONVERSATION</p><h3>Chat</h3></div><span className="count-pill">{chatMessages.length}</span></div><div className="group-chat-messages">{chatMessages.length === 0 ? <div className="empty-card"><MessageCircle size={25}/><strong>No messages yet</strong><span>Start the conversation with your group.</span></div> : chatMessages.map(message => { const own = message.senderId === user?.uid; const when = message.createdAt?.toMillis ? new Date(message.createdAt.toMillis()) : null; return <article className={own ? "group-chat-message own" : "group-chat-message"} key={message.id}><div><strong>{message.senderName || "Member"}</strong><small>{when ? when.toLocaleString("en-IN") : ""}</small></div><p>{message.body}</p></article>; })}</div><form className="group-chat-composer" onSubmit={event => { event.preventDefault(); void sendChatMessage(); }}><input value={chatDraft} onChange={event => setChatDraft(event.target.value)} maxLength={1500} placeholder="Write a message…" aria-label="Group message" /><button className="primary-button" type="submit" disabled={chatSending || !chatDraft.trim()}>{chatSending ? "Sending…" : "Send"}</button></form></div>}
 
             {groupTab === "chart" && (() => {
               const availableCycles = Array.from(new Set([
