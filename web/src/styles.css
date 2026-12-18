@@ -266,3 +266,6 @@ html[data-theme="light"] .profile-field input{background:rgba(255,255,255,.86);b
 .member-card>div{min-width:0;flex:1}
 .member-card small{overflow-wrap:anywhere}
 @media(max-width:560px){.member-card{flex-wrap:wrap}.member-card .secondary-button{margin-left:52px}}
+
+.member-card-actions{display:flex;flex-wrap:wrap;gap:7px;margin-left:auto;flex:0 0 auto}
+@media(max-width:560px){.member-card-actions{margin-left:52px}}
