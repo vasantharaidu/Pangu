@@ -698,9 +698,9 @@ const [expenses, setExpenses] = useState<Expense[]>([]);
     const email = memberEditEmail.trim().toLowerCase();
     const phone = memberEditPhone.trim();
     const upiId = memberEditUpi.trim();
-    if (!name || name.length > 80) { setMemberMessage("Enter a member name (up to 80 characters)."); return; }
-    if (email && !/^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(email)) { setMemberMessage("Enter a valid email address."); return; }
-    if (phone && !/^[+0-9 ()-]{7,20}$/.test(phone)) { setMemberMessage("Enter a valid mobile number."); return; }
+    if (!name || name.length > 60) { setMemberMessage("Enter a member name (up to 60 characters)."); return; }
+    if (!email || !/^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(email)) { setMemberMessage("A valid email address is required."); return; }
+    if (!phone || !/^[+0-9 ()-]{7,20}$/.test(phone)) { setMemberMessage("A valid mobile number is required."); return; }
     if (upiId && !/^[a-zA-Z0-9._-]{2,256}@[a-zA-Z0-9.-]{2,64}$/.test(upiId)) { setMemberMessage("Enter a valid UPI ID."); return; }
     setMemberSaving(true); setMemberMessage("");
     try {
@@ -713,11 +713,30 @@ const [expenses, setExpenses] = useState<Expense[]>([]);
         const match = entries.find(([key, raw]) => (raw.memberId || key) === memberDraft.memberId);
         if (!match) throw new Error("Group member no longer exists.");
         const [memberKey, raw] = match;
+        const normalizePhone = (value: string) => {
+          const digits = value.replace(/\\D/g, "");
+          return digits.length === 12 && digits.startsWith("91") ? digits.slice(2) : digits;
+        };
+        entries.forEach(([key, existing]) => {
+          if (key === memberKey || existing.active === false) return;
+          if (String(existing.email || "").trim().toLowerCase() === email) throw new Error("This email already belongs to another group member.");
+          if (normalizePhone(String(existing.phone || "")) === normalizePhone(phone)) throw new Error("This mobile number already belongs to another group member.");
+        });
         const updatedMembers = {
           ...(data.members || {}),
           [memberKey]: { ...raw, memberId: memberDraft.memberId, name, email, phone, upiId },
         };
-        transaction.update(groupRef, { members: updatedMembers, updatedAt: serverTimestamp() });
+        const identityIndex: Record<string, { memberId: string; uid: string }> = {};
+        Object.entries(updatedMembers).filter(([, member]) => member.active !== false).forEach(([key, member]) => {
+          const memberEmail = String(member.email || "").trim().toLowerCase();
+          if (memberEmail) identityIndex[memberEmail] = { memberId: String(member.memberId || key), uid: String(member.uid || "") };
+        });
+        transaction.update(groupRef, {
+          members: updatedMembers,
+          memberEmails: Object.keys(identityIndex).sort(),
+          memberIdentityByEmail: identityIndex,
+          updatedAt: serverTimestamp(),
+        });
       });
       setMemberDraft(null); setMemberMessage(""); setInviteMessage("Group member details updated.");
     } catch (err) {
