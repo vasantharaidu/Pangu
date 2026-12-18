@@ -1701,7 +1701,7 @@ const [expenses, setExpenses] = useState<Expense[]>([]);
                             link.click();
                             window.setTimeout(() => URL.revokeObjectURL(downloadUrl), 1000);
                             window.location.href = "mailto:?subject=" + encodeURIComponent(subject) + "&body=" +
-                              encodeURIComponent(body + "\\n\\nThe Excel report was downloaded. Please attach " + fileName + " before sending.");
+                              encodeURIComponent(body + "\n\nThe Excel report was downloaded. Please attach " + fileName + " before sending.");
                             return;
                           } catch (fallbackError) {
                             setError(fallbackError instanceof Error ? fallbackError.message : "Unable to download the report.");
