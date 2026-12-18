@@ -686,7 +686,7 @@ const [expenses, setExpenses] = useState<Expense[]>([]);
           updatedAt: serverTimestamp(),
         });
       });
-      setMemberRemoveDraft(null); setMemberRemoveReason(""); setMemberMessage("Member removed from the group.");
+      setMemberRemoveDraft(null); setMemberRemoveReason(""); setMemberMessage(""); setInviteMessage("Member removed from the group.");
     } catch (err) {
       setMemberMessage(err instanceof Error ? err.message : "Unable to remove group member.");
     } finally { setMemberRemoving(false); }
@@ -719,7 +719,7 @@ const [expenses, setExpenses] = useState<Expense[]>([]);
         };
         transaction.update(groupRef, { members: updatedMembers, updatedAt: serverTimestamp() });
       });
-      setMemberDraft(null); setMemberMessage("Group member details updated.");
+      setMemberDraft(null); setMemberMessage(""); setInviteMessage("Group member details updated.");
     } catch (err) {
       setMemberMessage(err instanceof Error ? err.message : "Unable to update group member.");
     } finally { setMemberSaving(false); }
