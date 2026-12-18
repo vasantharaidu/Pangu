@@ -1735,18 +1735,22 @@ const [expenses, setExpenses] = useState<Expense[]>([]);
                           (err instanceof DOMException && (err.name === "NotAllowedError" || err.name === "SecurityError"));
                         if (isSharePermissionError) {
                           try {
-                            const fallbackBlob = exportGroupReport("excel", selectedGroup.name, cycle, byMember, byCategory, currentExpenses,
-                              Object.fromEntries(members.map(member => [member.memberId, member.name])), currentSettlements, currentAdjustments, false) as Blob;
-                            const safeGroup = selectedGroup.name.replace(/[^a-z0-9-_]+/gi, "-");
-                            const fileName = "Pangu-" + safeGroup + "-" + cycle + ".xlsx";
-                            const downloadUrl = URL.createObjectURL(fallbackBlob);
-                            const link = document.createElement("a");
-                            link.href = downloadUrl;
-                            link.download = fileName;
-                            link.click();
-                            window.setTimeout(() => URL.revokeObjectURL(downloadUrl), 1000);
+                            const names = Object.fromEntries(members.map(member => [member.memberId, member.name]));
+                            const fallbackFiles = [
+                              new File([exportGroupReport("excel", selectedGroup.name, cycle, byMember, byCategory, currentExpenses, names, settlementHistory, currentAdjustments, false, auditLogs) as Blob],
+                                "Pangu-" + selectedGroup.name.replace(/[^a-z0-9-_]+/gi, "-") + "-" + cycle + ".xlsx",
+                                { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" }),
+                              new File([exportGroupReport("pdf", selectedGroup.name, cycle, byMember, byCategory, currentExpenses, names, settlementHistory, currentAdjustments, false, auditLogs) as Blob],
+                                "Pangu-" + selectedGroup.name.replace(/[^a-z0-9-_]+/gi, "-") + "-" + cycle + ".pdf",
+                                { type: "application/pdf" }),
+                            ];
+                            fallbackFiles.forEach(file => {
+                              const url = URL.createObjectURL(file); const link = document.createElement("a");
+                              link.href = url; link.download = file.name; link.click();
+                              window.setTimeout(() => URL.revokeObjectURL(url), 1500);
+                            });
                             window.location.href = "mailto:?subject=" + encodeURIComponent(subject) + "&body=" +
-                              encodeURIComponent(body + "\n\nThe Excel report was downloaded. Please attach " + fileName + " before sending.");
+                              encodeURIComponent(body + "\n\nBoth Excel and PDF reports were downloaded. Please attach both files before sending.");
                             return;
                           } catch (fallbackError) {
                             setError(fallbackError instanceof Error ? fallbackError.message : "Unable to download the report.");
