@@ -472,28 +472,48 @@ const [expenses, setExpenses] = useState<Expense[]>([]);
     const variance = amountPaise - expected;
     const varianceType = variance === 0 ? "EXACT" : variance < 0 ? "DEFICIT" : "EXCESS";
     const receiver = readMembers(selectedGroup).find(m => m.memberId === settlementDraft.to);
-    if (!receiver) { setSettlementMessage("Settlement receiver not found."); return; }
+    const payer = readMembers(selectedGroup).find(m => m.memberId === settlementDraft.from);
+    if (!receiver || !payer) { setSettlementMessage("Settlement payer or receiver not found."); return; }
     setSettlementSaving(true); setSettlementMessage("");
     try {
+      const groupRef = doc(db, "groups", selectedGroup.id);
       const settlementRef = doc(collection(db, "groups", selectedGroup.id, "settlements"));
-      await setDoc(settlementRef, {
-        groupId: selectedGroup.id,
-        cycleId: selectedGroup.activeCycleId || new Date().toISOString().slice(0, 7),
-        fromMemberId: settlementDraft.from,
-        toMemberId: settlementDraft.to,
-        expectedAmountPaise: expected,
-        actualPaidPaise: amountPaise,
-        variancePaise: variance,
-        varianceType,
-        status: "PENDING_CONFIRMATION",
-        paymentMethod: launchUpi ? "UPI" : "MANUAL",
-        upiId: settlementDraft.upiId,
-        upiTxnId: txn,
-        note: settlementNote.trim().slice(0, 240),
-        initiatedBy: user.uid,
-        memberUids: selectedGroup.memberUids || [],
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
+      const auditRef = doc(collection(db, "groups", selectedGroup.id, "audit_logs"));
+      const messageRef = doc(collection(db, "groups", selectedGroup.id, "messages"));
+      await runTransaction(db, async (transaction) => {
+        const groupSnapshot = await transaction.get(groupRef);
+        if (!groupSnapshot.exists()) throw new Error("Group not found.");
+        const groupData = groupSnapshot.data() as PanguGroup;
+        const memberUids = groupData.memberUids || [];
+        if (!memberUids.includes(user.uid)) throw new Error("Your account is not an active member of this group.");
+        const cycleId = groupData.activeCycleId || new Date().toISOString().slice(0, 7);
+        const payload = {
+          groupId: selectedGroup.id, cycleId,
+          fromMemberId: settlementDraft.from, toMemberId: settlementDraft.to,
+          expectedAmountPaise: expected, actualPaidPaise: amountPaise,
+          variancePaise: variance, varianceType, status: "PENDING_CONFIRMATION",
+          paymentMethod: launchUpi ? "UPI" : "MANUAL", upiId: settlementDraft.upiId,
+          upiTxnId: txn, note: settlementNote.trim().slice(0, 240),
+          initiatedBy: user.uid, memberUids,
+          createdAt: serverTimestamp(), updatedAt: serverTimestamp(),
+        };
+        transaction.set(settlementRef, payload);
+        transaction.set(auditRef, {
+          groupId: selectedGroup.id, cycleId, actionType: "SETTLEMENT_INITIATED",
+          targetId: settlementRef.id, targetLabel: (payer.name + " → " + receiver.name).slice(0, 160),
+          actorId: user.uid, actorName: (payer.name || user.displayName || "Pangu member").slice(0, 80),
+          reason: (launchUpi ? "UPI payment initiated (awaiting confirmation)" : "Manual settlement logged (awaiting confirmation)"),
+          beforeState: { status: "NONE" },
+          afterState: { status: "PENDING_CONFIRMATION", expected: money(expected), actualPaid: money(amountPaise), variance: varianceType, upiTxnId: txn },
+          memberUids, timestamp: serverTimestamp(),
+        });
+        transaction.set(messageRef, {
+          groupId: selectedGroup.id, cycleId, type: "SETTLEMENT_UPDATE",
+          senderId: user.uid, senderName: (payer.name || user.displayName || "Pangu member").slice(0, 80),
+          body: (payer.name + " initiated a settlement of " + money(amountPaise) + " to " + receiver.name + ". Awaiting confirmation.").slice(0, 1500),
+          metadata: { settlementId: settlementRef.id, status: "PENDING_CONFIRMATION" },
+          memberUids, createdAt: serverTimestamp(),
+        });
       });
       if (launchUpi && settlementDraft.upiId) {
         const params = new URLSearchParams({ pa: settlementDraft.upiId, pn: receiver.name, am: (amountPaise / 100).toFixed(2), cu: "INR", tr: txn, tn: settlementNote.trim() || ("Pangu settlement · " + selectedGroup.name) });
