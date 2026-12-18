@@ -256,7 +256,6 @@ function exportGroupReport(format: "excel" | "pdf", groupName: string, cycle: st
       log.timestamp?.toMillis ? new Date(log.timestamp.toMillis()).toLocaleString("en-IN") : "", log.actionType || "",
       log.actorName || "", log.reason || log.targetLabel || ""
     ]));
-  const html = '<!doctype html><html><head><meta charset="utf-8"><title>Pangu report</title><style>body{font-family:Arial,sans-serif;color:#172334;padding:20px}table{border-collapse:collapse;width:100%;margin-bottom:18px}th,td{border:1px solid #aab6c3;padding:8px;text-align:left}th{background:#dbeafe;color:#17375e}h2{font-size:18px}thead{display:table-header-group}tr{break-inside:avoid}@media print{body{padding:0}}</style></head><body>' + body + '</body></html>';
   if (format === "excel") {
     const workbook = XLSX.utils.book_new();
     const summarySheet = XLSX.utils.aoa_to_sheet([
