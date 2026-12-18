@@ -240,3 +240,12 @@ html[data-theme="light"] .profile-field input{background:rgba(255,255,255,.86);b
 .settlement-modal-actions{display:flex;flex-wrap:wrap;gap:9px;margin-top:18px}
 .settlement-modal-actions button{flex:1;min-width:170px}
 @media(max-width:560px){.settlement-modal{padding:19px}.pending-settlement-row{align-items:flex-start;flex-direction:column}.report-row-actions{flex-direction:column}}
+
+.audit-trail-section{margin-top:26px;padding-top:20px;border-top:1px solid rgba(255,255,255,.1)}
+.audit-trail-list{display:flex;flex-direction:column;gap:0;margin-top:10px}
+.audit-trail-item{display:flex;gap:12px;padding:12px 0;border-bottom:1px solid rgba(255,255,255,.08)}
+.audit-trail-dot{width:9px;height:9px;flex:0 0 9px;border-radius:50%;margin-top:5px;background:var(--pangu-brand-gold);box-shadow:0 0 0 4px color-mix(in srgb,var(--pangu-brand-gold) 14%,transparent)}
+.audit-trail-item>div{min-width:0;display:flex;flex-direction:column;gap:4px}
+.audit-trail-item strong{font-size:13px;color:var(--pangu-text)}
+.audit-trail-item small{font-size:10px;color:var(--pangu-text-muted);overflow-wrap:anywhere}
+.audit-trail-item p{margin:2px 0 0;font-size:12px;color:var(--pangu-text-muted);overflow-wrap:anywhere}
