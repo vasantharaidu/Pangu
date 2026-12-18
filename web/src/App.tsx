@@ -69,6 +69,7 @@ type PanguGroup = {
   closedCycles?: string[];
   members?: Record<string, Partial<Member>>;
   openingBalancesByCycle?: Record<string, Record<string, number | string>>;  memberBalancesPaise?: Record<string, number | string>;
+  processedTransactions?: string[];
 };
 
 type Expense = {
@@ -504,18 +505,47 @@ const [expenses, setExpenses] = useState<Expense[]>([]);
 
   async function confirmSettlementReceipt(item: Settlement) {
     if (!db || !user || !selectedGroup || item.status !== "PENDING_CONFIRMATION") return;
-    const actual = Number(item.actualPaidPaise || 0);
-    const expected = Number(item.expectedAmountPaise || 0);
-    const variance = actual - expected;
+    const groupRef = doc(db, "groups", selectedGroup.id);
+    const settlementRef = doc(db, "groups", selectedGroup.id, "settlements", item.id);
     try {
-      await updateDoc(doc(db, "groups", selectedGroup.id, "settlements", item.id), {
-        status: "CONFIRMED",
-        confirmedBy: user.uid,
-        variancePaise: variance,
-        varianceType: variance === 0 ? "EXACT" : variance < 0 ? "DEFICIT" : "EXCESS",
-        updatedAt: serverTimestamp(),
+      await runTransaction(db, async (transaction) => {
+        const [groupSnapshot, settlementSnapshot] = await Promise.all([
+          transaction.get(groupRef), transaction.get(settlementRef),
+        ]);
+        if (!groupSnapshot.exists() || !settlementSnapshot.exists()) throw new Error("Group or settlement not found.");
+        const groupData = groupSnapshot.data() as PanguGroup;
+        const current = settlementSnapshot.data() as Settlement;
+        if (current.status !== "PENDING_CONFIRMATION") throw new Error("This settlement is no longer pending.");
+        const txnId = (current.upiTxnId || "").trim();
+        const processed = groupData.processedTransactions || [];
+        if (!txnId || processed.some(value => value.toLowerCase() === txnId.toLowerCase())) {
+          throw new Error("This transaction reference has already been credited.");
+        }
+        const paid = Math.round(Number(current.actualPaidPaise) || 0);
+        if (paid <= 0) throw new Error("Confirmed amount must be greater than zero.");
+        const expected = Math.round(Number(current.expectedAmountPaise) || 0);
+        const variance = paid - expected;
+        const varianceType = variance === 0 ? "EXACT" : variance < 0 ? "DEFICIT" : "EXCESS";
+        const balances = Object.fromEntries(Object.entries(groupData.memberBalancesPaise || {})
+          .map(([memberId, value]) => [memberId, Math.round(Number(value) || 0)])) as Record<string, number>;
+        if (current.cycleId === groupData.activeCycleId) {
+          balances[current.fromMemberId] = (balances[current.fromMemberId] || 0) + paid;
+          balances[current.toMemberId] = (balances[current.toMemberId] || 0) - paid;
+          if (Object.values(balances).reduce((sum, value) => sum + value, 0) !== 0) {
+            throw new Error("Zero-sum balance check failed. No changes were saved.");
+          }
+        }
+        transaction.update(settlementRef, {
+          status: "CONFIRMED", confirmedBy: user.uid, actualPaidPaise: paid,
+          variancePaise: variance, varianceType, updatedAt: serverTimestamp(),
+        });
+        transaction.update(groupRef, {
+          memberBalancesPaise: balances,
+          processedTransactions: [...processed, txnId],
+          updatedAt: serverTimestamp(),
+        });
       });
-      setSettlementMessage("Settlement receipt confirmed.");
+      setSettlementMessage("Settlement confirmed. Group balances have been updated.");
     } catch (err) {
       setSettlementMessage(err instanceof Error ? err.message : "Unable to confirm settlement.");
     }
