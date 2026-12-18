@@ -5,6 +5,7 @@ import {
   browserLocalPersistence,
   getRedirectResult,
   onAuthStateChanged,
+  reload,
   setPersistence,
   signInWithPopup,
   signInWithRedirect,
@@ -12,6 +13,7 @@ import {
   type User,
 } from "firebase/auth";
 import {
+  arrayUnion,
   collection,
   doc,
   getDocs,
@@ -22,6 +24,7 @@ import {
   runTransaction,
   serverTimestamp,
   setDoc,
+  updateDoc,
   where,
 } from "firebase/firestore";
 import {
@@ -325,6 +328,12 @@ const [expenses, setExpenses] = useState<Expense[]>([]);
   const [groupCreatorOpen, setGroupCreatorOpen] = useState(false);
   const [savingGroup, setSavingGroup] = useState(false);
   const [inviteMessage, setInviteMessage] = useState("");
+  const [inviteGroupId, setInviteGroupId] = useState(() => {
+    const value = new URLSearchParams(window.location.search).get("groupId") || "";
+    return /^[A-Za-z0-9_-]{1,128}$/.test(value) ? value : "";
+  });
+  const [joinMessage, setJoinMessage] = useState("");
+  const [joiningGroup, setJoiningGroup] = useState(false);
   const [mainTab, setMainTab] = useState<"home" | "groups" | "activity" | "reports" | "profile">("home");
   const [reportCycle, setReportCycle] = useState("");
   const PANGU_THEMES = [
@@ -1154,13 +1163,86 @@ const [expenses, setExpenses] = useState<Expense[]>([]);
   }
 
   async function copyGroupInvite(groupId: string) {
-    const url = "https://gen-lang-client-0094084672.web.app/join?groupId=" + encodeURIComponent(groupId);
+    const inviteUrl = new URL(window.location.href);
+    inviteUrl.searchParams.set("groupId", groupId);
+    const url = inviteUrl.toString();
     try {
       await navigator.clipboard.writeText(url);
-      setInviteMessage("Invitation link copied. Share it with your group members.");
+      setInviteMessage("Pangu web invitation link copied. Share it with your group members.");
     } catch {
       setInviteMessage("Copy was blocked by this browser. You can copy this link: " + url);
     }
+  }
+
+  async function joinInvitedGroup() {
+    if (!db || !auth || !user || !inviteGroupId || joiningGroup) return;
+    setJoiningGroup(true); setJoinMessage("");
+    try {
+      await reload(user);
+      const currentUser = auth.currentUser;
+      if (!currentUser) throw new Error("Your sign-in session expired. Sign in again.");
+      await currentUser.getIdToken(true);
+      const groupRef = doc(db, "groups", inviteGroupId);
+      const uid = currentUser.uid;
+      let linkedExisting = false;
+      const exactEmail = currentUser.emailVerified ? (currentUser.email || "").trim().slice(0, 160) : "";
+      const normalizedEmail = exactEmail.toLowerCase();
+      if (normalizedEmail) {
+        try {
+          linkedExisting = await runTransaction(db, async transaction => {
+            const snapshot = await transaction.get(groupRef);
+            if (!snapshot.exists()) return false;
+            const data = snapshot.data() as PanguGroup;
+            if ((data.memberUids || []).includes(uid)) return true;
+            const matches = Object.entries(data.members || {}).filter(([, member]) =>
+              member.active !== false && String(member.email || "").trim().toLowerCase() === normalizedEmail);
+            if (matches.length !== 1) return false;
+            const [memberKey, raw] = matches[0];
+            if (raw.uid && raw.uid !== uid) throw new Error("This email is already linked to another Pangu account.");
+            const updatedMembers = { ...(data.members || {}), [memberKey]: { ...raw, uid, email: exactEmail } };
+            const identityIndex: Record<string, { memberId: string; uid: string }> = {};
+            Object.entries(updatedMembers).filter(([, member]) => member.active !== false).forEach(([key, member]) => {
+              const email = String(member.email || "").trim().toLowerCase();
+              if (email) identityIndex[email] = { memberId: String(member.memberId || key), uid: String(member.uid || "") };
+            });
+            transaction.update(groupRef, {
+              members: updatedMembers,
+              memberUids: [...new Set([...(data.memberUids || []), uid])],
+              memberEmails: Object.keys(identityIndex).sort(),
+              memberIdentityByEmail: identityIndex,
+              updatedAt: serverTimestamp(),
+            });
+            return true;
+          });
+        } catch (err) {
+          const code = err && typeof err === "object" && "code" in err ? String((err as { code?: unknown }).code) : "";
+          if (code !== "permission-denied" && code !== "firestore/permission-denied") throw err;
+        }
+      }
+      if (!linkedExisting) {
+        const memberId = "mem_" + crypto.randomUUID().replace(/-/g, "").slice(0, 8);
+        const displayName = (currentUser.displayName?.trim() || currentUser.email?.split("@")[0] || "Pangu Member").slice(0, 80);
+        await updateDoc(groupRef, {
+          ["members." + memberId]: { memberId, name: displayName, phone: "", email: "", upiId: "", uid, active: true },
+          memberUids: arrayUnion(uid),
+          activeMemberIds: arrayUnion(memberId),
+          ["memberBalancesPaise." + memberId]: 0,
+          lastJoinedMemberId: memberId,
+          updatedAt: serverTimestamp(),
+        });
+      }
+      setSelectedGroupId(inviteGroupId);
+      setMainTab("groups");
+      setGroupTab("chart");
+      setJoinMessage("You have joined the Pangu group.");
+      setInviteMessage("Group joined successfully.");
+      setInviteGroupId("");
+      const cleanUrl = new URL(window.location.href);
+      cleanUrl.searchParams.delete("groupId");
+      window.history.replaceState({}, "", cleanUrl.toString());
+    } catch (err) {
+      setJoinMessage(err instanceof Error ? err.message : "Unable to join this group.");
+    } finally { setJoiningGroup(false); }
   }
 
   async function handleGoogleSignIn() {
@@ -1210,6 +1292,7 @@ const [expenses, setExpenses] = useState<Expense[]>([]);
           <p className="eyebrow">PANGU • பங்கு</p>
           <h1>Shared expenses, made simple.</h1>
           <p className="muted">Your groups, expenses and balances — synced with the same Pangu account you use on Android.</p>
+          {inviteGroupId && <p className="invite-login-note">You have a Pangu group invitation. Sign in with Google to join the group.</p>}
           <button className="primary-button" onClick={handleGoogleSignIn}>
             <span className="google-g">G</span> Continue with Google
           </button>
@@ -1233,6 +1316,7 @@ const [expenses, setExpenses] = useState<Expense[]>([]);
       </header>
 
       <div className="content-wrap">
+        {inviteGroupId && <section className="invite-join-banner glass"><div><p className="eyebrow">GROUP INVITATION</p><strong>You've been invited to join a Pangu group</strong><small>Sign in with the Google account you want to use for this group.</small>{joinMessage && <small role="status">{joinMessage}</small>}</div><button className="primary-button" disabled={joiningGroup} onClick={() => { void joinInvitedGroup(); }}>{joiningGroup ? "Joining…" : "Join group"}</button></section>}
         {mainTab === "home" && <>
         <section className="welcome-row">
           <div>
