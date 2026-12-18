@@ -550,6 +550,27 @@ const [expenses, setExpenses] = useState<Expense[]>([]);
     }
   }
 
+  async function cancelPendingSettlement(item: Settlement) {
+    if (!db || !selectedGroup || item.status !== "PENDING_CONFIRMATION") return;
+    const settlementRef = doc(db, "groups", selectedGroup.id, "settlements", item.id);
+    try {
+      await runTransaction(db, async (transaction) => {
+        const snapshot = await transaction.get(settlementRef);
+        if (!snapshot.exists() || snapshot.data().status !== "PENDING_CONFIRMATION") {
+          throw new Error("This settlement is no longer pending.");
+        }
+        transaction.update(settlementRef, {
+          status: "CANCELLED",
+          note: ((snapshot.data().note || "") + " · Cancelled by group member").slice(0, 240),
+          updatedAt: serverTimestamp(),
+        });
+      });
+      setSettlementMessage("Pending settlement cancelled. No balance was changed.");
+    } catch (err) {
+      setSettlementMessage(err instanceof Error ? err.message : "Unable to cancel pending settlement.");
+    }
+  }
+
   const selectedGroup = groups.find((group) => group.id === selectedGroupId) || null;
 
   useEffect(() => {
@@ -1202,7 +1223,7 @@ const [expenses, setExpenses] = useState<Expense[]>([]);
                   <section className="report-section">
                     <h3>Settlement History · {cycleLabel(cycle)}</h3>
                     {currentSettlements.length === 0 ? <p className="muted">No confirmed settlements in this month yet. Pending payments appear below.</p> : <div className="report-table-wrap"><table className="report-table"><thead><tr><th>From</th><th>To</th><th>Paid</th><th>Reference</th><th>Status</th></tr></thead><tbody>{currentSettlements.map(item => <tr key={item.id}><td>{members.find(m => m.memberId === item.fromMemberId)?.name || item.fromMemberId}</td><td>{members.find(m => m.memberId === item.toMemberId)?.name || item.toMemberId}</td><td>{fmt(item.actualPaidPaise || 0)}</td><td>{item.upiTxnId || "—"}</td><td>{item.status}</td></tr>)}</tbody></table></div>}
-                    {settlements.filter(item => item.cycleId === cycle && item.status === "PENDING_CONFIRMATION").map(item => <div className="pending-settlement-row" key={item.id}><span><strong>{members.find(m => m.memberId === item.fromMemberId)?.name || item.fromMemberId} → {members.find(m => m.memberId === item.toMemberId)?.name || item.toMemberId}</strong><small>{fmt(item.actualPaidPaise || 0)} · {item.varianceType || "Pending"} · Ref {item.upiTxnId}</small></span>{members.find(m => m.memberId === item.toMemberId)?.uid === user?.uid ? <button className="secondary-button" onClick={() => { void confirmSettlementReceipt(item); }}>Confirm received</button> : <small>Awaiting receiver confirmation</small>}</div>)}
+                    {settlements.filter(item => item.cycleId === cycle && item.status === "PENDING_CONFIRMATION").map(item => <div className="pending-settlement-row" key={item.id}><span><strong>{members.find(m => m.memberId === item.fromMemberId)?.name || item.fromMemberId} → {members.find(m => m.memberId === item.toMemberId)?.name || item.toMemberId}</strong><small>{fmt(item.actualPaidPaise || 0)} · {item.varianceType || "Pending"} · Ref {item.upiTxnId}</small></span>{members.find(m => m.memberId === item.toMemberId)?.uid === user?.uid || (Boolean(user?.email) && members.find(m => m.memberId === item.toMemberId)?.email?.toLowerCase() === user?.email?.toLowerCase()) ? <button className="secondary-button" onClick={() => { void confirmSettlementReceipt(item); }}>Confirm received</button> : <small>Awaiting receiver confirmation</small>}<button className="secondary-button" onClick={() => { void cancelPendingSettlement(item); }}>Cancel</button></div>)}
                     {settlementMessage && <p className="profile-save-message" role="status">{settlementMessage}</p>}
                   </section>
                   {settlementDraft && <div className="settlement-modal-backdrop" role="presentation"><section className="settlement-modal glass" role="dialog" aria-modal="true" aria-label="Record settlement"><button className="modal-close" type="button" onClick={() => setSettlementDraft(null)}>×</button><p className="eyebrow">PANGU SETTLEMENT</p><h3>{members.find(m => m.memberId === settlementDraft.from)?.name} → {members.find(m => m.memberId === settlementDraft.to)?.name}</h3><p className="muted">Expected debt: {fmt(settlementDraft.expected)}. Partial and excess payments are supported.</p><label className="profile-field"><span>Actual amount paid (₹)</span><input inputMode="decimal" value={settlementAmount} onChange={e => setSettlementAmount(e.target.value)} /></label><label className="profile-field"><span>Receiver UPI ID</span><input value={settlementDraft.upiId} onChange={e => setSettlementDraft({...settlementDraft,upiId:e.target.value})} placeholder="name@bank" /></label><label className="profile-field"><span>Unique transaction reference</span><input value={settlementTxnId} onChange={e => setSettlementTxnId(e.target.value)} maxLength={120} /></label><label className="profile-field"><span>Note</span><input value={settlementNote} onChange={e => setSettlementNote(e.target.value)} maxLength={240} /></label><p className="tiny-note">Opening UPI does not prove payment. Pangu records it as pending; balances update only after the receiver confirms.</p><div className="settlement-modal-actions"><button className="secondary-button" disabled={settlementSaving || !settlementDraft.upiId} onClick={() => { void submitSettlement(true); }}>Pay via UPI · Pending</button><button className="primary-button" disabled={settlementSaving} onClick={() => { void submitSettlement(false); }}>Record manual pending</button></div></section></div>}
