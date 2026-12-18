@@ -471,9 +471,11 @@ const [expenses, setExpenses] = useState<Expense[]>([]);
     if (settlements.some(item => item.upiTxnId?.trim().toLowerCase() === txn.toLowerCase())) { setSettlementMessage("This transaction reference is already recorded in this group."); return; }
     const variance = amountPaise - expected;
     const varianceType = variance === 0 ? "EXACT" : variance < 0 ? "DEFICIT" : "EXCESS";
-    const receiver = readMembers(selectedGroup).find(m => m.memberId === settlementDraft.to);
-    const payer = readMembers(selectedGroup).find(m => m.memberId === settlementDraft.from);
-    if (!receiver || !payer) { setSettlementMessage("Settlement payer or receiver not found."); return; }
+    const groupMembers = readMembers(selectedGroup);
+    const receiver = groupMembers.find(m => m.memberId === settlementDraft.to);
+    const payer = groupMembers.find(m => m.memberId === settlementDraft.from);
+    const actor = groupMembers.find(m => m.uid === user.uid || (user.email && m.email?.toLowerCase() === user.email.toLowerCase()));
+    if (!receiver || !payer || !actor) { setSettlementMessage("Your group membership, payer or receiver could not be identified."); return; }
     setSettlementSaving(true); setSettlementMessage("");
     try {
       const groupRef = doc(db, "groups", selectedGroup.id);
@@ -501,7 +503,7 @@ const [expenses, setExpenses] = useState<Expense[]>([]);
         transaction.set(auditRef, {
           groupId: selectedGroup.id, cycleId, actionType: "SETTLEMENT_INITIATED",
           targetId: settlementRef.id, targetLabel: (payer.name + " → " + receiver.name).slice(0, 160),
-          actorId: user.uid, actorName: (payer.name || user.displayName || "Pangu member").slice(0, 80),
+          actorId: user.uid, actorName: (actor.name || user.displayName || "Pangu member").slice(0, 80),
           reason: (launchUpi ? "UPI payment initiated (awaiting confirmation)" : "Manual settlement logged (awaiting confirmation)"),
           beforeState: { status: "NONE" },
           afterState: { status: "PENDING_CONFIRMATION", expected: money(expected), actualPaid: money(amountPaise), variance: varianceType, upiTxnId: txn },
@@ -509,7 +511,7 @@ const [expenses, setExpenses] = useState<Expense[]>([]);
         });
         transaction.set(messageRef, {
           groupId: selectedGroup.id, cycleId, type: "SETTLEMENT_UPDATE",
-          senderId: user.uid, senderName: (payer.name || user.displayName || "Pangu member").slice(0, 80),
+          senderId: user.uid, senderName: (actor.name || user.displayName || "Pangu member").slice(0, 80),
           body: (payer.name + " initiated a settlement of " + money(amountPaise) + " to " + receiver.name + ". Awaiting confirmation.").slice(0, 1500),
           metadata: { settlementId: settlementRef.id, status: "PENDING_CONFIRMATION" },
           memberUids, createdAt: serverTimestamp(),
