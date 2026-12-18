@@ -1128,6 +1128,7 @@ const [expenses, setExpenses] = useState<Expense[]>([]);
                         {availableCycles.map((value) => <option key={value} value={value}>{cycleLabel(value)}</option>)}
                       </select>
                     </label>
+                    <button className="secondary-button" onClick={() => { const subject = encodeURIComponent(selectedGroup.name + " · Pangu group report · " + cycle); const body = encodeURIComponent("Pangu group report\\nGroup: " + selectedGroup.name + "\\nAccounting month: " + cycle + "\\nTotal spending: " + money(total) + "\\n\\nPlease attach the PDF exported from Pangu before sending."); window.location.href = "mailto:?subject=" + subject + "&body=" + body; }}>Email report</button>
                     {(["excel", "pdf"] as const).map(format => <button key={format} className="secondary-button" onClick={() => {
                       try { exportGroupReport(format, selectedGroup.name, cycle, byMember, byCategory, currentExpenses, Object.fromEntries(members.map(member => [member.memberId, member.name])), currentSettlements, currentAdjustments); }
                       catch (err) { setError(err instanceof Error ? err.message : "Report export failed."); }
