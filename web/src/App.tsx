@@ -239,23 +239,7 @@ function exportGroupReport(format: "excel" | "pdf", groupName: string, cycle: st
       (memberNames[id] || id) + ": ₹" + amount(Math.round(Number(value) || 0))).join("; "),
     "Notes": e.notes || "",
   }));
-  const body = "<h1>" + esc(groupName) + " — Group report</h1><p>Accounting month: " + esc(cycle) + "</p>" +
-    "<h2>Member ledger</h2>" + table(["Member", "Opening", "Paid", "Share", "Settlements paid", "Settlements received", "Adjustments", "Closing"],
-      members.map(m => { const row = m as typeof m & { opening?: number; settlementsPaid?: number; settlementsReceived?: number; adjustment?: number };
-        return [m.name, amount(row.opening || 0), amount(m.paid), amount(m.share), amount(row.settlementsPaid || 0),
-          amount(row.settlementsReceived || 0), amount(row.adjustment || 0), amount(m.balance)]; })) +
-    "<h2>Confirmed settlements</h2>" + table(["Cycle", "From", "To", "Actual paid (INR)", "UPI transaction ID"],
-      settlements.map(s => [s.cycleId, memberNames[s.fromMemberId] || s.fromMemberId, memberNames[s.toMemberId] || s.toMemberId, amount(s.actualPaidPaise || 0), s.upiTxnId || ""])) +
-    "<h2>Ledger adjustments</h2>" + table(["Cycle", "Original cycle", "Type", "Amount (INR)", "Reason"],
-      adjustments.map(a => [a.cycleId, a.originalCycleId || "", a.type || "", amount(a.amountPaise || 0), a.reason || ""])) +
-    "<h2>Categories</h2>" +
-    table(["Category", "Amount (INR)"], categories.map(([name, n]) => [name, amount(n)])) +
-    "<h2>Expenses</h2>" + table(["Original date", "Accounting month", "Expense", "Category", "Amount (INR)", "Payer", "Individual shares", "Split type", "Notes"],
-      expenseRows.map(e => [e["Original expense date"], e["Accounting month"], e.Expense, e.Category, e["Amount (INR)"], e.Payer, e["Individual shares"], e["Split type"], e.Notes])) +
-    "<h2>Activity history</h2>" + table(["Date", "Action", "Member", "Details"], auditLogs.map(log => [
-      log.timestamp?.toMillis ? new Date(log.timestamp.toMillis()).toLocaleString("en-IN") : "", log.actionType || "",
-      log.actorName || "", log.reason || log.targetLabel || ""
-    ]));
+
   if (format === "excel") {
     const workbook = XLSX.utils.book_new();
     const summarySheet = XLSX.utils.aoa_to_sheet([
