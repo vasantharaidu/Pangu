@@ -1,0 +1,57 @@
+{
+  "brand": {
+    "name": "Pangu",
+    "nativeName": "பங்கு",
+    "logoSource": "app/src/main/res/drawable/img_pangu_tamil_logo_1797183135101.jpg",
+    "deepTeal": "#073E3C",
+    "teal": "#0B4A46",
+    "gold": "#E9A817",
+    "ivory": "#FFF5D8"
+  },
+  "surfaces": {
+    "darkBackground": "#0B1523",
+    "darkSurface": "#132238",
+    "darkElevated": "#1A2B40",
+    "lightBackground": "#EEF4FC",
+    "lightSurface": "#FFFFFF"
+  },
+  "text": {
+    "darkPrimary": "#EEF6FB",
+    "darkSecondary": "#AAB9C9",
+    "lightPrimary": "#0B172A",
+    "lightSecondary": "#42556E"
+  },
+  "semantic": {
+    "positive": "#0E9F6E",
+    "negative": "#D9463E",
+    "warning": "#D97706",
+    "info": "#3F51B5"
+  },
+  "shape": {
+    "cardRadius": 22,
+    "largeRadius": 30,
+    "controlRadius": 14,
+    "pillRadius": 999
+  },
+  "spacing": {
+    "unit": 4,
+    "xs": 4,
+    "sm": 8,
+    "md": 12,
+    "lg": 16,
+    "xl": 24,
+    "xxl": 32
+  },
+  "typography": {
+    "display": "Space Grotesk",
+    "body": "Plus Jakarta Sans",
+    "numeric": "JetBrains Mono",
+    "webDisplay": "Manrope",
+    "webBody": "DM Sans"
+  },
+  "motion": {
+    "standardMs": 180,
+    "emphasizedMs": 260,
+    "reducedMotion": "Respect prefers-reduced-motion and Android animator settings"
+  }
+}

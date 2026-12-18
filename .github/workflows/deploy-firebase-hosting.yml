@@ -1,4 +1,4 @@
-name: Deploy Pangu Invite Hosting
+name: Deploy Pangu Hosting (Pangu URL)
 
 on:
   workflow_dispatch:
@@ -8,12 +8,27 @@ permissions:
 
 jobs:
   deploy-hosting:
-    name: Deploy static HTTPS invite page only
+    name: Build and deploy Pangu to pangu-7e80b.web.app
     runs-on: ubuntu-latest
     environment: production
     steps:
       - name: Check out repository
         uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: npm
+          cache-dependency-path: web/package.json
+
+      - name: Install PWA dependencies
+        working-directory: web
+        run: npm install --no-audit --no-fund
+
+      - name: Type-check and build PWA
+        working-directory: web
+        run: npm run build
 
       - name: Verify deployment secret
         env:
@@ -29,13 +44,38 @@ jobs:
         with:
           credentials_json: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
 
-      - name: Set up Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version: "20"
-
       - name: Install Firebase CLI
         run: npm install --global firebase-tools
 
-      - name: Deploy Firebase Hosting only
-        run: firebase deploy --only hosting --project gen-lang-client-0094084672 --non-interactive
+      - name: Create Pangu Hosting site if needed
+        run: |
+          if firebase hosting:sites:get pangu-7e80b --project gen-lang-client-0094084672 >/dev/null 2>&1; then
+            echo "The pangu-7e80b Hosting site already exists in this Firebase project."
+          else
+            firebase hosting:sites:create pangu-7e80b --project gen-lang-client-0094084672 --non-interactive
+          fi
+
+      - name: Configure deployment for Pangu URL
+        run: |
+          cat > firebase.pangu.json <<'EOF'
+          {
+            "hosting": {
+              "site": "pangu-7e80b",
+              "public": "public/app",
+              "ignore": [
+                "firebase.pangu.json",
+                "**/.*",
+                "**/node_modules/**"
+              ],
+              "rewrites": [
+                {
+                  "source": "**",
+                  "destination": "/index.html"
+                }
+              ]
+            }
+          }
+          EOF
+
+      - name: Deploy Pangu PWA only
+        run: firebase deploy --only hosting --config firebase.pangu.json --project gen-lang-client-0094084672 --non-interactive
