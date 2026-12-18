@@ -213,15 +213,10 @@ function PanguLogo({ small = false }: { small?: boolean }) {
   );
 }
 
-function reportEscape(value: unknown) {
-  return String(value ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c] || c));
-}
-
 function exportGroupReport(format: "excel" | "pdf", groupName: string, cycle: string,
   members: Array<{ name: string; paid: number; share: number; balance: number }>,
   categories: Array<[string, number]>, items: Expense[], memberNames: Record<string, string> = {},
   settlements: Settlement[] = [], adjustments: LedgerAdjustment[] = [], downloadExcel = true, auditLogs: AuditLog[] = []): Blob | void {
-  const esc = reportEscape;
   const amount = (n: number) => (Number(n || 0) / 100).toFixed(2);
   const expenseRows = items.map(e => ({
     "Original expense date": e.expenseDateMillis ? new Date(e.expenseDateMillis).toLocaleDateString("en-IN") : "",
