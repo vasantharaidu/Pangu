@@ -602,7 +602,7 @@ const [expenses, setExpenses] = useState<Expense[]>([]);
         transaction.set(auditRef, {
           groupId: selectedGroup.id, cycleId: targetCycle, actionType: "SETTLEMENT_UPDATED",
           targetId: current.id, targetLabel: "Settlement correction",
-          actorId: user.uid, actorName: actor?.name || user.displayName || "Pangu member",
+          actorId: user.uid, actorName: (actor?.name || user.displayName || "Pangu member").slice(0, 80),
           reason, beforeState: { actualPaidPaise: String(current.actualPaidPaise || 0) },
           afterState: { adjustmentPaise: String(delta), newEffectivePaidPaise: String(newPaid), postedCycleId: targetCycle },
           memberUids: groupData.memberUids || [], timestamp: serverTimestamp(),
@@ -1242,7 +1242,7 @@ const [expenses, setExpenses] = useState<Expense[]>([]);
                         {availableCycles.map((value) => <option key={value} value={value}>{cycleLabel(value)}</option>)}
                       </select>
                     </label>
-                    <button className="secondary-button" onClick={() => { const subject = encodeURIComponent(selectedGroup.name + " · Pangu group report · " + cycle); const body = encodeURIComponent("Pangu group report\\nGroup: " + selectedGroup.name + "\\nAccounting month: " + cycle + "\\nTotal spending: " + money(total) + "\\n\\nPlease attach the PDF exported from Pangu before sending."); window.location.href = "mailto:?subject=" + subject + "&body=" + body; }}>Email report</button>
+                    <button className="secondary-button" onClick={() => { const subject = encodeURIComponent(selectedGroup.name + " · Pangu group report · " + cycle); const categorySummary = byCategory.map(([name, amount]) => name + ": " + money(amount)).join("\\n"); const memberSummary = byMember.map(member => member.name + ": " + (member.balance >= 0 ? "Receivable " : "Payable ") + money(Math.abs(member.balance))).join("\\n"); const body = encodeURIComponent("Pangu group report\\nGroup: " + selectedGroup.name + "\\nAccounting month: " + cycle + "\\nTotal spending: " + money(total) + "\\n\\nCategory summary\\n" + categorySummary + "\\n\\nMember balances\\n" + memberSummary + "\\n\\nPlease attach the PDF exported from Pangu before sending."); window.location.href = "mailto:?subject=" + subject + "&body=" + body; }}>Email report</button>
                     {(["excel", "pdf"] as const).map(format => <button key={format} className="secondary-button" onClick={() => {
                       try { exportGroupReport(format, selectedGroup.name, cycle, byMember, byCategory, currentExpenses, Object.fromEntries(members.map(member => [member.memberId, member.name])), currentSettlements, currentAdjustments); }
                       catch (err) { setError(err instanceof Error ? err.message : "Report export failed."); }
