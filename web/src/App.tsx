@@ -916,6 +916,21 @@ const [expenses, setExpenses] = useState<Expense[]>([]);
               const zeroSumVerified = openingSum === 0 && closingSum === 0 &&
                 adjustmentKeysValid && adjustmentEntriesValid && expenseSplitsValid;
               const fmt = (value: number) => money(value);
+              async function shareOutstandingReminder(member: typeof byMember[number]) {
+                const contact = members.find((item) => item.memberId === member.memberId);
+                const message = `Hi ${member.name}, a balance of ${money(Math.abs(member.balance))} is still pending from you in the Pangu group "${selectedGroup.name}" for ${cycleLabel(cycle)}. Please settle it when convenient. Thank you.`;
+                const digits = (contact?.phone || "").replace(/\\D/g, "");
+                const phone = digits.length === 10 ? "91" + digits : digits;
+                const whatsappUrl = "https://wa.me/" + phone + "?text=" + encodeURIComponent(message);
+                if (phone) {
+                  window.open(whatsappUrl, "_blank", "noopener,noreferrer");
+                } else if (navigator.share) {
+                  try { await navigator.share({ title: "Pangu payment reminder", text: message }); }
+                  catch (err) { if (err instanceof Error && err.name !== "AbortError") window.open("https://wa.me/?text=" + encodeURIComponent(message), "_blank", "noopener,noreferrer"); }
+                } else {
+                  window.open("https://wa.me/?text=" + encodeURIComponent(message), "_blank", "noopener,noreferrer");
+                }
+              }
               const maxAbs = Math.max(1, ...byMember.map((m) => Math.abs(m.balance)));
               return (
                 <div className="group-report">
@@ -966,8 +981,8 @@ const [expenses, setExpenses] = useState<Expense[]>([]);
                       <span>Closing sum <b>{fmt(closingSum)}</b></span>
                     </div>
                     <div className="report-table-wrap"><table className="report-table">
-                      <thead><tr><th>Member</th><th>Opening</th><th>Paid</th><th>Share</th><th>Settlements paid</th><th>Settlements received</th><th>Adjustments</th><th>Closing</th></tr></thead>
-                      <tbody>{byMember.map((member) => <tr key={member.memberId}><td>{member.name}</td><td>{fmt(member.opening)}</td><td>{fmt(member.paid)}</td><td>{fmt(member.share)}</td><td>{fmt(member.settlementsPaid)}</td><td>{fmt(member.settlementsReceived)}</td><td>{fmt(member.adjustment)}</td><td className={member.balance > 0 ? "positive" : member.balance < 0 ? "negative" : ""}>{fmt(member.balance)}</td></tr>)}</tbody>
+                      <thead><tr><th>Member</th><th>Opening</th><th>Paid</th><th>Share</th><th>Settlements paid</th><th>Settlements received</th><th>Adjustments</th><th>Closing</th><th>Reminder</th></tr></thead>
+                      <tbody>{byMember.map((member) => <tr key={member.memberId}><td>{member.name}</td><td>{fmt(member.opening)}</td><td>{fmt(member.paid)}</td><td>{fmt(member.share)}</td><td>{fmt(member.settlementsPaid)}</td><td>{fmt(member.settlementsReceived)}</td><td>{fmt(member.adjustment)}</td><td className={member.balance > 0 ? "positive" : member.balance < 0 ? "negative" : ""}>{fmt(member.balance)}</td><td>{member.balance < 0 ? <button className="secondary-button" onClick={() => { void shareOutstandingReminder(member); }}>Share reminder</button> : "—"}</td></tr>)}</tbody>
                     </table></div>
                   </section>
                 </div>
