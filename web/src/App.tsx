@@ -916,9 +916,10 @@ const [expenses, setExpenses] = useState<Expense[]>([]);
               const zeroSumVerified = openingSum === 0 && closingSum === 0 &&
                 adjustmentKeysValid && adjustmentEntriesValid && expenseSplitsValid;
               const fmt = (value: number) => money(value);
+              const reminderGroupName = selectedGroup.name;
               async function shareOutstandingReminder(member: typeof byMember[number]) {
                 const contact = members.find((item) => item.memberId === member.memberId);
-                const message = `Hi ${member.name}, a balance of ${money(Math.abs(member.balance))} is still pending from you in the Pangu group "${selectedGroup.name}" for ${cycleLabel(cycle)}. Please settle it when convenient. Thank you.`;
+                const message = `Hi ${member.name}, a balance of ${money(Math.abs(member.balance))} is still pending from you in the Pangu group "${reminderGroupName}" for ${cycleLabel(cycle)}. Please settle it when convenient. Thank you.`;
                 const digits = (contact?.phone || "").replace(/\\D/g, "");
                 const phone = digits.length === 10 ? "91" + digits : digits;
                 const whatsappUrl = "https://wa.me/" + phone + "?text=" + encodeURIComponent(message);
