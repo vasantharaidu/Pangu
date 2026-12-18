@@ -288,3 +288,83 @@ html[data-theme="light"] .profile-field input{background:rgba(255,255,255,.86);b
 
 .chat-load-older{align-self:center;min-height:40px;margin:0 auto 2px;padding:9px 14px;font-size:11px}
 .chat-load-older:disabled{opacity:.65;cursor:wait}
+
+
+/* Focused full-screen group chat: keep navigation and composer visible above mobile browser chrome. */
+.group-detail-chat{
+  position:fixed!important;inset:0!important;z-index:30!important;
+  width:100%!important;max-width:none!important;height:100vh;height:100dvh;max-height:100dvh;
+  margin:0!important;padding:max(12px,env(safe-area-inset-top)) max(14px,env(safe-area-inset-right)) max(12px,env(safe-area-inset-bottom)) max(14px,env(safe-area-inset-left))!important;
+  border:0!important;border-radius:0!important;display:flex;flex-direction:column;gap:10px;overflow:hidden;
+  background:var(--pangu-background, #101b23)!important;
+}
+.group-detail-chat .detail-heading{
+  flex:0 0 auto;display:grid;grid-template-columns:auto 1fr;align-items:center;gap:12px;
+  padding:4px 0 10px;border-bottom:1px solid rgba(255,255,255,.1);
+}
+.group-detail-chat .detail-heading>div{min-width:0}
+.group-detail-chat .detail-heading .eyebrow{font-size:9px;margin:0 0 3px}
+.group-detail-chat .detail-heading h2{font-size:19px;line-height:1.2;overflow-wrap:anywhere}
+.group-detail-chat .detail-heading .muted{font-size:10px;margin-top:3px}
+.group-detail-chat .back-button{white-space:nowrap;min-height:42px;padding:9px 11px}
+.group-detail-chat .group-tabs{
+  flex:0 0 auto;display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:6px;
+  margin:0;padding:0 0 10px;overflow:visible;border-bottom:1px solid rgba(255,255,255,.1);
+}
+.group-detail-chat .group-tab{
+  min-width:0;min-height:48px;padding:7px 3px;display:flex;flex-direction:column;gap:4px;
+  border-radius:12px;font-size:10px;line-height:1.1;white-space:normal;
+}
+.group-detail-chat .group-tab svg{width:17px;height:17px;flex:0 0 auto}
+.group-detail-chat>.error-banner{flex:0 0 auto;margin:0;padding:9px 11px;font-size:11px}
+.group-detail-chat .group-chat-panel{
+  flex:1 1 auto;min-height:0;gap:10px;overflow:hidden;
+}
+.group-detail-chat .group-chat-panel>.section-heading{
+  flex:0 0 auto;align-items:center;margin:0;padding:0 2px;
+}
+.group-detail-chat .group-chat-panel .section-heading h3{font-size:15px}
+.group-detail-chat .group-chat-panel .tiny-note{font-size:10px;margin:3px 0 0}
+.group-detail-chat .group-chat-messages{
+  flex:1 1 auto;min-height:0;max-height:none;height:auto;overscroll-behavior:contain;
+  padding:8px 4px 14px;scrollbar-width:thin;
+}
+.group-detail-chat .group-chat-message{max-width:min(88%,680px);padding:11px 13px}
+.group-detail-chat .group-chat-message p{font-size:14px;line-height:1.5}
+.group-detail-chat .group-chat-status{flex:0 0 auto;margin:0}
+.group-detail-chat .chat-load-older{flex:0 0 auto;margin:0 auto}
+.group-detail-chat .group-chat-composer{
+  flex:0 0 auto;position:relative;bottom:auto;z-index:2;margin:0;
+  padding:8px;gap:8px;border-radius:18px;
+  background:var(--pangu-surface,rgba(22,35,44,.96));
+  box-shadow:0 -8px 24px rgba(0,0,0,.16);
+}
+.group-detail-chat .group-chat-composer input{
+  min-height:44px;font-size:16px;line-height:1.35;padding:10px 12px;
+  -webkit-appearance:none;appearance:none;touch-action:manipulation;
+}
+.group-detail-chat .group-chat-composer button{
+  min-height:46px;min-width:76px;padding:10px 16px;font-size:12px;
+}
+.group-detail-chat .group-chat-counter{font-size:10px;white-space:nowrap}
+.group-detail-chat .empty-card{flex:1;min-height:150px}
+.app-shell:has(.group-detail-chat) .bottom-dock{display:none!important}
+@media(max-width:560px){
+  .group-detail-chat{gap:8px;padding-left:max(10px,env(safe-area-inset-left))!important;padding-right:max(10px,env(safe-area-inset-right))!important}
+  .group-detail-chat .detail-heading{grid-template-columns:auto minmax(0,1fr);gap:8px;padding-bottom:8px}
+  .group-detail-chat .back-button{font-size:10px;padding:8px 9px;gap:5px}
+  .group-detail-chat .detail-heading h2{font-size:17px}
+  .group-detail-chat .group-tabs{gap:4px;padding-bottom:8px}
+  .group-detail-chat .group-tab{min-height:46px;font-size:9px;padding:6px 1px}
+  .group-detail-chat .group-chat-panel{gap:8px}
+  .group-detail-chat .group-chat-composer{padding:6px;gap:5px}
+  .group-detail-chat .group-chat-composer input{min-width:0;padding:10px 8px;font-size:16px}
+  .group-detail-chat .group-chat-composer button{min-width:62px;padding:9px 11px}
+  .group-detail-chat .group-chat-counter{font-size:9px}
+}
+@media(max-width:360px){
+  .group-detail-chat .detail-heading{grid-template-columns:1fr;gap:6px}
+  .group-detail-chat .back-button{justify-self:start}
+  .group-detail-chat .group-tab span{font-size:8px}
+  .group-detail-chat .group-chat-counter{display:none}
+}
