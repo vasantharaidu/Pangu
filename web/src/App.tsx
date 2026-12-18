@@ -1196,7 +1196,9 @@ const [expenses, setExpenses] = useState<Expense[]>([]);
             if ((data.memberUids || []).includes(uid)) return true;
             const matches = Object.entries(data.members || {}).filter(([, member]) =>
               member.active !== false && String(member.email || "").trim().toLowerCase() === normalizedEmail);
-            if (matches.length !== 1) return false;
+            if (matches.length !== 1) {
+              throw new Error("Your verified email does not match exactly one active member in this group. Ask a group member to check the email on your member record.");
+            }
             const [memberKey, raw] = matches[0];
             if (raw.uid && raw.uid !== uid) throw new Error("This email is already linked to another Pangu account.");
             const updatedMembers = { ...(data.members || {}), [memberKey]: { ...raw, uid, email: exactEmail } };
