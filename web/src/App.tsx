@@ -223,9 +223,6 @@ function exportGroupReport(format: "excel" | "pdf", groupName: string, cycle: st
   settlements: Settlement[] = [], adjustments: LedgerAdjustment[] = [], downloadExcel = true, auditLogs: AuditLog[] = []): Blob | void {
   const esc = reportEscape;
   const amount = (n: number) => (Number(n || 0) / 100).toFixed(2);
-  const table = (headers: string[], rows: unknown[][]) => "<table><thead><tr>" +
-    headers.map(h => "<th>" + esc(h) + "</th>").join("") + "</tr></thead><tbody>" +
-    rows.map(row => "<tr>" + row.map(v => "<td>" + esc(v) + "</td>").join("") + "</tr>").join("") + "</tbody></table>";
   const expenseRows = items.map(e => ({
     "Original expense date": e.expenseDateMillis ? new Date(e.expenseDateMillis).toLocaleDateString("en-IN") : "",
     "Accounting month": e.cycleId || cycle,
