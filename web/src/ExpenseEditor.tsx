@@ -10,7 +10,7 @@ type Expense = {
 };
 export type ExpenseInput = {
   title: string; category: string; amountPaise: number; paidByMemberId: string;
-  splitType: "EQUAL" | "EXACT"; splitsPaise: Record<string, number>; notes: string; expenseDateMillis: number;
+  splitType: "EQUAL" | "EXACT" | "PERCENT"; splitsPaise: Record<string, number>; notes: string; expenseDateMillis: number;
 };
 type Props = {
   group: Group; expense?: Expense | null; busy: boolean; onClose: () => void;
@@ -23,6 +23,18 @@ const localDate = (millis?: number) => {
   const d = millis ? new Date(millis) : new Date();
   return [d.getFullYear(), String(d.getMonth() + 1).padStart(2, "0"), String(d.getDate()).padStart(2, "0")].join("-");
 };
+function percentagesFromShares(members: Member[], shares: Record<string, number | string> | undefined, amountPaise: number) {
+  if (!members.length) return {} as Record<string, string>;
+  const raw = members.map((member, index) => {
+    const basis = amountPaise > 0 ? (Math.max(0, Number(shares?.[member.memberId]) || 0) / amountPaise) * 10000 : 10000 / members.length;
+    const floor = Math.floor(basis);
+    return { memberId: member.memberId, index, floor, fraction: basis - floor };
+  });
+  const remainder = 10000 - raw.reduce((sum, item) => sum + item.floor, 0);
+  const order = [...raw].sort((a, b) => b.fraction - a.fraction || a.index - b.index);
+  const additions = new Set(order.slice(0, Math.max(0, remainder)).map(item => item.memberId));
+  return Object.fromEntries(raw.map(item => [item.memberId, ((item.floor + (additions.has(item.memberId) ? 1 : 0)) / 100).toFixed(2)]));
+}
 const dateMillis = (value: string) => {
   const [y, m, d] = value.split("-").map(Number);
   return new Date(y, m - 1, d, 12, 0, 0, 0).getTime();
@@ -35,16 +47,30 @@ export default function ExpenseEditor({ group, expense, busy, onClose, onSave }:
   const [category, setCategory] = useState(expense?.category || "Groceries");
   const [amount, setAmount] = useState(expense ? rupees(expense.amountPaise) : "");
   const [payer, setPayer] = useState(expense?.paidByMemberId || members[0]?.memberId || "");
-  const [splitMode, setSplitMode] = useState<"EQUAL" | "EXACT">(expense?.splitType && expense.splitType !== "EQUAL" ? "EXACT" : "EQUAL");
+  const [splitMode, setSplitMode] = useState<"EQUAL" | "EXACT" | "PERCENT">(expense?.splitType === "PERCENT" ? "PERCENT" : expense?.splitType && expense.splitType !== "EQUAL" ? "EXACT" : "EQUAL");
   const [custom, setCustom] = useState<Record<string, string>>(() => Object.fromEntries(
     members.map((m) => [m.memberId, rupees(Number(expense?.splitsPaise?.[m.memberId] || 0))])
   ));
+  const [percentages, setPercentages] = useState<Record<string, string>>(() => percentagesFromShares(members, expense?.splitsPaise, expense?.amountPaise || 0));
   const [notes, setNotes] = useState(expense?.notes || "");
   const [date, setDate] = useState(localDate(expense?.expenseDateMillis ?? expense?.createdAt?.toMillis?.()));
   const [formError, setFormError] = useState("");
   const amountPaise = toPaise(amount);
+  const percentageBasisPoints = members.map((m) => ({ memberId: m.memberId, value: Math.round(Number(percentages[m.memberId] || "0") * 100) }));
+  const percentageTotalBasisPoints = percentageBasisPoints.reduce((sum, item) => sum + item.value, 0);
   const splits = useMemo(() => {
     if (splitMode === "EXACT") return Object.fromEntries(members.map((m) => [m.memberId, toPaise(custom[m.memberId] || "0")]));
+    if (splitMode === "PERCENT") {
+      if (amountPaise <= 0 || !members.length || percentageTotalBasisPoints !== 10000 || percentageBasisPoints.some(item => item.value < 0)) return {};
+      const raw = percentageBasisPoints.map((item, index) => {
+        const exact = amountPaise * item.value / 10000;
+        return { memberId: item.memberId, index, share: Math.floor(exact), fraction: exact - Math.floor(exact) };
+      });
+      let remainder = amountPaise - raw.reduce((sum, item) => sum + item.share, 0);
+      const order = [...raw].sort((a, b) => b.fraction - a.fraction || a.index - b.index);
+      const extra = new Set(order.slice(0, remainder).map(item => item.memberId));
+      return Object.fromEntries(raw.map(item => [item.memberId, item.share + (extra.has(item.memberId) ? 1 : 0)]));
+    }
     if (amountPaise <= 0 || members.length === 0) return {};
     const base = Math.floor(amountPaise / members.length);
     let remainder = amountPaise - base * members.length;
@@ -52,7 +78,7 @@ export default function ExpenseEditor({ group, expense, busy, onClose, onSave }:
       const share = base + (remainder-- > 0 ? 1 : 0);
       return [m.memberId, share];
     }));
-  }, [splitMode, amountPaise, members, custom]);
+  }, [splitMode, amountPaise, members, custom, percentages, percentageTotalBasisPoints]);
   const splitTotal = Object.values(splits).reduce((sum, value) => sum + value, 0);
   const cycle = date.slice(0, 7);
   const activeCycle = group.activeCycleId || "";
@@ -62,6 +88,7 @@ export default function ExpenseEditor({ group, expense, busy, onClose, onSave }:
     if (!Number.isSafeInteger(amountPaise) || amountPaise <= 0) return setFormError("Enter a valid amount greater than ₹0.");
     if (!payer || !members.some((m) => m.memberId === payer)) return setFormError("Choose an active payer.");
     if (members.length === 0) return setFormError("This group has no active members.");
+    if (splitMode === "PERCENT" && (percentageBasisPoints.some(item => item.value < 0) || percentageTotalBasisPoints !== 10000)) return setFormError("Percentage shares must add up to exactly 100.00%.");
     if (splitTotal !== amountPaise) return setFormError("Split shares must add up exactly to the total amount.");
     if (Object.values(splits).some((share) => share < 0)) return setFormError("Split shares cannot be negative.");
     if (!date || !/^\d{4}-\d{2}-\d{2}$/.test(date)) return setFormError("Choose a valid expense date.");
@@ -83,11 +110,11 @@ export default function ExpenseEditor({ group, expense, busy, onClose, onSave }:
           <label className="field-label">Paid by<select value={payer} onChange={(e) => setPayer(e.target.value)}>{members.map((m) => <option key={m.memberId} value={m.memberId}>{m.name}</option>)}</select></label>
         </div>
         <div className="field-label">Split between members</div>
-        <div className="split-toggle"><button type="button" className={splitMode === "EQUAL" ? "selected" : ""} onClick={() => setSplitMode("EQUAL")}>Equal split</button><button type="button" className={splitMode === "EXACT" ? "selected" : ""} onClick={() => setSplitMode("EXACT")}>Custom shares</button></div>
+        <div className="split-toggle"><button type="button" className={splitMode === "EQUAL" ? "selected" : ""} onClick={() => setSplitMode("EQUAL")}>Equal split</button><button type="button" className={splitMode === "PERCENT" ? "selected" : ""} onClick={() => setSplitMode("PERCENT")}>Percentage</button><button type="button" className={splitMode === "EXACT" ? "selected" : ""} onClick={() => setSplitMode("EXACT")}>Custom shares</button></div>
         <div className="split-list">
-          {members.map((m) => <div className="split-line" key={m.memberId}><span>{m.name}</span>{splitMode === "EQUAL" ? <b>₹{rupees(splits[m.memberId] || 0)}</b> : <label className="split-input"><span>₹</span><input type="number" min="0" step="0.01" value={custom[m.memberId] ?? "0.00"} onChange={(e) => setCustom((old) => ({ ...old, [m.memberId]: e.target.value }))} /></label>}</div>)}
+          {members.map((m) => <div className="split-line" key={m.memberId}><span>{m.name}</span>{splitMode === "EQUAL" ? <b>₹{rupees(splits[m.memberId] || 0)}</b> : splitMode === "PERCENT" ? <label className="split-input"><input type="number" min="0" max="100" step="0.01" value={percentages[m.memberId] ?? "0.00"} onChange={(e) => setPercentages((old) => ({ ...old, [m.memberId]: e.target.value }))} /><span>%</span></label> : <label className="split-input"><span>₹</span><input type="number" min="0" step="0.01" value={custom[m.memberId] ?? "0.00"} onChange={(e) => setCustom((old) => ({ ...old, [m.memberId]: e.target.value }))} /></label>}</div>)}
         </div>
-        <div className={splitTotal === amountPaise && amountPaise > 0 ? "split-total valid" : "split-total"}><span>Split total</span><b>₹{rupees(splitTotal)} / ₹{rupees(Math.max(0, amountPaise))}</b></div>
+        <div className={splitTotal === amountPaise && amountPaise > 0 && (splitMode !== "PERCENT" || percentageTotalBasisPoints === 10000) ? "split-total valid" : "split-total"}><span>{splitMode === "PERCENT" ? "Percentage total" : "Split total"}</span><b>{splitMode === "PERCENT" ? (percentageTotalBasisPoints / 100).toFixed(2) + "% / 100.00%" : "₹" + rupees(splitTotal) + " / ₹" + rupees(Math.max(0, amountPaise))}</b></div>
         <label className="field-label">Notes (optional)<textarea rows={2} maxLength={300} value={notes} onChange={(e) => setNotes(e.target.value)} placeholder="Add a note for the group" /></label>
         {formError && <p className="error-text">{formError}</p>}
         <div className="editor-actions"><button className="secondary-button" onClick={onClose} disabled={busy}>Cancel</button><button className="primary-button editor-save" onClick={save} disabled={busy}>{busy ? "Saving…" : expense ? "Save correction" : "Add expense"}</button></div>
