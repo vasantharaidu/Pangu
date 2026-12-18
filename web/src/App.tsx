@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import * as XLSX from "xlsx";
 import {
@@ -24,6 +24,7 @@ import {
   query,
   runTransaction,
   serverTimestamp,
+  startAfter,
   setDoc,
   updateDoc,
   where,
@@ -320,6 +321,9 @@ export default function App() {
   const [chatDraft, setChatDraft] = useState("");
   const [chatSending, setChatSending] = useState(false);
   const [chatStatus, setChatStatus] = useState("");
+  const [chatHasMore, setChatHasMore] = useState(false);
+  const [chatLoadingOlder, setChatLoadingOlder] = useState(false);
+  const chatOldestCursor = useRef<any>(null);
   const [memberDraft, setMemberDraft] = useState<Member | null>(null);
   const [memberEditName, setMemberEditName] = useState("");
   const [memberEditEmail, setMemberEditEmail] = useState("");
@@ -779,6 +783,33 @@ const [expenses, setExpenses] = useState<Expense[]>([]);
     } finally { setMemberSaving(false); }
   }
 
+  async function loadOlderChatMessages() {
+    if (!db || !selectedGroup || !chatOldestCursor.current || chatLoadingOlder || !chatHasMore) return;
+    setChatLoadingOlder(true);
+    try {
+      const olderQuery = query(
+        collection(db, "groups", selectedGroup.id, "messages"),
+        orderBy("createdAt", "desc"),
+        startAfter(chatOldestCursor.current),
+        limit(100),
+      );
+      const snapshot = await getDocs(olderQuery);
+      if (snapshot.docs.length > 0) {
+        chatOldestCursor.current = snapshot.docs[snapshot.docs.length - 1];
+        const older = snapshot.docs.map(item => ({ id: item.id, ...item.data() } as GroupMessage)).reverse();
+        setChatMessages(current => {
+          const known = new Set(current.map(item => item.id));
+          return [...older.filter(item => !known.has(item.id)), ...current];
+        });
+      }
+      setChatHasMore(snapshot.docs.length === 100);
+    } catch (err) {
+      setChatStatus(err instanceof Error ? err.message : "Unable to load older messages.");
+    } finally {
+      setChatLoadingOlder(false);
+    }
+  }
+
   async function sendChatMessage() {
     if (!db || !user || !selectedGroup || chatSending) return;
     const body = chatDraft.trim();
@@ -934,6 +965,7 @@ const [expenses, setExpenses] = useState<Expense[]>([]);
   useEffect(() => {
     if (!db || !selectedGroup) {
       setSettlements([]); setAdjustments([]); setAuditLogs([]); setChatMessages([]);
+      chatOldestCursor.current = null; setChatHasMore(false); setChatLoadingOlder(false);
       return;
     }
     const stopSettlements = onSnapshot(collection(db, "groups", selectedGroup.id, "settlements"), (snapshot) => {
@@ -946,9 +978,20 @@ const [expenses, setExpenses] = useState<Expense[]>([]);
       setAuditLogs(snapshot.docs.map((item) => ({ id: item.id, ...item.data() } as AuditLog))
         .sort((a, b) => (b.timestamp?.toMillis?.() || 0) - (a.timestamp?.toMillis?.() || 0)));
     }, (err) => setError(err.message || "Unable to load group activity history."));
+    chatOldestCursor.current = null;
+    setChatHasMore(false);
     const messageQuery = query(collection(db, "groups", selectedGroup.id, "messages"), orderBy("createdAt", "desc"), limit(100));
     const stopMessages = onSnapshot(messageQuery, (snapshot) => {
-      setChatMessages(snapshot.docs.map((item) => ({ id: item.id, ...item.data() } as GroupMessage)).reverse());
+      if (!chatOldestCursor.current && snapshot.docs.length > 0) {
+        chatOldestCursor.current = snapshot.docs[snapshot.docs.length - 1];
+        setChatHasMore(snapshot.docs.length === 100);
+      }
+      const latest = snapshot.docs.map((item) => ({ id: item.id, ...item.data() } as GroupMessage)).reverse();
+      setChatMessages(current => {
+        const byId = new Map(current.map(item => [item.id, item]));
+        latest.forEach(item => byId.set(item.id, item));
+        return Array.from(byId.values()).sort((a, b) => (a.createdAt?.toMillis?.() || 0) - (b.createdAt?.toMillis?.() || 0));
+      });
     }, (err) => setError(err.message || "Unable to load group chat."));
     return () => { stopSettlements(); stopAdjustments(); stopAudit(); stopMessages(); };
   }, [selectedGroup?.id]);
@@ -1478,7 +1521,7 @@ const [expenses, setExpenses] = useState<Expense[]>([]);
               </section>
             </div>}
             {groupTab === "members" && <div className="member-directory">{readMembers(selectedGroup).map((member) => <article className="member-card glass" key={member.memberId}><span className="avatar">{initials(member.name)}</span><div><strong>{member.name}</strong><small>{member.active === false ? "Inactive member" : "Active member"}</small><small>{member.email || "No email recorded"}</small><small>{member.phone || "No mobile"} · {member.upiId || "No UPI ID"}</small></div><div className="member-card-actions">{member.active !== false && <><button className="secondary-button" onClick={() => { setMemberDraft(member); setMemberEditName(member.name); setMemberEditEmail(member.email || ""); setMemberEditPhone(member.phone || ""); setMemberEditUpi(member.upiId || ""); setMemberMessage(""); }}>Edit details</button><button className="secondary-button" onClick={() => { setMemberRemoveDraft(member); setMemberRemoveReason(""); setMemberMessage(""); }}>Remove</button></>}</div></article>)}</div>}
-            {groupTab === "chat" && <div className="group-chat-panel"><div className="section-heading compact"><div><p className="eyebrow">GROUP CONVERSATION</p><h3>Chat</h3><p className="tiny-note">Messages are visible to active members of this group.</p></div><span className="count-pill">{chatMessages.length} recent</span></div><div className="group-chat-messages" aria-live="polite" aria-relevant="additions text">{chatMessages.length === 0 ? <div className="empty-card"><MessageCircle size={25}/><strong>No messages yet</strong><span>Start the conversation with your group.</span></div> : chatMessages.map(message => { const own = message.senderId === user?.uid; const when = message.createdAt?.toMillis ? new Date(message.createdAt.toMillis()) : null; return <article className={own ? "group-chat-message own" : "group-chat-message"} key={message.id}><div><strong>{message.senderName || "Member"}</strong><small>{when ? when.toLocaleString("en-IN") : ""}</small></div><p>{message.body}</p></article>; })}</div>{chatStatus && <p className="group-chat-status" role="status">{chatStatus}</p>}<form className="group-chat-composer" onSubmit={event => { event.preventDefault(); void sendChatMessage(); }}><label className="sr-only" htmlFor="pangu-group-message">Group message</label><input id="pangu-group-message" value={chatDraft} onChange={event => { setChatDraft(event.target.value); if (chatStatus && !chatSending) setChatStatus(""); }} maxLength={1500} placeholder="Write a message…" aria-describedby="pangu-chat-help" /><span id="pangu-chat-help" className="group-chat-counter">{chatDraft.length}/1500</span><button className="primary-button" type="submit" disabled={chatSending || !chatDraft.trim()}>{chatSending ? "Sending…" : "Send"}</button></form></div>}
+            {groupTab === "chat" && <div className="group-chat-panel"><div className="section-heading compact"><div><p className="eyebrow">GROUP CONVERSATION</p><h3>Chat</h3><p className="tiny-note">Messages are visible to active members of this group.</p></div><span className="count-pill">{chatMessages.length} recent</span></div>{chatHasMore && <button className="secondary-button chat-load-older" type="button" onClick={() => { void loadOlderChatMessages(); }} disabled={chatLoadingOlder}>{chatLoadingOlder ? "Loading older messages…" : "Load older messages"}</button>}<div className="group-chat-messages" aria-live="polite" aria-relevant="additions text">{chatMessages.length === 0 ? <div className="empty-card"><MessageCircle size={25}/><strong>No messages yet</strong><span>Start the conversation with your group.</span></div> : chatMessages.map(message => { const own = message.senderId === user?.uid; const when = message.createdAt?.toMillis ? new Date(message.createdAt.toMillis()) : null; return <article className={own ? "group-chat-message own" : "group-chat-message"} key={message.id}><div><strong>{message.senderName || "Member"}</strong><small>{when ? when.toLocaleString("en-IN") : ""}</small></div><p>{message.body}</p></article>; })}</div>{chatStatus && <p className="group-chat-status" role="status">{chatStatus}</p>}<form className="group-chat-composer" onSubmit={event => { event.preventDefault(); void sendChatMessage(); }}><label className="sr-only" htmlFor="pangu-group-message">Group message</label><input id="pangu-group-message" value={chatDraft} onChange={event => { setChatDraft(event.target.value); if (chatStatus && !chatSending) setChatStatus(""); }} maxLength={1500} placeholder="Write a message…" aria-describedby="pangu-chat-help" /><span id="pangu-chat-help" className="group-chat-counter">{chatDraft.length}/1500</span><button className="primary-button" type="submit" disabled={chatSending || !chatDraft.trim()}>{chatSending ? "Sending…" : "Send"}</button></form></div>}
 
             {groupTab === "chart" && (() => {
               const availableCycles = Array.from(new Set([
