@@ -901,6 +901,7 @@ const [expenses, setExpenses] = useState<Expense[]>([]);
               }).sort((a, b) => b.balance - a.balance);
               const openingSum = Object.values(opening).reduce((sum, value) => sum + value, 0);
               const closingSum = byMember.reduce((sum, member) => sum + member.balance, 0);
+              const confirmedSettlementTotal = Object.values(settlementPaid).reduce<number>((sum, value) => sum + value, 0);
               const totalAdjustments = currentAdjustments.reduce((sum, item) =>
                 sum + Object.values(item.memberDeltasPaise || {}).reduce<number>((s, value) => s + Math.abs(toPaise(value)), 0) / 2, 0);
               const fmt = (value: number) => money(value);
@@ -937,7 +938,7 @@ const [expenses, setExpenses] = useState<Expense[]>([]);
                     )}
                   </section>
                   <section className="report-section">
-                    <h3>Member Net Positions (Zero-Sum Verified)</h3>
+                    <h3>Member Net Positions ({closingSum === 0 ? "Zero-Sum Verified" : "Zero-Sum Check Failed"})</h3>
                     {byMember.map((member) => <div className="report-net-row" key={member.memberId}>
                       <div className="report-bar-label"><span>{member.name}</span><b className={member.balance > 0 ? "positive" : member.balance < 0 ? "negative" : ""}>{member.balance > 0 ? "+" : ""}{fmt(member.balance)}</b></div>
                       <div className="report-bar-track"><span className={member.balance < 0 ? "negative-bar" : ""} style={{ width: Math.max(member.balance === 0 ? 0 : 3, Math.abs(member.balance) / maxAbs * 100) + "%" }} /></div>
@@ -949,7 +950,7 @@ const [expenses, setExpenses] = useState<Expense[]>([]);
                     <p className="tiny-note">Closing = opening + paid − share + settlements paid − settlements received + adjustments</p>
                     <div className="report-ledger-summary">
                       <span>Opening sum <b>{fmt(openingSum)}</b></span>
-                      <span>Confirmed settlements <b>{fmt(currentSettlements.reduce((sum, item) => sum + toPaise(item.actualPaidPaise), 0))}</b></span>
+                      <span>Confirmed settlements <b>{fmt(confirmedSettlementTotal)}</b></span>
                       <span>Adjustments posted <b>{fmt(totalAdjustments)}</b></span>
                       <span>Closing sum <b>{fmt(closingSum)}</b></span>
                     </div>
