@@ -105,6 +105,12 @@ type Reminder = {
   receive: boolean;
 };
 
+async function stableSettlementDocumentId(transactionId: string) {
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(transactionId.trim().toLowerCase()));
+  const hex = Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, "0")).join("");
+  return "upi_" + hex;
+}
+
 const money = (paise: number) =>
   new Intl.NumberFormat("en-IN", { style: "currency", currency: "INR", maximumFractionDigits: 2 })
     .format((paise || 0) / 100);
@@ -486,7 +492,8 @@ const [expenses, setExpenses] = useState<Expense[]>([]);
     setSettlementSaving(true); setSettlementMessage("");
     try {
       const groupRef = doc(db, "groups", selectedGroup.id);
-      const settlementRef = doc(db, "groups", selectedGroup.id, "settlements", "upi_" + encodeURIComponent(txn.toLowerCase()));
+      const settlementId = await stableSettlementDocumentId(txn);
+      const settlementRef = doc(db, "groups", selectedGroup.id, "settlements", settlementId);
       const auditRef = doc(collection(db, "groups", selectedGroup.id, "audit_logs"));
       const messageRef = doc(collection(db, "groups", selectedGroup.id, "messages"));
       await runTransaction(db, async (transaction) => {
