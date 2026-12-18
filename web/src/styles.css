@@ -249,3 +249,15 @@ html[data-theme="light"] .profile-field input{background:rgba(255,255,255,.86);b
 .audit-trail-item strong{font-size:13px;color:var(--pangu-text)}
 .audit-trail-item small{font-size:10px;color:var(--pangu-text-muted);overflow-wrap:anywhere}
 .audit-trail-item p{margin:2px 0 0;font-size:12px;color:var(--pangu-text-muted);overflow-wrap:anywhere}
+
+.group-chat-panel{display:flex;flex-direction:column;gap:14px;min-height:360px}
+.group-chat-messages{display:flex;flex-direction:column;gap:10px;max-height:58vh;min-height:240px;overflow:auto;padding:4px 2px}
+.group-chat-message{align-self:flex-start;max-width:min(88%,620px);padding:12px 14px;border-radius:16px 16px 16px 5px;background:var(--pangu-surface-raised);border:1px solid rgba(255,255,255,.08)}
+.group-chat-message.own{align-self:flex-end;border-radius:16px 16px 5px 16px;background:color-mix(in srgb,var(--pangu-brand-gold) 13%,var(--pangu-surface));border-color:color-mix(in srgb,var(--pangu-brand-gold) 22%,transparent)}
+.group-chat-message>div{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.group-chat-message strong{font-size:11px;color:var(--pangu-text)}
+.group-chat-message small{font-size:9px;color:var(--pangu-text-muted)}
+.group-chat-message p{font-size:13px;line-height:1.5;margin:6px 0 0;white-space:pre-wrap;overflow-wrap:anywhere;color:var(--pangu-text)}
+.group-chat-composer{display:flex;gap:8px;position:sticky;bottom:8px;padding:8px;border:1px solid rgba(255,255,255,.12);border-radius:18px;background:var(--pangu-surface);backdrop-filter:blur(18px)}
+.group-chat-composer input{flex:1;min-width:0;border:0;outline:0;background:transparent;color:var(--pangu-text);padding:10px;font:inherit}
+.group-chat-composer button{flex:0 0 auto}
