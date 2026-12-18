@@ -627,6 +627,33 @@ const [expenses, setExpenses] = useState<Expense[]>([]);
     }
   }
 
+  async function sendChatMessage() {
+    if (!db || !user || !selectedGroup || chatSending) return;
+    const body = chatDraft.trim();
+    if (!body || body.length > 1500) return;
+    const actor = readMembers(selectedGroup).find(m => m.uid === user.uid || (user.email && m.email?.toLowerCase() === user.email.toLowerCase()));
+    if (!actor || !(selectedGroup.memberUids || []).includes(user.uid)) {
+      setError("Your signed-in account is not linked to an active group member.");
+      return;
+    }
+    setChatSending(true);
+    try {
+      await setDoc(doc(collection(db, "groups", selectedGroup.id, "messages")), {
+        groupId: selectedGroup.id,
+        cycleId: selectedGroup.activeCycleId || new Date().toISOString().slice(0, 7),
+        type: "TEXT",
+        senderId: user.uid,
+        senderName: (actor.name || user.displayName || "Pangu member").slice(0, 80),
+        body,
+        memberUids: selectedGroup.memberUids || [],
+        createdAt: serverTimestamp(),
+      });
+      setChatDraft("");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Unable to send group message.");
+    } finally { setChatSending(false); }
+  }
+
   async function saveSettlementCorrection() {
     if (!db || !user || !selectedGroup || !correctionDraft) return;
     const newPaid = Math.round(Number(correctionAmount) * 100);
