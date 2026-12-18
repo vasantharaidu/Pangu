@@ -282,7 +282,7 @@ function exportGroupReport(format: "excel" | "pdf", groupName: string, cycle: st
       "Actual paid (INR)": amount(s.actualPaidPaise || 0), "Status": s.status, "UPI transaction ID": s.upiTxnId || "",
     })));
     const activitySheet = XLSX.utils.json_to_sheet(auditLogs.map(log => ({
-      "Date": log.timestamp?.toDate ? log.timestamp.toDate().toLocaleString("en-IN") : "",
+      "Date": log.timestamp?.toMillis ? new Date(log.timestamp.toMillis()).toLocaleString("en-IN") : "",
       "Action": log.actionType || "", "Member": log.actorName || "",
       "Details": log.reason || log.targetLabel || "", "Cycle": log.cycleId || "",
     })));
@@ -339,7 +339,7 @@ function exportGroupReport(format: "excel" | "pdf", groupName: string, cycle: st
     section("Settlements — confirmed and pending", ["Month","From","To","Expected","Paid","Status","UPI reference"],
       settlements.map(s => [s.cycleId,memberNames[s.fromMemberId]||s.fromMemberId,memberNames[s.toMemberId]||s.toMemberId,amount(s.expectedAmountPaise||0),amount(s.actualPaidPaise||0),s.status,s.upiTxnId||""]));
     section("Adjustments", ["Month","Original month","Type","INR","Reason"], adjustments.map(a => [a.cycleId,a.originalCycleId||"",a.type||"",amount(a.amountPaise||0),a.reason||""]));
-    section("Activity history", ["Date","Action","Member","Details"], auditLogs.map(log => [log.timestamp?.toDate ? log.timestamp.toDate().toLocaleString("en-IN") : "",log.actionType||"",log.actorName||"",log.reason||log.targetLabel||""]));
+    section("Activity history", ["Date","Action","Member","Details"], auditLogs.map(log => [log.timestamp?.toMillis ? new Date(log.timestamp.toMillis()).toLocaleString("en-IN") : "",log.actionType||"",log.actorName||"",log.reason||log.targetLabel||""]));
     const pdfBlob = pdf.output("blob") as Blob;
     if (!downloadExcel) return pdfBlob;
     const pdfUrl = URL.createObjectURL(pdfBlob);
