@@ -339,7 +339,12 @@ function exportGroupReport(format: "excel" | "pdf", groupName: string, cycle: st
       settlements.map(s => [s.cycleId,memberNames[s.fromMemberId]||s.fromMemberId,memberNames[s.toMemberId]||s.toMemberId,amount(s.expectedAmountPaise||0),amount(s.actualPaidPaise||0),s.status,s.upiTxnId||""]));
     section("Adjustments", ["Month","Original month","Type","INR","Reason"], adjustments.map(a => [a.cycleId,a.originalCycleId||"",a.type||"",amount(a.amountPaise||0),a.reason||""]));
     section("Activity history", ["Date","Action","Member","Details"], auditLogs.map(log => [log.timestamp?.toDate ? log.timestamp.toDate().toLocaleString("en-IN") : "",log.actionType||"",log.actorName||"",log.reason||log.targetLabel||""]));
-    return pdf.output("blob") as Blob;
+    const pdfBlob = pdf.output("blob") as Blob;
+    if (!downloadExcel) return pdfBlob;
+    const pdfUrl = URL.createObjectURL(pdfBlob);
+    const pdfLink = document.createElement("a"); pdfLink.href = pdfUrl;
+    pdfLink.download = "Pangu-" + groupName.replace(/[^a-z0-9-_]+/gi, "-") + "-" + cycle + ".pdf";
+    pdfLink.click(); window.setTimeout(() => URL.revokeObjectURL(pdfUrl), 1200);
   }
 }
 
@@ -384,7 +389,7 @@ const [expenses, setExpenses] = useState<Expense[]>([]);
   });
   const [joinMessage, setJoinMessage] = useState("");
   const [joiningGroup, setJoiningGroup] = useState(false);
-  const [mainTab, setMainTab] = useState<"home" | "groups" | "activity" | "reports" | "profile">("home");
+  const [mainTab, setMainTab] = useState<"home" | "groups" | "profile">("home");
   const [reportCycle, setReportCycle] = useState("");
   const PANGU_THEMES = [
     { id: "LIQUID_GLASS", name: "Liquid Glass", tamil: "திரவக் கண்ணாடி", color: "#0A66FF", dark: false },
@@ -1507,7 +1512,7 @@ const [expenses, setExpenses] = useState<Expense[]>([]);
                 ["activity", "Activity", Activity],
                 ["members", "Member", ContactRound],
                 ["chat", "Chat", MessageCircle],
-                ["chart", "Chart", ChartNoAxesCombined],
+                ["chart", "Reports", ChartNoAxesCombined],
               ] as const).map(([key, label, Icon]) => (
                 <button key={key} className={groupTab === key ? "group-tab active" : "group-tab"} onClick={() => setGroupTab(key)} role="tab" aria-selected={groupTab === key}>
                   <Icon size={15} /><span>{label}</span>
@@ -1811,8 +1816,6 @@ const [expenses, setExpenses] = useState<Expense[]>([]);
           </section>
         )}
 
-        {mainTab === "reports" && <section className="section-block page-panel glass"><p className="eyebrow">GROUP FINANCES</p><h2>Reports</h2><p className="muted">Choose a group to view monthly spending, categories and member balances, then export or share its report.</p><div className="group-grid">{groups.map(group => <button className="group-card glass" key={group.id} onClick={() => { setSelectedGroupId(group.id); setMainTab("groups"); setGroupTab("chart"); }}><span className="group-card-top"><span className="group-icon"><ChartNoAxesCombined size={19}/></span><ChevronRight size={17}/></span><strong>{group.name}</strong><span className="muted">{cycleLabel(group.activeCycleId)}</span></button>)}</div>{groups.length === 0 && <div className="empty-card"><ChartNoAxesCombined size={25}/><strong>No group reports yet</strong><span>Create or join a group to see reports.</span></div>}</section>}
-        {mainTab === "activity" && <section className="section-block page-panel glass"><p className="eyebrow">YOUR GROUP LEDGER</p><h2>Activity</h2><p className="muted">{selectedGroup ? "Showing recent activity for " + selectedGroup.name + "." : "Choose a group to view its expense activity."}</p><div className="group-grid">{groups.map(group => <button className="group-card glass" key={group.id} onClick={() => { setSelectedGroupId(group.id); setMainTab("groups"); setGroupTab("activity"); }}><strong>{group.name}</strong><span className="muted">Open group activity</span></button>)}</div></section>}
         {mainTab === "profile" && <section className="section-block page-panel glass profile-page"><p className="eyebrow">YOUR ACCOUNT</p><h2>Profile</h2><div className="profile-card profile-identity"><span className="avatar profile-avatar">{user.photoURL ? <img src={user.photoURL} alt="" /> : initials(profileName || user.displayName || user.email || "P")}</span><div><strong>{profileName || user.displayName || "Pangu member"}</strong><small>{user.email || "Google account"}</small><small className="profile-provider">Signed in with Google</small></div></div><section className="profile-settings"><p className="eyebrow">UPI & CONTACT DETAILS</p><h3>My Profile</h3><p className="muted">These details are stored in your Pangu user profile and can be used for group settlements.</p><label className="profile-field"><span>Display Name</span><input value={profileName} maxLength={80} onChange={e => setProfileName(e.target.value)} placeholder="Your name" /></label><label className="profile-field"><span>Indian Mobile (+91)</span><input value={profilePhone} maxLength={20} inputMode="tel" onChange={e => setProfilePhone(e.target.value)} placeholder="98765 43210" /></label><label className="profile-field"><span>Your UPI ID (for receiving settlements)</span><input value={profileUpi} maxLength={120} onChange={e => setProfileUpi(e.target.value)} placeholder="yourname@okaxis" /></label><button type="button" className="primary-button profile-save-button" disabled={profileSaving} onClick={saveProfileDetails}>{profileSaving ? "Saving…" : "Save Profile, UPI & Preferences"}</button>{profileMessage && <p className="profile-save-message" role="status">{profileMessage}</p>}</section><div className="profile-facts"><span>Groups joined<strong>{groups.length}</strong></span><span>Account<strong>Active</strong></span><span>Sync<strong>Live</strong></span></div><section className="profile-settings"><div><p className="eyebrow">PERSONALIZE</p><h3>Pangu Themes • Liquid Glass & Palettes</h3><p className="muted">Choose from the same 12 colour themes available in the Android app. Save Profile & UPI ID above to sync your selection across devices.</p></div><div className="pangu-theme-grid" role="group" aria-label="Pangu colour themes">{PANGU_THEMES.map(theme => <button key={theme.id} type="button" className={themePreference === theme.id ? "pangu-theme-option selected" : "pangu-theme-option"} aria-pressed={themePreference === theme.id} onClick={() => setThemePreference(theme.id)}><span className="pangu-theme-swatch" style={{ background: theme.color }} /> <span><strong>{theme.name}</strong><small lang="ta">{theme.tamil}</small></span></button>)}</div></section><section className="profile-settings"><div><p className="eyebrow">LAYOUT</p><h3>5-Layout System</h3><p className="muted">Change card density, spacing and shape throughout Pangu. Save Profile & UPI ID above to sync your selection across devices.</p></div><div className="pangu-layout-list">{PANGU_LAYOUTS.map(layout => <button key={layout.id} type="button" className={layoutPreference === layout.id ? "pangu-layout-option selected" : "pangu-layout-option"} aria-pressed={layoutPreference === layout.id} onClick={() => setLayoutPreference(layout.id)}><span><strong>{layout.name}</strong><small>{layout.description}</small></span>{layoutPreference === layout.id && <span className="layout-check">✓</span>}</button>)}</div></section><section className="profile-settings"><div><p className="eyebrow">NOTIFICATIONS</p><h3>Auto-Reminders & Quiet Hours</h3><p className="muted">Saved on this device. The web app can prepare reminders for WhatsApp/share; it cannot run Android WorkManager or send background notifications.</p></div><label className="pangu-setting-row"><span><strong>Periodic overdue balance checks</strong><small>Enable reminder prompts when you open Pangu.</small></span><input type="checkbox" checked={remindersEnabled} onChange={e => setRemindersEnabled(e.target.checked)} /></label><label className="pangu-setting-row"><span><strong>Quiet hours</strong><small>Do not prompt during your selected night hours.</small></span><input type="checkbox" checked={quietHoursEnabled} onChange={e => setQuietHoursEnabled(e.target.checked)} /></label>{quietHoursEnabled && <div className="quiet-hour-options">{[["21-7","21:00–07:00"],["22-8","22:00–08:00"],["23-9","23:00–09:00"]].map(([value,label]) => <button type="button" key={value} className={quietHours === value ? "quiet-hour-option selected" : "quiet-hour-option"} onClick={() => setQuietHours(value)}>{label}</button>)}</div>}<button type="button" className="secondary-button" disabled={!remindersEnabled} onClick={() => { setMainTab("reports"); setSelectedGroupId(groups[0]?.id || null); }}>Review outstanding balances</button></section><div className="profile-about"><span>Pangu version<strong>Web app · PWA</strong></span><span>Data sync<strong>Firebase · Live</strong></span></div><button className="secondary-button signout-button" onClick={handleSignOut}><LogOut size={16}/> Sign out</button></section>}
 
         {createPortal(<>
@@ -1831,8 +1834,6 @@ const [expenses, setExpenses] = useState<Expense[]>([]);
         {([
           ["home", "Home", Home],
           ["groups", "Groups", Users],
-          ["activity", "Activity", Activity],
-          ["reports", "Reports", ChartNoAxesCombined],
           ["profile", "Profile", UserRound],
         ] as const).map(([key, label, Icon]) => <button key={key} className={mainTab === key ? "dock-item active" : "dock-item"} onClick={() => { setMainTab(key); if (key !== "groups") setSelectedGroupId(null); }} aria-current={mainTab === key ? "page" : undefined}><Icon size={19}/><span>{label}</span></button>)}
       </nav>
