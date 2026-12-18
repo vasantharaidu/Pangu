@@ -14,6 +14,7 @@ import {
 import {
   collection,
   doc,
+  getDocs,
   limit,
   onSnapshot,
   orderBy,
@@ -309,6 +310,9 @@ export default function App() {
   const [memberEditUpi, setMemberEditUpi] = useState("");
   const [memberSaving, setMemberSaving] = useState(false);
   const [memberMessage, setMemberMessage] = useState("");
+  const [memberRemoveDraft, setMemberRemoveDraft] = useState<Member | null>(null);
+  const [memberRemoveReason, setMemberRemoveReason] = useState("");
+  const [memberRemoving, setMemberRemoving] = useState(false);
 const [expenses, setExpenses] = useState<Expense[]>([]);
   const [expensesLoading, setExpensesLoading] = useState(false);
   const [error, setError] = useState("");
@@ -632,6 +636,57 @@ const [expenses, setExpenses] = useState<Expense[]>([]);
     } catch (err) {
       setSettlementMessage(err instanceof Error ? err.message : "Unable to confirm settlement.");
     }
+  }
+
+  async function removeGroupMember() {
+    if (!db || !user || !selectedGroup || !memberRemoveDraft) return;
+    const reason = memberRemoveReason.trim();
+    if (!reason || reason.length > 240) { setMemberMessage("Enter a removal reason (up to 240 characters)."); return; }
+    setMemberRemoving(true); setMemberMessage("");
+    try {
+      const groupRef = doc(db, "groups", selectedGroup.id);
+      const pendingQuery = query(collection(db, "groups", selectedGroup.id, "settlements"), where("status", "==", "PENDING_CONFIRMATION"));
+      const pending = await getDocs(pendingQuery);
+      const hasPending = pending.docs.some(item => {
+        const data = item.data();
+        return data.fromMemberId === memberRemoveDraft.memberId || data.toMemberId === memberRemoveDraft.memberId;
+      });
+      if (hasPending) throw new Error("Cannot remove this member while a settlement is awaiting confirmation.");
+      await runTransaction(db, async transaction => {
+        const snapshot = await transaction.get(groupRef);
+        if (!snapshot.exists()) throw new Error("Group not found.");
+        const data = snapshot.data() as PanguGroup;
+        const members = { ...(data.members || {}) };
+        const match = Object.entries(members).find(([key, raw]) => (raw.memberId || key) === memberRemoveDraft.memberId);
+        if (!match) throw new Error("Group member not found.");
+        const [memberKey, raw] = match;
+        if (raw.active === false) throw new Error("This member has already been removed.");
+        const activeCount = Object.values(members).filter(member => member.active !== false).length;
+        if (activeCount <= 1) throw new Error("The last active member cannot be removed. Archive the group instead.");
+        const balance = Math.round(Number(data.memberBalancesPaise?.[memberRemoveDraft.memberId]) || 0);
+        if (balance !== 0) throw new Error("Settle this member's outstanding balance before removing them.");
+        members[memberKey] = { ...raw, active: false, removedAt: serverTimestamp(), removedBy: user.uid, removalReason: reason };
+        const activeEntries = Object.entries(members).filter(([, member]) => member.active !== false);
+        const memberUids = [...new Set(activeEntries.map(([, member]) => String(member.uid || "")).filter(Boolean))];
+        const identityIndex: Record<string, { memberId: string; uid: string }> = {};
+        activeEntries.forEach(([key, member]) => {
+          const email = String(member.email || "").trim().toLowerCase();
+          if (email) identityIndex[email] = { memberId: String(member.memberId || key), uid: String(member.uid || "") };
+        });
+        if (memberUids.length < 1) throw new Error("At least one linked group member must remain.");
+        transaction.update(groupRef, {
+          members,
+          memberUids,
+          activeMemberIds: activeEntries.map(([key]) => key),
+          memberEmails: Object.keys(identityIndex).sort(),
+          memberIdentityByEmail: identityIndex,
+          updatedAt: serverTimestamp(),
+        });
+      });
+      setMemberRemoveDraft(null); setMemberRemoveReason(""); setMemberMessage("Member removed from the group.");
+    } catch (err) {
+      setMemberMessage(err instanceof Error ? err.message : "Unable to remove group member.");
+    } finally { setMemberRemoving(false); }
   }
 
   async function saveGroupMemberDetails() {
@@ -1284,7 +1339,7 @@ const [expenses, setExpenses] = useState<Expense[]>([]);
                 })}</div>}
               </section>
             </div>}
-            {groupTab === "members" && <div className="member-directory">{readMembers(selectedGroup).map((member) => <article className="member-card glass" key={member.memberId}><span className="avatar">{initials(member.name)}</span><div><strong>{member.name}</strong><small>{member.active === false ? "Inactive member" : "Active member"}</small><small>{member.email || "No email recorded"}</small><small>{member.phone || "No mobile"} · {member.upiId || "No UPI ID"}</small></div><button className="secondary-button" onClick={() => { setMemberDraft(member); setMemberEditName(member.name); setMemberEditEmail(member.email || ""); setMemberEditPhone(member.phone || ""); setMemberEditUpi(member.upiId || ""); setMemberMessage(""); }}>Edit details</button></article>)}</div>}
+            {groupTab === "members" && <div className="member-directory">{readMembers(selectedGroup).map((member) => <article className="member-card glass" key={member.memberId}><span className="avatar">{initials(member.name)}</span><div><strong>{member.name}</strong><small>{member.active === false ? "Inactive member" : "Active member"}</small><small>{member.email || "No email recorded"}</small><small>{member.phone || "No mobile"} · {member.upiId || "No UPI ID"}</small></div><div className="member-card-actions"><button className="secondary-button" onClick={() => { setMemberDraft(member); setMemberEditName(member.name); setMemberEditEmail(member.email || ""); setMemberEditPhone(member.phone || ""); setMemberEditUpi(member.upiId || ""); setMemberMessage(""); }}>Edit details</button>{member.active !== false && <button className="secondary-button" onClick={() => { setMemberRemoveDraft(member); setMemberRemoveReason(""); setMemberMessage(""); }}>Remove</button>}</div></article>)}</div>}
             {groupTab === "chat" && <div className="group-chat-panel"><div className="section-heading compact"><div><p className="eyebrow">GROUP CONVERSATION</p><h3>Chat</h3></div><span className="count-pill">{chatMessages.length}</span></div><div className="group-chat-messages">{chatMessages.length === 0 ? <div className="empty-card"><MessageCircle size={25}/><strong>No messages yet</strong><span>Start the conversation with your group.</span></div> : chatMessages.map(message => { const own = message.senderId === user?.uid; const when = message.createdAt?.toMillis ? new Date(message.createdAt.toMillis()) : null; return <article className={own ? "group-chat-message own" : "group-chat-message"} key={message.id}><div><strong>{message.senderName || "Member"}</strong><small>{when ? when.toLocaleString("en-IN") : ""}</small></div><p>{message.body}</p></article>; })}</div><form className="group-chat-composer" onSubmit={event => { event.preventDefault(); void sendChatMessage(); }}><input value={chatDraft} onChange={event => setChatDraft(event.target.value)} maxLength={1500} placeholder="Write a message…" aria-label="Group message" /><button className="primary-button" type="submit" disabled={chatSending || !chatDraft.trim()}>{chatSending ? "Sending…" : "Send"}</button></form></div>}
 
             {groupTab === "chart" && (() => {
@@ -1446,6 +1501,7 @@ const [expenses, setExpenses] = useState<Expense[]>([]);
                     {settlements.filter(item => item.cycleId === cycle && item.status === "PENDING_CONFIRMATION").map(item => <div className="pending-settlement-row" key={item.id}><span><strong>{members.find(m => m.memberId === item.fromMemberId)?.name || item.fromMemberId} → {members.find(m => m.memberId === item.toMemberId)?.name || item.toMemberId}</strong><small>{fmt(item.actualPaidPaise || 0)} · {item.varianceType || "Pending"} · Ref {item.upiTxnId}</small></span>{members.find(m => m.memberId === item.toMemberId)?.uid === user?.uid || (Boolean(user?.email) && members.find(m => m.memberId === item.toMemberId)?.email?.toLowerCase() === user?.email?.toLowerCase()) ? <button className="secondary-button" onClick={() => { void confirmSettlementReceipt(item); }}>Confirm received</button> : <small>Awaiting receiver confirmation</small>}<button className="secondary-button" onClick={() => { void cancelPendingSettlement(item); }}>Cancel</button></div>)}
                     {settlementMessage && <p className="profile-save-message" role="status">{settlementMessage}</p>}
                   </section>
+                  {memberRemoveDraft && <div className="settlement-modal-backdrop" role="presentation"><section className="settlement-modal glass" role="dialog" aria-modal="true" aria-label="Remove group member"><button className="modal-close" type="button" onClick={() => setMemberRemoveDraft(null)}>×</button><p className="eyebrow">GROUP MEMBERSHIP</p><h3>Remove {memberRemoveDraft.name}?</h3><p className="muted">Removal is allowed only when the member has zero outstanding balance and no pending settlement. Their historical expenses and settlements remain in the ledger.</p><label className="profile-field"><span>Reason for removal</span><input value={memberRemoveReason} onChange={e => setMemberRemoveReason(e.target.value)} maxLength={240} placeholder="Enter a reason" /></label>{memberMessage && <p className="profile-save-message" role="status">{memberMessage}</p>}<div className="settlement-modal-actions"><button className="secondary-button" onClick={() => setMemberRemoveDraft(null)}>Cancel</button><button className="primary-button" disabled={memberRemoving} onClick={() => { void removeGroupMember(); }}>{memberRemoving ? "Removing…" : "Remove member"}</button></div></section></div>}
                   {memberDraft && <div className="settlement-modal-backdrop" role="presentation"><section className="settlement-modal glass" role="dialog" aria-modal="true" aria-label="Edit group member"><button className="modal-close" type="button" onClick={() => setMemberDraft(null)}>×</button><p className="eyebrow">GROUP MEMBER</p><h3>Edit member details</h3><label className="profile-field"><span>Name</span><input value={memberEditName} onChange={e => setMemberEditName(e.target.value)} maxLength={80} /></label><label className="profile-field"><span>Email</span><input value={memberEditEmail} onChange={e => setMemberEditEmail(e.target.value)} maxLength={160} inputMode="email" /></label><label className="profile-field"><span>Mobile</span><input value={memberEditPhone} onChange={e => setMemberEditPhone(e.target.value)} maxLength={20} inputMode="tel" /></label><label className="profile-field"><span>UPI ID</span><input value={memberEditUpi} onChange={e => setMemberEditUpi(e.target.value)} maxLength={120} /></label>{memberMessage && <p className="profile-save-message" role="status">{memberMessage}</p>}<div className="settlement-modal-actions"><button className="secondary-button" onClick={() => setMemberDraft(null)}>Cancel</button><button className="primary-button" disabled={memberSaving} onClick={() => { void saveGroupMemberDetails(); }}>{memberSaving ? "Saving…" : "Save details"}</button></div></section></div>}
                   {correctionDraft && <div className="settlement-modal-backdrop" role="presentation"><section className="settlement-modal glass" role="dialog" aria-modal="true" aria-label="Correct confirmed settlement"><button className="modal-close" type="button" onClick={() => setCorrectionDraft(null)}>×</button><p className="eyebrow">APPEND-ONLY CORRECTION</p><h3>Correct confirmed settlement</h3><p className="muted">Original: {fmt(correctionDraft.actualPaidPaise || 0)} · {cycleLabel(correctionDraft.cycleId)}</p><label className="profile-field"><span>Correct paid amount (₹)</span><input inputMode="decimal" value={correctionAmount} onChange={e => setCorrectionAmount(e.target.value)} /></label><label className="profile-field"><span>Reason for correction</span><input value={correctionReason} onChange={e => setCorrectionReason(e.target.value)} maxLength={300} placeholder="Explain the adjustment" /></label><p className="tiny-note">The confirmed settlement is never overwritten. Pangu posts the difference as a separate, zero-sum adjustment. Closed-month corrections post to the active month.</p><div className="settlement-modal-actions"><button className="secondary-button" onClick={() => setCorrectionDraft(null)}>Cancel</button><button className="primary-button" disabled={correctionSaving} onClick={() => { void saveSettlementCorrection(); }}>{correctionSaving ? "Saving…" : "Post correction"}</button></div></section></div>}
                   {settlementDraft && <div className="settlement-modal-backdrop" role="presentation"><section className="settlement-modal glass" role="dialog" aria-modal="true" aria-label="Record settlement"><button className="modal-close" type="button" onClick={() => setSettlementDraft(null)}>×</button><p className="eyebrow">PANGU SETTLEMENT</p><h3>{members.find(m => m.memberId === settlementDraft.from)?.name} → {members.find(m => m.memberId === settlementDraft.to)?.name}</h3><p className="muted">Expected debt: {fmt(settlementDraft.expected)}. Partial and excess payments are supported.</p><label className="profile-field"><span>Actual amount paid (₹)</span><input inputMode="decimal" value={settlementAmount} onChange={e => setSettlementAmount(e.target.value)} /></label><label className="profile-field"><span>Receiver UPI ID</span><input value={settlementDraft.upiId} onChange={e => setSettlementDraft({...settlementDraft,upiId:e.target.value})} placeholder="name@bank" /></label><label className="profile-field"><span>Unique transaction reference</span><input value={settlementTxnId} onChange={e => setSettlementTxnId(e.target.value)} maxLength={120} /></label><label className="profile-field"><span>Note</span><input value={settlementNote} onChange={e => setSettlementNote(e.target.value)} maxLength={240} /></label><p className="tiny-note">Opening UPI does not prove payment. Pangu records it as pending; balances update only after the receiver confirms.</p><div className="settlement-modal-actions"><button className="secondary-button" disabled={settlementSaving || !settlementDraft.upiId} onClick={() => { void submitSettlement(true); }}>Pay via UPI · Pending</button><button className="primary-button" disabled={settlementSaving} onClick={() => { void submitSettlement(false); }}>Record manual pending</button></div></section></div>}
