@@ -486,17 +486,19 @@ const [expenses, setExpenses] = useState<Expense[]>([]);
     setSettlementSaving(true); setSettlementMessage("");
     try {
       const groupRef = doc(db, "groups", selectedGroup.id);
-      const settlementRef = doc(collection(db, "groups", selectedGroup.id, "settlements"));
+      const settlementRef = doc(db, "groups", selectedGroup.id, "settlements", "upi_" + encodeURIComponent(txn.toLowerCase()));
       const auditRef = doc(collection(db, "groups", selectedGroup.id, "audit_logs"));
       const messageRef = doc(collection(db, "groups", selectedGroup.id, "messages"));
       await runTransaction(db, async (transaction) => {
-        const duplicateQuery = query(collection(db, "groups", selectedGroup.id, "settlements"), where("upiTxnId", "==", txn));
-        const [groupSnapshot, duplicateSnapshot] = await Promise.all([
-          transaction.get(groupRef), transaction.get(duplicateQuery),
+        const [groupSnapshot, existingSettlement] = await Promise.all([
+          transaction.get(groupRef), transaction.get(settlementRef),
         ]);
         if (!groupSnapshot.exists()) throw new Error("Group not found.");
-        if (!duplicateSnapshot.empty) throw new Error("This transaction reference is already recorded in this group.");
+        if (existingSettlement.exists()) throw new Error("This transaction reference is already recorded in this group.");
         const groupData = groupSnapshot.data() as PanguGroup;
+        if ((groupData.processedTransactions || []).some(value => value.toLowerCase() === txn.toLowerCase())) {
+          throw new Error("This transaction reference has already been credited.");
+        }
         const memberUids = groupData.memberUids || [];
         if (!memberUids.includes(user.uid)) throw new Error("Your account is not an active member of this group.");
         const cycleId = groupData.activeCycleId || new Date().toISOString().slice(0, 7);
