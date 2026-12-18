@@ -552,6 +552,8 @@ const [expenses, setExpenses] = useState<Expense[]>([]);
     if (!db || !user || !selectedGroup || item.status !== "PENDING_CONFIRMATION") return;
     const groupRef = doc(db, "groups", selectedGroup.id);
     const settlementRef = doc(db, "groups", selectedGroup.id, "settlements", item.id);
+    const auditRef = doc(collection(db, "groups", selectedGroup.id, "audit_logs"));
+    const messageRef = doc(collection(db, "groups", selectedGroup.id, "messages"));
     try {
       await runTransaction(db, async (transaction) => {
         const [groupSnapshot, settlementSnapshot] = await Promise.all([
@@ -580,6 +582,12 @@ const [expenses, setExpenses] = useState<Expense[]>([]);
             throw new Error("Zero-sum balance check failed. No changes were saved.");
           }
         }
+        const groupMembers = readMembers(selectedGroup);
+        const actor = groupMembers.find(m => m.uid === user.uid || (user.email && m.email?.toLowerCase() === user.email.toLowerCase()));
+        const fromName = groupMembers.find(m => m.memberId === current.fromMemberId)?.name || current.fromMemberId;
+        const toName = groupMembers.find(m => m.memberId === current.toMemberId)?.name || current.toMemberId;
+        const actorName = (actor?.name || user.displayName || "Pangu member").slice(0, 80);
+        const varianceText = variance === 0 ? "Exact payment" : variance < 0 ? "Short by " + money(Math.abs(variance)) : "Extra by " + money(variance);
         transaction.update(settlementRef, {
           status: "CONFIRMED", confirmedBy: user.uid, actualPaidPaise: paid,
           variancePaise: variance, varianceType, updatedAt: serverTimestamp(),
@@ -589,38 +597,27 @@ const [expenses, setExpenses] = useState<Expense[]>([]);
           processedTransactions: [...processed, txnId],
           updatedAt: serverTimestamp(),
         });
+        transaction.set(auditRef, {
+          groupId: selectedGroup.id, cycleId: current.cycleId, actionType: "SETTLEMENT_CONFIRMED",
+          targetId: item.id, targetLabel: (fromName + " → " + toName).slice(0, 160),
+          actorId: user.uid, actorName,
+          reason: current.note || ("Confirmed settlement receipt (" + varianceType + ")"),
+          beforeState: { status: "PENDING_CONFIRMATION", actualPaid: money(paid) },
+          afterState: { status: "CONFIRMED", actualPaid: money(paid), variance: varianceType, upiTxnId: txnId },
+          memberUids: groupData.memberUids || [], timestamp: serverTimestamp(),
+        });
+        transaction.set(messageRef, {
+          groupId: selectedGroup.id, cycleId: current.cycleId, type: "SETTLEMENT_UPDATE",
+          senderId: user.uid, senderName: actorName,
+          body: ("Confirmed " + money(paid) + " from " + fromName + " to " + toName + " — " + varianceText).slice(0, 1500),
+          metadata: { settlementId: item.id, varianceType, upiTxnId: txnId },
+          memberUids: groupData.memberUids || [], createdAt: serverTimestamp(),
+        });
       });
       setSettlementMessage("Settlement confirmed. Group balances have been updated.");
     } catch (err) {
       setSettlementMessage(err instanceof Error ? err.message : "Unable to confirm settlement.");
     }
-  }
-
-  async function sendChatMessage() {
-    if (!db || !user || !selectedGroup || chatSending) return;
-    const body = chatDraft.trim();
-    if (!body || body.length > 1500) return;
-    const actor = readMembers(selectedGroup).find(m => m.uid === user.uid || (user.email && m.email?.toLowerCase() === user.email.toLowerCase()));
-    if (!actor || !(selectedGroup.memberUids || []).includes(user.uid)) {
-      setError("Your signed-in account is not linked to an active group member.");
-      return;
-    }
-    setChatSending(true);
-    try {
-      await setDoc(doc(collection(db, "groups", selectedGroup.id, "messages")), {
-        groupId: selectedGroup.id,
-        cycleId: selectedGroup.activeCycleId || new Date().toISOString().slice(0, 7),
-        type: "TEXT",
-        senderId: user.uid,
-        senderName: (actor.name || user.displayName || "Pangu member").slice(0, 80),
-        body,
-        memberUids: selectedGroup.memberUids || [],
-        createdAt: serverTimestamp(),
-      });
-      setChatDraft("");
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Unable to send group message.");
-    } finally { setChatSending(false); }
   }
 
   async function saveSettlementCorrection() {
