@@ -344,7 +344,7 @@ html[data-theme="light"] .profile-field input{background:rgba(255,255,255,.86);b
   -webkit-appearance:none;appearance:none;touch-action:manipulation;
 }
 .group-detail-chat .group-chat-composer button{
-  min-height:46px;min-width:76px;padding:10px 16px;font-size:12px;
+  flex:0 0 auto;min-height:40px;min-width:48px;width:auto;padding:8px 10px;font-size:11px;white-space:nowrap;
 }
 .group-detail-chat .group-chat-counter{font-size:10px;white-space:nowrap}
 .group-detail-chat .empty-card{flex:1;min-height:150px}
@@ -359,7 +359,7 @@ html[data-theme="light"] .profile-field input{background:rgba(255,255,255,.86);b
   .group-detail-chat .group-chat-panel{gap:8px}
   .group-detail-chat .group-chat-composer{padding:6px;gap:5px}
   .group-detail-chat .group-chat-composer input{min-width:0;padding:10px 8px;font-size:16px}
-  .group-detail-chat .group-chat-composer button{min-width:62px;padding:9px 11px}
+  .group-detail-chat .group-chat-composer button{min-width:44px;min-height:38px;padding:7px 8px;font-size:10px}
   .group-detail-chat .group-chat-counter{font-size:9px}
 }
 @media(max-width:360px){
