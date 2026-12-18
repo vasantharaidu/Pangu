@@ -298,9 +298,43 @@ const [expenses, setExpenses] = useState<Expense[]>([]);
   const [inviteMessage, setInviteMessage] = useState("");
   const [mainTab, setMainTab] = useState<"home" | "groups" | "activity" | "reports" | "profile">("home");
   const [reportCycle, setReportCycle] = useState("");
-  const [themePreference, setThemePreference] = useState<"system" | "light" | "dark">(() => {
-    try { const saved = window.localStorage.getItem("pangu-theme"); return saved === "light" || saved === "dark" ? saved : "system"; }
-    catch { return "system"; }
+  const PANGU_THEMES = [
+    { id: "LIQUID_GLASS", name: "Liquid Glass", tamil: "திரவக் கண்ணாடி", color: "#0A66FF", dark: false },
+    { id: "AURORA_GLASS", name: "Aurora Glass", tamil: "இருள் கண்ணாடி", color: "#38BDF8", dark: true },
+    { id: "PEACOCK_TEAL", name: "Peacock Teal", tamil: "மயில் நீலம்", color: "#0F3D3E", dark: false },
+    { id: "MARIGOLD_WARMTH", name: "Marigold", tamil: "சாமந்தி", color: "#B45309", dark: false },
+    { id: "MALABAR_EMERALD", name: "Malabar Jade", tamil: "மலபார் பச்சை", color: "#065F46", dark: false },
+    { id: "KANCHI_SILK", name: "Kanchi Silk", tamil: "காஞ்சி பட்டு", color: "#881337", dark: false },
+    { id: "INDIGO_LEDGER", name: "Madras Indigo", tamil: "நீலக் கணக்கு", color: "#1E3A8A", dark: false },
+    { id: "CHOLA_BRONZE", name: "Chola Bronze", tamil: "சோழ வெண்கலம்", color: "#5C3D2E", dark: false },
+    { id: "LOTUS_ROSE", name: "Lotus Rose", tamil: "தாமரை", color: "#9D174D", dark: false },
+    { id: "PAPER_MINIMAL", name: "Ivory Ledger", tamil: "காகித ஏடு", color: "#18181B", dark: false },
+    { id: "DECCAN_SLATE", name: "Deccan Slate", tamil: "இருள் தளம்", color: "#34D399", dark: true },
+    { id: "MIDNIGHT_JADE", name: "Midnight Jade", tamil: "இரவு பச்சை", color: "#2DD4BF", dark: true },
+  ] as const;
+  const PANGU_LAYOUTS = [
+    { id: "PILL_MODERN", name: "ColorOS-inspired Glass", description: "Luminous glass layers, soft depth and floating navigation." },
+    { id: "CLASSIC_LEDGER", name: "Classic Ledger", description: "Balanced cards and crisp section rhythm." },
+    { id: "COMPACT_FINTECH", name: "Compact Fintech", description: "High-density, scannable ledger rows." },
+    { id: "EDITORIAL_CARDS", name: "Editorial Cards", description: "Generous whitespace and bold metric blocks." },
+    { id: "SWISS_GRID", name: "Swiss Grid", description: "Sharp architectural borders and minimal shadows." },
+  ] as const;
+  const [themePreference, setThemePreference] = useState(() => {
+    try { const saved = window.localStorage.getItem("pangu-theme"); return PANGU_THEMES.some(t => t.id === saved) ? saved! : "LIQUID_GLASS"; }
+    catch { return "LIQUID_GLASS"; }
+  });
+  const [layoutPreference, setLayoutPreference] = useState(() => {
+    try { const saved = window.localStorage.getItem("pangu-layout"); return PANGU_LAYOUTS.some(t => t.id === saved) ? saved! : "PILL_MODERN"; }
+    catch { return "PILL_MODERN"; }
+  });
+  const [remindersEnabled, setRemindersEnabled] = useState(() => {
+    try { return window.localStorage.getItem("pangu-reminders-enabled") !== "false"; } catch { return true; }
+  });
+  const [quietHoursEnabled, setQuietHoursEnabled] = useState(() => {
+    try { return window.localStorage.getItem("pangu-quiet-enabled") !== "false"; } catch { return true; }
+  });
+  const [quietHours, setQuietHours] = useState(() => {
+    try { return window.localStorage.getItem("pangu-quiet-hours") || "22-8"; } catch { return "22-8"; }
   });
   const [groupTab, setGroupTab] = useState<"overview" | "activity" | "members" | "chat" | "chart">("overview");
 
@@ -364,11 +398,22 @@ const [expenses, setExpenses] = useState<Expense[]>([]);
   const selectedGroup = groups.find((group) => group.id === selectedGroupId) || null;
 
   useEffect(() => {
-    const prefersDark = window.matchMedia?.("(prefers-color-scheme: dark)").matches ?? true;
-    const resolvedTheme = themePreference === "system" ? (prefersDark ? "dark" : "light") : themePreference;
-    document.documentElement.dataset.theme = resolvedTheme;
-    try { window.localStorage.setItem("pangu-theme", themePreference); } catch { /* Preference remains active for this session. */ }
-  }, [themePreference]);
+    const selected = PANGU_THEMES.find((theme) => theme.id === themePreference) || PANGU_THEMES[0];
+    document.documentElement.dataset.theme = selected.dark ? "dark" : "light";
+    document.documentElement.dataset.panguTheme = selected.id;
+    document.documentElement.dataset.panguLayout = layoutPreference;
+    try {
+      window.localStorage.setItem("pangu-theme", selected.id);
+      window.localStorage.setItem("pangu-layout", layoutPreference);
+    } catch { /* Preferences remain active for this session. */ }
+  }, [themePreference, layoutPreference]);
+  useEffect(() => {
+    try {
+      window.localStorage.setItem("pangu-reminders-enabled", String(remindersEnabled));
+      window.localStorage.setItem("pangu-quiet-enabled", String(quietHoursEnabled));
+      window.localStorage.setItem("pangu-quiet-hours", quietHours);
+    } catch { /* Preferences remain active for this session. */ }
+  }, [remindersEnabled, quietHoursEnabled, quietHours]);
 
   useEffect(() => {
     if (!db || !selectedGroup) {
@@ -1006,7 +1051,7 @@ const [expenses, setExpenses] = useState<Expense[]>([]);
 
         {mainTab === "reports" && <section className="section-block page-panel glass"><p className="eyebrow">GROUP FINANCES</p><h2>Reports</h2><p className="muted">Choose a group to view monthly spending, categories and member balances, then export or share its report.</p><div className="group-grid">{groups.map(group => <button className="group-card glass" key={group.id} onClick={() => { setSelectedGroupId(group.id); setMainTab("groups"); setGroupTab("chart"); }}><span className="group-card-top"><span className="group-icon"><ChartNoAxesCombined size={19}/></span><ChevronRight size={17}/></span><strong>{group.name}</strong><span className="muted">{cycleLabel(group.activeCycleId)}</span></button>)}</div>{groups.length === 0 && <div className="empty-card"><ChartNoAxesCombined size={25}/><strong>No group reports yet</strong><span>Create or join a group to see reports.</span></div>}</section>}
         {mainTab === "activity" && <section className="section-block page-panel glass"><p className="eyebrow">YOUR GROUP LEDGER</p><h2>Activity</h2><p className="muted">{selectedGroup ? "Showing recent activity for " + selectedGroup.name + "." : "Choose a group to view its expense activity."}</p><div className="group-grid">{groups.map(group => <button className="group-card glass" key={group.id} onClick={() => { setSelectedGroupId(group.id); setMainTab("groups"); setGroupTab("activity"); }}><strong>{group.name}</strong><span className="muted">Open group activity</span></button>)}</div></section>}
-        {mainTab === "profile" && <section className="section-block page-panel glass profile-page"><p className="eyebrow">YOUR ACCOUNT</p><h2>Profile</h2><div className="profile-card profile-identity"><span className="avatar profile-avatar">{user.photoURL ? <img src={user.photoURL} alt="" /> : initials(user.displayName || user.email || "P")}</span><div><strong>{user.displayName || "Pangu member"}</strong><small>{user.email || "Google account"}</small><small className="profile-provider">Signed in with Google</small></div></div><div className="profile-facts"><span>Groups joined<strong>{groups.length}</strong></span><span>Account<strong>Active</strong></span><span>Sync<strong>Live</strong></span></div><section className="profile-settings"><div><p className="eyebrow">PERSONALIZE</p><h3>Appearance</h3><p className="muted">Choose how Pangu looks on this device.</p></div><div className="theme-options" role="group" aria-label="Theme preference">{(["system", "light", "dark"] as const).map((theme) => <button key={theme} type="button" className={themePreference === theme ? "theme-option selected" : "theme-option"} aria-pressed={themePreference === theme} onClick={() => setThemePreference(theme)}><span className={"theme-preview " + theme}><i /></span><strong>{theme === "system" ? "System" : theme === "light" ? "Light" : "Dark"}</strong><small>{theme === "system" ? "Use device setting" : theme === "light" ? "Bright surfaces" : "Midnight glass"}</small></button>)}</div></section><div className="profile-about"><span>Pangu version<strong>Web app · PWA</strong></span><span>Data sync<strong>Firebase · Live</strong></span></div><button className="secondary-button signout-button" onClick={handleSignOut}><LogOut size={16}/> Sign out</button></section>}
+        {mainTab === "profile" && <section className="section-block page-panel glass profile-page"><p className="eyebrow">YOUR ACCOUNT</p><h2>Profile</h2><div className="profile-card profile-identity"><span className="avatar profile-avatar">{user.photoURL ? <img src={user.photoURL} alt="" /> : initials(user.displayName || user.email || "P")}</span><div><strong>{user.displayName || "Pangu member"}</strong><small>{user.email || "Google account"}</small><small className="profile-provider">Signed in with Google</small></div></div><div className="profile-facts"><span>Groups joined<strong>{groups.length}</strong></span><span>Account<strong>Active</strong></span><span>Sync<strong>Live</strong></span></div><section className="profile-settings"><div><p className="eyebrow">PERSONALIZE</p><h3>Pangu Themes • Liquid Glass & Palettes</h3><p className="muted">Choose from the same 12 colour themes available in the Android app.</p></div><div className="pangu-theme-grid" role="group" aria-label="Pangu colour themes">{PANGU_THEMES.map(theme => <button key={theme.id} type="button" className={themePreference === theme.id ? "pangu-theme-option selected" : "pangu-theme-option"} aria-pressed={themePreference === theme.id} onClick={() => setThemePreference(theme.id)}><span className="pangu-theme-swatch" style={{ background: theme.color }} /> <span><strong>{theme.name}</strong><small lang="ta">{theme.tamil}</small></span></button>)}</div></section><section className="profile-settings"><div><p className="eyebrow">LAYOUT</p><h3>5-Layout System</h3><p className="muted">Change card density, spacing and shape throughout Pangu.</p></div><div className="pangu-layout-list">{PANGU_LAYOUTS.map(layout => <button key={layout.id} type="button" className={layoutPreference === layout.id ? "pangu-layout-option selected" : "pangu-layout-option"} aria-pressed={layoutPreference === layout.id} onClick={() => setLayoutPreference(layout.id)}><span><strong>{layout.name}</strong><small>{layout.description}</small></span>{layoutPreference === layout.id && <span className="layout-check">✓</span>}</button>)}</div></section><section className="profile-settings"><div><p className="eyebrow">NOTIFICATIONS</p><h3>Auto-Reminders & Quiet Hours</h3><p className="muted">Saved on this device. The web app can prepare reminders for WhatsApp/share; it cannot run Android WorkManager or send background notifications.</p></div><label className="pangu-setting-row"><span><strong>Periodic overdue balance checks</strong><small>Enable reminder prompts when you open Pangu.</small></span><input type="checkbox" checked={remindersEnabled} onChange={e => setRemindersEnabled(e.target.checked)} /></label><label className="pangu-setting-row"><span><strong>Quiet hours</strong><small>Do not prompt during your selected night hours.</small></span><input type="checkbox" checked={quietHoursEnabled} onChange={e => setQuietHoursEnabled(e.target.checked)} /></label>{quietHoursEnabled && <div className="quiet-hour-options">{[["21-7","21:00–07:00"],["22-8","22:00–08:00"],["23-9","23:00–09:00"]].map(([value,label]) => <button type="button" key={value} className={quietHours === value ? "quiet-hour-option selected" : "quiet-hour-option"} onClick={() => setQuietHours(value)}>{label}</button>)}</div>}<button type="button" className="secondary-button" disabled={!remindersEnabled} onClick={() => { setMainTab("reports"); setSelectedGroupId(groups[0]?.id || null); }}>Review outstanding balances</button></section><div className="profile-about"><span>Pangu version<strong>Web app · PWA</strong></span><span>Data sync<strong>Firebase · Live</strong></span></div><button className="secondary-button signout-button" onClick={handleSignOut}><LogOut size={16}/> Sign out</button></section>}
 
         {groupCreatorOpen && <GroupCreator busy={savingGroup} onClose={() => { if (!savingGroup) setGroupCreatorOpen(false); }} onCreate={createGroup} />}
         {selectedGroup && editorOpen && <ExpenseEditor group={selectedGroup} expense={editingExpense} busy={savingExpense} onClose={() => { if (!savingExpense) { setEditorOpen(false); setEditingExpense(null); } }} onSave={saveExpense} />}
