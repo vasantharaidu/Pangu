@@ -56,6 +56,9 @@ type Member = {
   upiId?: string;
   uid?: string;
   active?: boolean;
+  removedAt?: unknown;
+  removedBy?: string;
+  removalReason?: string;
 };
 
 type PanguGroup = {
