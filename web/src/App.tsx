@@ -1461,7 +1461,7 @@ const [expenses, setExpenses] = useState<Expense[]>([]);
           }
         </section>}
         {mainTab === "groups" && selectedGroup && (
-          <section className="group-detail glass">
+          <section className={groupTab === "chat" ? "group-detail glass group-detail-chat" : "group-detail glass"}>
             <div className="detail-heading">
               <button className="back-button" onClick={() => setSelectedGroupId(null)}><ArrowLeft size={17} /> Back to groups</button>
               <div><p className="eyebrow">GROUP OVERVIEW</p><h2>{selectedGroup.name}</h2><p className="muted">{cycleLabel(selectedGroup.activeCycleId)} • {readMembers(selectedGroup).filter((m) => m.active !== false).length} active members</p></div>
