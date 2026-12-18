@@ -1574,6 +1574,31 @@ const [expenses, setExpenses] = useState<Expense[]>([]);
                   window.open("https://wa.me/?text=" + encodeURIComponent(message), "_blank", "noopener,noreferrer");
                 }
               }
+
+              async function shareAllOutstandingReminders() {
+                const outstanding = byMember.filter((member) => member.balance < 0)
+                  .sort((a, b) => Math.abs(b.balance) - Math.abs(a.balance));
+                if (outstanding.length === 0) {
+                  setSettlementMessage("There are no outstanding payments to remind.");
+                  return;
+                }
+                const lines = outstanding.map((member) =>
+                  `• ${member.name}: ${money(Math.abs(member.balance))}`);
+                const message = [
+                  `Pangu payment reminders · ${reminderGroupName} · ${cycleLabel(cycle)}`,
+                  "",
+                  ...lines,
+                  "",
+                  "Please settle your pending balance when convenient. Thank you.",
+                ].join("\\n");
+                const whatsappUrl = "https://wa.me/?text=" + encodeURIComponent(message);
+                try {
+                  if (navigator.share) await navigator.share({ title: "Pangu payment reminders", text: message });
+                  else window.open(whatsappUrl, "_blank", "noopener,noreferrer");
+                } catch (err) {
+                  if (err instanceof Error && err.name !== "AbortError") window.open(whatsappUrl, "_blank", "noopener,noreferrer");
+                }
+              }
               const maxAbs = Math.max(1, ...byMember.map((m) => Math.abs(m.balance)));
               return (
                 <div className="group-report">
@@ -1643,8 +1668,9 @@ const [expenses, setExpenses] = useState<Expense[]>([]);
                     <p className="tiny-note">Positive = advance credit / receivable. Negative = payable deficit. Zero-sum check: {fmt(closingSum)}.</p>
                   </section>
                   <section className="report-section">
-                    <h3>Double-Entry Accounting Equation</h3>
+                    <div className="section-heading compact"><h3>Double-Entry Accounting Equation</h3>{byMember.some(member => member.balance < 0) && <button className="secondary-button" onClick={() => { void shareAllOutstandingReminders(); }}>Share all reminders</button>}</div>
                     <p className="tiny-note">Closing = opening + paid − share + settlements paid − settlements received + adjustments</p>
+                    <p className="tiny-note">Sharing opens your device's share sheet or WhatsApp; Pangu does not send messages automatically.</p>
                     <div className="report-ledger-summary">
                       <span>Opening sum <b>{fmt(openingSum)}</b></span>
                       <span>Confirmed settlements <b>{fmt(confirmedSettlementTotal)}</b></span>
