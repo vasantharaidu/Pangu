@@ -799,6 +799,7 @@ const [expenses, setExpenses] = useState<Expense[]>([]);
                 </button>
               ))}
             </div>
+            {error && <div className="error-banner" role="alert">{error}</div>}
             {groupTab === "overview" && <>
               <div className="group-overview-grid">
                 <article className="mini-stat"><span>Active members</span><strong>{readMembers(selectedGroup).filter((m) => m.active !== false).length}</strong></article>
