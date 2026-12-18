@@ -14,7 +14,6 @@ import {
 import {
   collection,
   doc,
-  updateDoc,
   onSnapshot,
   orderBy,
   query,
