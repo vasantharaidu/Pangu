@@ -298,6 +298,10 @@ const [expenses, setExpenses] = useState<Expense[]>([]);
   const [inviteMessage, setInviteMessage] = useState("");
   const [mainTab, setMainTab] = useState<"home" | "groups" | "activity" | "reports" | "profile">("home");
   const [reportCycle, setReportCycle] = useState("");
+  const [themePreference, setThemePreference] = useState<"system" | "light" | "dark">(() => {
+    try { const saved = window.localStorage.getItem("pangu-theme"); return saved === "light" || saved === "dark" ? saved : "system"; }
+    catch { return "system"; }
+  });
   const [groupTab, setGroupTab] = useState<"overview" | "activity" | "members" | "chat" | "chart">("overview");
 
   useEffect(() => {
@@ -358,6 +362,13 @@ const [expenses, setExpenses] = useState<Expense[]>([]);
   }, [user]);
 
   const selectedGroup = groups.find((group) => group.id === selectedGroupId) || null;
+
+  useEffect(() => {
+    const prefersDark = window.matchMedia?.("(prefers-color-scheme: dark)").matches ?? true;
+    const resolvedTheme = themePreference === "system" ? (prefersDark ? "dark" : "light") : themePreference;
+    document.documentElement.dataset.theme = resolvedTheme;
+    try { window.localStorage.setItem("pangu-theme", themePreference); } catch { /* Preference remains active for this session. */ }
+  }, [themePreference]);
 
   useEffect(() => {
     if (!db || !selectedGroup) {
@@ -995,7 +1006,7 @@ const [expenses, setExpenses] = useState<Expense[]>([]);
 
         {mainTab === "reports" && <section className="section-block page-panel glass"><p className="eyebrow">GROUP FINANCES</p><h2>Reports</h2><p className="muted">Choose a group to view monthly spending, categories and member balances, then export or share its report.</p><div className="group-grid">{groups.map(group => <button className="group-card glass" key={group.id} onClick={() => { setSelectedGroupId(group.id); setMainTab("groups"); setGroupTab("chart"); }}><span className="group-card-top"><span className="group-icon"><ChartNoAxesCombined size={19}/></span><ChevronRight size={17}/></span><strong>{group.name}</strong><span className="muted">{cycleLabel(group.activeCycleId)}</span></button>)}</div>{groups.length === 0 && <div className="empty-card"><ChartNoAxesCombined size={25}/><strong>No group reports yet</strong><span>Create or join a group to see reports.</span></div>}</section>}
         {mainTab === "activity" && <section className="section-block page-panel glass"><p className="eyebrow">YOUR GROUP LEDGER</p><h2>Activity</h2><p className="muted">{selectedGroup ? "Showing recent activity for " + selectedGroup.name + "." : "Choose a group to view its expense activity."}</p><div className="group-grid">{groups.map(group => <button className="group-card glass" key={group.id} onClick={() => { setSelectedGroupId(group.id); setMainTab("groups"); setGroupTab("activity"); }}><strong>{group.name}</strong><span className="muted">Open group activity</span></button>)}</div></section>}
-        {mainTab === "profile" && <section className="section-block page-panel glass"><p className="eyebrow">YOUR ACCOUNT</p><h2>Profile</h2><div className="profile-card"><span className="avatar profile-avatar">{initials(user.displayName || user.email || "P")}</span><div><strong>{user.displayName || "Pangu member"}</strong><small>{user.email || "Google account"}</small></div></div><div className="profile-facts"><span>Groups joined<strong>{groups.length}</strong></span><span>Sign-in<strong>Google</strong></span><span>Sync<strong>Live</strong></span></div><button className="secondary-button signout-button" onClick={handleSignOut}><LogOut size={16}/> Sign out</button></section>}
+        {mainTab === "profile" && <section className="section-block page-panel glass profile-page"><p className="eyebrow">YOUR ACCOUNT</p><h2>Profile</h2><div className="profile-card profile-identity"><span className="avatar profile-avatar">{user.photoURL ? <img src={user.photoURL} alt="" /> : initials(user.displayName || user.email || "P")}</span><div><strong>{user.displayName || "Pangu member"}</strong><small>{user.email || "Google account"}</small><small className="profile-provider">Signed in with Google</small></div></div><div className="profile-facts"><span>Groups joined<strong>{groups.length}</strong></span><span>Account<strong>Active</strong></span><span>Sync<strong>Live</strong></span></div><section className="profile-settings"><div><p className="eyebrow">PERSONALIZE</p><h3>Appearance</h3><p className="muted">Choose how Pangu looks on this device.</p></div><div className="theme-options" role="group" aria-label="Theme preference">{(["system", "light", "dark"] as const).map((theme) => <button key={theme} type="button" className={themePreference === theme ? "theme-option selected" : "theme-option"} aria-pressed={themePreference === theme} onClick={() => setThemePreference(theme)}><span className={"theme-preview " + theme}><i /></span><strong>{theme === "system" ? "System" : theme === "light" ? "Light" : "Dark"}</strong><small>{theme === "system" ? "Use device setting" : theme === "light" ? "Bright surfaces" : "Midnight glass"}</small></button>)}</div></section><div className="profile-about"><span>Pangu version<strong>Web app · PWA</strong></span><span>Data sync<strong>Firebase · Live</strong></span></div><button className="secondary-button signout-button" onClick={handleSignOut}><LogOut size={16}/> Sign out</button></section>}
 
         {groupCreatorOpen && <GroupCreator busy={savingGroup} onClose={() => { if (!savingGroup) setGroupCreatorOpen(false); }} onCreate={createGroup} />}
         {selectedGroup && editorOpen && <ExpenseEditor group={selectedGroup} expense={editingExpense} busy={savingExpense} onClose={() => { if (!savingExpense) { setEditorOpen(false); setEditingExpense(null); } }} onSave={saveExpense} />}
