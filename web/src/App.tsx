@@ -300,8 +300,71 @@ function exportGroupReport(format: "excel" | "pdf", groupName: string, cycle: st
       }
     };
     const section = (name: string, headers: string[], rows: unknown[][]) => {
-      y += 8; write(name, 12, true); write(headers.join(" | "), 7, true);
-      rows.forEach(row => write(row.map(v => String(v ?? "")).join(" | "), 7));
+      const tableX = margin;
+      const tableWidth = pageWidth - margin * 2;
+      const headerHeight = 22;
+      const cellPadding = 5;
+      const fontSize = 7;
+      const weightsByColumnCount: Record<number, number[]> = {
+        2: [3, 1],
+        4: [1.25, 1.05, 1.1, 4.6],
+        5: [1.05, 1.05, 1.05, 1, 3.85],
+        7: [0.9, 1.25, 1.25, 0.9, 0.9, 1, 1.8],
+        9: [1.05, 0.85, 1.05, 0.8, 0.65, 0.9, 1.3, 0.8, 0.8],
+      };
+      const weights = weightsByColumnCount[headers.length] || headers.map(() => 1);
+      const totalWeight = weights.reduce((sum, weight) => sum + weight, 0);
+      const widths = weights.map(weight => tableWidth * weight / totalWeight);
+      const drawHeader = () => {
+        pdf.setFillColor(27, 48, 78);
+        pdf.setDrawColor(190, 200, 213);
+        pdf.setLineWidth(0.45);
+        pdf.rect(tableX, y, tableWidth, headerHeight, "FD");
+        pdf.setFont("helvetica", "bold");
+        pdf.setFontSize(fontSize);
+        pdf.setTextColor(255, 255, 255);
+        let x = tableX;
+        headers.forEach((header, index) => {
+          const lines = pdf.splitTextToSize(String(header), widths[index] - cellPadding * 2);
+          pdf.text(lines.slice(0, 2), x + cellPadding, y + 9);
+          if (index > 0) pdf.line(x, y, x, y + headerHeight);
+          x += widths[index];
+        });
+        y += headerHeight;
+      };
+      y += 12;
+      if (y > pageHeight - margin - headerHeight - 24) { pdf.addPage(); y = margin; }
+      write(name, 12, true);
+      drawHeader();
+      rows.forEach((row, rowIndex) => {
+        pdf.setFont("helvetica", "normal");
+        pdf.setFontSize(fontSize);
+        const cellLines = headers.map((_, index) => {
+          const raw = String(row[index] ?? "—").replace(/[\r\n]+/g, " ").replace(/\s+/g, " ").trim();
+          const safe = raw.replace(/[^\x20-\x7E\xA0-\xFF]/g, "?");
+          return pdf.splitTextToSize(safe || "—", widths[index] - cellPadding * 2);
+        });
+        const rowHeight = Math.max(20, ...cellLines.map(lines => lines.length * 8 + cellPadding * 2));
+        if (y + rowHeight > pageHeight - margin) {
+          pdf.addPage();
+          y = margin;
+          drawHeader();
+        }
+        if (rowIndex % 2 === 0) pdf.setFillColor(245, 248, 252);
+        else pdf.setFillColor(255, 255, 255);
+        pdf.setDrawColor(205, 213, 224);
+        pdf.setLineWidth(0.35);
+        pdf.rect(tableX, y, tableWidth, rowHeight, "FD");
+        let x = tableX;
+        cellLines.forEach((lines, index) => {
+          if (index > 0) pdf.line(x, y, x, y + rowHeight);
+          pdf.setTextColor(35, 45, 58);
+          pdf.text(lines, x + cellPadding, y + cellPadding + 7);
+          x += widths[index];
+        });
+        y += rowHeight;
+      });
+      y += 10;
     };
     write(groupName + " — Pangu Group Report", 18, true);
     write("Accounting month: " + cycle + "    Generated: " + new Date().toLocaleString("en-IN"), 9);
