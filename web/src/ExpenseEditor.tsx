@@ -10,7 +10,7 @@ type Expense = {
 };
 export type ExpenseInput = {
   title: string; category: string; amountPaise: number; paidByMemberId: string;
-  splitType: "EQUAL" | "EXACT" | "PERCENT"; splitsPaise: Record<string, number>; notes: string; expenseDateMillis: number;
+  splitType: "EQUAL" | "EXACT" | "PERCENTAGE"; splitsPaise: Record<string, number>; notes: string; expenseDateMillis: number;
 };
 type Props = {
   group: Group; expense?: Expense | null; busy: boolean; onClose: () => void;
@@ -47,7 +47,7 @@ export default function ExpenseEditor({ group, expense, busy, onClose, onSave }:
   const [category, setCategory] = useState(expense?.category || "Groceries");
   const [amount, setAmount] = useState(expense ? rupees(expense.amountPaise) : "");
   const [payer, setPayer] = useState(expense?.paidByMemberId || members[0]?.memberId || "");
-  const [splitMode, setSplitMode] = useState<"EQUAL" | "EXACT" | "PERCENT">(expense?.splitType === "PERCENT" ? "PERCENT" : expense?.splitType && expense.splitType !== "EQUAL" ? "EXACT" : "EQUAL");
+  const [splitMode, setSplitMode] = useState<"EQUAL" | "EXACT" | "PERCENT">(expense?.splitType === "PERCENTAGE" ? "PERCENT" : expense?.splitType && expense.splitType !== "EQUAL" ? "EXACT" : "EQUAL");
   const [custom, setCustom] = useState<Record<string, string>>(() => Object.fromEntries(
     members.map((m) => [m.memberId, rupees(Number(expense?.splitsPaise?.[m.memberId] || 0))])
   ));
@@ -93,7 +93,7 @@ export default function ExpenseEditor({ group, expense, busy, onClose, onSave }:
     if (Object.values(splits).some((share) => share < 0)) return setFormError("Split shares cannot be negative.");
     if (!date || !/^\d{4}-\d{2}-\d{2}$/.test(date)) return setFormError("Choose a valid expense date.");
     if (cycle > activeCycle) return setFormError("Future-dated expenses cannot be added. Choose today or an earlier date.");
-    onSave({ title: title.trim(), category, amountPaise, paidByMemberId: payer, splitType: splitMode, splitsPaise: splits, notes: notes.trim(), expenseDateMillis: dateMillis(date) });
+    onSave({ title: title.trim(), category, amountPaise, paidByMemberId: payer, splitType: splitMode === "PERCENT" ? "PERCENTAGE" : splitMode, splitsPaise: splits, notes: notes.trim(), expenseDateMillis: dateMillis(date) });
   };
   return (
     <div className="modal-backdrop" role="presentation">
