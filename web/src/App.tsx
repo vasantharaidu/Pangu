@@ -1590,7 +1590,7 @@ const [expenses, setExpenses] = useState<Expense[]>([]);
                   ...lines,
                   "",
                   "Please settle your pending balance when convenient. Thank you.",
-                ].join("\\n");
+                ].join("\n");
                 const whatsappUrl = "https://wa.me/?text=" + encodeURIComponent(message);
                 try {
                   if (navigator.share) await navigator.share({ title: "Pangu payment reminders", text: message });
