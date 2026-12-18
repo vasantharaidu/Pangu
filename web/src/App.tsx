@@ -237,12 +237,18 @@ function exportGroupReport(format: "excel" | "pdf", groupName: string, cycle: st
     const summarySheet = XLSX.utils.aoa_to_sheet([
       ["Pangu Group Report"], ["Group", groupName], ["Accounting month", cycle],
       ["Total spending (INR)", amount(items.reduce((sum, item) => sum + (Number(item.amountPaise) || 0), 0))],
-      ["Expense count", items.length], ["Outstanding balances may include earlier accounting months."],
+      ["Expense count", items.length], ["Closing balance includes opening carry-forward and this cycle ledger movements."],
     ]);
-    const memberSheet = XLSX.utils.json_to_sheet(members.map(m => ({
-      "Member": m.name, "Paid (INR)": amount(m.paid), "Share (INR)": amount(m.share),
-      "Outstanding (INR)": amount(Math.abs(m.balance)), "Status": m.balance > 0 ? "Receivable" : m.balance < 0 ? "Payable" : "Settled",
-    })));
+    const memberSheet = XLSX.utils.json_to_sheet(members.map(m => {
+      const row = m as typeof m & { opening?: number; settlementsPaid?: number; settlementsReceived?: number; adjustment?: number };
+      return {
+        "Member": m.name, "Opening (INR)": amount(row.opening || 0), "Paid (INR)": amount(m.paid),
+        "Share (INR)": amount(m.share), "Settlements paid (INR)": amount(row.settlementsPaid || 0),
+        "Settlements received (INR)": amount(row.settlementsReceived || 0), "Adjustments (INR)": amount(row.adjustment || 0),
+        "Closing balance (INR)": amount(m.balance),
+        "Position": m.balance > 0 ? "Advance credit / receivable" : m.balance < 0 ? "Payable deficit" : "Settled",
+      };
+    }));
     const categorySheet = XLSX.utils.json_to_sheet(categories.map(([name, value]) => ({ "Category": name, "Amount (INR)": amount(value) })));
     const expenseSheet = XLSX.utils.json_to_sheet(expenseRows);
     const settlementSheet = XLSX.utils.json_to_sheet(settlements.map(s => ({
