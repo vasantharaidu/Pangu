@@ -319,11 +319,14 @@ function exportGroupReport(format: "excel" | "pdf", groupName: string, cycle: st
       if (options.widths) sheet["!cols"] = options.widths.map(wch => ({ wch }));
     };
     const suggestedPlan = buildSuggestedSettlementPlan(members);
-    const suggestedSettlementSheet = XLSX.utils.json_to_sheet(suggestedPlan.map((entry, index) => ({
-      "Step": index + 1, "Who pays": entry.from, "Who receives": entry.to,
-      "Amount to pay (INR)": amount(entry.amountPaise),
-      "Instruction": entry.from + " pays " + entry.to,
-    })));
+    const suggestedSettlementRows = suggestedPlan.length
+      ? suggestedPlan.map((entry, index) => ({
+          "Step": index + 1, "Who pays": entry.from, "Who receives": entry.to,
+          "Amount to pay (INR)": amount(entry.amountPaise),
+          "Instruction": entry.from + " pays " + entry.to,
+        }))
+      : [{ "Step": "-", "Who pays": "-", "Who receives": "-", "Amount to pay (INR)": "0.00", "Instruction": "No payment required — all member balances are settled." }];
+    const suggestedSettlementSheet = XLSX.utils.json_to_sheet(suggestedSettlementRows);
     const adjustmentSheet = XLSX.utils.json_to_sheet(adjustments.map(a => ({
       "Accounting month": a.cycleId, "Original month": a.originalCycleId || "", "Type": a.type || "",
       "Amount (INR)": amount(a.amountPaise || 0), "Reason": a.reason || "",
@@ -446,7 +449,9 @@ function exportGroupReport(format: "excel" | "pdf", groupName: string, cycle: st
       members.map(m => { const row = m as typeof m & { opening?:number; settlementsPaid?:number; settlementsReceived?:number; adjustment?:number }; return [m.name,amount(row.opening||0),amount(m.paid),amount(m.share),amount(row.settlementsPaid||0),amount(row.settlementsReceived||0),amount(row.adjustment||0),amount(m.balance),m.balance>0?"Owed":m.balance<0?"Owes":"Settled"]; }));
     const suggestedPlan = buildSuggestedSettlementPlan(members);
     section("Suggested settlement plan — who pays whom", ["Who pays","Who receives","Amount (INR)"],
-      suggestedPlan.map(entry => [entry.from, entry.to, amount(entry.amountPaise)]));
+      suggestedPlan.length
+        ? suggestedPlan.map(entry => [entry.from, entry.to, amount(entry.amountPaise)])
+        : [["—","—","No payment required; all member balances are settled."]]);
     section("Categories", ["Category","INR"], categories.map(([name,value]) => [name,amount(value)]));
     section("Expenses and individual shares", ["Date","Month","Expense","Category","INR","Payer","Shares","Split","Notes"],
       expenseRows.map(e => [e["Original expense date"],e["Accounting month"],e.Expense,e.Category,e["Amount (INR)"],e.Payer,e["Individual shares"],e["Split type"],e.Notes]));
