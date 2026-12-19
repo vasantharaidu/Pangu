@@ -213,6 +213,32 @@ function PanguLogo({ small = false }: { small?: boolean }) {
   );
 }
 
+function buildSuggestedSettlementPlan(members: Array<{ name: string; balance: number }>) {
+  // Positive closing balances are receivers; negative balances are payers.
+  const debtors = members
+    .map(member => ({ name: member.name, remaining: Math.max(0, Math.round(-Number(member.balance || 0))) }))
+    .filter(member => member.remaining > 0)
+    .sort((a, b) => b.remaining - a.remaining || a.name.localeCompare(b.name));
+  const creditors = members
+    .map(member => ({ name: member.name, remaining: Math.max(0, Math.round(Number(member.balance || 0))) }))
+    .filter(member => member.remaining > 0)
+    .sort((a, b) => b.remaining - a.remaining || a.name.localeCompare(b.name));
+  const plan: Array<{ from: string; to: string; amountPaise: number }> = [];
+  let debtorIndex = 0;
+  let creditorIndex = 0;
+  while (debtorIndex < debtors.length && creditorIndex < creditors.length) {
+    const debtor = debtors[debtorIndex];
+    const creditor = creditors[creditorIndex];
+    const amountPaise = Math.min(debtor.remaining, creditor.remaining);
+    if (amountPaise > 0) plan.push({ from: debtor.name, to: creditor.name, amountPaise });
+    debtor.remaining -= amountPaise;
+    creditor.remaining -= amountPaise;
+    if (debtor.remaining === 0) debtorIndex++;
+    if (creditor.remaining === 0) creditorIndex++;
+  }
+  return plan;
+}
+
 function exportGroupReport(format: "excel" | "pdf", groupName: string, cycle: string,
   members: Array<{ name: string; paid: number; share: number; balance: number }>,
   categories: Array<[string, number]>, items: Expense[], memberNames: Record<string, string> = {},
@@ -292,6 +318,12 @@ function exportGroupReport(format: "excel" | "pdf", groupName: string, cycle: st
       }
       if (options.widths) sheet["!cols"] = options.widths.map(wch => ({ wch }));
     };
+    const suggestedPlan = buildSuggestedSettlementPlan(members);
+    const suggestedSettlementSheet = XLSX.utils.json_to_sheet(suggestedPlan.map((entry, index) => ({
+      "Step": index + 1, "Who pays": entry.from, "Who receives": entry.to,
+      "Amount to pay (INR)": amount(entry.amountPaise),
+      "Instruction": entry.from + " pays " + entry.to,
+    })));
     const adjustmentSheet = XLSX.utils.json_to_sheet(adjustments.map(a => ({
       "Accounting month": a.cycleId, "Original month": a.originalCycleId || "", "Type": a.type || "",
       "Amount (INR)": amount(a.amountPaise || 0), "Reason": a.reason || "",
@@ -308,6 +340,7 @@ function exportGroupReport(format: "excel" | "pdf", groupName: string, cycle: st
     styleReportSheet(expenseSheet, 0, { filter: true, widths: [20, 18, 30, 20, 18, 26, 18, 18, 58, 36] });
     styleReportSheet(settlementSheet, 0, { filter: true, widths: [18, 26, 26, 20, 20, 18, 30] });
     styleReportSheet(adjustmentSheet, 0, { filter: true, widths: [18, 18, 20, 18, 42, 52] });
+    styleReportSheet(suggestedSettlementSheet, 0, { filter: true, widths: [10, 28, 28, 24, 42] });
     styleReportSheet(activitySheet, 0, { filter: true, widths: [24, 24, 26, 58, 18] });
     XLSX.utils.book_append_sheet(workbook, summarySheet, "Summary");
     XLSX.utils.book_append_sheet(workbook, memberSheet, "Members");
@@ -315,6 +348,7 @@ function exportGroupReport(format: "excel" | "pdf", groupName: string, cycle: st
     XLSX.utils.book_append_sheet(workbook, expenseSheet, "Expenses");
     XLSX.utils.book_append_sheet(workbook, settlementSheet, "Settlements");
     XLSX.utils.book_append_sheet(workbook, adjustmentSheet, "Adjustments");
+    XLSX.utils.book_append_sheet(workbook, suggestedSettlementSheet, "Who Pays Whom");
     XLSX.utils.book_append_sheet(workbook, activitySheet, "Activity");
     const fileName = "Pangu-" + groupName.replace(/[^a-z0-9-_]+/gi, "-") + "-" + cycle + ".xlsx";
     const workbookBytes = XLSX.write(workbook, { bookType: "xlsx", type: "array", compression: true }) as ArrayBuffer;
@@ -410,6 +444,9 @@ function exportGroupReport(format: "excel" | "pdf", groupName: string, cycle: st
     write("Total spending: INR " + amount(items.reduce((sum, item) => sum + (Number(item.amountPaise) || 0), 0)) + "    Expenses: " + items.length, 9, true);
     section("Member balances — positive = owed to member; negative = member owes", ["Member","Opening","Paid","Share","Settlements paid","Settlements received","Adjustments","Closing","Position"],
       members.map(m => { const row = m as typeof m & { opening?:number; settlementsPaid?:number; settlementsReceived?:number; adjustment?:number }; return [m.name,amount(row.opening||0),amount(m.paid),amount(m.share),amount(row.settlementsPaid||0),amount(row.settlementsReceived||0),amount(row.adjustment||0),amount(m.balance),m.balance>0?"Owed":m.balance<0?"Owes":"Settled"]; }));
+    const suggestedPlan = buildSuggestedSettlementPlan(members);
+    section("Suggested settlement plan — who pays whom", ["Who pays","Who receives","Amount (INR)"],
+      suggestedPlan.map(entry => [entry.from, entry.to, amount(entry.amountPaise)]));
     section("Categories", ["Category","INR"], categories.map(([name,value]) => [name,amount(value)]));
     section("Expenses and individual shares", ["Date","Month","Expense","Category","INR","Payer","Shares","Split","Notes"],
       expenseRows.map(e => [e["Original expense date"],e["Accounting month"],e.Expense,e.Category,e["Amount (INR)"],e.Payer,e["Individual shares"],e["Split type"],e.Notes]));
