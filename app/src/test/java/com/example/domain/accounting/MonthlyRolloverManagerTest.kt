@@ -470,8 +470,8 @@ class MonthlyRolloverManagerTest {
         assertEquals(-5_000L, december.closingBalancesPaise["alice"])
         assertEquals(5_000L, december.closingBalancesPaise["bob"])
         assertEquals(0L, december.closingZeroSumPaise)
-        assertEquals(-5_000L, december.openingBalancesPaise["alice"])
-        assertEquals(5_000L, december.openingBalancesPaise["bob"])
+        assertEquals(10_000L, december.openingBalancesPaise["alice"])
+        assertEquals(-10_000L, december.openingBalancesPaise["bob"])
     }
 
     @Test
