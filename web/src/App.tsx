@@ -829,12 +829,6 @@ const [expenses, setExpenses] = useState<Expense[]>([]);
       const settlementId = await stableSettlementDocumentId(txn);
       const settlementRef = doc(db, "groups", selectedGroup.id, "settlements", settlementId);
       const auditRef = doc(collection(db, "groups", selectedGroup.id, "audit_logs"));
-      const adjustmentRef = doc(collection(db, "groups", selectedGroup.id, "adjustments"));
-      const adjustmentAuditRef = doc(collection(db, "groups", selectedGroup.id, "audit_logs"));
-      const reversalAdjustmentRef = doc(collection(db, "groups", selectedGroup.id, "adjustments"));
-      const replacementAdjustmentRef = doc(collection(db, "groups", selectedGroup.id, "adjustments"));
-      const reversalAuditRef = doc(collection(db, "groups", selectedGroup.id, "audit_logs"));
-      const replacementAuditRef = doc(collection(db, "groups", selectedGroup.id, "audit_logs"));
       const messageRef = doc(collection(db, "groups", selectedGroup.id, "messages"));
       await runTransaction(db, async (transaction) => {
         const [groupSnapshot, existingSettlement] = await Promise.all([
@@ -1307,6 +1301,12 @@ const [expenses, setExpenses] = useState<Expense[]>([]);
         ? doc(db, "groups", selectedGroup.id, "expenses", editingExpense.id)
         : doc(collection(db, "groups", selectedGroup.id, "expenses"));
       const auditRef = doc(collection(db, "groups", selectedGroup.id, "audit_logs"));
+      const adjustmentRef = doc(collection(db, "groups", selectedGroup.id, "adjustments"));
+      const adjustmentAuditRef = doc(collection(db, "groups", selectedGroup.id, "audit_logs"));
+      const reversalAdjustmentRef = doc(collection(db, "groups", selectedGroup.id, "adjustments"));
+      const replacementAdjustmentRef = doc(collection(db, "groups", selectedGroup.id, "adjustments"));
+      const reversalAuditRef = doc(collection(db, "groups", selectedGroup.id, "audit_logs"));
+      const replacementAuditRef = doc(collection(db, "groups", selectedGroup.id, "audit_logs"));
       const messageRef = doc(collection(db, "groups", selectedGroup.id, "messages"));
       const cycleFromDate = new Date(input.expenseDateMillis);
       const dateCycle = cycleFromDate.getFullYear() + "-" + String(cycleFromDate.getMonth() + 1).padStart(2, "0");
