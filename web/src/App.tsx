@@ -267,15 +267,23 @@ function exportGroupReport(format: "excel" | "pdf", groupName: string, cycle: st
     ]);
     const memberSheet = XLSX.utils.json_to_sheet(members.map(m => {
       const row = m as typeof m & { opening?: number; settlementsPaid?: number; settlementsReceived?: number; adjustment?: number };
+      const owed = m.balance < 0 ? -m.balance : 0;
+      const receivable = m.balance > 0 ? m.balance : 0;
+      const lateImpact = lateExpenseDeltas[m.memberId] || 0;
       return {
         "Member": m.name, "Opening (INR)": amount(row.opening || 0), "Paid (INR)": amount(m.paid),
-        "Share (INR)": amount(m.share), "Settlements paid (INR)": amount(row.settlementsPaid || 0),
-        "Settlements received (INR)": amount(row.settlementsReceived || 0), "Adjustments (INR)": amount(row.adjustment || 0),
-        "Closing balance (INR)": amount(m.balance),
-        "Position": m.balance > 0 ? "Advance credit / receivable" : m.balance < 0 ? "Payable deficit" : "Settled",
+        "Actual share (INR)": amount(m.share), "Settlements paid (INR)": amount(row.settlementsPaid || 0),
+        "Settlements received (INR)": amount(row.settlementsReceived || 0), "Late expense impact (INR)": amount(lateImpact),
+        "Other adjustments (INR)": amount((row.adjustment || 0) - lateImpact), "Amount owed (INR)": amount(owed),
+        "Amount receivable (INR)": amount(receivable), "Closing balance (INR)": amount(m.balance),
       };
     }));
-    const categorySheet = XLSX.utils.json_to_sheet(categories.map(([name, value]) => ({ "Category": name, "Amount (INR)": amount(value) })));
+    const categorySheet = XLSX.utils.json_to_sheet(categories.map(([name]) => {
+      const matching = items.filter(e => (e.category || "General") === name);
+      const late = matching.filter(e => e.isLateEntry).reduce((sum,e)=>sum+(Number(e.amountPaise)||0),0);
+      const regular = matching.filter(e => !e.isLateEntry).reduce((sum,e)=>sum+(Number(e.amountPaise)||0),0);
+      return { "Category": name, "Regular spend (INR)": amount(regular), "Late entries (INR)": amount(late), "Posted total (INR)": amount(regular + late) };
+    }));
     const expenseSheet = XLSX.utils.json_to_sheet(expenseRows);
     const settlementSheet = XLSX.utils.json_to_sheet(settlements.map(s => ({
       "Accounting month": s.cycleId, "From": memberNames[s.fromMemberId] || s.fromMemberId,
@@ -327,6 +335,30 @@ function exportGroupReport(format: "excel" | "pdf", groupName: string, cycle: st
         }))
       : [{ "Step": "-", "Who pays": "-", "Who receives": "-", "Amount to pay (INR)": "0.00", "Instruction": "No payment required — all member balances are settled." }];
     const suggestedSettlementSheet = XLSX.utils.json_to_sheet(suggestedSettlementRows);
+    const lateExpenseDeltas = adjustments
+      .filter(a => !!a.originalCycleId && a.originalCycleId !== cycle && !!(a as LedgerAdjustment & { sourceExpenseId?: string }).sourceExpenseId)
+      .flatMap(a => Object.entries(a.memberDeltasPaise || {}))
+      .reduce((acc, [id, value]) => { acc[id] = (acc[id] || 0) + Math.round(Number(value) || 0); return acc; }, {} as Record<string, number>);
+    const ledgerRows = items.flatMap(e => {
+      const splits = Object.entries(e.splitsPaise || {}).sort((a, b) => (memberNames[a[0]] || a[0]).localeCompare(memberNames[b[0]] || b[0]));
+      const base = {
+        "Expense date": e.expenseDateMillis ? new Date(e.expenseDateMillis).toLocaleDateString("en-IN") : e.createdAt?.toMillis ? new Date(e.createdAt.toMillis()).toLocaleDateString("en-IN") : "",
+        "Expense": e.title || "Expense", "Category": e.category || "General",
+        "Paid by": memberNames[e.paidByMemberId] || e.paidByMemberId, "Expense total (INR)": amount(e.amountPaise),
+        "Split method": e.splitType || "EQUAL", "Original month": e.originalCycleId || e.cycleId || cycle,
+        "Posted month": e.cycleId || cycle, "Late entry": e.isLateEntry ? "Yes" : "No",
+      };
+      return (splits.length ? splits : [["", 0] as [string, number]]).map(([id, value]) => ({
+        ...base, "Member": id ? (memberNames[id] || id) : "No split details",
+        "Member share (INR)": amount(Number(value) || 0),
+        "Member balance impact (INR)": amount((id === e.paidByMemberId ? Number(e.amountPaise) : 0) - (Number(value) || 0)),
+      }));
+    });
+    const ledgerSheet = XLSX.utils.json_to_sheet(ledgerRows);
+    const carryForwardSheet = XLSX.utils.json_to_sheet(members.map(m => ({
+      "Member": m.name, "Opening from previous month (INR)": amount(m.opening || 0),
+      "Closing carried to next month (INR)": amount(m.balance),
+    })));
     const adjustmentSheet = XLSX.utils.json_to_sheet(adjustments.map(a => ({
       "Accounting month": a.cycleId, "Original month": a.originalCycleId || "", "Type": a.type || "",
       "Amount (INR)": amount(a.amountPaise || 0), "Reason": a.reason || "",
@@ -338,15 +370,19 @@ function exportGroupReport(format: "excel" | "pdf", groupName: string, cycle: st
     expenseSheet["!cols"] = [{ wch: 18 }, { wch: 18 }, { wch: 28 }, { wch: 18 }, { wch: 16 }, { wch: 22 }, { wch: 18 }, { wch: 52 }, { wch: 16 }, { wch: 32 }];
     // Consistent, readable workbook styling: branded headers, alternating rows, wrapped text and filters.
     styleReportSheet(summarySheet, 0, { widths: [34, 42] });
-    styleReportSheet(memberSheet, 0, { filter: true, widths: [26, 18, 18, 18, 22, 24, 18, 22, 28] });
+    styleReportSheet(ledgerSheet, 0, { filter: true, widths: [20, 30, 18, 24, 20, 18, 18, 18, 14, 24, 20, 22] });
+    styleReportSheet(memberSheet, 0, { filter: true, widths: [26, 18, 18, 18, 22, 24, 22, 22, 20, 22, 22] });
+    styleReportSheet(carryForwardSheet, 0, { filter: true, widths: [28, 32, 32] });
     styleReportSheet(categorySheet, 0, { filter: true, widths: [30, 20] });
     styleReportSheet(expenseSheet, 0, { filter: true, widths: [20, 18, 30, 20, 18, 26, 18, 18, 58, 36] });
     styleReportSheet(settlementSheet, 0, { filter: true, widths: [18, 26, 26, 20, 20, 18, 30] });
     styleReportSheet(adjustmentSheet, 0, { filter: true, widths: [18, 18, 20, 18, 42, 52] });
     styleReportSheet(suggestedSettlementSheet, 0, { filter: true, widths: [10, 28, 28, 24, 42] });
     styleReportSheet(activitySheet, 0, { filter: true, widths: [24, 24, 26, 58, 18] });
+    XLSX.utils.book_append_sheet(workbook, ledgerSheet, "Ledger");
     XLSX.utils.book_append_sheet(workbook, summarySheet, "Summary");
-    XLSX.utils.book_append_sheet(workbook, memberSheet, "Members");
+    XLSX.utils.book_append_sheet(workbook, memberSheet, "Member Balances");
+    XLSX.utils.book_append_sheet(workbook, carryForwardSheet, "Carry Forward");
     XLSX.utils.book_append_sheet(workbook, categorySheet, "Categories");
     XLSX.utils.book_append_sheet(workbook, expenseSheet, "Expenses");
     XLSX.utils.book_append_sheet(workbook, settlementSheet, "Settlements");
@@ -452,7 +488,30 @@ function exportGroupReport(format: "excel" | "pdf", groupName: string, cycle: st
       suggestedPlan.length
         ? suggestedPlan.map(entry => [entry.from, entry.to, amount(entry.amountPaise)])
         : [["—","—","No payment required; all member balances are settled."]]);
-    section("Categories", ["Category","INR"], categories.map(([name,value]) => [name,amount(value)]));
+    section("Category summary", ["Category","Regular","Late entries","Posted total"], categories.map(([name]) => {
+      const matching = items.filter(e => (e.category || "General") === name);
+      const late = matching.filter(e => e.isLateEntry).reduce((sum,e)=>sum+(Number(e.amountPaise)||0),0);
+      const regular = matching.filter(e => !e.isLateEntry).reduce((sum,e)=>sum+(Number(e.amountPaise)||0),0);
+      return [name,amount(regular),amount(late),amount(regular+late)];
+    }));
+    section("Expense transactions", ["Date","Description","Category","Paid by","Amount"],
+      expenseRows.map(e => [e["Original expense date"],e.Expense,e.Category,e.Payer,e["Amount (INR)"]]));
+    const shareRows = items.flatMap(e => Object.entries(e.splitsPaise || {}).map(([id,value]) => [
+      e.expenseDateMillis ? new Date(e.expenseDateMillis).toLocaleDateString("en-IN") : "",
+      e.title || "Expense", memberNames[e.paidByMemberId] || e.paidByMemberId,
+      memberNames[id] || id, amount(Number(value)||0), e.isLateEntry ? "Late · " + (e.originalCycleId || e.cycleId) : "Current month"
+    ]));
+    section("Expense shares by member", ["Date","Expense","Paid by","Member","Share","Posting"], shareRows.length ? shareRows : [["—","No member shares recorded","","","",""]]);
+    const lateRows = items.filter(e=>e.isLateEntry).flatMap(e=>Object.entries(e.splitsPaise||{}).map(([id,value])=>[
+      e.expenseDateMillis ? new Date(e.expenseDateMillis).toLocaleDateString("en-IN") : "",
+      e.title || "Expense", e.originalCycleId || e.cycleId, e.cycleId,
+      memberNames[e.paidByMemberId] || e.paidByMemberId, memberNames[id] || id, amount(Number(value)||0),
+      amount((id===e.paidByMemberId?Number(e.amountPaise):0)-(Number(value)||0))
+    ]));
+    section("Late expenses carried from previous months", ["Expense date","Expense","Original month","Posted month","Paid by","Member","Share","Balance impact"],
+      lateRows.length ? lateRows : [["—","No late expenses carried into this cycle","","","","","",""]]);
+    section("Monthly carry-forward", ["Member","From previous month","To next month"],
+      members.map(m=>[m.name,amount((m as typeof m & {opening?:number}).opening||0),amount(m.balance)]));
     section("Expenses and individual shares", ["Date","Month","Expense","Category","INR","Payer","Shares","Split","Notes"],
       expenseRows.map(e => [e["Original expense date"],e["Accounting month"],e.Expense,e.Category,e["Amount (INR)"],e.Payer,e["Individual shares"],e["Split type"],e.Notes]));
     section("Settlements — confirmed and pending", ["Month","From","To","Expected","Paid","Status","UPI reference"],
@@ -1870,19 +1929,12 @@ const [expenses, setExpenses] = useState<Expense[]>([]);
                                 "Pangu-" + selectedGroup.name.replace(/[^a-z0-9-_]+/gi, "-") + "-" + cycle + ".pdf",
                                 { type: "application/pdf" }),
                             ];
-                            const mailtoUrl = "mailto:?subject=" + encodeURIComponent(subject) + "&body=" + encodeURIComponent(body + "\n\nPangu will download both reports. Please attach the Excel and PDF files before sending.");
-                            const mailLink = document.createElement("a");
-                            mailLink.href = mailtoUrl;
-                            mailLink.style.display = "none";
-                            document.body.appendChild(mailLink);
-                            mailLink.click();
-                            mailLink.remove();
                             fallbackFiles.forEach(file => {
                               const url = URL.createObjectURL(file); const link = document.createElement("a");
                               link.href = url; link.download = file.name; link.click();
                               window.setTimeout(() => URL.revokeObjectURL(url), 5000);
                             });
-                            setReportEmailMessage("If Gmail did not open, check that Gmail is your default email app. Attach both downloaded reports before sending.");
+                            setReportEmailMessage("Your browser cannot share report files to email. Both reports were downloaded. To email them with attachments, use the Pangu Android app's Email report option or open Gmail and attach both files.");
                             return;
                           } catch (fallbackError) {
                             setError(fallbackError instanceof Error ? fallbackError.message : "Unable to download the report.");
