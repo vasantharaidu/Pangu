@@ -215,7 +215,9 @@ object PanguReportExporter {
             page.canvas.drawText(metric.second, left + 9f, y + 35f, bold)
         }
         y += 64f
-        note("FINAL SETTLEMENT DUE NOW (after late expenses and confirmed settlements): " + PaiseFormatter.formatInr(finalSettlementDuePaise(detail)))
+        val lateIssues = lateExpenseReconciliationIssues(detail)
+        note((if (lateIssues.isEmpty()) "FINAL SETTLEMENT DUE NOW" else "INDICATIVE FINAL SETTLEMENT — NOT VERIFIED") + " (after late expenses and confirmed settlements): " + PaiseFormatter.formatInr(finalSettlementDuePaise(detail)))
+        if (lateIssues.isNotEmpty()) note("WARNING: Missing or mismatched late-expense ledger adjustments: " + lateIssues.joinToString(", ") + ". Reconcile these before relying on the settlement figure.")
         note("This amount is calculated from closing member balances and already includes opening carry-forward, regular expenses, late-entry adjustments, other adjustments and confirmed settlements.")
         note("Posted expenses include regular transactions (" + PaiseFormatter.formatInr(regularSpend) + ") plus late entries from earlier closed months (" + PaiseFormatter.formatInr(lateSpend) + "). Late-entry balances are posted once through adjustments.")
 
@@ -407,6 +409,29 @@ object PanguReportExporter {
 
     private data class FinalSettlementRow(val from: String, val to: String, val amountPaise: Long)
 
+    private fun lateExpenseReconciliationIssues(detail: GroupDetailState): List<String> {
+        val adjustmentsByExpense = detail.cycleAdjustments
+            .filter { it.sourceExpenseId.isNotBlank() && it.type in setOf("LATE_EXPENSE", "EXPENSE_REVERSAL") }
+            .groupBy { it.sourceExpenseId }
+        return detail.cycleExpenses.filter { !it.deleted && it.isLateEntry }.mapNotNull { expense ->
+            val expected = mutableMapOf<String, Long>()
+            expected[expense.paidByMemberId] = (expected[expense.paidByMemberId] ?: 0L) + expense.amountPaise
+            expense.parsedSplitsPaise().forEach { (memberId, share) ->
+                expected[memberId] = (expected[memberId] ?: 0L) - share
+            }
+            val actual = mutableMapOf<String, Long>()
+            adjustmentsByExpense[expense.id].orEmpty().forEach { adjustment ->
+                adjustment.parsedMemberDeltasPaise().forEach { (memberId, delta) ->
+                    actual[memberId] = (actual[memberId] ?: 0L) + delta
+                }
+            }
+            val memberIds = expected.keys + actual.keys
+            val matches = memberIds.all { memberId -> (expected[memberId] ?: 0L) == (actual[memberId] ?: 0L) }
+            if (matches) null else expense.title.ifBlank { expense.id }
+        }
+    }
+
+
     /** Uses closing balances, which already include late-entry adjustments and confirmed settlements. */
     private fun finalSettlementPlan(detail: GroupDetailState): List<FinalSettlementRow> {
         val names = detail.group.memberNamesMap()
@@ -462,6 +487,8 @@ object PanguReportExporter {
             add(listOf("Regular expenses (Paise)", (postedTotal - lateTotal).toString()))
             add(listOf("Late expenses posted this month (Paise)", lateTotal.toString()))
             add(listOf("Total posted expenses (Paise)", postedTotal.toString()))
+            val lateIssues = lateExpenseReconciliationIssues(detail)
+            add(listOf("Late expense reconciliation", if (lateIssues.isEmpty()) "All late expenses reconciled" else "REVIEW REQUIRED: " + lateIssues.joinToString(", ")))
             add(emptyList())
             add(listOf(
                 "Member", "Opening Balance (Paise)", "Paid (Paise)", "Actual Share (Paise)",
@@ -486,7 +513,7 @@ object PanguReportExporter {
                 ))
             }
             add(emptyList())
-            add(listOf("FINAL SETTLEMENT DUE NOW (Paise)", finalSettlementDuePaise(detail).toString()))
+            add(listOf(if (lateIssues.isEmpty()) "FINAL SETTLEMENT DUE NOW (Paise)" else "INDICATIVE FINAL SETTLEMENT — NOT VERIFIED (Paise)", finalSettlementDuePaise(detail).toString()))
             add(listOf("FINAL SETTLEMENT PLAN"))
             add(listOf("Who Pays", "Who Receives", "Final Amount (Paise)"))
             finalSettlementPlan(detail).forEach { plan -> add(listOf(plan.from, plan.to, plan.amountPaise.toString())) }
@@ -573,9 +600,12 @@ object PanguReportExporter {
             val postedTotal = postedExpenseTotalPaise(detail.cycleExpenses)
             add(listOf(t("Regular expenses"), money(postedTotal - lateTotal), t("Late expenses"), money(lateTotal)))
             add(listOf(t("Total posted expenses"), money(postedTotal), t("Transactions"), XCell(expenses.size.toString(), 5, true)))
+            val lateIssues = lateExpenseReconciliationIssues(detail)
+            add(listOf(t("Late expense reconciliation"), t(if (lateIssues.isEmpty()) "All late expenses reconciled" else "REVIEW REQUIRED: " + lateIssues.joinToString(", "))))
             add(listOf(t("Late expenses carried from prior months"), money(lateExpenses.sumOf { it.amountPaise }),
                 t("Late transactions"), XCell(lateExpenses.size.toString(), 5, true)))
             add(listOf(t("Settlements paid in this month"), money(detail.cycleSettlements.sumOf { it.actualPaidPaise })))
+            add(listOf(t(if (lateIssues.isEmpty()) "Final settlement due now" else "Indicative final settlement — NOT VERIFIED"), money(finalSettlementDuePaise(detail))))
             add(emptyList())
             add(title("MEMBER BALANCES"))
             add(head("Member", "Opening", "Paid", "Current-month share", "Settlements paid", "Settlements received", "Late expense impact", "Other adjustments", "Owed", "Receivable", "Closing"))
