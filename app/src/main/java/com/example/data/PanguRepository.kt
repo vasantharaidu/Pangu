@@ -891,8 +891,11 @@ class PanguRepository(
             val cleanReason = reason.trim().take(240)
             require(cleanReason.isNotBlank()) { "Please enter a reason for removing this member." }
 
+            // Rebuild the active-cycle balance from the expense, settlement and adjustment
+            // ledgers. The cached memberBalancesPaise map can become stale after earlier
+            // accounting corrections; the Member tab displays this ledger-derived balance.
             val pendingSettlements = groupRef.collection("settlements")
-                .whereEqualTo("status", "PENDING_CONFIRMATION")
+                .whereEqualTo("status", SettlementStatus.PENDING_CONFIRMATION.name)
                 .get()
                 .await()
             val hasPendingSettlement = pendingSettlements.documents.any { doc ->
@@ -902,6 +905,16 @@ class PanguRepository(
                 "Cannot remove this member: a settlement is still awaiting confirmation."
             }
 
+            val freshExpenses = groupRef.collection("expenses").get().await()
+                .toObjects(PanguExpense::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+            val freshSettlements = groupRef.collection("settlements").get().await()
+                .toObjects(PanguSettlement::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+            val freshAdjustments = groupRef.collection("adjustments").get().await()
+                .toObjects(PanguLedgerAdjustment::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+            val ledgerExpenses = freshExpenses.map { it.toLedgerEntry() }
+            val ledgerSettlements = freshSettlements.map { it.toLedgerEntry() }
+            val ledgerAdjustments = freshAdjustments.map { it.toLedgerEntry() }
+
             db.runTransaction { tx ->
                 val group = tx.get(groupRef).toObject(PanguGroup::class.java)
                     ?: throw IllegalStateException("Group not found")
@@ -909,13 +922,25 @@ class PanguRepository(
                     ?: throw IllegalArgumentException("Member not found.")
                 val member = GroupMember.fromRawMap(memberId, rawMember)
                 require(member.active) { "This member is already removed." }
-                require(memberId in group.members) { "Member not found." }
                 require(group.parsedMembers().count { it.active } > 1) {
                     "The last active member cannot be removed. Archive the group instead."
                 }
-                val balance = group.parsedMemberBalances()[memberId] ?: 0L
+
+                val cycleId = group.activeCycleId
+                require(cycleId !in group.closedCycles) {
+                    "The active accounting cycle is already closed. Refresh the group and try again."
+                }
+                val ledgerSummary = MonthlyRolloverManager.computeCycleSummary(
+                    cycleId = cycleId,
+                    memberIds = group.members.keys,
+                    openingBalancesPaise = group.parsedOpeningBalances(cycleId),
+                    expenses = ledgerExpenses,
+                    settlements = ledgerSettlements,
+                    adjustments = ledgerAdjustments
+                )
+                val balance = ledgerSummary.breakdowns[memberId]?.closingPaise ?: 0L
                 require(balance == 0L) {
-                    "Cannot remove \${member.name}: settle their outstanding balance first (\${PaiseFormatter.formatInr(balance)})."
+                    "Cannot remove ${member.name}: settle their outstanding balance first (${PaiseFormatter.formatInr(balance)})."
                 }
 
                 val updatedMember = rawMember.toMutableMap()
@@ -932,6 +957,9 @@ class PanguRepository(
                     "activeMemberIds" to updatedMembers.filterValues { (it["active"] as? Boolean) != false }.keys.toList(),
                     "memberEmails" to buildMemberIdentityIndex(updatedMembers).keys.sorted(),
                     "memberIdentityByEmail" to buildMemberIdentityIndex(updatedMembers),
+                    // Keep the cached balance map aligned with the ledger used for the
+                    // zero-balance removal decision, without changing any ledger records.
+                    "memberBalancesPaise" to ledgerSummary.closingBalancesPaise,
                     "updatedAt" to FieldValue.serverTimestamp()
                 ))
             }.await()
