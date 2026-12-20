@@ -790,7 +790,24 @@ object PanguReportExporter {
         return result.reverse().toString()
     }
 
-    private fun xmlEscape(value: String): String = value
+    /**
+     * XML 1.0 forbids most C0 control characters. User-entered names, notes and
+     * descriptions can contain them (for example pasted text), which would make
+     * the entire XLSX package invalid even though the value is otherwise escaped.
+     */
+    internal fun sanitizeXmlText(value: String): String = buildString(value.length) {
+        var index = 0
+        while (index < value.length) {
+            val codePoint = value.codePointAt(index)
+            val valid = codePoint == 0x9 || codePoint == 0xA || codePoint == 0xD ||
+                codePoint in 0x20..0xD7FF || codePoint in 0xE000..0xFFFD ||
+                codePoint in 0x10000..0x10FFFF
+            if (valid) appendCodePoint(codePoint)
+            index += Character.charCount(codePoint)
+        }
+    }
+
+    private fun xmlEscape(value: String): String = sanitizeXmlText(value)
         .replace("&", "&amp;")
         .replace("<", "&lt;")
         .replace(">", "&gt;")
