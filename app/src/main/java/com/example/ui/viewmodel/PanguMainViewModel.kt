@@ -258,9 +258,10 @@ class PanguMainViewModel(
         groupId: String,
         inviteToken: String,
         name: String,
-        phone: String
+        phone: String,
+        upiId: String
     ): Boolean {
-        return repository.claimSecureGroupInvite(groupId, inviteToken, name, phone)
+        return repository.claimSecureGroupInvite(groupId, inviteToken, name, phone, upiId)
             .onFailure { error ->
                 Log.w("PanguMainViewModel", "Secure invite claim failed for group $groupId", error)
             }.isSuccess
