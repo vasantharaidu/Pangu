@@ -1987,16 +1987,23 @@ class PanguRepository(
                 require(cycleId !in group.closedCycles) { "Cycle $cycleId is already closed." }
 
                 val memberIds = group.members.keys
-                val openingBalances = group.parsedOpeningBalances(cycleId)
-
-                val summary = MonthlyRolloverManager.computeCycleSummary(
-                    cycleId = cycleId,
+                val openingsByCycle = group.openingBalancesByCycle.mapValues { (_, raw) ->
+                    raw.mapValues { (_, value) -> (value as? Number)?.toLong() ?: 0L }
+                }
+                val knownCycles = (group.closedCycles + cycleId +
+                    expenses.flatMap { listOf(it.cycleId, it.originalCycleId) } +
+                    settlements.map { it.cycleId } +
+                    adjustments.flatMap { listOf(it.cycleId, it.originalCycleId) })
+                    .filter { it.matches(Regex("^\\d{4}-\\d{2}$")) }
+                    .distinct()
+                val summary = MonthlyRolloverManager.computeCascadedCycleSummaries(
+                    cycleIds = knownCycles,
                     memberIds = memberIds,
-                    openingBalancesPaise = openingBalances,
+                    openingBalancesByCycle = openingsByCycle,
                     expenses = expenses.map { it.toLedgerEntry() },
                     settlements = settlements.map { it.toLedgerEntry() },
                     adjustments = adjustments.map { it.toLedgerEntry() }
-                )
+                )[cycleId] ?: throw IllegalStateException("Unable to recalculate cycle $cycleId")
 
                 val memberNames = group.memberNamesMap()
                 val updatedOpeningsByCycle = group.openingBalancesByCycle
