@@ -116,17 +116,19 @@ class PanguRepository(
         email: String
     ): Result<Unit> {
         val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Not signed in"))
+        val loginEmail = auth.currentUser?.email?.trim()?.takeIf {
+            it.isNotBlank() && !it.equals("member@pangu.app", ignoreCase = true)
+        }?.take(160) ?: return Result.failure(
+            IllegalStateException("A verified sign-in email is required to create your Pangu profile.")
+        )
         val docRef = db.collection("users").document(uid)
         return try {
             val snap = docRef.get().await()
-            val loginEmail = email.trim().takeIf {
-                it.isNotBlank() && !it.equals("member@pangu.app", ignoreCase = true)
-            }?.take(160)
             if (!snap.exists()) {
                 val payload = mapOf(
                     "userId" to uid,
                     "displayName" to displayName.ifBlank { "Pangu Member" }.take(80),
-                    "email" to (loginEmail ?: "member@pangu.app"),
+                    "email" to loginEmail,
                     "phone" to "",
                     "upiId" to "",
                     "notificationsEnabled" to true,
@@ -174,7 +176,11 @@ class PanguRepository(
             val cleanName = displayName.trim().ifBlank { "Pangu Member" }.take(80)
             val snap = docRef.get().await()
             if (!snap.exists()) {
-                val email = auth.currentUser?.email?.ifBlank { "member@pangu.app" } ?: "member@pangu.app"
+                val email = auth.currentUser?.email?.trim()?.takeIf {
+                    it.isNotBlank() && !it.equals("member@pangu.app", ignoreCase = true)
+                } ?: throw IllegalStateException(
+                    "A verified sign-in email is required to create your Pangu profile."
+                )
                 docRef.set(
                     mapOf(
                         "userId" to uid,
