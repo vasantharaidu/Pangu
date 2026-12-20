@@ -112,8 +112,7 @@ class PanguRepository(
     }
 
     suspend fun ensureUserProfile(
-        displayName: String,
-        email: String
+        displayName: String
     ): Result<Unit> {
         val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Not signed in"))
         val loginEmail = auth.currentUser?.email?.trim()?.takeIf {
