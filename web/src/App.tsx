@@ -298,10 +298,11 @@ function exportGroupReport(format: "excel" | "pdf", groupName: string, cycle: st
       "To": memberNames[s.toMemberId] || s.toMemberId, "Expected (INR)": amount(s.expectedAmountPaise || 0),
       "Actual paid (INR)": amount(s.actualPaidPaise || 0), "Status": s.status, "UPI transaction ID": s.upiTxnId || "",
     })));
-    const activitySheet = XLSX.utils.json_to_sheet(auditLogs.map(log => ({
-      "Date": log.timestamp?.toMillis ? new Date(log.timestamp.toMillis()).toLocaleString("en-IN") : "",
-      "Action": log.actionType || "", "Member": log.actorName || "",
-      "Details": log.reason || log.targetLabel || "", "Cycle": log.cycleId || "",
+    const activitySheet = XLSX.utils.json_to_sheet(auditLogs.filter(log => log.cycleId === cycle).map(log => ({
+      "Date / time": log.timestamp?.toMillis ? new Date(log.timestamp.toMillis()).toLocaleString("en-IN") : "",
+      "Action": log.actionType || "", "Member": log.actorName || "", "Target": log.targetLabel || "",
+      "Reason": log.reason || "", "Before": Object.entries(log.beforeState || {}).map(([key,value])=>key+"="+value).join("; "),
+      "After": Object.entries(log.afterState || {}).map(([key,value])=>key+"="+value).join("; "),
     })));
     const styleReportSheet = (sheet: XLSX.WorkSheet, headerRow: number, options: { filter?: boolean; widths?: number[] } = {}) => {
       const range = XLSX.utils.decode_range(sheet["!ref"] || "A1:A1");
@@ -389,7 +390,7 @@ function exportGroupReport(format: "excel" | "pdf", groupName: string, cycle: st
     styleReportSheet(settlementSheet, 0, { filter: true, widths: [18, 26, 26, 20, 20, 18, 30] });
     styleReportSheet(adjustmentSheet, 0, { filter: true, widths: [18, 18, 20, 18, 42, 52] });
     styleReportSheet(suggestedSettlementSheet, 0, { filter: true, widths: [10, 28, 28, 24, 42] });
-    styleReportSheet(activitySheet, 0, { filter: true, widths: [24, 24, 26, 58, 18] });
+    styleReportSheet(activitySheet, 0, { filter: true, widths: [24, 24, 26, 32, 48, 48, 48] });
     XLSX.utils.book_append_sheet(workbook, ledgerSheet, "Ledger");
     XLSX.utils.book_append_sheet(workbook, summarySheet, "Summary");
     XLSX.utils.book_append_sheet(workbook, memberSheet, "Member Balances");
@@ -399,7 +400,7 @@ function exportGroupReport(format: "excel" | "pdf", groupName: string, cycle: st
     XLSX.utils.book_append_sheet(workbook, settlementSheet, "Settlements");
     XLSX.utils.book_append_sheet(workbook, adjustmentSheet, "Adjustments");
     XLSX.utils.book_append_sheet(workbook, suggestedSettlementSheet, "Who Pays Whom");
-    XLSX.utils.book_append_sheet(workbook, activitySheet, "Activity");
+    XLSX.utils.book_append_sheet(workbook, activitySheet, "Audit Log");
     const fileName = "Pangu_" + groupName.replace(/[^A-Za-z0-9_-]+/g, "_").replace(/^_+|_+$/g, "") + "_" + cycle + ".xlsx";
     const workbookBytes = XLSX.write(workbook, { bookType: "xlsx", type: "array", compression: true }) as ArrayBuffer;
     const reportBlob = new Blob([workbookBytes], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" });
@@ -509,7 +510,7 @@ function exportGroupReport(format: "excel" | "pdf", groupName: string, cycle: st
       return [name,amount(regular),amount(late),amount(regular+late)];
     }));
     section("Expense transactions", ["Date","Description","Category","Paid by","Amount"],
-      expenseRows.map(e => [e["Original expense date"],e.Expense,e.Category,e.Payer,e["Amount (INR)"]]));
+      expenseRows.map(e => [e.Date,e.Description,e.Category,e["Paid by"],e["Amount (INR)"]]));
     const shareRows = items.flatMap(e => Object.entries(e.splitsPaise || {}).map(([id,value]) => [
       e.expenseDateMillis ? new Date(e.expenseDateMillis).toLocaleDateString("en-IN") : "",
       e.title || "Expense", memberNames[e.paidByMemberId] || e.paidByMemberId,
