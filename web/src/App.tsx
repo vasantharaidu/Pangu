@@ -142,6 +142,32 @@ const readMembers = (group: PanguGroup): Member[] =>
     active: raw.active !== false,
   }));
 
+
+function calculatedCycleBalances(group: PanguGroup, expenses: Expense[], settlements: Settlement[], adjustments: LedgerAdjustment[]): Record<string, number> {
+  const cycle = group.activeCycleId || "";
+  const members = readMembers(group).filter(member => member.active !== false);
+  const balances: Record<string, number> = {};
+  const opening = group.openingBalancesByCycle?.[cycle] || {};
+  members.forEach(member => { balances[member.memberId] = Math.round(Number(opening[member.memberId]) || 0); });
+  expenses.filter(item => !item.deleted && item.cycleId === cycle && !item.isLateEntry).forEach(item => {
+    balances[item.paidByMemberId] = (balances[item.paidByMemberId] || 0) + Math.round(Number(item.amountPaise) || 0);
+    Object.entries(item.splitsPaise || {}).forEach(([id, value]) => { balances[id] = (balances[id] || 0) - Math.round(Number(value) || 0); });
+  });
+  adjustments.filter(item => item.cycleId === cycle).forEach(item => {
+    Object.entries(item.memberDeltasPaise || {}).forEach(([id, value]) => { balances[id] = (balances[id] || 0) + Math.round(Number(value) || 0); });
+  });
+  const seen = new Set<string>();
+  settlements.filter(item => item.cycleId === cycle && item.status === "CONFIRMED").forEach(item => {
+    const txn = (item.upiTxnId || "").trim().toLowerCase();
+    if (txn && seen.has(txn)) return;
+    if (txn) seen.add(txn);
+    const paid = Math.round(Number(item.actualPaidPaise) || 0);
+    balances[item.fromMemberId] = (balances[item.fromMemberId] || 0) + paid;
+    balances[item.toMemberId] = (balances[item.toMemberId] || 0) - paid;
+  });
+  return balances;
+}
+
 function remindersFor(groups: PanguGroup[], uid: string, email: string): Reminder[] {
   const result: Reminder[] = [];
   for (const group of groups) {
@@ -583,6 +609,7 @@ export default function App() {
   const [authReady, setAuthReady] = useState(false);
   const [groups, setGroups] = useState<PanguGroup[]>([]);
   const [groupsLoading, setGroupsLoading] = useState(false);
+  const [groupLedgerBalances, setGroupLedgerBalances] = useState<Record<string, Record<string, number>>>({});
   const [selectedGroupId, setSelectedGroupId] = useState<string | null>(null);
     const [settlements, setSettlements] = useState<Settlement[]>([]);
   const [adjustments, setAdjustments] = useState<LedgerAdjustment[]>([]);
@@ -714,6 +741,32 @@ const [expenses, setExpenses] = useState<Expense[]>([]);
       unsubscribe?.();
     };
   }, []);
+
+  useEffect(() => {
+    if (!db || groups.length === 0) { setGroupLedgerBalances({}); return; }
+    const latest: Record<string, Record<string, number>> = {};
+    const cleanups: Array<() => void> = [];
+    const pending = new Map<string, { expenses?: Expense[]; settlements?: Settlement[]; adjustments?: LedgerAdjustment[] }>();
+    groups.forEach(group => {
+      const state = pending.get(group.id) || {};
+      pending.set(group.id, state);
+      const publish = () => {
+        if (!state.expenses || !state.settlements || !state.adjustments) return;
+        latest[group.id] = calculatedCycleBalances(group, state.expenses, state.settlements, state.adjustments);
+        setGroupLedgerBalances(current => ({ ...current, [group.id]: latest[group.id] }));
+      };
+      cleanups.push(onSnapshot(collection(db, "groups", group.id, "expenses"), snapshot => {
+        state.expenses = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() } as Expense)); publish();
+      }));
+      cleanups.push(onSnapshot(collection(db, "groups", group.id, "settlements"), snapshot => {
+        state.settlements = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() } as Settlement)); publish();
+      }));
+      cleanups.push(onSnapshot(collection(db, "groups", group.id, "adjustments"), snapshot => {
+        state.adjustments = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() } as LedgerAdjustment)); publish();
+      }));
+    });
+    return () => cleanups.forEach(stop => stop());
+  }, [groups, db]);
 
   useEffect(() => {
     if (!db || !user) {
@@ -1787,7 +1840,8 @@ const [expenses, setExpenses] = useState<Expense[]>([]);
             <div className="group-grid">
               {groups.map((group) => {
                 const members = readMembers(group).filter((member) => member.active !== false);
-                const net = Number(group.memberBalancesPaise?.[members.find((m) => m.uid === user.uid)?.memberId || ""] || 0);
+                const selfId = members.find((m) => m.uid === user.uid || (user.email && m.email?.toLowerCase() === user.email.toLowerCase()))?.memberId || "";
+                const net = groupLedgerBalances[group.id]?.[selfId] ?? Number(group.memberBalancesPaise?.[selfId] || 0);
                 return (
                   <button className="group-card glass" key={group.id} onClick={() => { setSelectedGroupId(group.id); setGroupTab("overview"); }}>
                     <div className="group-card-top"><span className="group-icon"><Wallet size={19} /></span><ChevronRight size={17} /></div>
