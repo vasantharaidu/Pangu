@@ -568,7 +568,7 @@ object PanguReportExporter {
             addAll(balances)
             add(emptyList())
             add(title("WHO PAYS WHOM — SUGGESTED PAYMENTS"))
-            add(head("Payer", "Receiver", "Suggested amount"))
+            add(head("Who pays", "Who receives", "Amount to pay"))
             if (detail.simplifiedDebts.isEmpty()) {
                 add(listOf(t("No payments required"), t("Balances are settled"), money(0L)))
             } else {
@@ -644,6 +644,17 @@ object PanguReportExporter {
                 add(listOf(t("Transactions"), XCell(expenses.size.toString(), 5, true)))
                 add(listOf(t("Confirmed settlements"), money(confirmedSettled)))
                 add(listOf(t("Pending settlements (excluded)"), money(pendingSettled)))
+                add(emptyList())
+                add(title("WHO PAYS WHOM — PAYMENT INSTRUCTIONS"))
+                add(head("Who pays", "Who receives", "Amount to pay"))
+                if (detail.simplifiedDebts.isEmpty()) {
+                    add(listOf(t("No payment required"), t("All balances settled"), money(0L)))
+                } else {
+                    detail.simplifiedDebts.forEach { debt ->
+                        add(listOf(t(who(debt.fromMemberId)), t(who(debt.toMemberId)), money(debt.amountPaise)))
+                    }
+                }
+                add(listOf(t("Instruction"), t("Each payer should pay the receiver the amount shown. These are suggested payments, not confirmed settlements.")))
                 add(emptyList()); add(title("MEMBER CLOSING BALANCES"))
                 add(head("Member", "Opening", "Paid", "Actual share", "Settlements paid", "Settlements received", "Late expense impact", "Other adjustments", "Owed", "Receivable", "Closing"))
                 addAll(balances)
@@ -726,7 +737,7 @@ object PanguReportExporter {
                   <fills count="4"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill><fill><patternFill patternType="solid"><fgColor rgb="FF22577A"/></patternFill></fill><fill><patternFill patternType="solid"><fgColor rgb="FFEFF4F8"/></patternFill></fill></fills>
                   <borders count="2"><border/><border><bottom style="thin"><color rgb="FFDDE5EC"/></bottom></border></borders>
                   <cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>
-                  <cellXfs count="8"><xf numFmtId="0" fontId="0" fillId="0" borderId="1" xfId="0" applyAlignment="1"><alignment vertical="center"/></xf><xf numFmtId="0" fontId="1" fillId="2" borderId="0" xfId="0" applyAlignment="1"><alignment vertical="center"/></xf><xf numFmtId="0" fontId="2" fillId="2" borderId="0" xfId="0" applyAlignment="1"><alignment vertical="center"/></xf><xf numFmtId="0" fontId="2" fillId="2" borderId="1" xfId="0" applyAlignment="1"><alignment wrapText="1" vertical="center"/></xf><xf numFmtId="164" fontId="0" fillId="0" borderId="1" xfId="0" applyNumberFormat="1" applyAlignment="1"><alignment horizontal="right" vertical="center"/></xf><xf numFmtId="3" fontId="0" fillId="0" borderId="1" xfId="0" applyNumberFormat="1"/><xf numFmtId="0" fontId="0" fillId="3" borderId="1" xfId="0" applyAlignment="1"><alignment wrapText="1" vertical="center"/></xf><xf numFmtId="0" fontId="2" fillId="3" borderId="1" xfId="0" applyAlignment="1"><alignment wrapText="1" vertical="center"/></xf></cellXfs>
+                  <cellXfs count="8"><xf numFmtId="0" fontId="0" fillId="0" borderId="1" xfId="0" applyAlignment="1"><alignment vertical="center"/></xf><xf numFmtId="0" fontId="1" fillId="2" borderId="0" xfId="0" applyFont="1" applyFill="1" applyAlignment="1"><alignment vertical="center"/></xf><xf numFmtId="0" fontId="2" fillId="2" borderId="0" xfId="0" applyFont="1" applyFill="1" applyAlignment="1"><alignment vertical="center"/></xf><xf numFmtId="0" fontId="2" fillId="2" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment wrapText="1" horizontal="center" vertical="center"/></xf><xf numFmtId="164" fontId="0" fillId="0" borderId="1" xfId="0" applyNumberFormat="1" applyAlignment="1"><alignment horizontal="right" vertical="center"/></xf><xf numFmtId="3" fontId="0" fillId="0" borderId="1" xfId="0" applyNumberFormat="1"/><xf numFmtId="0" fontId="0" fillId="3" borderId="1" xfId="0" applyAlignment="1"><alignment wrapText="1" vertical="center"/></xf><xf numFmtId="0" fontId="2" fillId="3" borderId="1" xfId="0" applyAlignment="1"><alignment wrapText="1" vertical="center"/></xf></cellXfs>
                   <cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>
                 </styleSheet>
             """.trimIndent())
@@ -752,7 +763,7 @@ object PanguReportExporter {
             val isTitle = row.any { it.style == 1 }
             val isSection = row.any { it.style == 2 }
             val isHeader = row.any { it.style == 3 }
-            val height = when { isTitle -> 34; isHeader -> 34; isSection -> 25; row.any { it.v.length > 48 } -> 38; else -> 22 }
+            val height = when { isTitle -> 36; isHeader -> 42; isSection -> 27; row.any { it.v.length > 48 } -> 38; else -> 22 }
             append("""<row r="$rn" ht="$height" customHeight="1">""")
             row.forEachIndexed { ci, cell ->
                 val ref = columnName(ci + 1) + rn
