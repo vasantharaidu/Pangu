@@ -218,8 +218,8 @@ object PanguReportExporter {
         val lateIssues = lateExpenseReconciliationIssues(detail)
         note((if (lateIssues.isEmpty()) "FINAL SETTLEMENT DUE NOW" else "INDICATIVE FINAL SETTLEMENT — NOT VERIFIED") + " (after late expenses and confirmed settlements): " + PaiseFormatter.formatInr(finalSettlementDuePaise(detail)))
         if (lateIssues.isNotEmpty()) note("WARNING: Missing or mismatched late-expense ledger adjustments: " + lateIssues.joinToString(", ") + ". Reconcile these before relying on the settlement figure.")
-        note("This amount is calculated from closing member balances and already includes opening carry-forward, regular expenses, late-entry adjustments, other adjustments and confirmed settlements.")
-        note("Posted expenses include regular transactions (" + PaiseFormatter.formatInr(regularSpend) + ") plus late entries from earlier closed months (" + PaiseFormatter.formatInr(lateSpend) + "). Late-entry balances are posted once through adjustments.")
+        note("This amount is calculated from closing member balances and already includes opening carry-forward, regular expenses, original-month late expenses, settlement corrections and confirmed settlements.")
+        note("Posted expenses include regular transactions (" + PaiseFormatter.formatInr(regularSpend) + ") plus late entries from earlier closed months (" + PaiseFormatter.formatInr(lateSpend) + "). Late expenses are included once in their original month; posting adjustments are not applied again.")
 
         val lateExpenseDeltas = lateExpenseDeltasForCycle(detail)
 
@@ -234,7 +234,7 @@ object PanguReportExporter {
                     PaiseFormatter.formatInr(row.paidInMonthPaise),
                     PaiseFormatter.formatInr(row.shareInMonthPaise),
                     PaiseFormatter.formatInr(lateImpact, showPlusSign = true),
-                    PaiseFormatter.formatInr(row.adjustmentsPaise - lateImpact),
+                    PaiseFormatter.formatInr(row.adjustmentsPaise),
                     PaiseFormatter.formatInr(row.closingPaise)
                 )
             },
@@ -674,7 +674,7 @@ object PanguReportExporter {
                 add(listOf(t("Late expenses posted"), money(lateExpenseTotalPaise(detail.cycleExpenses))))
                 add(listOf(t("Confirmed settlements already paid"), money(detail.cycleSummary.totalConfirmedSettlementsPaise)))
                 add(listOf(t("FINAL SETTLEMENT DUE NOW"), money(finalSettlementDuePaise(detail))))
-                add(listOf(t("Final amount is calculated from closing balances after opening carry-forward, regular expenses, late-entry adjustments, other adjustments and confirmed settlements.")))
+                add(listOf(t("Final amount is calculated from closing balances after opening carry-forward, regular expenses, original-month late expenses, settlement corrections and confirmed settlements.")))
                 add(emptyList())
                 add(head("Who pays", "Who receives", "Final amount to pay"))
                 val plan = finalSettlementPlan(detail)
