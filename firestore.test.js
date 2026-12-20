@@ -868,3 +868,101 @@ test("Variable UPI settlements enforce PENDING_CONFIRMATION first and variance m
     })
   );
 });
+
+
+// Membership subcollection security foundation; legacy group documents remain unchanged.
+test("Verified users can create and edit only their own membership document", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const charlieDb = testEnv.authenticatedContext(CHARLIE_UID, {
+    email: "charlie@example.com",
+    email_verified: true,
+  }).firestore();
+  const unverifiedDb = testEnv.authenticatedContext("unverified_uid", {
+    email: "unverified@example.com",
+    email_verified: false,
+  }).firestore();
+
+  await assertSucceeds(
+    aliceDb.collection("groups").doc("grp_membership").set(validGroupPayload())
+  );
+
+  const memberRef = charlieDb.collection("groups").doc("grp_membership")
+    .collection("members").doc("mem_c0000001");
+  await assertSucceeds(memberRef.set({
+    memberId: "mem_c0000001",
+    name: "Charlie",
+    email: "charlie@example.com",
+    phone: "9876543210",
+    upiId: "",
+    uid: CHARLIE_UID,
+    active: true,
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  }));
+
+  // The joining user can read their own membership even before group roster migration.
+  await assertSucceeds(memberRef.get());
+  await assertSucceeds(memberRef.update({
+    phone: "9876500000",
+    updatedAt: serverTimestamp(),
+  }));
+
+  // Another user cannot read, edit, or create a membership for Charlie.
+  await assertFails(aliceDb.collection("groups").doc("grp_membership")
+    .collection("members").doc("mem_c0000001").get());
+  await assertFails(aliceDb.collection("groups").doc("grp_membership")
+    .collection("members").doc("mem_c0000001").update({ name: "Hijacked" }));
+  await assertFails(aliceDb.collection("groups").doc("grp_membership")
+    .collection("members").doc("mem_d0000001").set({
+      memberId: "mem_d0000001",
+      name: "Charlie",
+      email: "charlie@example.com",
+      phone: "",
+      upiId: "",
+      uid: CHARLIE_UID,
+      active: true,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    }));
+
+  // Email, UID, active state and stable Member ID cannot be changed by self-service.
+  await assertFails(memberRef.update({
+    email: "other@example.com",
+    updatedAt: serverTimestamp(),
+  }));
+  await assertFails(memberRef.update({
+    active: false,
+    updatedAt: serverTimestamp(),
+  }));
+  await assertFails(memberRef.update({
+    uid: ALICE_UID,
+    updatedAt: serverTimestamp(),
+  }));
+  await assertFails(memberRef.delete());
+
+  // A caller cannot claim a different email or join without verified email.
+  await assertFails(charlieDb.collection("groups").doc("grp_membership")
+    .collection("members").doc("mem_c0000002").set({
+      memberId: "mem_c0000002",
+      name: "Charlie",
+      email: "someone-else@example.com",
+      phone: "",
+      upiId: "",
+      uid: CHARLIE_UID,
+      active: true,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    }));
+  await assertFails(unverifiedDb.collection("groups").doc("grp_membership")
+    .collection("members").doc("mem_u0000001").set({
+      memberId: "mem_u0000001",
+      name: "Unverified",
+      email: "unverified@example.com",
+      phone: "",
+      upiId: "",
+      uid: "unverified_uid",
+      active: true,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    }));
+});
