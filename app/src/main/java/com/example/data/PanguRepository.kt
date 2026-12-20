@@ -664,16 +664,18 @@ class PanguRepository(
             val refreshedUser = auth.currentUser
                 ?: throw IllegalStateException("Your sign-in session expired. Sign in again.")
             refreshedUser.getIdToken(true).await()
+            // Only verified Firebase Authentication email is eligible for group identity.
+            val exactAuthEmail = if (refreshedUser.isEmailVerified) {
+                refreshedUser.email.orEmpty().trim().take(160)
+            } else ""
+            require(exactAuthEmail.isNotBlank()) {
+                "A verified sign-in email is required to join this group. Please verify your email and try again."
+            }
 
             // Preserve a pre-existing manual member record when the signed-in account has
             // a verified matching email. If that does not apply, join as a new member.
             var linkedExisting = false
-            // Keep both forms: normalized email is used for app-side matching,
-            // while the exact Firebase Auth spelling must be stored on the member
-            // because Firestore rules compare it to request.auth.token.email.
-            val exactAuthEmail = if (refreshedUser.isEmailVerified) {
-                refreshedUser.email.orEmpty().trim().take(160)
-            } else ""
+            // Normalize only for matching; store the exact verified Firebase email on the member.
             val email = normalizeMemberEmail(exactAuthEmail)
             if (email.isNotBlank()) {
                 // Existing manual members must be linked to their original Member ID.
@@ -733,6 +735,7 @@ class PanguRepository(
                     "members.$memberId" to GroupMember(
                         memberId = memberId,
                         name = displayName.take(80),
+                        email = exactAuthEmail,
                         uid = uid,
                         active = true
                     ).toMap(),
