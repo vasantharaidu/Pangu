@@ -385,8 +385,8 @@ function exportGroupReport(format: "excel" | "pdf", groupName: string, cycle: st
     styleReportSheet(ledgerSheet, 0, { filter: true, widths: [20, 30, 18, 24, 20, 18, 18, 18, 14, 24, 20, 22] });
     styleReportSheet(memberSheet, 0, { filter: true, widths: [26, 18, 18, 18, 22, 24, 22, 22, 20, 22, 22] });
     styleReportSheet(carryForwardSheet, 0, { filter: true, widths: [28, 32, 32] });
-    styleReportSheet(categorySheet, 0, { filter: true, widths: [30, 20] });
-    styleReportSheet(expenseSheet, 0, { filter: true, widths: [20, 18, 30, 20, 18, 26, 18, 18, 58, 36] });
+    styleReportSheet(categorySheet, 0, { filter: true, widths: [28, 22, 22, 22] });
+    styleReportSheet(expenseSheet, 0, { filter: true, widths: [28, 18, 18, 30, 18, 24, 18, 14, 18, 58, 36] });
     styleReportSheet(settlementSheet, 0, { filter: true, widths: [18, 26, 26, 20, 20, 18, 30] });
     styleReportSheet(adjustmentSheet, 0, { filter: true, widths: [18, 18, 20, 18, 42, 52] });
     styleReportSheet(suggestedSettlementSheet, 0, { filter: true, widths: [10, 28, 28, 24, 42] });
@@ -526,12 +526,20 @@ function exportGroupReport(format: "excel" | "pdf", groupName: string, cycle: st
     section("Late expenses carried from previous months", ["Expense date","Expense","Original month","Posted month","Paid by","Member","Share","Balance impact"],
       lateRows.length ? lateRows : [["—","No late expenses carried into this cycle","","","","","",""]]);
     section("Monthly carry-forward", ["Member","From previous month","To next month"],
-      members.map(m=>[m.name,amount((m as typeof m & {opening?:number}).opening||0),amount(m.balance)]));
+      members.map(m=>[m.name,amount(m.opening||0),amount(m.balance)]));
+    write("Opening zero-sum check: INR " + amount(members.reduce((sum,m)=>sum+(Number(m.opening)||0),0)) +
+      "    Closing zero-sum check: INR " + amount(members.reduce((sum,m)=>sum+(Number(m.balance)||0),0)), 8);
 
-    section("Settlements — confirmed and pending", ["Month","From","To","Expected","Paid","Status","UPI reference"],
-      settlements.map(s => [s.cycleId,memberNames[s.fromMemberId]||s.fromMemberId,memberNames[s.toMemberId]||s.toMemberId,amount(s.expectedAmountPaise||0),amount(s.actualPaidPaise||0),s.status,s.upiTxnId||""]));
-    section("Adjustments", ["Month","Original month","Type","INR","Reason"], adjustments.map(a => [a.cycleId,a.originalCycleId||"",a.type||"",amount(a.amountPaise||0),a.reason||""]));
-    section("Activity history", ["Date","Action","Member","Details"], auditLogs.map(log => [log.timestamp?.toMillis ? new Date(log.timestamp.toMillis()).toLocaleString("en-IN") : "",log.actionType||"",log.actorName||"",log.reason||log.targetLabel||""]));
+    section("Settlements — confirmed and pending", ["Month","From","To","Expected","Paid","Method","Status","UPI reference","Note"],
+      settlements.map(s => [s.cycleId,memberNames[s.fromMemberId]||s.fromMemberId,memberNames[s.toMemberId]||s.toMemberId,amount(s.expectedAmountPaise||0),amount(s.actualPaidPaise||0),s.paymentMethod||"",s.status,s.upiTxnId||"",s.note||""]));
+    section("Carry-forward and corrections", ["Month","Original month","Type","INR","Member deltas","Reason"],
+      adjustments.map(a => [a.cycleId,a.originalCycleId||"",a.type||"",amount(a.amountPaise||0),
+        Object.entries(a.memberDeltasPaise||{}).map(([id,value])=>(memberNames[id]||id)+": "+amount(Number(value)||0)).join("; "),a.reason||""]));
+    const cycleAudit = auditLogs.filter(log=>log.cycleId===cycle);
+    if (cycleAudit.length) section("Audit trail", ["Date / time","Action","Member","Target","Reason","Before","After"],
+      cycleAudit.map(log=>[log.timestamp?.toMillis?new Date(log.timestamp.toMillis()).toLocaleString("en-IN"):"",log.actionType||"",log.actorName||"",log.targetLabel||"",log.reason||"",
+        Object.entries(log.beforeState||{}).map(([key,value])=>key+"="+value).join("; "),
+        Object.entries(log.afterState||{}).map(([key,value])=>key+"="+value).join("; ")]));
     const pdfBlob = pdf.output("blob") as Blob;
     if (!downloadExcel) return pdfBlob;
     const pdfUrl = URL.createObjectURL(pdfBlob);
