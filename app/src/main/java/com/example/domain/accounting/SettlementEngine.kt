@@ -45,7 +45,8 @@ data class ExpenseLedgerEntry(
     val paidByMemberId: String,
     val splitsPaise: Map<String, Long>,
     val deleted: Boolean = false,
-    val isLateEntry: Boolean = false
+    val isLateEntry: Boolean = false,
+    val originalCycleId: String = cycleId
 )
 
 data class SettlementLedgerEntry(
