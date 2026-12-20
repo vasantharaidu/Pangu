@@ -265,6 +265,10 @@ function exportGroupReport(format: "excel" | "pdf", groupName: string, cycle: st
       ["Total spending (INR)", amount(items.reduce((sum, item) => sum + (Number(item.amountPaise) || 0), 0))],
       ["Expense count", items.length], ["Closing balance includes opening carry-forward and this cycle ledger movements."],
     ]);
+    const lateExpenseDeltas = adjustments
+      .filter(a => !!a.originalCycleId && a.originalCycleId !== cycle && !!(a as LedgerAdjustment & { sourceExpenseId?: string }).sourceExpenseId)
+      .flatMap(a => Object.entries(a.memberDeltasPaise || {}))
+      .reduce((acc, [id, value]) => { acc[id] = (acc[id] || 0) + Math.round(Number(value) || 0); return acc; }, {} as Record<string, number>);
     const memberSheet = XLSX.utils.json_to_sheet(members.map(m => {
       const row = m as typeof m & { opening?: number; settlementsPaid?: number; settlementsReceived?: number; adjustment?: number };
       const owed = m.balance < 0 ? -m.balance : 0;
@@ -335,10 +339,6 @@ function exportGroupReport(format: "excel" | "pdf", groupName: string, cycle: st
         }))
       : [{ "Step": "-", "Who pays": "-", "Who receives": "-", "Amount to pay (INR)": "0.00", "Instruction": "No payment required — all member balances are settled." }];
     const suggestedSettlementSheet = XLSX.utils.json_to_sheet(suggestedSettlementRows);
-    const lateExpenseDeltas = adjustments
-      .filter(a => !!a.originalCycleId && a.originalCycleId !== cycle && !!(a as LedgerAdjustment & { sourceExpenseId?: string }).sourceExpenseId)
-      .flatMap(a => Object.entries(a.memberDeltasPaise || {}))
-      .reduce((acc, [id, value]) => { acc[id] = (acc[id] || 0) + Math.round(Number(value) || 0); return acc; }, {} as Record<string, number>);
     const ledgerRows = items.flatMap(e => {
       const splits = Object.entries(e.splitsPaise || {}).sort((a, b) => (memberNames[a[0]] || a[0]).localeCompare(memberNames[b[0]] || b[0]));
       const base = {
