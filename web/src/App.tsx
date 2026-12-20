@@ -1936,7 +1936,7 @@ const [expenses, setExpenses] = useState<Expense[]>([]);
                 ...adjustments.flatMap((item) => [item.cycleId || "", item.originalCycleId || ""]),
               ]);
               const availableCycles = Array.from(cycleSet)
-                .filter((value) => /^\\d{4}-\\d{2}$/.test(value))
+                .filter((value) => /^\d{4}-\d{2}$/.test(value))
                 .sort((a, b) => a.localeCompare(b));
               const cycle = availableCycles.includes(reportCycle)
                 ? reportCycle
