@@ -618,7 +618,8 @@ class PanguRepository(
         groupId: String,
         inviteToken: String,
         name: String,
-        phone: String
+        phone: String,
+        upiId: String
     ): Result<String> {
         val user = auth.currentUser
             ?: return Result.failure(IllegalStateException("Sign in before accepting an invite."))
@@ -634,7 +635,8 @@ class PanguRepository(
                     "groupId" to groupId,
                     "inviteToken" to inviteToken,
                     "name" to name.trim(),
-                    "phone" to phone.trim()
+                    "phone" to phone.trim(),
+                    "upiId" to upiId.trim()
                 ))
                 .await()
             val payload = response.data as? Map<*, *>
