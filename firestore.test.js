@@ -18,6 +18,14 @@ const [emulatorHost, emulatorPortStr] = (
 ).split(":");
 const emulatorPort = parseInt(emulatorPortStr, 10);
 
+async function expectDenied(label, request) {
+  try {
+    await assertFails(request);
+  } catch (error) {
+    throw new Error(`Authorization check failed: ${label}; ${error.message}`);
+  }
+}
+
 function pastDate(msAgo = 5000) {
   return new Date(Date.now() - msAgo);
 }
@@ -911,9 +919,9 @@ test("Verified users can create and edit only their own membership document", as
   // Existing group members can read the roster; only the owner can mutate this document.
   await assertSucceeds(aliceDb.collection("groups").doc("grp_membership")
     .collection("members").doc("mem_c0000001").get());
-  await assertFails(aliceDb.collection("groups").doc("grp_membership")
+  await expectDenied("another member cannot edit Charlie membership", aliceDb.collection("groups").doc("grp_membership")
     .collection("members").doc("mem_c0000001").update({ name: "Hijacked" }));
-  await assertFails(aliceDb.collection("groups").doc("grp_membership")
+  await expectDenied("another member cannot create membership for Charlie UID", aliceDb.collection("groups").doc("grp_membership")
     .collection("members").doc("mem_d0000001").set({
       memberId: "mem_d0000001",
       name: "Charlie",
@@ -927,22 +935,22 @@ test("Verified users can create and edit only their own membership document", as
     }));
 
   // Email, UID, active state and stable Member ID cannot be changed by self-service.
-  await assertFails(memberRef.update({
+  await expectDenied("owner cannot change email", memberRef.update({
     email: "other@example.com",
     updatedAt: serverTimestamp(),
   }));
-  await assertFails(memberRef.update({
+  await expectDenied("owner cannot change active status", memberRef.update({
     active: false,
     updatedAt: serverTimestamp(),
   }));
-  await assertFails(memberRef.update({
+  await expectDenied("owner cannot change UID", memberRef.update({
     uid: ALICE_UID,
     updatedAt: serverTimestamp(),
   }));
-  await assertFails(memberRef.delete());
+  await expectDenied("owner cannot delete membership", memberRef.delete());
 
   // A caller cannot claim a different email or join without verified email.
-  await assertFails(charlieDb.collection("groups").doc("grp_membership")
+  await expectDenied("owner cannot claim a different email", charlieDb.collection("groups").doc("grp_membership")
     .collection("members").doc("mem_c0000002").set({
       memberId: "mem_c0000002",
       name: "Charlie",
@@ -954,7 +962,7 @@ test("Verified users can create and edit only their own membership document", as
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
     }));
-  await assertFails(unverifiedDb.collection("groups").doc("grp_membership")
+  await expectDenied("unverified user cannot join", unverifiedDb.collection("groups").doc("grp_membership")
     .collection("members").doc("mem_u0000001").set({
       memberId: "mem_u0000001",
       name: "Unverified",
