@@ -697,7 +697,7 @@ object PanguReportExporter {
                   <fills count="4"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill><fill><patternFill patternType="solid"><fgColor rgb="FF22577A"/></patternFill></fill><fill><patternFill patternType="solid"><fgColor rgb="FFEFF4F8"/></patternFill></fill></fills>
                   <borders count="2"><border/><border><bottom style="thin"><color rgb="FFDDE5EC"/></bottom></border></borders>
                   <cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>
-                  <cellXfs count="6"><xf numFmtId="0" fontId="0" fillId="0" borderId="1" xfId="0"/><xf numFmtId="0" fontId="1" fillId="2" borderId="0" xfId="0"/><xf numFmtId="0" fontId="2" fillId="2" borderId="0" xfId="0"/><xf numFmtId="0" fontId="2" fillId="2" borderId="1" xfId="0" applyAlignment="1"><alignment wrapText="1" vertical="center"/></xf><xf numFmtId="164" fontId="0" fillId="0" borderId="1" xfId="0" applyNumberFormat="1"/><xf numFmtId="3" fontId="0" fillId="0" borderId="1" xfId="0" applyNumberFormat="1"/></cellXfs>
+                  <cellXfs count="8"><xf numFmtId="0" fontId="0" fillId="0" borderId="1" xfId="0" applyAlignment="1"><alignment vertical="center"/></xf><xf numFmtId="0" fontId="1" fillId="2" borderId="0" xfId="0" applyAlignment="1"><alignment vertical="center"/></xf><xf numFmtId="0" fontId="2" fillId="2" borderId="0" xfId="0" applyAlignment="1"><alignment vertical="center"/></xf><xf numFmtId="0" fontId="2" fillId="2" borderId="1" xfId="0" applyAlignment="1"><alignment wrapText="1" vertical="center"/></xf><xf numFmtId="164" fontId="0" fillId="0" borderId="1" xfId="0" applyNumberFormat="1" applyAlignment="1"><alignment horizontal="right" vertical="center"/></xf><xf numFmtId="3" fontId="0" fillId="0" borderId="1" xfId="0" applyNumberFormat="1"/><xf numFmtId="0" fontId="0" fillId="3" borderId="1" xfId="0" applyAlignment="1"><alignment wrapText="1" vertical="center"/></xf><xf numFmtId="0" fontId="2" fillId="3" borderId="1" xfId="0" applyAlignment="1"><alignment wrapText="1" vertical="center"/></xf></cellXfs>
                   <cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>
                 </styleSheet>
             """.trimIndent())
@@ -707,29 +707,43 @@ object PanguReportExporter {
     }
 
     private fun buildWorksheetXml(sheet: XSheet): String = buildString {
-        append("""<?xml version="1.0" encoding="UTF-8" standalone="yes"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetViews><sheetView workbookViewId="0"><pane ySplit="2" topLeftCell="A3" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews>""")
         val count = sheet.rows.maxOfOrNull { it.size } ?: 1
+        val lastColumn = columnName(count)
+        append("""<?xml version="1.0" encoding="UTF-8" standalone="yes"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetViews><sheetView workbookViewId="0" showGridLines="0" zoomScale="85"><pane ySplit="2" topLeftCell="A3" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews>""")
+        append("<sheetFormatPr defaultRowHeight=\"21\"/>")
         append("<cols>")
         repeat(count) { i ->
-            val width = (sheet.rows.maxOfOrNull { it.getOrNull(i)?.v?.length ?: 0 } ?: 14).coerceIn(12, 42)
+            val maxLength = sheet.rows.maxOfOrNull { it.getOrNull(i)?.v?.length ?: 0 } ?: 14
+            val width = (maxLength + 2).coerceIn(12, 52)
             append("""<col min="${i + 1}" max="${i + 1}" width="$width" customWidth="1"/>""")
         }
         append("</cols><sheetData>")
         sheet.rows.forEachIndexed { ri, row ->
             val rn = ri + 1
-            val height = if (row.any { it.style == 1 }) 28 else if (row.any { it.style == 3 }) 32 else 20
+            val isTitle = row.any { it.style == 1 }
+            val isSection = row.any { it.style == 2 }
+            val isHeader = row.any { it.style == 3 }
+            val height = when { isTitle -> 34; isHeader -> 34; isSection -> 25; row.any { it.v.length > 48 } -> 38; else -> 22 }
             append("""<row r="$rn" ht="$height" customHeight="1">""")
             row.forEachIndexed { ci, cell ->
                 val ref = columnName(ci + 1) + rn
-                if (cell.numeric) append("""<c r="$ref" s="${cell.style}"><v>${cell.v}</v></c>""")
-                else append("""<c r="$ref" s="${cell.style}" t="inlineStr"><is><t xml:space="preserve">${xmlEscape(cell.v)}</t></is></c>""")
+                val style = when {
+                    cell.style == 0 && ri % 2 == 1 -> 6
+                    cell.style == 0 -> 0
+                    else -> cell.style
+                }
+                if (cell.numeric) append("""<c r="$ref" s="$style"><v>${cell.v}</v></c>""")
+                else append("""<c r="$ref" s="$style" t="inlineStr"><is><t xml:space="preserve">${xmlEscape(cell.v)}</t></is></c>""")
             }
             append("</row>")
         }
         append("</sheetData>")
+        sheet.rows.firstOrNull()?.takeIf { row -> row.any { it.style == 1 } }?.let {
+            append("""<mergeCells count="1"><mergeCell ref="A1:${lastColumn}1"/></mergeCells>""")
+        }
         val hr = sheet.rows.indexOfFirst { row -> row.any { it.style == 3 } }
-        if (hr >= 0 && sheet.rows.size > hr + 1) append("""<autoFilter ref="A${hr + 1}:${columnName(count)}${sheet.rows.size}"/>""")
-        append("""<pageMargins left="0.25" right="0.25" top="0.5" bottom="0.5" header="0.2" footer="0.2"/></worksheet>""")
+        if (hr >= 0 && sheet.rows.size > hr + 1) append("""<autoFilter ref="A${hr + 1}:${lastColumn}${sheet.rows.size}"/>""")
+        append("""<pageMargins left="0.25" right="0.25" top="0.45" bottom="0.45" header="0.2" footer="0.2"/><pageSetup orientation="landscape" fitToWidth="1" fitToHeight="0" paperSize="9"/><sheetPr><pageSetUpPr fitToPage="1"/></sheetPr></worksheet>""")
     }
 
     internal fun buildXlsx(rows: List<List<String>>): ByteArray {
