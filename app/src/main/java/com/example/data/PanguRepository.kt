@@ -795,6 +795,8 @@ class PanguRepository(
                     ).toMap(),
                     "memberUids" to FieldValue.arrayUnion(uid),
                     "activeMemberIds" to FieldValue.arrayUnion(memberId),
+                    "memberEmails" to FieldValue.arrayUnion(email),
+                    "memberIdentityByEmail.$email" to mapOf("memberId" to memberId, "uid" to uid),
                     "memberBalancesPaise.$memberId" to 0L,
                     "lastJoinedMemberId" to memberId,
                     "updatedAt" to FieldValue.serverTimestamp()
