@@ -1227,110 +1227,46 @@ private fun buildGroupCycleEmailReport(detail: GroupDetailState): String {
     fun memberName(id: String): String = memberNames[id] ?: id
     fun money(value: Long): String = PaiseFormatter.formatInr(value, showPlusSign = false)
     fun signedMoney(value: Long): String = PaiseFormatter.formatInr(value, showPlusSign = true)
-    fun dateLabel(expense: PanguExpense): String {
-        val millis = expense.expenseDateMillis ?: expense.createdAt?.toDate()?.time
-        return if (millis == null) "Date not recorded" else
-            java.text.SimpleDateFormat("dd MMM yyyy", java.util.Locale.getDefault()).format(java.util.Date(millis))
-    }
 
-    val lateExpenseDeltas = PanguReportExporter.lateExpenseMemberDeltas(detail)
+    val cycleLabel = MonthlyRolloverManager.formatCycleLabel(detail.viewingCycleId)
+    val postedExpenses = PanguReportExporter.postedExpenseTotalPaise(detail.cycleExpenses)
+    val lateExpenses = PanguReportExporter.lateExpenseTotalPaise(detail.cycleExpenses)
+    val expenseCount = detail.cycleExpenses.count { !it.deleted }
+    val closingBalances = detail.cycleSummary.breakdowns.values
+        .sortedBy { memberName(it.memberId).lowercase() }
 
     return buildString {
-        appendLine("PANGU (பங்கு) — GROUP EXPENSE REPORT")
-        appendLine("Group: ${detail.group.name}")
-        appendLine("Cycle: ${MonthlyRolloverManager.formatCycleLabel(detail.viewingCycleId)} (${detail.viewingCycleId})")
-        appendLine("Generated: ${java.text.SimpleDateFormat("dd MMM yyyy, hh:mm a", java.util.Locale.getDefault()).format(java.util.Date())}")
+        appendLine("Hello everyone,")
         appendLine()
-        val postedExpenses = PanguReportExporter.postedExpenseTotalPaise(detail.cycleExpenses)
-        val lateExpensesTotal = PanguReportExporter.lateExpenseTotalPaise(detail.cycleExpenses)
-        appendLine("GROUP SUMMARY")
-        appendLine("Current-month expenses: ${money(postedExpenses - lateExpensesTotal)}")
-        appendLine("Late expenses posted this month: ${money(lateExpensesTotal)}")
-        appendLine("Total posted expenses: ${money(postedExpenses)}")
-        appendLine("Confirmed settlements: ${money(detail.cycleSummary.totalConfirmedSettlementsPaise)}")
-        appendLine("Pending settlements (excluded from balances): ${money(detail.cycleSummary.totalPendingSettlementsPaise)}")
+        appendLine("Please find attached the Pangu group expense report for ${detail.group.name} — $cycleLabel.")
         appendLine()
-        appendLine("EXPENSE DETAILS")
-        val expenses = detail.cycleExpenses.filterNot { it.deleted }.sortedBy { it.expenseDateMillis ?: it.createdAt?.toDate()?.time ?: 0L }
-        if (expenses.isEmpty()) appendLine("No expenses recorded for this cycle.")
-        expenses.forEachIndexed { index, expense ->
-            appendLine("${index + 1}. ${dateLabel(expense)} — ${expense.title}")
-            appendLine("   Category: ${expense.category}")
-            appendLine("   Amount: ${money(expense.amountPaise)}")
-            appendLine("   Paid by: ${memberName(expense.paidByMemberId)}")
-            appendLine("   Split: ${expense.splitType}")
-            appendLine("   Member shares:")
-            expense.parsedSplitsPaise().toList().sortedBy { memberName(it.first).lowercase() }.forEach { (memberId, amount) ->
-                appendLine("     • ${memberName(memberId)}: ${money(amount)}")
-            }
-            if (expense.isLateEntry || expense.originalCycleId.isNotBlank() && expense.originalCycleId != detail.viewingCycleId) {
-                appendLine("   Late entry from: ${expense.originalCycleId.ifBlank { "Earlier cycle" }}")
-            }
-            if (expense.notes.isNotBlank()) appendLine("   Notes: ${expense.notes}")
+        appendLine("REPORT SUMMARY")
+        appendLine("• Total expenses: ${money(postedExpenses)}")
+        appendLine("• Regular expenses: ${money(postedExpenses - lateExpenses)}")
+        appendLine("• Late expenses added: ${money(lateExpenses)}")
+        appendLine("• Expense entries: $expenseCount")
+        appendLine("• Confirmed settlements: ${money(detail.cycleSummary.totalConfirmedSettlementsPaise)}")
+        if (detail.cycleSummary.totalPendingSettlementsPaise > 0L) {
+            appendLine("• Pending settlements: ${money(detail.cycleSummary.totalPendingSettlementsPaise)} (not included in confirmed balances)")
         }
         appendLine()
-        appendLine("SETTLEMENTS")
-        if (detail.cycleSettlements.isEmpty()) appendLine("No settlements recorded.")
-        detail.cycleSettlements.sortedBy { it.createdAt?.toDate()?.time ?: 0L }.forEachIndexed { index, settlement ->
-            appendLine("${index + 1}. ${memberName(settlement.fromMemberId)} → ${memberName(settlement.toMemberId)}")
-            appendLine("   Amount paid: ${money(settlement.actualPaidPaise)} (expected: ${money(settlement.expectedAmountPaise)})")
-            appendLine("   Status: ${settlement.parsedStatus().name}")
-            appendLine("   Method: ${settlement.paymentMethod}")
-            if (settlement.upiTxnId.isNotBlank()) appendLine("   UPI transaction: ${settlement.upiTxnId}")
-            if (settlement.note.isNotBlank()) appendLine("   Note: ${settlement.note}")
-        }
-        appendLine()
-        appendLine("MEMBER BALANCES (Closing = Opening + Paid - Share + Settled Paid - Settled Received + Late Impact + Other Adjustments)")
-        detail.cycleSummary.breakdowns.toList().sortedBy { memberName(it.first).lowercase() }.forEach { (memberId, breakdown) ->
-            val lateImpact = lateExpenseDeltas[memberId] ?: 0L
-            val otherAdj = breakdown.adjustmentsPaise - lateImpact
-            appendLine(memberName(memberId))
-            appendLine("   Opening: ${signedMoney(breakdown.openingPaise)}")
-            appendLine("   Paid (current month): ${money(breakdown.paidInMonthPaise)}")
-            appendLine("   Actual share (current month): ${money(breakdown.shareInMonthPaise)}")
-            appendLine("   Settlements paid: ${money(breakdown.settlementsPaidPaise)}")
-            appendLine("   Settlements received: ${money(breakdown.settlementsReceivedPaise)}")
-            appendLine("   Late expense impact: ${signedMoney(lateImpact)}")
-            appendLine("   Other adjustments: ${signedMoney(otherAdj)}")
-            appendLine("   Closing: ${signedMoney(breakdown.closingPaise)}")
-        }
-        appendLine()
-        appendLine("MONTHLY CARRY-FORWARD")
-        appendLine("Opening balances from ${MonthlyRolloverManager.formatCycleLabel(MonthlyRolloverManager.previousCycleId(detail.viewingCycleId))}:")
-        detail.cycleSummary.breakdowns.values.sortedBy { memberName(it.memberId).lowercase() }.forEach { row ->
-            appendLine("   ${memberName(row.memberId)}: ${signedMoney(row.openingPaise)}")
-        }
-        appendLine("Closing balances to ${MonthlyRolloverManager.formatCycleLabel(MonthlyRolloverManager.nextCycleId(detail.viewingCycleId))}:")
-        detail.cycleSummary.breakdowns.values.sortedBy { memberName(it.memberId).lowercase() }.forEach { row ->
-            appendLine("   ${memberName(row.memberId)}: ${signedMoney(row.closingPaise)}")
-        }
-        appendLine()
-        appendLine("ADJUSTMENTS / CARRY-FORWARD")
-        if (detail.cycleAdjustments.isEmpty()) appendLine("No ledger adjustments for this cycle.")
-        detail.cycleAdjustments.forEachIndexed { index, adjustment ->
-            appendLine("${index + 1}. ${adjustment.type} — ${signedMoney(adjustment.amountPaise)}")
-            appendLine("   Original cycle: ${adjustment.originalCycleId.ifBlank { "Not specified" }}")
-            if (adjustment.reason.isNotBlank()) appendLine("   Reason: ${adjustment.reason}")
-            adjustment.parsedMemberDeltasPaise().toList().sortedBy { memberName(it.first).lowercase() }.forEach { (memberId, delta) ->
-                appendLine("   ${memberName(memberId)}: ${signedMoney(delta)}")
+        appendLine("MEMBER CLOSING BALANCES")
+        if (closingBalances.isEmpty()) {
+            appendLine("No member balance details are available for this month.")
+        } else {
+            closingBalances.forEach { row ->
+                appendLine("• ${memberName(row.memberId)}: ${signedMoney(row.closingPaise)}")
             }
         }
         appendLine()
-        appendLine("ACTIVITY / AUDIT HISTORY")
-        val cycleAudit = detail.auditLogs.filter { it.cycleId == detail.viewingCycleId }.sortedBy { it.timestamp?.toDate()?.time ?: 0L }
-        if (cycleAudit.isEmpty()) appendLine("No activity log entries for this month.")
-        cycleAudit.forEach { log ->
-            val timestamp = log.timestamp?.toDate()?.let { java.text.SimpleDateFormat("dd MMM yyyy, hh:mm a", java.util.Locale.getDefault()).format(it) }.orEmpty()
-            appendLine("$timestamp | ${log.actionType} | ${log.actorName} | ${log.targetLabel}")
-            if (log.reason.isNotBlank()) appendLine("   Reason: ${log.reason}")
-            if (log.beforeState.isNotEmpty()) appendLine("   Before: ${log.beforeState}")
-            if (log.afterState.isNotEmpty()) appendLine("   After: ${log.afterState}")
-        }
+        appendLine("The attached PDF and Excel files contain the detailed expense list, member-wise shares, settlements, opening and closing balances, carry-forward details, adjustments and activity history.")
         appendLine()
-        appendLine("This report is generated from the Pangu group ledger for review by all members. Please report any discrepancy to the group members. A settlement is considered complete only after it is confirmed in Pangu.")
+        appendLine("Please review the report and let the group know if you notice any discrepancy. Only confirmed settlements are treated as completed in Pangu.")
+        appendLine()
+        appendLine("Regards,")
+        appendLine("Pangu (பங்கு) Group Expense Tracker")
     }
 }
-
 @Composable
 private fun GroupActivityTab(detail: GroupDetailState) {
     val layout = LocalPanguLayout.current
