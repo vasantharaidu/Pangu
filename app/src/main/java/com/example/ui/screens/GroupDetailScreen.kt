@@ -909,9 +909,17 @@ private fun GroupOverviewTab(
                     OutlinedButton(
                         onClick = {
                             try {
-                                val excelUri = PanguReportExporter.exportExcelXlsx(context, detail)
-                                val pdfUri = PanguReportExporter.exportPdf(context, detail)
-                                val report = buildGroupCycleEmailReport(detail)
+                                // Freeze the selected report state once so both attachments and the
+                                // email body are generated from the exact same accounting-cycle snapshot.
+                                val reportSnapshot = detail.copy()
+                                val selectedCycleId = reportSnapshot.viewingCycleId
+                                check(selectedCycleId.isNotBlank()) { "Select a reporting month before emailing." }
+                                val excelUri = PanguReportExporter.exportExcelXlsx(context, reportSnapshot)
+                                val pdfUri = PanguReportExporter.exportPdf(context, reportSnapshot)
+                                val report = buildGroupCycleEmailReport(reportSnapshot)
+                                check(reportSnapshot.viewingCycleId == selectedCycleId) {
+                                    "The selected reporting month changed while preparing the email."
+                                }
                                 val opened = PanguIntentHelper.launchEmailWithAttachments(
                                     context = context,
                                     recipients = reportRecipients,
