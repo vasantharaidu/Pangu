@@ -210,17 +210,9 @@ exports.claimGroupInvite = onCall({ region: "asia-south1" }, async (request) => 
 
     const members = { ...(group.members || {}) };
     const activeEntries = activeMemberEntries(members);
-    if (groupHasUid(group, uid)) {
-      tx.update(invitationRef, {
-        status: "CLAIMED",
-        claimedBy: uid,
-        claimedEmail: email,
-        claimedAt: FieldValue.serverTimestamp(),
-      });
-      return { memberId: activeEntries.find(([, m]) => m.uid === uid)?.[0] || "" };
-    }
-
-    const emailMatches = activeEntries.filter(([, member]) => normalizeEmail(member.email) === email);
+    const emailMatches = Object.entries(members).filter(
+      ([, member]) => member && normalizeEmail(member.email) === email
+    );
     let memberId;
     if (emailMatches.length > 1) {
       throw new HttpsError("failed-precondition", "More than one member uses this email. Ask the group to correct the duplicate.");
@@ -231,10 +223,16 @@ exports.claimGroupInvite = onCall({ region: "asia-south1" }, async (request) => 
       if (existing.uid && existing.uid !== uid) {
         throw new HttpsError("already-exists", "This member is already linked to another account.");
       }
-      // A verified email match proves the existing member identity. Do not
-      // force a phone update during account linking; phone changes are verified
-      // separately in profile/member maintenance flows.
-      members[memberId] = { ...existing, uid, email, phone: existing.phone || "" };
+      // Reuse the original Member ID even when the member was previously removed.
+      // Rejoining by the same verified email reactivates the historical identity.
+      members[memberId] = { ...existing, uid, email, active: true, phone: existing.phone || "" };
+    } else if (groupHasUid(group, uid)) {
+      const existing = activeEntries.find(([, member]) => member.uid === uid);
+      if (existing) {
+        memberId = existing[0];
+      } else {
+        throw new HttpsError("failed-precondition", "Your account is already linked to this group. Ask a group member to review the member record.");
+      }
     } else {
       if (name.length < 1 || name.length > 60) {
         throw new HttpsError("invalid-argument", "Enter your name (up to 60 characters).");
