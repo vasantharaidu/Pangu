@@ -78,10 +78,10 @@ fun SecureInviteClaimDialog(
         confirmButton = {
             Button(
                 enabled = name.isNotBlank() && normalizedPhone().length == 10 &&
-                    normalizedPhone().firstOrNull() in '6'..'9',
+                    normalizedPhone().firstOrNull()?.let { it in '6'..'9' } == true,
                 onClick = {
                     val mobile = normalizedPhone()
-                    if (name.isBlank() || mobile.length != 10 || mobile.firstOrNull() !in '6'..'9') {
+                    if (name.isBlank() || mobile.length != 10 || mobile.firstOrNull()?.let { it !in '6'..'9' } != false) {
                         message = "Enter your name and a valid Indian mobile number."
                     } else {
                         onVerified(name.trim(), mobile, upiId.trim())
