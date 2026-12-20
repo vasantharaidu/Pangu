@@ -180,11 +180,11 @@ class PanguReportExporterTest {
     @Test
     fun removesXmlForbiddenControlCharactersButPreservesValidUnicodeAndWhitespace() {
         val sanitized = PanguReportExporter.sanitizeXmlText(
-            "A\\u0000B\\u0001C\\tD\\nதமிழ் 😀 & <tag>"
+            "A\u0000B\u0001C\\tD\\nதமிழ் 😀 & <tag>"
         )
         assertEquals("ABC\\tD\\nதமிழ் 😀 & <tag>", sanitized)
         val xlsx = PanguReportExporter.buildXlsx(
-            listOf(listOf("Member"), listOf("A\\u0000B & தமிழ்"))
+            listOf(listOf("Member"), listOf("A\u0000B & தமிழ்"))
         )
         val entries = mutableMapOf<String, String>()
         ZipInputStream(ByteArrayInputStream(xlsx)).use { zip ->
@@ -195,7 +195,7 @@ class PanguReportExporterTest {
         }
         val sheet = entries["xl/worksheets/sheet1.xml"].orEmpty()
         assertTrue(sheet.contains("AB &amp; தமிழ்"))
-        assertTrue(!sheet.contains('\\u0000'))
+        assertTrue(!sheet.contains('\u0000'))
     }
 
 }
