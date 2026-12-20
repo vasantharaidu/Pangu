@@ -199,13 +199,13 @@ object PanguReportExporter {
         val totalSpend = postedExpenseTotalPaise(detail.cycleExpenses)
         val lateSpend = lateExpenseTotalPaise(detail.cycleExpenses)
         val regularSpend = totalSpend - lateSpend
-        val totalSettled = detail.cycleSettlements.sumOf { it.actualPaidPaise }
+        val totalSettled = detail.cycleSummary.totalConfirmedSettlementsPaise
         val cardGap = 8f
         val cardWidth = (contentWidth - cardGap * 2) / 3f
         val metrics = listOf(
             "POSTED EXPENSES" to PaiseFormatter.formatInr(totalSpend),
             "LATE EXPENSES" to PaiseFormatter.formatInr(lateSpend),
-            "SETTLEMENTS PAID" to PaiseFormatter.formatInr(totalSettled)
+            "CONFIRMED SETTLEMENTS" to PaiseFormatter.formatInr(totalSettled)
         )
         metrics.forEachIndexed { index, metric ->
             val left = margin + index * (cardWidth + cardGap)
@@ -215,6 +215,8 @@ object PanguReportExporter {
             page.canvas.drawText(metric.second, left + 9f, y + 35f, bold)
         }
         y += 64f
+        note("FINAL SETTLEMENT DUE NOW (after late expenses and confirmed settlements): " + PaiseFormatter.formatInr(finalSettlementDuePaise(detail)))
+        note("This amount is calculated from closing member balances and already includes opening carry-forward, regular expenses, late-entry adjustments, other adjustments and confirmed settlements.")
         note("Posted expenses include regular transactions (" + PaiseFormatter.formatInr(regularSpend) + ") plus late entries from earlier closed months (" + PaiseFormatter.formatInr(lateSpend) + "). Late-entry balances are posted once through adjustments.")
 
         val lateExpenseDeltas = detail.cycleAdjustments
@@ -336,6 +338,17 @@ object PanguReportExporter {
             listOf(0.8f, 0.95f, 0.95f, 0.8f, 0.8f, 1.1f, 1.4f)
         )
 
+        section("Final settlement — who pays whom")
+        val finalPlan = finalSettlementPlan(detail)
+        if (finalPlan.isEmpty()) note("No payment required. All member balances are settled.")
+        else table(
+            listOf("Who pays", "Who receives", "Final amount to pay"),
+            finalPlan.map { listOf(it.from, it.to, PaiseFormatter.formatInr(it.amountPaise)) },
+            listOf(1.3f, 1.3f, 1f)
+        )
+        note("Final settlement due now: " + PaiseFormatter.formatInr(finalSettlementDuePaise(detail)) +
+            ". This is the remaining amount after late expenses and confirmed settlements.")
+
         section("Monthly carry-forward")
         table(
             listOf("Member", "From previous month", "To next month"),
@@ -392,6 +405,44 @@ object PanguReportExporter {
         )
     }
 
+    private data class FinalSettlementRow(val from: String, val to: String, val amountPaise: Long)
+
+    /** Uses closing balances, which already include late-entry adjustments and confirmed settlements. */
+    private fun finalSettlementPlan(detail: GroupDetailState): List<FinalSettlementRow> {
+        val names = detail.group.memberNamesMap()
+        val debtors = detail.cycleSummary.breakdowns.values
+            .filter { it.closingPaise < 0L }
+            .map { it.memberId to -it.closingPaise }
+            .sortedByDescending { it.second }
+            .toMutableList()
+        val creditors = detail.cycleSummary.breakdowns.values
+            .filter { it.closingPaise > 0L }
+            .map { it.memberId to it.closingPaise }
+            .sortedByDescending { it.second }
+            .toMutableList()
+        val result = mutableListOf<FinalSettlementRow>()
+        var debtorIndex = 0
+        var creditorIndex = 0
+        while (debtorIndex < debtors.size && creditorIndex < creditors.size) {
+            val debtor = debtors[debtorIndex]
+            val creditor = creditors[creditorIndex]
+            val amount = minOf(debtor.second, creditor.second)
+            if (amount > 0L) result += FinalSettlementRow(
+                names[debtor.first] ?: debtor.first,
+                names[creditor.first] ?: creditor.first,
+                amount
+            )
+            debtors[debtorIndex] = debtor.first to (debtor.second - amount)
+            creditors[creditorIndex] = creditor.first to (creditor.second - amount)
+            if (debtors[debtorIndex].second == 0L) debtorIndex++
+            if (creditors[creditorIndex].second == 0L) creditorIndex++
+        }
+        return result
+    }
+
+    private fun finalSettlementDuePaise(detail: GroupDetailState): Long =
+        detail.cycleSummary.breakdowns.values.filter { it.closingPaise < 0L }.sumOf { -it.closingPaise }
+
     internal fun postedExpenseTotalPaise(expenses: List<PanguExpense>): Long =
         expenses.filterNot { it.deleted }.sumOf { it.amountPaise }
 
@@ -434,6 +485,11 @@ object PanguReportExporter {
                     row.closingPaise.toString()
                 ))
             }
+            add(emptyList())
+            add(listOf("FINAL SETTLEMENT DUE NOW (Paise)", finalSettlementDuePaise(detail).toString()))
+            add(listOf("FINAL SETTLEMENT PLAN"))
+            add(listOf("Who Pays", "Who Receives", "Final Amount (Paise)"))
+            finalSettlementPlan(detail).forEach { plan -> add(listOf(plan.from, plan.to, plan.amountPaise.toString())) }
             add(emptyList())
             add(listOf("MONTHLY CARRY-FORWARD"))
             add(listOf("Member", "Opening from previous month (Paise)", "Closing to next month (Paise)"))
@@ -589,10 +645,24 @@ object PanguReportExporter {
                 add(listOf(t("Late expenses posted this month"), money(lateTotal)))
                 add(listOf(t("Total posted expenses"), money(postedTotal)))
                 add(listOf(t("Transactions"), XCell(expenses.size.toString(), 5, true)))
-                add(listOf(t("Settlements paid"), money(detail.cycleSettlements.sumOf { it.actualPaidPaise })))
+                add(listOf(t("Confirmed settlements paid"), money(detail.cycleSummary.totalConfirmedSettlementsPaise)))
+                add(listOf(t("FINAL SETTLEMENT DUE NOW (after late expenses and confirmed settlements)"), money(finalSettlementDuePaise(detail))))
                 add(emptyList()); add(title("MEMBER CLOSING BALANCES"))
                 add(head("Member", "Opening", "Paid", "Actual share", "Settlements paid", "Settlements received", "Late expense impact", "Other adjustments", "Owed", "Receivable", "Closing"))
                 addAll(balances)
+            }),
+            XSheet("Final Settlement", buildList {
+                add(title("FINAL SETTLEMENT — WHO PAYS WHOM"))
+                add(listOf(t("Accounting cycle"), t(detail.viewingCycleId)))
+                add(listOf(t("Late expenses posted"), money(lateExpenseTotalPaise(detail.cycleExpenses))))
+                add(listOf(t("Confirmed settlements already paid"), money(detail.cycleSummary.totalConfirmedSettlementsPaise)))
+                add(listOf(t("FINAL SETTLEMENT DUE NOW"), money(finalSettlementDuePaise(detail))))
+                add(listOf(t("Final amount is calculated from closing balances after opening carry-forward, regular expenses, late-entry adjustments, other adjustments and confirmed settlements.")))
+                add(emptyList())
+                add(head("Who pays", "Who receives", "Final amount to pay"))
+                val plan = finalSettlementPlan(detail)
+                if (plan.isEmpty()) add(listOf(t("—"), t("—"), t("No payment required; all members are settled.")))
+                else plan.forEach { add(listOf(t(it.from), t(it.to), money(it.amountPaise))) }
             }),
             XSheet("Member Balances", listOf(title("MONTHLY MEMBER BALANCES"),
                 head("Member", "Opening", "Paid", "Actual share", "Settlements paid", "Settlements received", "Late expense impact", "Other adjustments", "Owed", "Receivable", "Closing")) + balances),
