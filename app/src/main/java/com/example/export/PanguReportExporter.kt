@@ -221,11 +221,7 @@ object PanguReportExporter {
         note("This amount is calculated from closing member balances and already includes opening carry-forward, regular expenses, late-entry adjustments, other adjustments and confirmed settlements.")
         note("Posted expenses include regular transactions (" + PaiseFormatter.formatInr(regularSpend) + ") plus late entries from earlier closed months (" + PaiseFormatter.formatInr(lateSpend) + "). Late-entry balances are posted once through adjustments.")
 
-        val lateExpenseDeltas = detail.cycleAdjustments
-            .filter { it.originalCycleId.isNotBlank() && it.originalCycleId != detail.viewingCycleId && it.sourceExpenseId.isNotBlank() }
-            .flatMap { it.parsedMemberDeltasPaise().entries }
-            .groupBy({ it.key }, { it.value })
-            .mapValues { (_, deltas) -> deltas.sum() }
+        val lateExpenseDeltas = lateExpenseDeltasForCycle(detail)
 
         section("Member balances")
         table(
@@ -409,26 +405,21 @@ object PanguReportExporter {
 
     private data class FinalSettlementRow(val from: String, val to: String, val amountPaise: Long)
 
-    private fun lateExpenseReconciliationIssues(detail: GroupDetailState): List<String> {
-        val adjustmentsByExpense = detail.cycleAdjustments
-            .filter { it.sourceExpenseId.isNotBlank() && it.type in setOf("LATE_EXPENSE", "EXPENSE_REVERSAL") }
-            .groupBy { it.sourceExpenseId }
-        return detail.cycleExpenses.filter { !it.deleted && it.isLateEntry }.mapNotNull { expense ->
-            val expected = mutableMapOf<String, Long>()
-            expected[expense.paidByMemberId] = (expected[expense.paidByMemberId] ?: 0L) + expense.amountPaise
+    private fun lateExpenseReconciliationIssues(detail: GroupDetailState): List<String> =
+        detail.cycleExpenses.filter { !it.deleted && it.isLateEntry }
+            .filter { it.parsedSplitsPaise().values.sum() != it.amountPaise }
+            .map { it.title.ifBlank { it.id } }
+
+    private fun lateExpenseDeltasForCycle(detail: GroupDetailState): Map<String, Long> {
+        val deltas = mutableMapOf<String, Long>()
+        detail.cycleExpenses.filter { !it.deleted && it.isLateEntry }.forEach { expense ->
+            deltas[expense.paidByMemberId] =
+                (deltas[expense.paidByMemberId] ?: 0L) + expense.amountPaise
             expense.parsedSplitsPaise().forEach { (memberId, share) ->
-                expected[memberId] = (expected[memberId] ?: 0L) - share
+                deltas[memberId] = (deltas[memberId] ?: 0L) - share
             }
-            val actual = mutableMapOf<String, Long>()
-            adjustmentsByExpense[expense.id].orEmpty().forEach { adjustment ->
-                adjustment.parsedMemberDeltasPaise().forEach { (memberId, delta) ->
-                    actual[memberId] = (actual[memberId] ?: 0L) + delta
-                }
-            }
-            val memberIds = expected.keys + actual.keys
-            val matches = memberIds.all { memberId -> (expected[memberId] ?: 0L) == (actual[memberId] ?: 0L) }
-            if (matches) null else expense.title.ifBlank { expense.id }
         }
+        return deltas.filterValues { it != 0L }
     }
 
 
@@ -485,7 +476,7 @@ object PanguReportExporter {
             val postedTotal = postedExpenseTotalPaise(detail.cycleExpenses)
             val lateTotal = lateExpenseTotalPaise(detail.cycleExpenses)
             add(listOf("Regular expenses (Paise)", (postedTotal - lateTotal).toString()))
-            add(listOf("Late expenses posted this month (Paise)", lateTotal.toString()))
+            add(listOf("Late expenses originally dated in this month (Paise)", lateTotal.toString()))
             add(listOf("Total posted expenses (Paise)", postedTotal.toString()))
             val lateIssues = lateExpenseReconciliationIssues(detail)
             add(listOf("Late expense reconciliation", if (lateIssues.isEmpty()) "All late expenses reconciled" else "REVIEW REQUIRED: " + lateIssues.joinToString(", ")))
@@ -577,13 +568,9 @@ object PanguReportExporter {
         fun head(vararg v: String) = v.map { XCell(it, 3) }
         fun title(v: String) = listOf(XCell(v, 1))
         fun who(id: String) = names[id] ?: id
-        // Late expenses are posted to the active cycle through append-only adjustments.
-        // Split those deltas out of the generic adjustment column so members can see the exact impact.
-        val lateExpenseDeltas = detail.cycleAdjustments
-            .filter { it.originalCycleId.isNotBlank() && it.originalCycleId != detail.viewingCycleId && it.sourceExpenseId.isNotBlank() }
-            .flatMap { it.parsedMemberDeltasPaise().entries }
-            .groupBy({ it.key }, { it.value })
-            .mapValues { (_, deltas) -> deltas.sum() }
+        // Late expenses are recalculated in their original accounting month from source expense records.
+        // Show their member-level effect separately from append-only settlement corrections.
+        val lateExpenseDeltas = lateExpenseDeltasForCycle(detail)
         val balances = detail.cycleSummary.breakdowns.values.map { b ->
             val lateImpact = lateExpenseDeltas[b.memberId] ?: 0L
             val otherAdjustments = b.adjustmentsPaise - lateImpact
@@ -672,7 +659,7 @@ object PanguReportExporter {
                 val lateTotal = lateExpenseTotalPaise(detail.cycleExpenses)
                 val postedTotal = postedExpenseTotalPaise(detail.cycleExpenses)
                 add(listOf(t("Regular expenses"), money(postedTotal - lateTotal)))
-                add(listOf(t("Late expenses posted this month"), money(lateTotal)))
+                add(listOf(t("Late expenses originally dated in this month"), money(lateTotal)))
                 add(listOf(t("Total posted expenses"), money(postedTotal)))
                 add(listOf(t("Transactions"), XCell(expenses.size.toString(), 5, true)))
                 add(listOf(t("Confirmed settlements paid"), money(detail.cycleSummary.totalConfirmedSettlementsPaise)))
