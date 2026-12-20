@@ -1840,13 +1840,19 @@ const [expenses, setExpenses] = useState<Expense[]>([]);
                         if (navigator.share && navigator.canShare?.({ files })) {
                           await navigator.share({ files, title: subject, text: body });
                         } else {
+                          const mailtoUrl = "mailto:?subject=" + encodeURIComponent(subject) + "&body=" + encodeURIComponent(body + "\n\nPangu will download both reports. Please attach " + excelName + " and " + pdfName + " before sending.");
+                          const mailLink = document.createElement("a");
+                          mailLink.href = mailtoUrl;
+                          mailLink.style.display = "none";
+                          document.body.appendChild(mailLink);
+                          mailLink.click();
+                          mailLink.remove();
                           files.forEach(file => {
                             const url = URL.createObjectURL(file); const link = document.createElement("a");
                             link.href = url; link.download = file.name; link.click();
-                            window.setTimeout(() => URL.revokeObjectURL(url), 1500);
+                            window.setTimeout(() => URL.revokeObjectURL(url), 5000);
                           });
-                          setReportEmailMessage("Reports downloaded. Attach " + excelName + " and " + pdfName + " before sending.");
-                          window.location.href = "mailto:?subject=" + encodeURIComponent(subject) + "&body=" + encodeURIComponent(body + "\n\nBoth reports were downloaded to your device. Please attach " + excelName + " and " + pdfName + " before sending.");
+                          setReportEmailMessage("If Gmail did not open, check that Gmail is your default email app. Attach both downloaded reports before sending.");
                         }
                       } catch (err) {
                         if (err instanceof Error && err.name === "AbortError") return;
@@ -1864,13 +1870,19 @@ const [expenses, setExpenses] = useState<Expense[]>([]);
                                 "Pangu-" + selectedGroup.name.replace(/[^a-z0-9-_]+/gi, "-") + "-" + cycle + ".pdf",
                                 { type: "application/pdf" }),
                             ];
+                            const mailtoUrl = "mailto:?subject=" + encodeURIComponent(subject) + "&body=" + encodeURIComponent(body + "\n\nPangu will download both reports. Please attach the Excel and PDF files before sending.");
+                            const mailLink = document.createElement("a");
+                            mailLink.href = mailtoUrl;
+                            mailLink.style.display = "none";
+                            document.body.appendChild(mailLink);
+                            mailLink.click();
+                            mailLink.remove();
                             fallbackFiles.forEach(file => {
                               const url = URL.createObjectURL(file); const link = document.createElement("a");
                               link.href = url; link.download = file.name; link.click();
-                              window.setTimeout(() => URL.revokeObjectURL(url), 1500);
+                              window.setTimeout(() => URL.revokeObjectURL(url), 5000);
                             });
-                            setReportEmailMessage("Reports downloaded. Attach the Excel and PDF files before sending.");
-                            window.location.href = "mailto:?subject=" + encodeURIComponent(subject) + "&body=" + encodeURIComponent(body + "\n\nBoth reports were downloaded to your device. Please attach the Excel and PDF files before sending.");
+                            setReportEmailMessage("If Gmail did not open, check that Gmail is your default email app. Attach both downloaded reports before sending.");
                             return;
                           } catch (fallbackError) {
                             setError(fallbackError instanceof Error ? fallbackError.message : "Unable to download the report.");
