@@ -226,6 +226,8 @@ class PanguRepository(
         val uid = requireUserId()
         check(uid == userId) { "Refusing cross-user group list." }
         val listenerKey = "groups:$uid"
+        val uidListenerKey = "groups-by-uid:$uid"
+        val emailListenerKey = "groups-by-email:$uid"
         val verifiedEmail = auth.currentUser?.takeIf { it.isEmailVerified }
             ?.email?.let(::normalizeMemberEmail).orEmpty()
 
@@ -235,10 +237,10 @@ class PanguRepository(
         val uidGroups: Flow<List<DocumentSnapshot>> = db.collection("groups")
             .whereArrayContains("memberUids", uid)
             .snapshots()
-            .onStart { PanguDiagnosticsTracker.onListenerStarted(listenerKey, "groups-by-uid") }
+            .onStart { PanguDiagnosticsTracker.onListenerStarted(uidListenerKey, "groups-by-uid") }
             .map { snapshot ->
                 PanguDiagnosticsTracker.onListenerSnapshot(
-                    key = listenerKey,
+                    key = uidListenerKey,
                     path = "groups-by-uid",
                     documentCount = snapshot.size(),
                     fromCache = snapshot.metadata.isFromCache,
@@ -253,10 +255,10 @@ class PanguRepository(
             db.collection("groups")
                 .whereArrayContains("memberEmails", verifiedEmail)
                 .snapshots()
-                .onStart { PanguDiagnosticsTracker.onListenerStarted(listenerKey, "groups-by-email") }
+                .onStart { PanguDiagnosticsTracker.onListenerStarted(emailListenerKey, "groups-by-email") }
                 .map { snapshot ->
                     PanguDiagnosticsTracker.onListenerSnapshot(
-                        key = listenerKey,
+                        key = emailListenerKey,
                         path = "groups-by-email",
                         documentCount = snapshot.size(),
                         fromCache = snapshot.metadata.isFromCache,
@@ -301,8 +303,10 @@ class PanguRepository(
                     throw error
                 }
                 .onCompletion {
-                    PanguDiagnosticsTracker.onListenerClosed(listenerKey)
-                    PanguDiagnosticsTracker.onListenerClosed(listenerKey)
+                    PanguDiagnosticsTracker.onListenerClosed(uidListenerKey)
+                    if (verifiedEmail.isNotBlank()) {
+                        PanguDiagnosticsTracker.onListenerClosed(emailListenerKey)
+                    }
                 }
         )
     }
