@@ -1845,7 +1845,8 @@ const [expenses, setExpenses] = useState<Expense[]>([]);
                             link.href = url; link.download = file.name; link.click();
                             window.setTimeout(() => URL.revokeObjectURL(url), 1500);
                           });
-                          setReportEmailMessage("Both reports were downloaded. Open your email app and attach " + excelName + " and " + pdfName + " manually.");
+                          setReportEmailMessage("Reports downloaded. Attach " + excelName + " and " + pdfName + " before sending.");
+                          window.location.href = "mailto:?subject=" + encodeURIComponent(subject) + "&body=" + encodeURIComponent(body + "\n\nBoth reports were downloaded to your device. Please attach " + excelName + " and " + pdfName + " before sending.");
                         }
                       } catch (err) {
                         if (err instanceof Error && err.name === "AbortError") return;
@@ -1868,7 +1869,8 @@ const [expenses, setExpenses] = useState<Expense[]>([]);
                               link.href = url; link.download = file.name; link.click();
                               window.setTimeout(() => URL.revokeObjectURL(url), 1500);
                             });
-                            setReportEmailMessage("Both reports were downloaded. Open your email app and attach the Excel and PDF files manually.");
+                            setReportEmailMessage("Reports downloaded. Attach the Excel and PDF files before sending.");
+                            window.location.href = "mailto:?subject=" + encodeURIComponent(subject) + "&body=" + encodeURIComponent(body + "\n\nBoth reports were downloaded to your device. Please attach the Excel and PDF files before sending.");
                             return;
                           } catch (fallbackError) {
                             setError(fallbackError instanceof Error ? fallbackError.message : "Unable to download the report.");
