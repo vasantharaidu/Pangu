@@ -145,7 +145,8 @@ class PanguMainViewModel(
                     }
 
                     val availableCycles = (group.closedCycles + group.activeCycleId +
-                        expenses.map { it.cycleId } + settlements.map { it.cycleId } +
+                        expenses.flatMap { listOf(it.cycleId, it.originalCycleId) } +
+                        settlements.map { it.cycleId } +
                         adjustments.flatMap { listOf(it.cycleId, it.originalCycleId) })
                         .filter { it.matches(Regex("^\\d{4}-\\d{2}$")) }
                         .distinct()
@@ -154,15 +155,19 @@ class PanguMainViewModel(
                     val viewingCycle = cycleOverride?.takeIf { it in availableCycles }
                         ?: group.activeCycleId
 
-                    val openingForCycle = group.parsedOpeningBalances(viewingCycle)
-                    val summary = MonthlyRolloverManager.computeCycleSummary(
-                        cycleId = viewingCycle,
+                    val openingsByCycle = group.openingBalancesByCycle.mapValues { (_, raw) ->
+                        raw.mapValues { (_, value) -> (value as? Number)?.toLong() ?: 0L }
+                    }
+                    val cascadedSummaries = MonthlyRolloverManager.computeCascadedCycleSummaries(
+                        cycleIds = availableCycles,
                         memberIds = group.members.keys,
-                        openingBalancesPaise = openingForCycle,
+                        openingBalancesByCycle = openingsByCycle,
                         expenses = expenses.map { it.toLedgerEntry() },
                         settlements = settlements.map { it.toLedgerEntry() },
                         adjustments = adjustments.map { it.toLedgerEntry() }
                     )
+                    val summary = cascadedSummaries[viewingCycle]
+                        ?: throw IllegalStateException("Unable to calculate accounting cycle $viewingCycle")
 
                     val debts = SettlementEngine.simplifyDebts(summary.closingBalancesPaise)
                     val calendarCycle = MonthlyRolloverManager.currentCycleId()
@@ -178,7 +183,7 @@ class PanguMainViewModel(
                             viewingCycleId = viewingCycle,
                             availableCycles = availableCycles,
                             expenses = expenses,
-                            cycleExpenses = expenses.filter { it.cycleId == viewingCycle },
+                            cycleExpenses = expenses.filter { (it.originalCycleId.ifBlank { it.cycleId }) == viewingCycle },
                             settlements = settlements,
                             cycleSettlements = settlements.filter { it.cycleId == viewingCycle },
                             adjustments = adjustments,
