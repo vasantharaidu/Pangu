@@ -240,7 +240,7 @@ function buildSuggestedSettlementPlan(members: Array<{ name: string; balance: nu
 }
 
 function exportGroupReport(format: "excel" | "pdf", groupName: string, cycle: string,
-  members: Array<{ name: string; paid: number; share: number; balance: number }>,
+  members: Array<{ memberId: string; name: string; paid: number; share: number; balance: number; opening?: number; settlementsPaid?: number; settlementsReceived?: number; adjustment?: number }>,
   categories: Array<[string, number]>, items: Expense[], memberNames: Record<string, string> = {},
   settlements: Settlement[] = [], adjustments: LedgerAdjustment[] = [], downloadExcel = true, auditLogs: AuditLog[] = []): Blob | void {
   const amount = (n: number) => (Number(n || 0) / 100).toFixed(2);
