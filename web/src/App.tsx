@@ -389,7 +389,7 @@ function exportGroupReport(format: "excel" | "pdf", groupName: string, cycle: st
     XLSX.utils.book_append_sheet(workbook, adjustmentSheet, "Adjustments");
     XLSX.utils.book_append_sheet(workbook, suggestedSettlementSheet, "Who Pays Whom");
     XLSX.utils.book_append_sheet(workbook, activitySheet, "Activity");
-    const fileName = "Pangu-" + groupName.replace(/[^a-z0-9-_]+/gi, "-") + "-" + cycle + ".xlsx";
+    const fileName = "Pangu_" + groupName.replace(/[^A-Za-z0-9_-]+/g, "_").replace(/^_+|_+$/g, "") + "_" + cycle + ".xlsx";
     const workbookBytes = XLSX.write(workbook, { bookType: "xlsx", type: "array", compression: true }) as ArrayBuffer;
     const reportBlob = new Blob([workbookBytes], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" });
     if (!downloadExcel) return reportBlob;
@@ -480,7 +480,10 @@ function exportGroupReport(format: "excel" | "pdf", groupName: string, cycle: st
     };
     write(groupName + " — Pangu Group Report", 18, true);
     write("Accounting month: " + cycle + "    Generated: " + new Date().toLocaleString("en-IN"), 9);
-    write("Total spending: INR " + amount(items.reduce((sum, item) => sum + (Number(item.amountPaise) || 0), 0)) + "    Expenses: " + items.length, 9, true);
+    const lateTotal = items.filter(item => item.isLateEntry).reduce((sum,item)=>sum+(Number(item.amountPaise)||0),0);
+    const postedTotal = items.reduce((sum,item)=>sum+(Number(item.amountPaise)||0),0);
+    const settledTotal = settlements.reduce((sum,item)=>sum+(Number(item.actualPaidPaise)||0),0);
+    write("Total posted expenses: INR " + amount(postedTotal) + "    Late expenses: INR " + amount(lateTotal) + "    Settlements paid: INR " + amount(settledTotal), 9, true);
     section("Member balances — positive = owed to member; negative = member owes", ["Member","Opening","Paid","Share","Settlements paid","Settlements received","Adjustments","Closing","Position"],
       members.map(m => { const row = m as typeof m & { opening?:number; settlementsPaid?:number; settlementsReceived?:number; adjustment?:number }; return [m.name,amount(row.opening||0),amount(m.paid),amount(m.share),amount(row.settlementsPaid||0),amount(row.settlementsReceived||0),amount(row.adjustment||0),amount(m.balance),m.balance>0?"Owed":m.balance<0?"Owes":"Settled"]; }));
     const suggestedPlan = buildSuggestedSettlementPlan(members);
@@ -512,8 +515,7 @@ function exportGroupReport(format: "excel" | "pdf", groupName: string, cycle: st
       lateRows.length ? lateRows : [["—","No late expenses carried into this cycle","","","","","",""]]);
     section("Monthly carry-forward", ["Member","From previous month","To next month"],
       members.map(m=>[m.name,amount((m as typeof m & {opening?:number}).opening||0),amount(m.balance)]));
-    section("Expenses and individual shares", ["Date","Month","Expense","Category","INR","Payer","Shares","Split","Notes"],
-      expenseRows.map(e => [e["Original expense date"],e["Accounting month"],e.Expense,e.Category,e["Amount (INR)"],e.Payer,e["Individual shares"],e["Split type"],e.Notes]));
+
     section("Settlements — confirmed and pending", ["Month","From","To","Expected","Paid","Status","UPI reference"],
       settlements.map(s => [s.cycleId,memberNames[s.fromMemberId]||s.fromMemberId,memberNames[s.toMemberId]||s.toMemberId,amount(s.expectedAmountPaise||0),amount(s.actualPaidPaise||0),s.status,s.upiTxnId||""]));
     section("Adjustments", ["Month","Original month","Type","INR","Reason"], adjustments.map(a => [a.cycleId,a.originalCycleId||"",a.type||"",amount(a.amountPaise||0),a.reason||""]));
@@ -522,7 +524,7 @@ function exportGroupReport(format: "excel" | "pdf", groupName: string, cycle: st
     if (!downloadExcel) return pdfBlob;
     const pdfUrl = URL.createObjectURL(pdfBlob);
     const pdfLink = document.createElement("a"); pdfLink.href = pdfUrl;
-    pdfLink.download = "Pangu-" + groupName.replace(/[^a-z0-9-_]+/gi, "-") + "-" + cycle + ".pdf";
+    pdfLink.download = "Pangu_" + groupName.replace(/[^A-Za-z0-9_-]+/g, "_").replace(/^_+|_+$/g, "") + "_" + cycle + ".pdf";
     pdfLink.click(); window.setTimeout(() => URL.revokeObjectURL(pdfUrl), 1200);
   }
 }
@@ -1890,8 +1892,8 @@ const [expenses, setExpenses] = useState<Expense[]>([]);
                         const excelBlob = exportGroupReport("excel", selectedGroup.name, cycle, byMember, byCategory, currentExpenses, names, settlementHistory, currentAdjustments, false, auditLogs) as Blob;
                         const pdfBlob = exportGroupReport("pdf", selectedGroup.name, cycle, byMember, byCategory, currentExpenses, names, settlementHistory, currentAdjustments, false, auditLogs) as Blob;
                         const safeGroup = selectedGroup.name.replace(/[^a-z0-9-_]+/gi, "-");
-                        const excelName = "Pangu-" + safeGroup + "-" + cycle + ".xlsx";
-                        const pdfName = "Pangu-" + safeGroup + "-" + cycle + ".pdf";
+                        const excelName = "Pangu_" + safeGroup + "_" + cycle + ".xlsx";
+                        const pdfName = "Pangu_" + safeGroup + "_" + cycle + ".pdf";
                         const files = [
                           new File([excelBlob], excelName, { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" }),
                           new File([pdfBlob], pdfName, { type: "application/pdf" }),
@@ -1899,19 +1901,12 @@ const [expenses, setExpenses] = useState<Expense[]>([]);
                         if (navigator.share && navigator.canShare?.({ files })) {
                           await navigator.share({ files, title: subject, text: body });
                         } else {
-                          const mailtoUrl = "mailto:?subject=" + encodeURIComponent(subject) + "&body=" + encodeURIComponent(body + "\n\nPangu will download both reports. Please attach " + excelName + " and " + pdfName + " before sending.");
-                          const mailLink = document.createElement("a");
-                          mailLink.href = mailtoUrl;
-                          mailLink.style.display = "none";
-                          document.body.appendChild(mailLink);
-                          mailLink.click();
-                          mailLink.remove();
                           files.forEach(file => {
                             const url = URL.createObjectURL(file); const link = document.createElement("a");
                             link.href = url; link.download = file.name; link.click();
                             window.setTimeout(() => URL.revokeObjectURL(url), 5000);
                           });
-                          setReportEmailMessage("If Gmail did not open, check that Gmail is your default email app. Attach both downloaded reports before sending.");
+                          setReportEmailMessage("Your browser cannot open the email chooser with attachments. Both reports were downloaded. For the same one-tap email chooser with both files attached, use the Pangu Android app's Email report option.");
                         }
                       } catch (err) {
                         if (err instanceof Error && err.name === "AbortError") return;
