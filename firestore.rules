@@ -411,6 +411,69 @@ service cloud.firestore {
       // Preserve subcollection history; the app archives a one-member group instead.
       allow delete: if false;
 
+      // Membership subcollection foundation. This is additive: legacy embedded
+      // rosters remain authoritative until a group is explicitly migrated.
+      match /members/{memberId} {
+        allow get: if isValidId(groupId) &&
+                      (isGroupMember(groupId) ||
+                       (isSignedIn() && resource.data.uid == request.auth.uid));
+        allow list: if isValidId(groupId) && isGroupMember(groupId);
+
+        // A permanent group link is the join capability. The caller can create
+        // only their own membership document and must use their verified Auth email.
+        allow create: if isValidId(groupId) &&
+                         isSignedIn() &&
+                         exists(/databases/$(database)/documents/groups/$(groupId)) &&
+                         (!('archived' in get(/databases/$(database)/documents/groups/$(groupId)).data) ||
+                           get(/databases/$(database)/documents/groups/$(groupId)).data.archived == false) &&
+                         request.auth.token.get('email_verified', false) == true &&
+                         request.auth.token.get('email', '').lower().size() >= 3 &&
+                         request.resource.data.keys().hasAll([
+                           'memberId', 'name', 'email', 'phone', 'upiId', 'uid',
+                           'active', 'createdAt', 'updatedAt'
+                         ]) &&
+                         request.resource.data.keys().hasOnly([
+                           'memberId', 'name', 'email', 'phone', 'upiId', 'uid',
+                           'active', 'createdAt', 'updatedAt'
+                         ]) &&
+                         request.resource.data.memberId == memberId &&
+                         memberId.matches('^mem_[a-fA-F0-9]{8}$') &&
+                         request.resource.data.uid == request.auth.uid &&
+                         request.resource.data.email is string &&
+                         request.resource.data.email.lower() == request.auth.token.email.lower() &&
+                         request.resource.data.name is string &&
+                         request.resource.data.name.size() >= 1 &&
+                         request.resource.data.name.size() <= 80 &&
+                         request.resource.data.phone is string &&
+                         request.resource.data.phone.size() <= 20 &&
+                         request.resource.data.upiId is string &&
+                         request.resource.data.upiId.size() <= 120 &&
+                         request.resource.data.active == true &&
+                         request.resource.data.createdAt == request.time &&
+                         request.resource.data.updatedAt == request.time;
+
+        // Identity, status, and member ID are immutable through self-service edits.
+        allow update: if isSignedIn() &&
+                         resource.data.uid == request.auth.uid &&
+                         request.resource.data.uid == resource.data.uid &&
+                         request.resource.data.memberId == resource.data.memberId &&
+                         request.resource.data.email == resource.data.email &&
+                         request.resource.data.active == resource.data.active &&
+                         request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+                           'name', 'phone', 'upiId', 'updatedAt'
+                         ]) &&
+                         request.resource.data.name is string &&
+                         request.resource.data.name.size() >= 1 &&
+                         request.resource.data.name.size() <= 80 &&
+                         request.resource.data.phone is string &&
+                         request.resource.data.phone.size() <= 20 &&
+                         request.resource.data.upiId is string &&
+                         request.resource.data.upiId.size() <= 120 &&
+                         request.resource.data.updatedAt == request.time;
+
+        allow delete: if false;
+      }
+
       // 2a. Expenses Subcollection (All active members can create & correct)
       match /expenses/{expenseId} {
         allow get: if isValidId(groupId) && isGroupMember(groupId);
