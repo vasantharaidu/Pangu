@@ -52,6 +52,22 @@ service cloud.firestore {
              request.auth.token.email.lower() in groupData.memberEmails;
     }
 
+    // Email-based access to roster mutations is limited to a currently active
+    // manual member. Retained emails for removed members do not grant access.
+    function hasVerifiedActiveGroupEmail(groupData) {
+      let normalizedEmail = request.auth.token.email.lower();
+      let memberId = groupData.memberIdentityByEmail[normalizedEmail].memberId;
+      return isSignedIn() &&
+             ('email_verified' in request.auth.token) && request.auth.token.email_verified == true &&
+             ('email' in request.auth.token) &&
+             ('memberIdentityByEmail' in groupData) &&
+             normalizedEmail in groupData.memberIdentityByEmail &&
+             memberId in groupData.members &&
+             groupData.members[memberId].active == true &&
+             groupData.members[memberId].email.lower() == normalizedEmail &&
+             (groupData.members[memberId].uid == '' || groupData.members[memberId].uid == request.auth.uid);
+    }
+
     function isGroupMember(groupId) {
       let groupData = get(/databases/$(database)/documents/groups/$(groupId)).data;
       return isSignedIn() &&
@@ -355,7 +371,7 @@ service cloud.firestore {
                          isPublicGroupJoin() ||
                          (
                            isValidGroup(incoming()) &&
-                           (request.auth.uid in existing().memberUids || canClaimManualMember()) &&
+                           (request.auth.uid in existing().memberUids || hasVerifiedActiveGroupEmail(existing()) || canClaimManualMember()) &&
                            incoming().createdBy == existing().createdBy &&
                            incoming().createdAt == existing().createdAt &&
                            incoming().currency == existing().currency && (
