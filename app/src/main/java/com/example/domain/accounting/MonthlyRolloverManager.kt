@@ -279,9 +279,9 @@ object MonthlyRolloverManager {
         settlements: List<SettlementLedgerEntry>,
         adjustments: List<LedgerAdjustmentEntry> = emptyList()
     ): Map<String, MonthlyCycleSummary> {
-        val orderedCycles = cycleIds.distinct().sortedWith(::compareCycles)
+        val orderedCycles = cycleIds.distinct().sortedWith(Comparator { left, right -> compareCycles(left, right) })
         if (orderedCycles.isEmpty()) return emptyMap()
-        orderedCycles.forEach(::parseCycleId)
+        orderedCycles.forEach { parseCycleId(it) }
 
         val allMembers = (memberIds +
             expenses.flatMap { listOf(it.paidByMemberId) + it.splitsPaise.keys } +
