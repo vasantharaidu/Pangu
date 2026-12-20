@@ -245,15 +245,16 @@ function exportGroupReport(format: "excel" | "pdf", groupName: string, cycle: st
   settlements: Settlement[] = [], adjustments: LedgerAdjustment[] = [], downloadExcel = true, auditLogs: AuditLog[] = []): Blob | void {
   const amount = (n: number) => (Number(n || 0) / 100).toFixed(2);
   const expenseRows = items.map(e => ({
-    "Original expense date": e.expenseDateMillis ? new Date(e.expenseDateMillis).toLocaleDateString("en-IN") : "",
-    "Accounting month": e.cycleId || cycle,
+    "Expense ID": e.id,
+    "Date": e.expenseDateMillis ? new Date(e.expenseDateMillis).toLocaleDateString("en-IN") : e.createdAt?.toMillis ? new Date(e.createdAt.toMillis()).toLocaleDateString("en-IN") : "",
     "Original month": e.originalCycleId || e.cycleId || cycle,
-    "Expense": e.title || "Expense",
+    "Description": e.title || "Expense",
     "Category": e.category || "General",
+    "Paid by": memberNames[e.paidByMemberId] || e.paidByMemberId,
     "Amount (INR)": amount(e.amountPaise),
-    "Payer": memberNames[e.paidByMemberId] || e.paidByMemberId,
+    "Late entry": e.isLateEntry ? "Yes" : "No",
     "Split type": e.splitType || "EQUAL",
-    "Individual shares": Object.entries(e.splitsPaise || {}).map(([id, value]) =>
+    "Split details": Object.entries(e.splitsPaise || {}).map(([id, value]) =>
       (memberNames[id] || id) + ": ₹" + amount(Math.round(Number(value) || 0))).join("; "),
     "Notes": e.notes || "",
   }));
@@ -261,9 +262,12 @@ function exportGroupReport(format: "excel" | "pdf", groupName: string, cycle: st
   if (format === "excel") {
     const workbook = XLSX.utils.book_new();
     const summarySheet = XLSX.utils.aoa_to_sheet([
-      ["Pangu Group Report"], ["Group", groupName], ["Accounting month", cycle],
-      ["Total spending (INR)", amount(items.reduce((sum, item) => sum + (Number(item.amountPaise) || 0), 0))],
-      ["Expense count", items.length], ["Closing balance includes opening carry-forward and this cycle ledger movements."],
+      ["Pangu Financial Report"], ["Group", groupName], ["Reporting cycle", cycle],
+      ["Regular expenses (INR)", amount(items.filter(item => !item.isLateEntry).reduce((sum,item)=>sum+(Number(item.amountPaise)||0),0))],
+      ["Late expenses posted this month (INR)", amount(items.filter(item => item.isLateEntry).reduce((sum,item)=>sum+(Number(item.amountPaise)||0),0))],
+      ["Total posted expenses (INR)", amount(items.reduce((sum,item)=>sum+(Number(item.amountPaise)||0),0))],
+      ["Transactions", items.length], ["Settlements paid (INR)", amount(settlements.reduce((sum,item)=>sum+(Number(item.actualPaidPaise)||0),0))],
+      ["Closing balance includes opening carry-forward and this cycle ledger movements."],
     ]);
     const lateExpenseDeltas = adjustments
       .filter(a => !!a.originalCycleId && a.originalCycleId !== cycle && !!(a as LedgerAdjustment & { sourceExpenseId?: string }).sourceExpenseId)
@@ -355,10 +359,17 @@ function exportGroupReport(format: "excel" | "pdf", groupName: string, cycle: st
       }));
     });
     const ledgerSheet = XLSX.utils.json_to_sheet(ledgerRows);
-    const carryForwardSheet = XLSX.utils.json_to_sheet(members.map(m => ({
-      "Member": m.name, "Opening from previous month (INR)": amount(m.opening || 0),
-      "Closing carried to next month (INR)": amount(m.balance),
-    })));
+    const openingZeroSum = members.reduce((sum,m)=>sum+(Number(m.opening)||0),0);
+    const closingZeroSum = members.reduce((sum,m)=>sum+(Number(m.balance)||0),0);
+    const carryForwardSheet = XLSX.utils.aoa_to_sheet([
+      ["MONTHLY CARRY-FORWARD"], ["Reporting month", cycle],
+      ["Previous month", (() => { const [y,m]=cycle.split("-").map(Number); return m===1 ? (y-1)+"-12" : y+"-"+String(m-1).padStart(2,"0"); })()],
+      ["Next month", (() => { const [y,m]=cycle.split("-").map(Number); return m===12 ? (y+1)+"-01" : y+"-"+String(m+1).padStart(2,"0"); })()],
+      [], ["Member","Opening from previous month (INR)","Closing carried to next month (INR)"],
+      ...members.map(m=>[m.name,amount(m.opening||0),amount(m.balance)]),
+      [], ["Opening zero-sum check (INR)",amount(openingZeroSum)],
+      ["Closing zero-sum check (INR)",amount(closingZeroSum)],
+    ]);
     const adjustmentSheet = XLSX.utils.json_to_sheet(adjustments.map(a => ({
       "Accounting month": a.cycleId, "Original month": a.originalCycleId || "", "Type": a.type || "",
       "Amount (INR)": amount(a.amountPaise || 0), "Reason": a.reason || "",
@@ -1891,7 +1902,7 @@ const [expenses, setExpenses] = useState<Expense[]>([]);
                         const names = Object.fromEntries(members.map(member => [member.memberId, member.name]));
                         const excelBlob = exportGroupReport("excel", selectedGroup.name, cycle, byMember, byCategory, currentExpenses, names, settlementHistory, currentAdjustments, false, auditLogs) as Blob;
                         const pdfBlob = exportGroupReport("pdf", selectedGroup.name, cycle, byMember, byCategory, currentExpenses, names, settlementHistory, currentAdjustments, false, auditLogs) as Blob;
-                        const safeGroup = selectedGroup.name.replace(/[^a-z0-9-_]+/gi, "-");
+                        const safeGroup = selectedGroup.name.replace(/[^A-Za-z0-9_-]+/g, "_").replace(/^_+|_+$/g, "") || "Group";
                         const excelName = "Pangu_" + safeGroup + "_" + cycle + ".xlsx";
                         const pdfName = "Pangu_" + safeGroup + "_" + cycle + ".pdf";
                         const files = [
@@ -1918,10 +1929,10 @@ const [expenses, setExpenses] = useState<Expense[]>([]);
                             const names = Object.fromEntries(members.map(member => [member.memberId, member.name]));
                             const fallbackFiles = [
                               new File([exportGroupReport("excel", selectedGroup.name, cycle, byMember, byCategory, currentExpenses, names, settlementHistory, currentAdjustments, false, auditLogs) as Blob],
-                                "Pangu-" + selectedGroup.name.replace(/[^a-z0-9-_]+/gi, "-") + "-" + cycle + ".xlsx",
+                                "Pangu_" + safeGroup + "_" + cycle + ".xlsx",
                                 { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" }),
                               new File([exportGroupReport("pdf", selectedGroup.name, cycle, byMember, byCategory, currentExpenses, names, settlementHistory, currentAdjustments, false, auditLogs) as Blob],
-                                "Pangu-" + selectedGroup.name.replace(/[^a-z0-9-_]+/gi, "-") + "-" + cycle + ".pdf",
+                                "Pangu_" + safeGroup + "_" + cycle + ".pdf",
                                 { type: "application/pdf" }),
                             ];
                             fallbackFiles.forEach(file => {
