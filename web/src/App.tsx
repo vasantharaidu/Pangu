@@ -1924,64 +1924,101 @@ const [expenses, setExpenses] = useState<Expense[]>([]);
             {groupTab === "chat" && <div className="group-chat-panel"><div className="section-heading compact"><div><p className="eyebrow">GROUP CONVERSATION</p><h3>Chat</h3><p className="tiny-note">Messages are visible to active members of this group.</p></div><span className="count-pill">{chatMessages.length} recent</span></div>{chatHasMore && <button className="secondary-button chat-load-older" type="button" onClick={() => { void loadOlderChatMessages(); }} disabled={chatLoadingOlder}>{chatLoadingOlder ? "Loading older messages…" : "Load older messages"}</button>}<div className="group-chat-messages" aria-live="polite" aria-relevant="additions text">{chatMessages.length === 0 ? <div className="empty-card"><MessageCircle size={25}/><strong>No messages yet</strong><span>Start the conversation with your group.</span></div> : chatMessages.map(message => { const own = message.senderId === user?.uid; const when = message.createdAt?.toMillis ? new Date(message.createdAt.toMillis()) : null; return <article className={own ? "group-chat-message own" : "group-chat-message"} key={message.id}><div><strong>{message.senderName || "Member"}</strong><small>{when ? when.toLocaleString("en-IN") : ""}</small></div><p>{message.body}</p></article>; })}</div>{chatStatus && <p className="group-chat-status" role="status">{chatStatus}</p>}<form className="group-chat-composer" onSubmit={event => { event.preventDefault(); void sendChatMessage(); }}><label className="sr-only" htmlFor="pangu-group-message">Group message</label><input id="pangu-group-message" value={chatDraft} onChange={event => { setChatDraft(event.target.value); if (chatStatus && !chatSending) setChatStatus(""); }} maxLength={1500} placeholder="Write a message…" aria-describedby="pangu-chat-help" /><span id="pangu-chat-help" className="group-chat-counter">{chatDraft.length}/1500</span><button className="primary-button" type="submit" disabled={chatSending || !chatDraft.trim()}>{chatSending ? "Sending…" : "Send"}</button></form></div>}
 
             {groupTab === "chart" && (() => {
-              const availableCycles = Array.from(new Set([
+              // Rebuild monthly balances chronologically from original-month source expenses.
+              // Late-expense posting adjustments are deliberately excluded here: the expense
+              // document itself is authoritative and is counted once in its original month.
+              const cycleSet = new Set<string>([
+                ...(selectedGroup.closedCycles || []),
                 selectedGroup.activeCycleId || "",
-                ...expenses.map((item) => item.cycleId).filter(Boolean),
-                ...settlements.map((item) => item.cycleId).filter(Boolean),
-                ...adjustments.flatMap((item) => [item.cycleId, item.originalCycleId || ""]),
-              ])).filter(Boolean).sort((a, b) => b.localeCompare(a));
+                ...Object.keys(selectedGroup.openingBalancesByCycle || {}),
+                ...expenses.flatMap((item) => [item.cycleId || "", item.originalCycleId || ""]),
+                ...settlements.map((item) => item.cycleId || ""),
+                ...adjustments.flatMap((item) => [item.cycleId || "", item.originalCycleId || ""]),
+              ]);
+              const availableCycles = Array.from(cycleSet)
+                .filter((value) => /^\\d{4}-\\d{2}$/.test(value))
+                .sort((a, b) => a.localeCompare(b));
               const cycle = availableCycles.includes(reportCycle)
                 ? reportCycle
-                : (selectedGroup.activeCycleId || availableCycles[0] || "");
-              const currentExpenses = expenses.filter((item) => !item.deleted && item.cycleId === cycle);
-              const currentSettlements = settlements.filter((item) => item.cycleId === cycle && item.status === "CONFIRMED");
-              const settlementHistory = settlements.filter((item) => item.cycleId === cycle);
-              const currentAdjustments = adjustments.filter((item) => item.cycleId === cycle);
+                : (selectedGroup.activeCycleId || availableCycles[availableCycles.length - 1] || "");
               const members = readMembers(selectedGroup).filter((member) => member.active !== false);
-              const memberIds = new Set(members.map((member) => member.memberId));
+              const memberIds = new Set<string>(members.map((member) => member.memberId));
+              expenses.forEach(item => {
+                memberIds.add(item.paidByMemberId);
+                Object.keys(item.splitsPaise || {}).forEach(id => memberIds.add(id));
+              });
+              settlements.forEach(item => { memberIds.add(item.fromMemberId); memberIds.add(item.toMemberId); });
+              adjustments.forEach(item => Object.keys(item.memberDeltasPaise || {}).forEach(id => memberIds.add(id)));
               const toPaise = (value: unknown) => Math.round(Number(value) || 0);
-              const openingRaw = selectedGroup.openingBalancesByCycle?.[cycle] || {};
-              const opening: Record<string, number> = {};
-              Object.entries(openingRaw).forEach(([id, value]) => { opening[id] = toPaise(value); memberIds.add(id); });
-              const paid: Record<string, number> = {};
-              const share: Record<string, number> = {};
-              const adjustmentDeltas: Record<string, number> = {};
-              const settlementPaid: Record<string, number> = {};
-              const settlementReceived: Record<string, number> = {};
+              const openingRaw = selectedGroup.openingBalancesByCycle?.[availableCycles[0]] || {};
+              let rollingOpening: Record<string, number> = {};
+              Object.entries(openingRaw).forEach(([id, value]) => { rollingOpening[id] = toPaise(value); });
+              const cascaded = new Map<string, {
+                opening: Record<string, number>; paid: Record<string, number>; share: Record<string, number>;
+                settlementPaid: Record<string, number>; settlementReceived: Record<string, number>;
+                adjustment: Record<string, number>; closing: Record<string, number>;
+              }>();
+              availableCycles.forEach((month) => {
+                const monthPaid: Record<string, number> = {};
+                const monthShare: Record<string, number> = {};
+                const monthSettlementPaid: Record<string, number> = {};
+                const monthSettlementReceived: Record<string, number> = {};
+                const monthAdjustment: Record<string, number> = {};
+                expenses.filter(item => !item.deleted && (item.originalCycleId || item.cycleId) === month).forEach(item => {
+                  const amount = toPaise(item.amountPaise);
+                  monthPaid[item.paidByMemberId] = (monthPaid[item.paidByMemberId] || 0) + amount;
+                  Object.entries(item.splitsPaise || {}).forEach(([id, value]) => {
+                    monthShare[id] = (monthShare[id] || 0) + toPaise(value);
+                  });
+                });
+                const seenTxn = new Set<string>();
+                settlements.filter(item => item.cycleId === month && item.status === "CONFIRMED").forEach(item => {
+                  const txn = (item.upiTxnId || "").trim().toLowerCase();
+                  if (txn && seenTxn.has(txn)) return;
+                  if (txn) seenTxn.add(txn);
+                  const paidAmount = toPaise(item.actualPaidPaise);
+                  monthSettlementPaid[item.fromMemberId] = (monthSettlementPaid[item.fromMemberId] || 0) + paidAmount;
+                  monthSettlementReceived[item.toMemberId] = (monthSettlementReceived[item.toMemberId] || 0) + paidAmount;
+                });
+                adjustments.filter(item => item.type === "SETTLEMENT_CORRECTION" &&
+                  (item.originalCycleId || item.cycleId) === month).forEach(item => {
+                  Object.entries(item.memberDeltasPaise || {}).forEach(([id, value]) => {
+                    monthAdjustment[id] = (monthAdjustment[id] || 0) + toPaise(value);
+                  });
+                });
+                const monthClosing: Record<string, number> = {};
+                memberIds.forEach(id => {
+                  monthClosing[id] = (rollingOpening[id] || 0) + (monthPaid[id] || 0) - (monthShare[id] || 0) +
+                    (monthSettlementPaid[id] || 0) - (monthSettlementReceived[id] || 0) + (monthAdjustment[id] || 0);
+                });
+                const sum = Object.values(monthClosing).reduce((total, value) => total + value, 0);
+                if (sum !== 0) throw new Error("Monthly ledger zero-sum check failed for " + month + " (" + money(sum) + ").");
+                cascaded.set(month, {
+                  opening: { ...rollingOpening }, paid: monthPaid, share: monthShare,
+                  settlementPaid: monthSettlementPaid, settlementReceived: monthSettlementReceived,
+                  adjustment: monthAdjustment, closing: monthClosing,
+                });
+                rollingOpening = Object.fromEntries(Object.entries(monthClosing).filter(([, value]) => value !== 0));
+              });
+              const selectedSummary = cascaded.get(cycle);
+              if (!selectedSummary) throw new Error("Unable to calculate monthly balances for " + cycle + ".");
+              const currentExpenses = expenses.filter(item => !item.deleted && (item.originalCycleId || item.cycleId) === cycle);
+              const currentSettlements = settlements.filter(item => item.cycleId === cycle && item.status === "CONFIRMED");
+              const settlementHistory = settlements.filter(item => item.cycleId === cycle);
+              const currentAdjustments = adjustments.filter(item => item.cycleId === cycle);
+              const opening = selectedSummary.opening;
+              const paid = selectedSummary.paid;
+              const share = selectedSummary.share;
+              const adjustmentDeltas = selectedSummary.adjustment;
+              const settlementPaid = selectedSummary.settlementPaid;
+              const settlementReceived = selectedSummary.settlementReceived;
               const categoryPalette = ["#0f766e", "#d97706", "#3f51b5", "#d9463e", "#0e9f6e", "#9333ea", "#0284c7"];
-              let total = 0;
+              const total = currentExpenses.reduce((sum, item) => sum + toPaise(item.amountPaise), 0);
               const byCategory = Object.entries(currentExpenses.reduce((acc, item) => {
                 const key = item.category || "General";
                 acc[key] = (acc[key] || 0) + toPaise(item.amountPaise);
                 return acc;
               }, {} as Record<string, number>)).sort((a, b) => b[1] - a[1]);
-              currentExpenses.forEach((item) => {
-                const amount = toPaise(item.amountPaise); total += amount;
-                memberIds.add(item.paidByMemberId);
-                Object.keys(item.splitsPaise || {}).forEach((id) => memberIds.add(id));
-                const representedByAdjustment = currentAdjustments.some(adjustment =>
-                  adjustment.sourceExpenseId === item.id &&
-                  (adjustment.type === "LATE_EXPENSE" || adjustment.type === "EXPENSE_REVERSAL"));
-                if (!representedByAdjustment) {
-                  // If a late-entry adjustment is missing, retain the expense in paid/share
-                  // rather than silently dropping it from the member ledger.
-                  paid[item.paidByMemberId] = (paid[item.paidByMemberId] || 0) + amount;
-                  Object.entries(item.splitsPaise || {}).forEach(([id, value]) => { share[id] = (share[id] || 0) + toPaise(value); });
-                }
-              });
-              currentAdjustments.forEach((item) => Object.entries(item.memberDeltasPaise || {}).forEach(([id, value]) => {
-                memberIds.add(id); adjustmentDeltas[id] = (adjustmentDeltas[id] || 0) + toPaise(value);
-              }));
-              const seenTxn = new Set<string>();
-              currentSettlements.forEach((item) => {
-                const txn = (item.upiTxnId || "").trim().toLowerCase();
-                if (txn && seenTxn.has(txn)) return;
-                if (txn) seenTxn.add(txn);
-                memberIds.add(item.fromMemberId); memberIds.add(item.toMemberId);
-                const amount = toPaise(item.actualPaidPaise);
-                settlementPaid[item.fromMemberId] = (settlementPaid[item.fromMemberId] || 0) + amount;
-                settlementReceived[item.toMemberId] = (settlementReceived[item.toMemberId] || 0) + amount;
-              });
               const byMember = Array.from(memberIds).map((memberId) => {
                 const member = members.find((m) => m.memberId === memberId);
                 const memberPaid = paid[memberId] || 0;
@@ -1990,15 +2027,14 @@ const [expenses, setExpenses] = useState<Expense[]>([]);
                 const settlementsPaid = settlementPaid[memberId] || 0;
                 const settlementsGot = settlementReceived[memberId] || 0;
                 const adjustment = adjustmentDeltas[memberId] || 0;
-                const balance = openingBalance + memberPaid - memberShare + settlementsPaid - settlementsGot + adjustment;
+                const balance = selectedSummary.closing[memberId] || 0;
                 return { memberId, name: member?.name || memberId, paid: memberPaid, share: memberShare, opening: openingBalance,
                   settlementsPaid, settlementsReceived: settlementsGot, adjustment, balance };
               }).sort((a, b) => b.balance - a.balance);
               const openingSum = Object.values(opening).reduce((sum, value) => sum + value, 0);
               const closingSum = byMember.reduce((sum, member) => sum + member.balance, 0);
               const confirmedSettlementTotal = Object.values(settlementPaid).reduce<number>((sum, value) => sum + value, 0);
-              const totalAdjustments = currentAdjustments.reduce((sum, item) =>
-                sum + Object.values(item.memberDeltasPaise || {}).reduce<number>((s, value) => s + Math.abs(toPaise(value)), 0) / 2, 0);
+              const totalAdjustments = Object.values(adjustmentDeltas).reduce((sum, value) => sum + Math.abs(value), 0) / 2;
               const adjustmentKeys = adjustments.map((item) => (item.idempotencyKey || "").trim()).filter(Boolean);
               const adjustmentKeysValid = adjustmentKeys.length === adjustments.length &&
                 new Set(adjustmentKeys).size === adjustmentKeys.length;
