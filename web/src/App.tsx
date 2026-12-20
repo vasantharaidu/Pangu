@@ -1938,10 +1938,10 @@ const [expenses, setExpenses] = useState<Expense[]>([]);
                             const names = Object.fromEntries(members.map(member => [member.memberId, member.name]));
                             const fallbackFiles = [
                               new File([exportGroupReport("excel", selectedGroup.name, cycle, byMember, byCategory, currentExpenses, names, settlementHistory, currentAdjustments, false, auditLogs) as Blob],
-                                "Pangu_" + safeGroup + "_" + cycle + ".xlsx",
+                                "Pangu_" + selectedGroup.name.replace(/[^A-Za-z0-9_-]+/g, "_").replace(/^_+|_+$/g, "") + "_" + cycle + ".xlsx",
                                 { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" }),
                               new File([exportGroupReport("pdf", selectedGroup.name, cycle, byMember, byCategory, currentExpenses, names, settlementHistory, currentAdjustments, false, auditLogs) as Blob],
-                                "Pangu_" + safeGroup + "_" + cycle + ".pdf",
+                                "Pangu_" + selectedGroup.name.replace(/[^A-Za-z0-9_-]+/g, "_").replace(/^_+|_+$/g, "") + "_" + cycle + ".pdf",
                                 { type: "application/pdf" }),
                             ];
                             fallbackFiles.forEach(file => {
