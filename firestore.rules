@@ -95,7 +95,11 @@ service cloud.firestore {
              !(email in before.memberEmails) &&
              before.members.size() < 50 &&
              memberId is string &&
-             memberId.matches('^mem_[a-fA-F0-9]{8}.affectedKeys().hasOnly([
+             memberId.matches('^mem_[a-fA-F0-9]{8}$') &&
+             !(memberId in before.activeMemberIds) &&
+             !(memberId in before.members) &&
+             !(memberId in before.memberBalancesPaise) &&
+             after.diff(before).affectedKeys().hasOnly([
                'members', 'memberUids', 'activeMemberIds', 'memberEmails',
                'memberIdentityByEmail', 'memberBalancesPaise', 'lastJoinedMemberId', 'updatedAt'
              ]) &&
