@@ -238,7 +238,7 @@ class PanguMainViewModel(
             viewModelScope.launch {
                 repository.ensureUserProfile(
                     displayName = currentUser.displayName ?: "Pangu Member",
-                    email = currentUser.email ?: "member@pangu.app"
+                    email = currentUser.email.orEmpty()
                 )
             }
         }
