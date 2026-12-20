@@ -44,6 +44,16 @@ private fun resolveDefaultWebClientId(context: Context): String? {
     return runCatching { context.getString(resId) }.getOrNull()?.takeIf { it.isNotBlank() }
 }
 
+private fun requireGoogleAccountEmail(user: FirebaseUser): FirebaseUser {
+    val email = user.email?.trim().orEmpty()
+    if (email.isBlank() || !user.isEmailVerified) {
+        throw IllegalStateException(
+            "Pangu could not capture a verified email address from Google. Please sign in with a Google account that has a verified email."
+        )
+    }
+    return user
+}
+
 /**
  * Silent auto sign-in using GetGoogleIdOption (one credential option per GetCredentialRequest).
  */
@@ -87,6 +97,7 @@ fun attemptAutoSignIn(
                 ).await()
                 val signedInUser = authResult.user
                     ?: throw IllegalStateException("Firebase sign-in completed without a user")
+                requireGoogleAccountEmail(signedInUser)
                 onAuthSuccess(signedInUser)
             } else {
                 onUnauthenticated()
@@ -144,6 +155,7 @@ fun onGoogleSignInClicked(
                 ).await()
                 val signedInUser = authResult.user
                     ?: throw IllegalStateException("Firebase sign-in completed without a user")
+                requireGoogleAccountEmail(signedInUser)
                 PanguDebugLog.record("FIREBASE_AUTH", "Firebase sign-in succeeded")
                 onAuthProgress("Firebase accepted sign-in; opening Pangu…")
                 onAuthSuccess(signedInUser)

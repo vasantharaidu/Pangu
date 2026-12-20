@@ -52,6 +52,28 @@ service cloud.firestore {
              request.auth.token.email.lower() in groupData.memberEmails;
     }
 
+    // Email-based access to roster mutations is limited to a currently active
+    // manual member. Retained emails for removed members do not grant access.
+    function hasVerifiedActiveGroupEmail(groupData) {
+      // Use safe Map.get lookups: a newly invited email is not present in the
+      // identity map yet, and direct indexing of a missing email key causes
+      // Firestore rules evaluation errors before the authorization checks run.
+      let normalizedEmail = request.auth.token.get('email', '').lower();
+      let identityIndex = groupData.get('memberIdentityByEmail', {});
+      let identity = identityIndex.get(normalizedEmail, {});
+      let memberId = identity.get('memberId', '');
+      let members = groupData.get('members', {});
+      let member = members.get(memberId, {});
+      return isSignedIn() &&
+             ('email_verified' in request.auth.token) && request.auth.token.email_verified == true &&
+             ('email' in request.auth.token) &&
+             normalizedEmail.size() >= 3 &&
+             memberId is string && memberId.size() > 0 &&
+             member.active == true &&
+             member.email.lower() == normalizedEmail &&
+             (member.uid == '' || member.uid == request.auth.uid);
+    }
+
     function isGroupMember(groupId) {
       let groupData = get(/databases/$(database)/documents/groups/$(groupId)).data;
       return isSignedIn() &&
@@ -62,50 +84,49 @@ service cloud.firestore {
     function isPublicGroupJoin() {
       let before = existing();
       let after = incoming();
-      let memberId = after.lastJoinedMemberId;
+      let email = request.auth.token.get('email', '').lower();
+      let memberId = after.get('lastJoinedMemberId', '');
+      let member = after.get('members', {}).get(memberId, {});
+      let identity = after.get('memberIdentityByEmail', {}).get(email, {});
       return isSignedIn() &&
+             request.auth.token.get('email_verified', false) == true &&
+             email.size() >= 3 &&
              !(request.auth.uid in before.memberUids) &&
-             // Verified users with an existing manual-email match must use the identity-link path.
-             !hasVerifiedGroupEmail(before) &&
-             before.memberUids.size() < 50 &&
-             before.activeMemberIds.size() < 50 &&
+             !(email in before.memberEmails) &&
              before.members.size() < 50 &&
-             before.memberBalancesPaise.size() < 50 &&
              memberId is string &&
-             memberId.size() == 12 &&
-             memberId.matches('mem_[a-fA-F0-9]+') &&
+             memberId.matches('^mem_[a-fA-F0-9]{8}$') &&
              !(memberId in before.activeMemberIds) &&
              !(memberId in before.members) &&
              !(memberId in before.memberBalancesPaise) &&
-             after.activeMemberIds.size() <= 50 &&
-             after.members.size() <= 50 &&
-             after.memberBalancesPaise.size() <= 50 &&
+             after.diff(before).affectedKeys().hasOnly([
+               'members', 'memberUids', 'activeMemberIds', 'memberEmails',
+               'memberIdentityByEmail', 'memberBalancesPaise', 'lastJoinedMemberId', 'updatedAt'
+             ]) &&
              after.memberUids.size() == before.memberUids.size() + 1 &&
              after.memberUids.hasAll(before.memberUids) &&
-             after.memberUids.hasAll([request.auth.uid]) &&
-             after.activeMemberIds is list &&
-             before.activeMemberIds is list &&
+             request.auth.uid in after.memberUids &&
              after.activeMemberIds.size() == before.activeMemberIds.size() + 1 &&
              after.activeMemberIds.hasAll(before.activeMemberIds) &&
-             after.activeMemberIds.hasAll([memberId]) &&
-             after.members.size() == before.members.size() + 1 &&
+             memberId in after.activeMemberIds &&
+             member.memberId == memberId &&
+             member.uid == request.auth.uid &&
+             member.active == true &&
+             member.email == request.auth.token.email &&
+             member.name is string &&
+             member.name.size() >= 1 &&
+             member.name.size() <= 80 &&
+             member.phone == '' &&
+             member.upiId == '' &&
              after.members.diff(before.members).affectedKeys().hasOnly([memberId]) &&
-             after.members[memberId].memberId == memberId &&
-             after.members[memberId].uid == request.auth.uid &&
-             after.members[memberId].active == true &&
-             after.members[memberId].name is string &&
-             after.members[memberId].name.size() >= 1 &&
-             after.members[memberId].name.size() <= 80 &&
-             after.members[memberId].email == '' &&
-             after.members[memberId].phone == '' &&
-             after.members[memberId].upiId == '' &&
-             after.memberBalancesPaise.size() == before.memberBalancesPaise.size() + 1 &&
+             after.memberEmails.size() == before.memberEmails.size() + 1 &&
+             after.memberEmails.hasAll(before.memberEmails) &&
+             email in after.memberEmails &&
+             after.memberIdentityByEmail.diff(before.memberIdentityByEmail).affectedKeys().hasOnly([email]) &&
+             identity.memberId == memberId &&
+             identity.uid == request.auth.uid &&
              after.memberBalancesPaise.diff(before.memberBalancesPaise).affectedKeys().hasOnly([memberId]) &&
-             after.memberBalancesPaise[memberId] == 0 &&
-             after.diff(before).affectedKeys().hasOnly([
-               'members', 'memberUids', 'activeMemberIds', 'memberBalancesPaise',
-               'lastJoinedMemberId', 'updatedAt'
-             ]);
+             after.memberBalancesPaise[memberId] == 0;
     }
 
     function canClaimManualMember() {
@@ -355,7 +376,7 @@ service cloud.firestore {
                          isPublicGroupJoin() ||
                          (
                            isValidGroup(incoming()) &&
-                           (request.auth.uid in existing().memberUids || canClaimManualMember()) &&
+                           (request.auth.uid in existing().memberUids || hasVerifiedActiveGroupEmail(existing()) || canClaimManualMember()) &&
                            incoming().createdBy == existing().createdBy &&
                            incoming().createdAt == existing().createdAt &&
                            incoming().currency == existing().currency && (

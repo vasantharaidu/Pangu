@@ -177,8 +177,7 @@ exports.claimGroupInvite = onCall({ region: "asia-south1" }, async (request) => 
   const token = String(request.data?.inviteToken || "");
   const name = String(request.data?.name || "").trim();
   const phone = normalizePhone(request.data?.phone);
-  const verifiedPhone = normalizePhone(request.auth.token.phone_number);
-  const phoneIsVerified = verifiedPhone.length >= 10 && verifiedPhone === phone;
+  const upiId = String(request.data?.upiId || "").trim();
   if (!email || email.length > 160 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
     throw new HttpsError("failed-precondition", "A verified email address is required.");
   }
@@ -199,10 +198,18 @@ exports.claimGroupInvite = onCall({ region: "asia-south1" }, async (request) => 
     const group = groupSnapshot.data();
     const invitation = invitationSnapshot.data();
     const expiry = invitation.expiresAt?.toMillis?.() || 0;
+    // A claimed link may be opened again by the exact same signed-in account.
+    // It is not reusable by another account, and it cannot reactivate a removed member.
+    const repeatClaim =
+      invitation.status === "CLAIMED" &&
+      invitation.claimedBy === uid &&
+      normalizeEmail(invitation.claimedEmail) === email &&
+      typeof invitation.claimedMemberId === "string" &&
+      invitation.claimedMemberId.length > 0;
     if (
       group.archived === true ||
       invitation.groupId !== groupId ||
-      invitation.status !== "ACTIVE" ||
+      (invitation.status !== "ACTIVE" && !repeatClaim) ||
       expiry <= Date.now()
     ) {
       throw new HttpsError("failed-precondition", "This invitation has expired or has already been used.");
@@ -210,17 +217,9 @@ exports.claimGroupInvite = onCall({ region: "asia-south1" }, async (request) => 
 
     const members = { ...(group.members || {}) };
     const activeEntries = activeMemberEntries(members);
-    if (groupHasUid(group, uid)) {
-      tx.update(invitationRef, {
-        status: "CLAIMED",
-        claimedBy: uid,
-        claimedEmail: email,
-        claimedAt: FieldValue.serverTimestamp(),
-      });
-      return { memberId: activeEntries.find(([, m]) => m.uid === uid)?.[0] || "" };
-    }
-
-    const emailMatches = activeEntries.filter(([, member]) => normalizeEmail(member.email) === email);
+    const emailMatches = Object.entries(members).filter(
+      ([, member]) => member && normalizeEmail(member.email) === email
+    );
     let memberId;
     if (emailMatches.length > 1) {
       throw new HttpsError("failed-precondition", "More than one member uses this email. Ask the group to correct the duplicate.");
@@ -231,19 +230,22 @@ exports.claimGroupInvite = onCall({ region: "asia-south1" }, async (request) => 
       if (existing.uid && existing.uid !== uid) {
         throw new HttpsError("already-exists", "This member is already linked to another account.");
       }
-      // A verified email match proves the existing member identity. Do not
-      // force a phone update during account linking; phone changes are verified
-      // separately in profile/member maintenance flows.
-      members[memberId] = { ...existing, uid, email, phone: existing.phone || "" };
+      // Reuse the original Member ID even when the member was previously removed.
+      // Rejoining by the same verified email reactivates the historical identity.
+      members[memberId] = { ...existing, uid, email, active: true, phone: existing.phone || "" };
+    } else if (groupHasUid(group, uid)) {
+      const existing = activeEntries.find(([, member]) => member.uid === uid);
+      if (existing) {
+        memberId = existing[0];
+      } else {
+        throw new HttpsError("failed-precondition", "Your account is already linked to this group. Ask a group member to review the member record.");
+      }
     } else {
       if (name.length < 1 || name.length > 60) {
         throw new HttpsError("invalid-argument", "Enter your name (up to 60 characters).");
       }
-      if (phone.length < 10 || phone.length > 13) {
+      if (phone.length !== 10 || !/^[6-9]/.test(phone)) {
         throw new HttpsError("invalid-argument", "Enter a valid mobile number.");
-      }
-      if (!phoneIsVerified) {
-        throw new HttpsError("failed-precondition", "Verify this mobile number with an OTP before creating a new group member.");
       }
       if (activeEntries.length >= 50) {
         throw new HttpsError("resource-exhausted", "This group has reached the 50-member limit.");
@@ -257,16 +259,37 @@ exports.claimGroupInvite = onCall({ region: "asia-south1" }, async (request) => 
           "This mobile number is already recorded for another member. Ask the group to verify and update that member's email; phone number alone cannot claim an account."
         );
       }
+      if (upiId.length > 80 || (upiId && !/^[A-Za-z0-9._-]{2,}@[A-Za-z0-9.-]{2,}$/.test(upiId))) {
+        throw new HttpsError("invalid-argument", "Enter a valid UPI ID or leave it blank.");
+      }
       memberId = "mem_" + crypto.randomUUID().replace(/-/g, "").slice(0, 12);
       members[memberId] = {
         memberId,
         name,
         phone,
         email,
-        upiId: "",
+        upiId,
         uid,
         active: true,
       };
+    }
+
+    if (repeatClaim) {
+      const claimedMember = members[memberId];
+      if (
+        memberId !== invitation.claimedMemberId ||
+        !claimedMember ||
+        claimedMember.active === false ||
+        claimedMember.uid !== uid ||
+        normalizeEmail(claimedMember.email) !== email
+      ) {
+        throw new HttpsError(
+          "failed-precondition",
+          "This invitation was already used. Ask a group member for a new invite if you were removed."
+        );
+      }
+      // Idempotent re-open: preserve the existing roster, balances and invitation.
+      return { memberId };
     }
 
     const memberUids = [...new Set([...(group.memberUids || []), uid])];

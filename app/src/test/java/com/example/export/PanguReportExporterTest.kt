@@ -176,4 +176,26 @@ class PanguReportExporterTest {
         assertTrue(ledgerXml.contains("<v>100.02</v>"))
         assertTrue(ledgerXml.contains("<v>-100.02</v>"))
     }
+
+    @Test
+    fun removesXmlForbiddenControlCharactersButPreservesValidUnicodeAndWhitespace() {
+        val sanitized = PanguReportExporter.sanitizeXmlText(
+            "A\u0000B\u0001C\tD\nதமிழ் 😀 & <tag>"
+        )
+        assertEquals("ABC\tD\nதமிழ் 😀 & <tag>", sanitized)
+        val xlsx = PanguReportExporter.buildXlsx(
+            listOf(listOf("Member"), listOf("A\u0000B & தமிழ்"))
+        )
+        val entries = mutableMapOf<String, String>()
+        ZipInputStream(ByteArrayInputStream(xlsx)).use { zip ->
+            while (true) {
+                val entry = zip.nextEntry ?: break
+                entries[entry.name] = zip.readBytes().toString(Charsets.UTF_8)
+            }
+        }
+        val sheet = entries["xl/worksheets/sheet1.xml"].orEmpty()
+        assertTrue(sheet.contains("AB &amp; தமிழ்"))
+        assertTrue(!sheet.contains('\u0000'))
+    }
+
 }

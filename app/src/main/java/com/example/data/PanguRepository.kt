@@ -112,21 +112,22 @@ class PanguRepository(
     }
 
     suspend fun ensureUserProfile(
-        displayName: String,
-        email: String
+        displayName: String
     ): Result<Unit> {
         val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Not signed in"))
+        val loginEmail = auth.currentUser?.email?.trim()?.takeIf {
+            it.isNotBlank() && !it.equals("member@pangu.app", ignoreCase = true)
+        }?.take(160) ?: return Result.failure(
+            IllegalStateException("A verified sign-in email is required to create your Pangu profile.")
+        )
         val docRef = db.collection("users").document(uid)
         return try {
             val snap = docRef.get().await()
-            val loginEmail = email.trim().takeIf {
-                it.isNotBlank() && !it.equals("member@pangu.app", ignoreCase = true)
-            }?.take(160)
             if (!snap.exists()) {
                 val payload = mapOf(
                     "userId" to uid,
                     "displayName" to displayName.ifBlank { "Pangu Member" }.take(80),
-                    "email" to (loginEmail ?: "member@pangu.app"),
+                    "email" to loginEmail,
                     "phone" to "",
                     "upiId" to "",
                     "notificationsEnabled" to true,
@@ -138,7 +139,7 @@ class PanguRepository(
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
                 docRef.set(payload).await()
-            } else if (loginEmail != null && snap.getString("email") != loginEmail) {
+            } else if (snap.getString("email") != loginEmail) {
                 // Firebase Authentication is the source of truth for the signed-in
                 // account email. Sync only this user's own profile; never replace it
                 // with the placeholder used by older app versions.
@@ -174,7 +175,11 @@ class PanguRepository(
             val cleanName = displayName.trim().ifBlank { "Pangu Member" }.take(80)
             val snap = docRef.get().await()
             if (!snap.exists()) {
-                val email = auth.currentUser?.email?.ifBlank { "member@pangu.app" } ?: "member@pangu.app"
+                val email = auth.currentUser?.email?.trim()?.takeIf {
+                    it.isNotBlank() && !it.equals("member@pangu.app", ignoreCase = true)
+                } ?: throw IllegalStateException(
+                    "A verified sign-in email is required to create your Pangu profile."
+                )
                 docRef.set(
                     mapOf(
                         "userId" to uid,
@@ -221,28 +226,60 @@ class PanguRepository(
         val uid = requireUserId()
         check(uid == userId) { "Refusing cross-user group list." }
         val listenerKey = "groups:$uid"
-        emitAll(
+        val uidListenerKey = "groups-by-uid:$uid"
+        val emailListenerKey = "groups-by-email:$uid"
+        val verifiedEmail = auth.currentUser?.takeIf { it.isEmailVerified }
+            ?.email?.let(::normalizeMemberEmail).orEmpty()
+
+        // Older/manual roster entries may have a verified email but no UID yet.
+        // Query both identity indexes so those existing groups are discoverable
+        // and can be linked before the user opens the group.
+        val uidGroups: Flow<List<DocumentSnapshot>> = db.collection("groups")
+            .whereArrayContains("memberUids", uid)
+            .snapshots()
+            .onStart { PanguDiagnosticsTracker.onListenerStarted(uidListenerKey, "groups-by-uid") }
+            .map { snapshot ->
+                PanguDiagnosticsTracker.onListenerSnapshot(
+                    key = uidListenerKey,
+                    path = "groups-by-uid",
+                    documentCount = snapshot.size(),
+                    fromCache = snapshot.metadata.isFromCache,
+                    hasPendingWrites = snapshot.metadata.hasPendingWrites()
+                )
+                snapshot.documents
+            }
+
+        val emailGroups: Flow<List<DocumentSnapshot>> = if (verifiedEmail.isBlank()) {
+            flowOf(emptyList())
+        } else {
             db.collection("groups")
-                .whereArrayContains("memberUids", uid)
+                .whereArrayContains("memberEmails", verifiedEmail)
                 .snapshots()
-                .onStart { PanguDiagnosticsTracker.onListenerStarted(listenerKey, "groups") }
+                .onStart { PanguDiagnosticsTracker.onListenerStarted(emailListenerKey, "groups-by-email") }
                 .map { snapshot ->
                     PanguDiagnosticsTracker.onListenerSnapshot(
-                        key = listenerKey,
-                        path = "groups",
+                        key = emailListenerKey,
+                        path = "groups-by-email",
                         documentCount = snapshot.size(),
                         fromCache = snapshot.metadata.isFromCache,
                         hasPendingWrites = snapshot.metadata.hasPendingWrites()
                     )
-                    val groups = snapshot.toObjects(PanguGroup::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
-                        .filterNot { it.archived }
-                        .sortedByDescending { it.updatedAt ?: it.createdAt ?: Timestamp(0, 0) }
+                    snapshot.documents
+                }
+        }
 
-                    // Linking is a separate, best-effort operation: never let a denied
-                    // roster claim prevent Home, Groups, or Activity from loading.
-                    val currentUser = auth.currentUser
-                    val verifiedEmail = currentUser?.takeIf { it.isEmailVerified }
-                        ?.email?.let(::normalizeMemberEmail).orEmpty()
+        emitAll(
+            combine(uidGroups, emailGroups) { uidDocuments, emailDocuments ->
+                (uidDocuments + emailDocuments)
+                    .associateBy { it.id }
+                    .values
+                    .mapNotNull { it.toObject(PanguGroup::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) }
+                    .filterNot { it.archived }
+                    .sortedByDescending { it.updatedAt ?: it.createdAt ?: Timestamp(0, 0) }
+            }
+                .map { groups ->
+                    // Linking is best-effort: a denied roster claim must never prevent
+                    // Home, Groups, or Activity from loading.
                     if (verifiedEmail.isNotBlank()) {
                         groups.forEach { group ->
                             val hasMatchingManualMember = group.parsedMembers().any { member ->
@@ -265,19 +302,39 @@ class PanguRepository(
                     logStreamErrorIfAuthenticated(error, uid, OperationType.LIST, "groups")
                     throw error
                 }
-                .onCompletion { PanguDiagnosticsTracker.onListenerClosed(listenerKey) }
+                .onCompletion {
+                    PanguDiagnosticsTracker.onListenerClosed(uidListenerKey)
+                    if (verifiedEmail.isNotBlank()) {
+                        PanguDiagnosticsTracker.onListenerClosed(emailListenerKey)
+                    }
+                }
         )
     }
 
     suspend fun getGroupsOnce(userId: String): List<PanguGroup> {
         val uid = requireUserId()
         check(uid == userId) { "Refusing cross-user group list." }
-        val snapshot = db.collection("groups")
+        val verifiedEmail = auth.currentUser?.takeIf { it.isEmailVerified }
+            ?.email?.let(::normalizeMemberEmail).orEmpty()
+        val uidSnapshot = db.collection("groups")
             .whereArrayContains("memberUids", uid)
             .get()
             .await()
-        return snapshot.toObjects(PanguGroup::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+        val emailDocuments = if (verifiedEmail.isBlank()) {
+            emptyList()
+        } else {
+            db.collection("groups")
+                .whereArrayContains("memberEmails", verifiedEmail)
+                .get()
+                .await()
+                .documents
+        }
+        return (uidSnapshot.documents + emailDocuments)
+            .associateBy { it.id }
+            .values
+            .mapNotNull { it.toObject(PanguGroup::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) }
             .filterNot { it.archived }
+            .sortedByDescending { it.updatedAt ?: it.createdAt ?: Timestamp(0, 0) }
     }
 
     fun observeGroup(groupId: String): Flow<PanguGroup?> = flow {
@@ -613,7 +670,8 @@ class PanguRepository(
         groupId: String,
         inviteToken: String,
         name: String,
-        phone: String
+        phone: String,
+        upiId: String
     ): Result<String> {
         val user = auth.currentUser
             ?: return Result.failure(IllegalStateException("Sign in before accepting an invite."))
@@ -629,7 +687,8 @@ class PanguRepository(
                     "groupId" to groupId,
                     "inviteToken" to inviteToken,
                     "name" to name.trim(),
-                    "phone" to phone.trim()
+                    "phone" to phone.trim(),
+                    "upiId" to upiId.trim()
                 ))
                 .await()
             val payload = response.data as? Map<*, *>
@@ -659,16 +718,18 @@ class PanguRepository(
             val refreshedUser = auth.currentUser
                 ?: throw IllegalStateException("Your sign-in session expired. Sign in again.")
             refreshedUser.getIdToken(true).await()
+            // Only verified Firebase Authentication email is eligible for group identity.
+            val exactAuthEmail = if (refreshedUser.isEmailVerified) {
+                refreshedUser.email.orEmpty().trim().take(160)
+            } else ""
+            require(exactAuthEmail.isNotBlank()) {
+                "A verified sign-in email is required to join this group. Please verify your email and try again."
+            }
 
             // Preserve a pre-existing manual member record when the signed-in account has
             // a verified matching email. If that does not apply, join as a new member.
             var linkedExisting = false
-            // Keep both forms: normalized email is used for app-side matching,
-            // while the exact Firebase Auth spelling must be stored on the member
-            // because Firestore rules compare it to request.auth.token.email.
-            val exactAuthEmail = if (refreshedUser.isEmailVerified) {
-                refreshedUser.email.orEmpty().trim().take(160)
-            } else ""
+            // Normalize only for matching; store the exact verified Firebase email on the member.
             val email = normalizeMemberEmail(exactAuthEmail)
             if (email.isNotBlank()) {
                 // Existing manual members must be linked to their original Member ID.
@@ -728,11 +789,14 @@ class PanguRepository(
                     "members.$memberId" to GroupMember(
                         memberId = memberId,
                         name = displayName.take(80),
+                        email = exactAuthEmail,
                         uid = uid,
                         active = true
                     ).toMap(),
                     "memberUids" to FieldValue.arrayUnion(uid),
                     "activeMemberIds" to FieldValue.arrayUnion(memberId),
+                    "memberEmails" to FieldValue.arrayUnion(email),
+                    "memberIdentityByEmail.$email" to mapOf("memberId" to memberId, "uid" to uid),
                     "memberBalancesPaise.$memberId" to 0L,
                     "lastJoinedMemberId" to memberId,
                     "updatedAt" to FieldValue.serverTimestamp()
@@ -886,8 +950,11 @@ class PanguRepository(
             val cleanReason = reason.trim().take(240)
             require(cleanReason.isNotBlank()) { "Please enter a reason for removing this member." }
 
+            // Rebuild the active-cycle balance from the expense, settlement and adjustment
+            // ledgers. The cached memberBalancesPaise map can become stale after earlier
+            // accounting corrections; the Member tab displays this ledger-derived balance.
             val pendingSettlements = groupRef.collection("settlements")
-                .whereEqualTo("status", "PENDING_CONFIRMATION")
+                .whereEqualTo("status", SettlementStatus.PENDING_CONFIRMATION.name)
                 .get()
                 .await()
             val hasPendingSettlement = pendingSettlements.documents.any { doc ->
@@ -897,6 +964,16 @@ class PanguRepository(
                 "Cannot remove this member: a settlement is still awaiting confirmation."
             }
 
+            val freshExpenses = groupRef.collection("expenses").get().await()
+                .toObjects(PanguExpense::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+            val freshSettlements = groupRef.collection("settlements").get().await()
+                .toObjects(PanguSettlement::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+            val freshAdjustments = groupRef.collection("adjustments").get().await()
+                .toObjects(PanguLedgerAdjustment::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+            val ledgerExpenses = freshExpenses.map { it.toLedgerEntry() }
+            val ledgerSettlements = freshSettlements.map { it.toLedgerEntry() }
+            val ledgerAdjustments = freshAdjustments.map { it.toLedgerEntry() }
+
             db.runTransaction { tx ->
                 val group = tx.get(groupRef).toObject(PanguGroup::class.java)
                     ?: throw IllegalStateException("Group not found")
@@ -904,13 +981,25 @@ class PanguRepository(
                     ?: throw IllegalArgumentException("Member not found.")
                 val member = GroupMember.fromRawMap(memberId, rawMember)
                 require(member.active) { "This member is already removed." }
-                require(memberId in group.members) { "Member not found." }
                 require(group.parsedMembers().count { it.active } > 1) {
                     "The last active member cannot be removed. Archive the group instead."
                 }
-                val balance = group.parsedMemberBalances()[memberId] ?: 0L
+
+                val cycleId = group.activeCycleId
+                require(cycleId !in group.closedCycles) {
+                    "The active accounting cycle is already closed. Refresh the group and try again."
+                }
+                val ledgerSummary = MonthlyRolloverManager.computeCycleSummary(
+                    cycleId = cycleId,
+                    memberIds = group.members.keys,
+                    openingBalancesPaise = group.parsedOpeningBalances(cycleId),
+                    expenses = ledgerExpenses,
+                    settlements = ledgerSettlements,
+                    adjustments = ledgerAdjustments
+                )
+                val balance = ledgerSummary.breakdowns[memberId]?.closingPaise ?: 0L
                 require(balance == 0L) {
-                    "Cannot remove \${member.name}: settle their outstanding balance first (\${PaiseFormatter.formatInr(balance)})."
+                    "Cannot remove ${member.name}: settle their outstanding balance first (${PaiseFormatter.formatInr(balance)})."
                 }
 
                 val updatedMember = rawMember.toMutableMap()
@@ -927,6 +1016,9 @@ class PanguRepository(
                     "activeMemberIds" to updatedMembers.filterValues { (it["active"] as? Boolean) != false }.keys.toList(),
                     "memberEmails" to buildMemberIdentityIndex(updatedMembers).keys.sorted(),
                     "memberIdentityByEmail" to buildMemberIdentityIndex(updatedMembers),
+                    // Keep the cached balance map aligned with the ledger used for the
+                    // zero-balance removal decision, without changing any ledger records.
+                    "memberBalancesPaise" to ledgerSummary.closingBalancesPaise,
                     "updatedAt" to FieldValue.serverTimestamp()
                 ))
             }.await()
