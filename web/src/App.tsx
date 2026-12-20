@@ -149,11 +149,17 @@ function calculatedCycleBalances(group: PanguGroup, expenses: Expense[], settlem
   const balances: Record<string, number> = {};
   const opening = group.openingBalancesByCycle?.[cycle] || {};
   members.forEach(member => { balances[member.memberId] = Math.round(Number(opening[member.memberId]) || 0); });
-  expenses.filter(item => !item.deleted && item.cycleId === cycle && !item.isLateEntry).forEach(item => {
+  const cycleAdjustments = adjustments.filter(item => item.cycleId === cycle);
+  const adjustedExpenseIds = new Set(cycleAdjustments
+    .filter(item => item.type === "LATE_EXPENSE" || item.type === "EXPENSE_REVERSAL")
+    .map(item => item.sourceExpenseId).filter((id): id is string => !!id));
+  // Count each late expense exactly once: use its source-linked adjustment when present;
+  // otherwise fall back to the expense row so missing reconciliation records do not erase it.
+  expenses.filter(item => !item.deleted && item.cycleId === cycle && !adjustedExpenseIds.has(item.id)).forEach(item => {
     balances[item.paidByMemberId] = (balances[item.paidByMemberId] || 0) + Math.round(Number(item.amountPaise) || 0);
     Object.entries(item.splitsPaise || {}).forEach(([id, value]) => { balances[id] = (balances[id] || 0) - Math.round(Number(value) || 0); });
   });
-  adjustments.filter(item => item.cycleId === cycle).forEach(item => {
+  cycleAdjustments.forEach(item => {
     Object.entries(item.memberDeltasPaise || {}).forEach(([id, value]) => { balances[id] = (balances[id] || 0) + Math.round(Number(value) || 0); });
   });
   const seen = new Set<string>();
@@ -1953,7 +1959,12 @@ const [expenses, setExpenses] = useState<Expense[]>([]);
                 const amount = toPaise(item.amountPaise); total += amount;
                 memberIds.add(item.paidByMemberId);
                 Object.keys(item.splitsPaise || {}).forEach((id) => memberIds.add(id));
-                if (!item.isLateEntry) {
+                const representedByAdjustment = currentAdjustments.some(adjustment =>
+                  adjustment.sourceExpenseId === item.id &&
+                  (adjustment.type === "LATE_EXPENSE" || adjustment.type === "EXPENSE_REVERSAL"));
+                if (!representedByAdjustment) {
+                  // If a late-entry adjustment is missing, retain the expense in paid/share
+                  // rather than silently dropping it from the member ledger.
                   paid[item.paidByMemberId] = (paid[item.paidByMemberId] || 0) + amount;
                   Object.entries(item.splitsPaise || {}).forEach(([id, value]) => { share[id] = (share[id] || 0) + toPaise(value); });
                 }
