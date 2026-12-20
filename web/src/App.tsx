@@ -289,7 +289,7 @@ function exportGroupReport(format: "excel" | "pdf", groupName: string, cycle: st
       ["Late expenses posted this month (INR)", amount(items.filter(item => item.isLateEntry).reduce((sum,item)=>sum+(Number(item.amountPaise)||0),0))],
       ["Total posted expenses (INR)", amount(items.reduce((sum,item)=>sum+(Number(item.amountPaise)||0),0))],
       ["Transactions", items.length], ["Confirmed settlements paid (INR)", amount(confirmedSettlements.reduce((sum,item)=>sum+(Number(item.actualPaidPaise)||0),0))],
-      ["FINAL SETTLEMENT DUE AFTER LATE EXPENSES AND CONFIRMED SETTLEMENTS (INR)", amount(finalSettlementTotal)],
+      [lateExpenseIssues.length ? "INDICATIVE FINAL SETTLEMENT — NOT VERIFIED (INR)" : "FINAL SETTLEMENT DUE AFTER LATE EXPENSES AND CONFIRMED SETTLEMENTS (INR)", amount(finalSettlementTotal)],
       ["Final settlement is calculated from closing balances after opening carry-forward, regular expenses, late-entry adjustments, other adjustments and confirmed settlements."],
       ["Late-expense reconciliation", lateExpenseIssues.length ? "REVIEW REQUIRED — " + lateExpenseIssues.join(", ") : "All late expenses reconciled"],
     ]);
@@ -521,7 +521,9 @@ function exportGroupReport(format: "excel" | "pdf", groupName: string, cycle: st
     const settledTotal = confirmedSettlements.reduce((sum,item)=>sum+(Number(item.actualPaidPaise)||0),0);
     write("Total posted expenses: INR " + amount(postedTotal) + "    Late expenses: INR " + amount(lateTotal) + "    Confirmed settlements: INR " + amount(settledTotal), 9, true);
     const finalSettlementTotal = members.filter(member => member.balance < 0).reduce((sum, member) => sum + Math.abs(Math.round(Number(member.balance) || 0)), 0);
-    write("FINAL SETTLEMENT DUE (after late expenses and confirmed settlements): INR " + amount(finalSettlementTotal), 12, true);
+    write((lateExpenseIssues.length ? "INDICATIVE FINAL SETTLEMENT — NOT VERIFIED" : "FINAL SETTLEMENT DUE") + " (after late expenses and confirmed settlements): INR " + amount(finalSettlementTotal), 12, true);
+    if (lateExpenseIssues.length) write("WARNING: Missing or mismatched late-expense ledger adjustments: " + lateExpenseIssues.join(", ") + ". Reconcile these before relying on the settlement figure.", 8, true);
+    else write("Late-expense reconciliation: all posted late expenses match their ledger adjustments.", 8);
     write("This is the remaining amount to be paid now. It is calculated from closing member balances and already includes late-entry adjustments and confirmed settlements.", 8);
     section("Member balances — positive = owed to member; negative = member owes", ["Member","Opening","Paid","Share","Settlements paid","Settlements received","Adjustments","Closing","Position"],
       members.map(m => { const row = m as typeof m & { opening?:number; settlementsPaid?:number; settlementsReceived?:number; adjustment?:number }; return [m.name,amount(row.opening||0),amount(m.paid),amount(m.share),amount(row.settlementsPaid||0),amount(row.settlementsReceived||0),amount(row.adjustment||0),amount(m.balance),m.balance>0?"Owed":m.balance<0?"Owes":"Settled"]; }));
@@ -829,6 +831,10 @@ const [expenses, setExpenses] = useState<Expense[]>([]);
       const auditRef = doc(collection(db, "groups", selectedGroup.id, "audit_logs"));
       const adjustmentRef = doc(collection(db, "groups", selectedGroup.id, "adjustments"));
       const adjustmentAuditRef = doc(collection(db, "groups", selectedGroup.id, "audit_logs"));
+      const reversalAdjustmentRef = doc(collection(db, "groups", selectedGroup.id, "adjustments"));
+      const replacementAdjustmentRef = doc(collection(db, "groups", selectedGroup.id, "adjustments"));
+      const reversalAuditRef = doc(collection(db, "groups", selectedGroup.id, "audit_logs"));
+      const replacementAuditRef = doc(collection(db, "groups", selectedGroup.id, "audit_logs"));
       const messageRef = doc(collection(db, "groups", selectedGroup.id, "messages"));
       await runTransaction(db, async (transaction) => {
         const [groupSnapshot, existingSettlement] = await Promise.all([
@@ -1388,45 +1394,67 @@ const [expenses, setExpenses] = useState<Expense[]>([]);
           expenseDateMillis: String(input.expenseDateMillis),
         };
         tx.set(expenseRef, payload, { merge: Boolean(editingExpense) });
-        if (isLateEntry && !editingExpense) {
-          const memberDeltas: Record<string, number> = { [input.paidByMemberId]: input.amountPaise };
-          Object.entries(input.splitsPaise).forEach(([memberId, share]) => {
-            memberDeltas[memberId] = (memberDeltas[memberId] || 0) - share;
+        const makeExpenseDeltas = (amount: number, payer: string, splits: Record<string, number | string>) => {
+          const deltas: Record<string, number> = { [payer]: amount };
+          Object.entries(splits).forEach(([memberId, share]) => {
+            deltas[memberId] = (deltas[memberId] || 0) - Math.round(Number(share) || 0);
           });
-          tx.set(adjustmentRef, {
+          return deltas;
+        };
+        const writeAdjustment = (ref: ReturnType<typeof doc>, audit: ReturnType<typeof doc>, type: "LATE_EXPENSE" | "EXPENSE_REVERSAL",
+          amount: number, originalMonth: string, deltas: Record<string, number>, reason: string) => {
+          tx.set(ref, {
             groupId: selectedGroup.id,
             cycleId: group.activeCycleId,
-            originalCycleId: dateCycle,
-            type: "LATE_EXPENSE",
+            originalCycleId: originalMonth,
+            type,
             sourceExpenseId: expenseRef.id,
-            amountPaise: input.amountPaise,
-            memberDeltasPaise: memberDeltas,
-            idempotencyKey: "late-expense:" + expenseRef.id,
-            reason: "Expense dated " + dateCycle + " entered after settlement",
+            amountPaise: amount,
+            memberDeltasPaise: deltas,
+            idempotencyKey: type.toLowerCase() + ":" + expenseRef.id + ":" + ref.id,
+            reason,
             createdBy: user.uid,
             memberUids: group.memberUids || [],
             createdAt: serverTimestamp(),
           });
-          tx.set(adjustmentAuditRef, {
+          tx.set(audit, {
             groupId: selectedGroup.id,
             cycleId: group.activeCycleId,
             actionType: "EXPENSE_CREATED",
-            targetId: adjustmentRef.id,
-            targetLabel: ("Late expense adjustment: " + input.title).slice(0, 160),
+            targetId: ref.id,
+            targetLabel: (type === "LATE_EXPENSE" ? "Late expense adjustment: " : "Late expense reversal: ") + input.title,
             actorId: user.uid,
             actorName,
-            reason: "Late entry from " + dateCycle + "; posted to " + group.activeCycleId,
+            reason,
             beforeState: {},
             afterState: {
               sourceExpenseId: expenseRef.id,
-              originalCycleId: dateCycle,
+              originalCycleId: originalMonth,
               postedCycleId: group.activeCycleId,
-              amountPaise: String(input.amountPaise),
-              memberDeltasPaise: Object.entries(memberDeltas).map(([id, value]) => id + ":" + value).join(", "),
+              amountPaise: String(amount),
+              memberDeltasPaise: Object.entries(deltas).map(([id, value]) => id + ":" + value).join(", "),
             },
             memberUids: group.memberUids || [],
             timestamp: serverTimestamp(),
           });
+        };
+        if (editingExpense?.isLateEntry) {
+          const oldDeltas = makeExpenseDeltas(
+            editingExpense.amountPaise,
+            editingExpense.paidByMemberId,
+            editingExpense.splitsPaise || {},
+          );
+          writeAdjustment(reversalAdjustmentRef, reversalAuditRef, "EXPENSE_REVERSAL",
+            -editingExpense.amountPaise, editingExpense.originalCycleId || editingExpense.cycleId,
+            Object.fromEntries(Object.entries(oldDeltas).map(([id, value]) => [id, -value])),
+            "Reverse previous late-expense values after correction");
+        }
+        if (isLateEntry) {
+          const memberDeltas = makeExpenseDeltas(input.amountPaise, input.paidByMemberId, input.splitsPaise);
+          writeAdjustment(editingExpense ? replacementAdjustmentRef : adjustmentRef,
+            editingExpense ? replacementAuditRef : adjustmentAuditRef, "LATE_EXPENSE",
+            input.amountPaise, editingExpense?.originalCycleId || dateCycle, memberDeltas,
+            "Expense dated " + (editingExpense?.originalCycleId || dateCycle) + " entered or corrected after settlement");
         }
         tx.update(groupRef, { memberBalancesPaise: balances, updatedAt: serverTimestamp() });
         tx.set(auditRef, {
