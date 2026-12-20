@@ -1321,8 +1321,8 @@ const [expenses, setExpenses] = useState<Expense[]>([]);
   }, [selectedGroup?.id]);
 
   const reminders = useMemo(
-    () => user ? remindersFor(groups, user.uid, user.email || "") : [],
-    [groups, user],
+    () => user ? remindersFor(groups.map(group => ({ ...group, memberBalancesPaise: groupLedgerBalances[group.id] || group.memberBalancesPaise })), user.uid, user.email || "") : [],
+    [groups, groupLedgerBalances, user],
   );
   const totalReceivable = reminders.filter((item) => item.receive).reduce((sum, item) => sum + item.amountPaise, 0);
   const totalPayable = reminders.filter((item) => !item.receive).reduce((sum, item) => sum + item.amountPaise, 0);
