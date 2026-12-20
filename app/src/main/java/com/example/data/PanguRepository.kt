@@ -1203,10 +1203,17 @@ class PanguRepository(
             require(newSplitsPaise.values.sum() == newAmountPaise) { "Split shares must equal total amount." }
 
             val auditRef = groupRef.collection("audit_logs").document()
+            val replacementExpenseRef = groupRef.collection("expenses").document()
             val reversalAdjustmentRef = groupRef.collection("adjustments").document()
             val replacementAdjustmentRef = groupRef.collection("adjustments").document()
             val adjustmentMessageRef = groupRef.collection("messages").document()
             val expenseMessageRef = groupRef.collection("messages").document()
+            val existingReversal = groupRef.collection("adjustments")
+                .whereEqualTo("sourceExpenseId", expenseId)
+                .get()
+                .await()
+                .toObjects(PanguLedgerAdjustment::class.java)
+                .any { it.type == "EXPENSE_REVERSAL" }
 
             trackWrite("TX_CORRECT_EXPENSE", expenseRef.path, cleanTitle) {
                 db.runTransaction { tx ->
@@ -1215,14 +1222,21 @@ class PanguRepository(
                     val existingExpense = tx.get(expenseRef).toObject(PanguExpense::class.java)
                         ?: throw IllegalStateException("Expense not found")
                 require(!existingExpense.deleted) { "Cannot correct a deleted expense." }
+                val isFromClosedCycle = existingExpense.cycleId in group.closedCycles
                 require(
                     existingExpense.cycleId == group.activeCycleId ||
-                        existingExpense.cycleId in group.closedCycles ||
+                        isFromClosedCycle ||
                         existingExpense.isLateEntry
                 ) { "Expense is not part of an open or settled accounting cycle." }
-                val needsLateAdjustment = existingExpense.isLateEntry || existingExpense.cycleId in group.closedCycles
+                require(!(isFromClosedCycle && existingReversal)) {
+                    "This closed-month expense already has a reversal adjustment in the active cycle. Edit the replacement late-entry expense instead."
+                }
+                val needsLateAdjustment = existingExpense.isLateEntry || isFromClosedCycle
                 val originalCycleId = existingExpense.originalCycleId.ifBlank { existingExpense.cycleId }
                 val postedCycleId = if (needsLateAdjustment) group.activeCycleId else existingExpense.cycleId
+                val expenseDateMillis = existingExpense.expenseDateMillis
+                    ?: existingExpense.createdAt?.toDate()?.time
+                    ?: System.currentTimeMillis()
 
                 val memberNames = group.memberNamesMap()
                 val updatedBalances = group.parsedMemberBalances().toMutableMap()
@@ -1259,26 +1273,54 @@ class PanguRepository(
                     "splitType" to newSplitType
                 )
 
-                tx.update(
-                    expenseRef,
-                    mapOf(
-                        "cycleId" to postedCycleId,
-                        "originalCycleId" to originalCycleId,
-                        "expenseDateMillis" to (existingExpense.expenseDateMillis
-                            ?: existingExpense.createdAt?.toDate()?.time
-                            ?: System.currentTimeMillis()),
-                        "isLateEntry" to needsLateAdjustment,
-                        "title" to cleanTitle,
-                        "category" to newCategory.take(40),
-                        "amountPaise" to newAmountPaise,
-                        "paidByMemberId" to newPaidByMemberId,
-                        "splitType" to newSplitType,
-                        "splitsPaise" to newSplitsPaise,
-                        "notes" to newNotes.trim().take(300),
-                        "updatedBy" to uid,
-                        "updatedAt" to FieldValue.serverTimestamp()
+                val targetExpenseId = if (isFromClosedCycle) replacementExpenseRef.id else expenseId
+                if (isFromClosedCycle) {
+                    // Keep the closed-cycle expense document completely immutable so historical
+                    // cycle totals and carry-forward balances never drift. Post the replacement
+                    // late-entry expense in the active cycle alongside reversal + replacement adjustments.
+                    tx.set(
+                        replacementExpenseRef,
+                        mapOf(
+                            "groupId" to groupId,
+                            "cycleId" to postedCycleId,
+                            "originalCycleId" to originalCycleId,
+                            "expenseDateMillis" to expenseDateMillis,
+                            "isLateEntry" to true,
+                            "title" to cleanTitle,
+                            "category" to newCategory.take(40),
+                            "amountPaise" to newAmountPaise,
+                            "paidByMemberId" to newPaidByMemberId,
+                            "splitType" to newSplitType,
+                            "splitsPaise" to newSplitsPaise,
+                            "notes" to newNotes.trim().take(300),
+                            "deleted" to false,
+                            "createdBy" to uid,
+                            "updatedBy" to uid,
+                            "memberUids" to group.memberUids,
+                            "createdAt" to FieldValue.serverTimestamp(),
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
                     )
-                )
+                } else {
+                    tx.update(
+                        expenseRef,
+                        mapOf(
+                            "cycleId" to postedCycleId,
+                            "originalCycleId" to originalCycleId,
+                            "expenseDateMillis" to expenseDateMillis,
+                            "isLateEntry" to needsLateAdjustment,
+                            "title" to cleanTitle,
+                            "category" to newCategory.take(40),
+                            "amountPaise" to newAmountPaise,
+                            "paidByMemberId" to newPaidByMemberId,
+                            "splitType" to newSplitType,
+                            "splitsPaise" to newSplitsPaise,
+                            "notes" to newNotes.trim().take(300),
+                            "updatedBy" to uid,
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    )
+                }
                 if (needsLateAdjustment) {
                     val oldDeltas = expenseMemberDeltas(
                         existingExpense.amountPaise,
@@ -1299,7 +1341,7 @@ class PanguRepository(
                         "amountPaise" to -existingExpense.amountPaise,
                         "memberDeltasPaise" to oldDeltas.mapValues { -it.value },
                         "idempotencyKey" to "late-expense-reversal:$expenseId:${auditRef.id}",
-                        "reason" to "Reverse previous late-expense values: $cleanReason",
+                        "reason" to "Reverse previous expense values from ${MonthlyRolloverManager.formatCycleLabel(originalCycleId)}: $cleanReason",
                         "createdBy" to uid,
                         "memberUids" to group.memberUids,
                         "createdAt" to FieldValue.serverTimestamp()
@@ -1309,11 +1351,11 @@ class PanguRepository(
                         "cycleId" to postedCycleId,
                         "originalCycleId" to originalCycleId,
                         "type" to "LATE_EXPENSE",
-                        "sourceExpenseId" to expenseId,
+                        "sourceExpenseId" to targetExpenseId,
                         "amountPaise" to newAmountPaise,
                         "memberDeltasPaise" to newDeltas,
-                        "idempotencyKey" to "late-expense-revision:$expenseId:${auditRef.id}",
-                        "reason" to "Replacement values after late-expense correction: $cleanReason",
+                        "idempotencyKey" to "late-expense-revision:$targetExpenseId:${auditRef.id}",
+                        "reason" to "Replacement values after correction: $cleanReason",
                         "createdBy" to uid,
                         "memberUids" to group.memberUids,
                         "createdAt" to FieldValue.serverTimestamp()
@@ -1324,9 +1366,10 @@ class PanguRepository(
                         "type" to "LATE_EXPENSE_ADJUSTMENT",
                         "senderId" to uid,
                         "senderName" to actorName,
-                        "body" to "Late expense \"${existingExpense.title}\" was corrected. The original ledger entry was reversed and a replacement adjustment was posted.",
+                        "body" to "Expense \"${existingExpense.title}\" from ${MonthlyRolloverManager.formatCycleLabel(originalCycleId)} was corrected (${PaiseFormatter.formatInr(existingExpense.amountPaise)} → ${PaiseFormatter.formatInr(newAmountPaise)}). Prior month remains unchanged; reversal & replacement posted to ${MonthlyRolloverManager.formatCycleLabel(postedCycleId)}.",
                         "metadata" to mapOf(
-                            "expenseId" to expenseId,
+                            "expenseId" to targetExpenseId,
+                            "originalExpenseId" to expenseId,
                             "reversalAdjustmentId" to reversalAdjustmentRef.id,
                             "replacementAdjustmentId" to replacementAdjustmentRef.id,
                             "originalCycleId" to originalCycleId
@@ -1349,7 +1392,7 @@ class PanguRepository(
                         groupId = groupId,
                         cycleId = postedCycleId,
                         actionType = AuditActionType.EXPENSE_CORRECTED,
-                        targetId = expenseId,
+                        targetId = targetExpenseId,
                         targetLabel = cleanTitle,
                         actorId = uid,
                         actorName = actorName,
@@ -1359,7 +1402,7 @@ class PanguRepository(
                         memberUids = group.memberUids
                     )
                 )
-                if (!existingExpense.isLateEntry) {
+                if (!needsLateAdjustment) {
                     tx.set(expenseMessageRef, mapOf(
                         "groupId" to groupId,
                         "cycleId" to postedCycleId,
@@ -1397,6 +1440,12 @@ class PanguRepository(
             val auditRef = groupRef.collection("audit_logs").document()
             val reversalAdjustmentRef = groupRef.collection("adjustments").document()
             val adjustmentMessageRef = groupRef.collection("messages").document()
+            val alreadyReversed = groupRef.collection("adjustments")
+                .whereEqualTo("sourceExpenseId", expenseId)
+                .get()
+                .await()
+                .toObjects(PanguLedgerAdjustment::class.java)
+                .any { it.type == "EXPENSE_REVERSAL" }
 
             trackWrite("TX_DELETE_EXPENSE", expenseRef.path, cleanReason) {
                 db.runTransaction { tx ->
@@ -1405,12 +1454,16 @@ class PanguRepository(
                     val existingExpense = tx.get(expenseRef).toObject(PanguExpense::class.java)
                         ?: throw IllegalStateException("Expense not found")
                 if (existingExpense.deleted) return@runTransaction
+                val isFromClosedCycle = existingExpense.cycleId in group.closedCycles
                 require(
                     existingExpense.cycleId == group.activeCycleId ||
-                        existingExpense.cycleId in group.closedCycles ||
+                        isFromClosedCycle ||
                         existingExpense.isLateEntry
                 ) { "Expense is not part of an open or settled accounting cycle." }
-                val needsLateAdjustment = existingExpense.isLateEntry || existingExpense.cycleId in group.closedCycles
+                require(!(isFromClosedCycle && alreadyReversed)) {
+                    "This closed-month expense has already been reversed in the active cycle."
+                }
+                val needsLateAdjustment = existingExpense.isLateEntry || isFromClosedCycle
                 val originalCycleId = existingExpense.originalCycleId.ifBlank { existingExpense.cycleId }
                 val postedCycleId = if (needsLateAdjustment) group.activeCycleId else existingExpense.cycleId
 
@@ -1440,7 +1493,7 @@ class PanguRepository(
                         "amountPaise" to -existingExpense.amountPaise,
                         "memberDeltasPaise" to oldDeltas.mapValues { -it.value },
                         "idempotencyKey" to "late-expense-delete:$expenseId:${auditRef.id}",
-                        "reason" to "Reverse deleted late expense: $cleanReason",
+                        "reason" to "Reverse deleted expense from ${MonthlyRolloverManager.formatCycleLabel(originalCycleId)}: $cleanReason",
                         "createdBy" to uid,
                         "memberUids" to group.memberUids,
                         "createdAt" to FieldValue.serverTimestamp()
@@ -1451,7 +1504,7 @@ class PanguRepository(
                         "type" to "LATE_EXPENSE_ADJUSTMENT",
                         "senderId" to uid,
                         "senderName" to actorName,
-                        "body" to "Late expense \"${existingExpense.title}\" was deleted. A separate reversal adjustment was posted; prior settlement remains unchanged.",
+                        "body" to "Expense \"${existingExpense.title}\" (${PaiseFormatter.formatInr(existingExpense.amountPaise)}) from ${MonthlyRolloverManager.formatCycleLabel(originalCycleId)} was reversed in ${MonthlyRolloverManager.formatCycleLabel(postedCycleId)}. Prior month remains unchanged.",
                         "metadata" to mapOf(
                             "expenseId" to expenseId,
                             "reversalAdjustmentId" to reversalAdjustmentRef.id,
@@ -1474,20 +1527,24 @@ class PanguRepository(
                     ))
                 }
 
-                tx.update(
-                    expenseRef,
-                    mapOf(
-                        "cycleId" to postedCycleId,
-                        "originalCycleId" to originalCycleId,
-                        "expenseDateMillis" to (existingExpense.expenseDateMillis
-                            ?: existingExpense.createdAt?.toDate()?.time
-                            ?: System.currentTimeMillis()),
-                        "isLateEntry" to needsLateAdjustment,
-                        "deleted" to true,
-                        "updatedBy" to uid,
-                        "updatedAt" to FieldValue.serverTimestamp()
+                // Never mutate or soft-delete an expense belonging to a closed cycle;
+                // historical closed-month reports and carry-forward balances must remain immutable.
+                if (!isFromClosedCycle) {
+                    tx.update(
+                        expenseRef,
+                        mapOf(
+                            "cycleId" to postedCycleId,
+                            "originalCycleId" to originalCycleId,
+                            "expenseDateMillis" to (existingExpense.expenseDateMillis
+                                ?: existingExpense.createdAt?.toDate()?.time
+                                ?: System.currentTimeMillis()),
+                            "isLateEntry" to needsLateAdjustment,
+                            "deleted" to true,
+                            "updatedBy" to uid,
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
                     )
-                )
+                }
                 tx.update(
                     groupRef,
                     mapOf(
@@ -1674,14 +1731,15 @@ class PanguRepository(
                 require(finalPaid > 0L) { "Confirmed amount must be positive." }
                 val variance = SettlementEngine.computeSettlementVariance(settlement.expectedAmountPaise, finalPaid)
 
-                val updatedBalances = group.parsedMemberBalances().toMutableMap()
-                if (settlement.cycleId == group.activeCycleId) {
-                    updatedBalances[settlement.fromMemberId] =
-                        (updatedBalances[settlement.fromMemberId] ?: 0L) + finalPaid
-                    updatedBalances[settlement.toMemberId] =
-                        (updatedBalances[settlement.toMemberId] ?: 0L) - finalPaid
-                    check(updatedBalances.values.sum() == 0L) { "Zero-sum invariant failed during settlement confirmation." }
+                require(settlement.cycleId == group.activeCycleId && settlement.cycleId !in group.closedCycles) {
+                    "This pending settlement is from a closed month (${MonthlyRolloverManager.formatCycleLabel(settlement.cycleId)}). Cancel it and record/confirm the payment in ${MonthlyRolloverManager.formatCycleLabel(group.activeCycleId)} to keep carry-forward balances accurate."
                 }
+                val updatedBalances = group.parsedMemberBalances().toMutableMap()
+                updatedBalances[settlement.fromMemberId] =
+                    (updatedBalances[settlement.fromMemberId] ?: 0L) + finalPaid
+                updatedBalances[settlement.toMemberId] =
+                    (updatedBalances[settlement.toMemberId] ?: 0L) - finalPaid
+                check(updatedBalances.values.sum() == 0L) { "Zero-sum invariant failed during settlement confirmation." }
 
                 val updatedProcessed = (group.processedTransactions + settlement.upiTxnId).distinct()
                 val memberNames = group.memberNamesMap()
@@ -1977,6 +2035,17 @@ class PanguRepository(
             val auditRef = groupRef.collection("audit_logs").document()
             val msgRef = groupRef.collection("messages").document()
 
+            val freshExpenses = groupRef.collection("expenses").get().await()
+                .toObjects(PanguExpense::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+            val freshSettlements = groupRef.collection("settlements").get().await()
+                .toObjects(PanguSettlement::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+            val freshAdjustments = groupRef.collection("adjustments").get().await()
+                .toObjects(PanguLedgerAdjustment::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+
+            val ledgerExpenses = freshExpenses.map { it.toLedgerEntry() }
+            val ledgerSettlements = freshSettlements.map { it.toLedgerEntry() }
+            val ledgerAdjustments = freshAdjustments.map { it.toLedgerEntry() }
+
             val computedSummary = trackWrite("TX_MONTHLY_ROLLOVER", groupRef.path, cycleId) {
                 db.runTransaction { tx ->
                     val group = tx.get(groupRef).toObject(PanguGroup::class.java)
@@ -1993,9 +2062,18 @@ class PanguRepository(
                     cycleId = cycleId,
                     memberIds = memberIds,
                     openingBalancesPaise = openingBalances,
-                    expenses = expenses.map { it.toLedgerEntry() },
-                    settlements = settlements.map { it.toLedgerEntry() },
-                    adjustments = adjustments.map { it.toLedgerEntry() }
+                    expenses = ledgerExpenses,
+                    settlements = ledgerSettlements,
+                    adjustments = ledgerAdjustments
+                )
+
+                val nextSummary = MonthlyRolloverManager.computeCycleSummary(
+                    cycleId = summary.nextCycleId,
+                    memberIds = memberIds,
+                    openingBalancesPaise = summary.carryForwardBalancesPaise,
+                    expenses = ledgerExpenses,
+                    settlements = ledgerSettlements,
+                    adjustments = ledgerAdjustments
                 )
 
                 val memberNames = group.memberNamesMap()
@@ -2010,6 +2088,8 @@ class PanguRepository(
                 val beforeState = buildMap {
                     put("activeCycleId", cycleId)
                     put("openingSum", PaiseFormatter.formatInr(summary.openingZeroSumPaise))
+                    put("regularSpend", PaiseFormatter.formatInr(summary.regularSpendPaise))
+                    put("lateSpend", PaiseFormatter.formatInr(summary.lateSpendPaise))
                     put("totalSpend", PaiseFormatter.formatInr(summary.totalSpendPaise))
                 }
                 val afterState = buildMap {
@@ -2028,7 +2108,7 @@ class PanguRepository(
                         "activeCycleId" to summary.nextCycleId,
                         "closedCycles" to updatedClosedCycles,
                         "openingBalancesByCycle" to updatedOpeningsByCycle,
-                        "memberBalancesPaise" to summary.closingBalancesPaise,
+                        "memberBalancesPaise" to nextSummary.closingBalancesPaise,
                         "updatedAt" to FieldValue.serverTimestamp()
                     )
                 )

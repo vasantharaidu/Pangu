@@ -547,7 +547,7 @@ fun GroupDetailScreen(
             ?: GroupMember(nudgeDebt.toMemberId, nudgeDebt.toMemberId)
         val breakdown = detail.cycleSummary.breakdowns[debtor.memberId]
         val carriedForward = breakdown?.openingPaise ?: 0L
-        val currentMonthDelta = (breakdown?.closingPaise ?: -nudgeDebt.amountPaise) - carriedForward
+        val currentMonthDelta = (breakdown?.closingPaise ?: 0L) - carriedForward
 
         WhatsAppPreviewDialog(
             groupName = detail.group.name,
@@ -567,6 +567,7 @@ fun GroupDetailScreen(
     if (showCloseMonthDialog) {
         val memberNames = detail.group.memberNamesMap()
         val previewText = MonthlyRolloverManager.buildCarryForwardSummaryBody(detail.cycleSummary, memberNames)
+        val pendingCount = detail.cycleSettlements.count { it.parsedStatus() == SettlementStatus.PENDING_CONFIRMATION }
         AlertDialog(
             onDismissRequest = { showCloseMonthDialog = false },
             title = { Text("Close Month & Carry Forward") },
@@ -576,6 +577,20 @@ fun GroupDetailScreen(
                         text = "Atomically closes ${MonthlyRolloverManager.formatCycleLabel(detail.group.activeCycleId)} and writes non-zero closing balances as opening balances in ${MonthlyRolloverManager.formatCycleLabel(detail.cycleSummary.nextCycleId)}.",
                         style = MaterialTheme.typography.bodyMedium
                     )
+                    if (pendingCount > 0) {
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = PanguWarningAmberContainer,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(
+                                text = "$pendingCount pending settlement(s) (${PaiseFormatter.formatInr(detail.cycleSummary.totalPendingSettlementsPaise)}) are excluded from the closing carry-forward. Confirm or cancel them before closing, or re-record them after rollover.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = PanguWarningAmber,
+                                modifier = Modifier.padding(10.dp)
+                            )
+                        }
+                    }
                     Surface(
                         shape = RoundedCornerShape(12.dp),
                         color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
@@ -749,9 +764,7 @@ private fun GroupOverviewTab(
     val pendingSettlements = detail.cycleSettlements.filter { it.parsedStatus() == SettlementStatus.PENDING_CONFIRMATION }
     val confirmedSettlements = detail.cycleSettlements.filter { it.parsedStatus() == SettlementStatus.CONFIRMED }
 
-    val outstandingDebts = remember(detail.group.memberBalancesPaise) {
-        SettlementEngine.simplifyDebts(detail.group.parsedMemberBalances())
-    }
+    val outstandingDebts = detail.simplifiedDebts
     val unsettledMemberCount = outstandingDebts
         .flatMap { listOf(it.fromMemberId, it.toMemberId) }
         .distinct()
@@ -811,9 +824,9 @@ private fun GroupOverviewTab(
                         horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
-                            Text("Month Spend", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text("Current Month", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             PanguAmountText(
-                                text = PaiseFormatter.formatInr(detail.cycleSummary.totalSpendPaise),
+                                text = PaiseFormatter.formatInr(detail.cycleSummary.regularSpendPaise),
                                 style = MaterialTheme.typography.titleMedium,
                                 fontWeight = FontWeight.Bold
                             )
@@ -825,6 +838,66 @@ private fun GroupOverviewTab(
                                 style = MaterialTheme.typography.titleMedium,
                                 color = PanguCreditGreen,
                                 fontWeight = FontWeight.Bold
+                            )
+                        }
+                    }
+
+                    if (detail.cycleSummary.lateSpendPaise > 0L) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text("Late Entries (Prior Months)", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                PanguAmountText(
+                                    text = PaiseFormatter.formatInr(detail.cycleSummary.lateSpendPaise),
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = PanguWarningAmber,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            }
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text("Total Posted", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                PanguAmountText(
+                                    text = PaiseFormatter.formatInr(detail.cycleSummary.totalSpendPaise),
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            }
+                        }
+                    }
+
+                    val hasCarryForward = detail.cycleSummary.openingBalancesPaise.values.any { it != 0L }
+                    if (hasCarryForward) {
+                        Text(
+                            text = "Includes opening carry-forward from ${MonthlyRolloverManager.formatCycleLabel(MonthlyRolloverManager.previousCycleId(detail.viewingCycleId))}.",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                    }
+                    if (detail.cycleSummary.totalPendingSettlementsPaise > 0L) {
+                        Text(
+                            text = "Pending settlements (excluded from balances): ${PaiseFormatter.formatInr(detail.cycleSummary.totalPendingSettlementsPaise)}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = PanguWarningAmber
+                        )
+                    }
+                    if (detail.hasCarryForwardDrift || detail.hasBalanceMismatch) {
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = PanguWarningAmberContainer,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(
+                                text = when {
+                                    detail.hasCarryForwardDrift ->
+                                        "Carry-forward check: stored opening balance differs from prior closed month(s) due to an earlier out-of-band edit. Review the Audit Log and Carry-Forward tab in exports."
+                                    else ->
+                                        "Balance check: group summary snapshot differs from this cycle's double-entry ledger. Figures shown here use the verified ledger breakdown."
+                                },
+                                style = MaterialTheme.typography.labelSmall,
+                                color = PanguWarningAmber,
+                                modifier = Modifier.padding(10.dp)
                             )
                         }
                     }
@@ -1102,10 +1175,13 @@ private fun GroupOverviewTab(
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
                             Text(expense.title, style = MaterialTheme.typography.titleSmall)
+                            val lateBadge = if (expense.isLateEntry) {
+                                " • Late (${MonthlyRolloverManager.formatCycleLabel(expense.originalCycleId.ifBlank { expense.cycleId })})"
+                            } else ""
                             Text(
-                                text = "${expense.category} • Paid by $payerName • ${expense.splitType}",
+                                text = "${expense.category} • Paid by $payerName • ${expense.splitType}$lateBadge",
                                 style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                color = if (expense.isLateEntry) PanguWarningAmber else MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
                         PanguAmountText(
@@ -1141,12 +1217,15 @@ private fun GroupOverviewTab(
 private fun buildGroupCycleEmailReport(detail: GroupDetailState): String {
     val memberNames = detail.group.parsedMembers().associate { it.memberId to it.name }
     fun memberName(id: String): String = memberNames[id] ?: id
-    fun money(value: Long): String = PaiseFormatter.formatInr(value, showPlusSign = value < 0L)
+    fun money(value: Long): String = PaiseFormatter.formatInr(value, showPlusSign = false)
+    fun signedMoney(value: Long): String = PaiseFormatter.formatInr(value, showPlusSign = true)
     fun dateLabel(expense: PanguExpense): String {
         val millis = expense.expenseDateMillis ?: expense.createdAt?.toDate()?.time
         return if (millis == null) "Date not recorded" else
             java.text.SimpleDateFormat("dd MMM yyyy", java.util.Locale.getDefault()).format(java.util.Date(millis))
     }
+
+    val lateExpenseDeltas = PanguReportExporter.lateExpenseMemberDeltas(detail)
 
     return buildString {
         appendLine("PANGU (பங்கு) — GROUP EXPENSE REPORT")
@@ -1157,10 +1236,11 @@ private fun buildGroupCycleEmailReport(detail: GroupDetailState): String {
         val postedExpenses = PanguReportExporter.postedExpenseTotalPaise(detail.cycleExpenses)
         val lateExpensesTotal = PanguReportExporter.lateExpenseTotalPaise(detail.cycleExpenses)
         appendLine("GROUP SUMMARY")
-        appendLine("Regular expenses: ${money(postedExpenses - lateExpensesTotal)}")
+        appendLine("Current-month expenses: ${money(postedExpenses - lateExpensesTotal)}")
         appendLine("Late expenses posted this month: ${money(lateExpensesTotal)}")
         appendLine("Total posted expenses: ${money(postedExpenses)}")
         appendLine("Confirmed settlements: ${money(detail.cycleSummary.totalConfirmedSettlementsPaise)}")
+        appendLine("Pending settlements (excluded from balances): ${money(detail.cycleSummary.totalPendingSettlementsPaise)}")
         appendLine()
         appendLine("EXPENSE DETAILS")
         val expenses = detail.cycleExpenses.filterNot { it.deleted }.sortedBy { it.expenseDateMillis ?: it.createdAt?.toDate()?.time ?: 0L }
@@ -1192,33 +1272,39 @@ private fun buildGroupCycleEmailReport(detail: GroupDetailState): String {
             if (settlement.note.isNotBlank()) appendLine("   Note: ${settlement.note}")
         }
         appendLine()
-        appendLine("MEMBER BALANCES")
+        appendLine("MEMBER BALANCES (Closing = Opening + Paid - Share + Settled Paid - Settled Received + Late Impact + Other Adjustments)")
         detail.cycleSummary.breakdowns.toList().sortedBy { memberName(it.first).lowercase() }.forEach { (memberId, breakdown) ->
+            val lateImpact = lateExpenseDeltas[memberId] ?: 0L
+            val otherAdj = breakdown.adjustmentsPaise - lateImpact
             appendLine(memberName(memberId))
-            appendLine("   Opening: ${money(breakdown.openingPaise)}")
-            appendLine("   Paid: ${money(breakdown.paidInMonthPaise)}")
-            appendLine("   Actual share: ${money(breakdown.shareInMonthPaise)}")
-            appendLine("   Closing: ${money(breakdown.closingPaise)}")
+            appendLine("   Opening: ${signedMoney(breakdown.openingPaise)}")
+            appendLine("   Paid (current month): ${money(breakdown.paidInMonthPaise)}")
+            appendLine("   Actual share (current month): ${money(breakdown.shareInMonthPaise)}")
+            appendLine("   Settlements paid: ${money(breakdown.settlementsPaidPaise)}")
+            appendLine("   Settlements received: ${money(breakdown.settlementsReceivedPaise)}")
+            appendLine("   Late expense impact: ${signedMoney(lateImpact)}")
+            appendLine("   Other adjustments: ${signedMoney(otherAdj)}")
+            appendLine("   Closing: ${signedMoney(breakdown.closingPaise)}")
         }
         appendLine()
         appendLine("MONTHLY CARRY-FORWARD")
         appendLine("Opening balances from ${MonthlyRolloverManager.formatCycleLabel(MonthlyRolloverManager.previousCycleId(detail.viewingCycleId))}:")
         detail.cycleSummary.breakdowns.values.sortedBy { memberName(it.memberId).lowercase() }.forEach { row ->
-            appendLine("   ${memberName(row.memberId)}: ${money(row.openingPaise)}")
+            appendLine("   ${memberName(row.memberId)}: ${signedMoney(row.openingPaise)}")
         }
         appendLine("Closing balances to ${MonthlyRolloverManager.formatCycleLabel(MonthlyRolloverManager.nextCycleId(detail.viewingCycleId))}:")
         detail.cycleSummary.breakdowns.values.sortedBy { memberName(it.memberId).lowercase() }.forEach { row ->
-            appendLine("   ${memberName(row.memberId)}: ${money(row.closingPaise)}")
+            appendLine("   ${memberName(row.memberId)}: ${signedMoney(row.closingPaise)}")
         }
         appendLine()
         appendLine("ADJUSTMENTS / CARRY-FORWARD")
         if (detail.cycleAdjustments.isEmpty()) appendLine("No ledger adjustments for this cycle.")
         detail.cycleAdjustments.forEachIndexed { index, adjustment ->
-            appendLine("${index + 1}. ${adjustment.type} — ${money(adjustment.amountPaise)}")
+            appendLine("${index + 1}. ${adjustment.type} — ${signedMoney(adjustment.amountPaise)}")
             appendLine("   Original cycle: ${adjustment.originalCycleId.ifBlank { "Not specified" }}")
             if (adjustment.reason.isNotBlank()) appendLine("   Reason: ${adjustment.reason}")
             adjustment.parsedMemberDeltasPaise().toList().sortedBy { memberName(it.first).lowercase() }.forEach { (memberId, delta) ->
-                appendLine("   ${memberName(memberId)}: ${money(delta)}")
+                appendLine("   ${memberName(memberId)}: ${signedMoney(delta)}")
             }
         }
         appendLine()
@@ -1314,6 +1400,9 @@ private fun GroupMembersTab(
             val opening = breakdown?.openingPaise ?: 0L
             val paid = breakdown?.paidInMonthPaise ?: 0L
             val share = breakdown?.shareInMonthPaise ?: 0L
+            val settledPaid = breakdown?.settlementsPaidPaise ?: 0L
+            val settledRecv = breakdown?.settlementsReceivedPaise ?: 0L
+            val adjustments = breakdown?.adjustmentsPaise ?: 0L
             val debtForMember = detail.simplifiedDebts.firstOrNull { it.fromMemberId == member.memberId }
 
             PanguCard(modifier = Modifier.fillMaxWidth()) {
@@ -1369,6 +1458,16 @@ private fun GroupMembersTab(
                         Text("Paid: ${PaiseFormatter.formatInr(paid)}", style = MaterialTheme.typography.labelSmall)
                         Text("Share: ${PaiseFormatter.formatInr(share)}", style = MaterialTheme.typography.labelSmall)
                     }
+                    if (settledPaid != 0L || settledRecv != 0L || adjustments != 0L) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text("S.Paid: ${PaiseFormatter.formatInr(settledPaid)}", style = MaterialTheme.typography.labelSmall)
+                            Text("S.Recv: ${PaiseFormatter.formatInr(settledRecv)}", style = MaterialTheme.typography.labelSmall)
+                            Text("Adj: ${PaiseFormatter.formatInr(adjustments, true)}", style = MaterialTheme.typography.labelSmall)
+                        }
+                    }
 
                     if (member.email.isNotBlank()) {
                         OutlinedButton(
@@ -1382,6 +1481,9 @@ private fun GroupMembersTab(
                                     appendLine("Opening balance: ${PaiseFormatter.formatInr(opening, true)}")
                                     appendLine("Paid during cycle: ${PaiseFormatter.formatInr(paid)}")
                                     appendLine("Actual expense share: ${PaiseFormatter.formatInr(share)}")
+                                    appendLine("Settlements paid: ${PaiseFormatter.formatInr(settledPaid)}")
+                                    appendLine("Settlements received: ${PaiseFormatter.formatInr(settledRecv)}")
+                                    appendLine("Adjustments / late entries: ${PaiseFormatter.formatInr(adjustments, true)}")
                                     appendLine("Closing balance: ${PaiseFormatter.formatInr(closing, true)}")
                                     appendLine()
                                     appendLine("Mobile: ${member.phone.ifBlank { "Not provided" }}")
@@ -1531,7 +1633,7 @@ private fun GroupChatTab(
                                 }
                             }
                         }
-                        "SETTLEMENT_UPDATE", "EXPENSE_UPDATE" -> {
+                        "SETTLEMENT_UPDATE", "EXPENSE_UPDATE", "LATE_EXPENSE_ADJUSTMENT", "SETTLEMENT_ADJUSTMENT" -> {
                             Surface(
                                 shape = RoundedCornerShape(12.dp),
                                 color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),

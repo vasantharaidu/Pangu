@@ -38,7 +38,10 @@ data class MonthlyCycleSummary(
     val totalConfirmedSettlementsPaise: Long,
     val totalAdjustmentsPaise: Long = 0L,
     val openingZeroSumPaise: Long,
-    val closingZeroSumPaise: Long
+    val closingZeroSumPaise: Long,
+    val regularSpendPaise: Long = totalSpendPaise,
+    val lateSpendPaise: Long = 0L,
+    val totalPendingSettlementsPaise: Long = 0L
 )
 
 /**
@@ -138,10 +141,14 @@ object MonthlyRolloverManager {
         val confirmedSettlements = settlements.filter {
             it.cycleId == cycleId && it.status == SettlementStatus.CONFIRMED
         }
+        val pendingSettlements = settlements.filter {
+            it.cycleId == cycleId && it.status == SettlementStatus.PENDING_CONFIRMATION
+        }
 
         val paidMap = mutableMapOf<String, Long>()
         val shareMap = mutableMapOf<String, Long>()
-        var totalSpend = 0L
+        var regularSpend = 0L
+        var lateSpend = 0L
 
         for (expense in cycleExpenses) {
             val splitSum = expense.splitsPaise.values.sum()
@@ -151,14 +158,17 @@ object MonthlyRolloverManager {
             allMemberIds.add(expense.paidByMemberId)
             allMemberIds.addAll(expense.splitsPaise.keys)
 
-            totalSpend += expense.amountPaise
             if (!expense.isLateEntry) {
+                regularSpend += expense.amountPaise
                 paidMap[expense.paidByMemberId] = (paidMap[expense.paidByMemberId] ?: 0L) + expense.amountPaise
                 expense.splitsPaise.forEach { (memberId, share) ->
                     shareMap[memberId] = (shareMap[memberId] ?: 0L) + share
                 }
+            } else {
+                lateSpend += expense.amountPaise
             }
         }
+        val totalSpend = regularSpend + lateSpend
 
         // Append-only corrections and late-entry effects are applied in the cycle they
         // were posted, never by rewriting a previously closed cycle.
@@ -208,6 +218,16 @@ object MonthlyRolloverManager {
             totalConfirmedSettlements += settlement.actualPaidPaise
         }
 
+        var totalPendingSettlements = 0L
+        val seenPendingTxnIds = mutableSetOf<String>()
+        for (settlement in pendingSettlements) {
+            val txnKey = settlement.upiTxnId.trim().lowercase(Locale.US)
+            if (txnKey.isNotEmpty() && !seenPendingTxnIds.add(txnKey)) {
+                continue
+            }
+            totalPendingSettlements += settlement.actualPaidPaise
+        }
+
         val breakdowns = linkedMapOf<String, MemberMonthlyBreakdown>()
         val closingBalances = linkedMapOf<String, Long>()
 
@@ -254,8 +274,48 @@ object MonthlyRolloverManager {
             totalConfirmedSettlementsPaise = totalConfirmedSettlements,
             totalAdjustmentsPaise = totalAdjustments,
             openingZeroSumPaise = openingSum,
-            closingZeroSumPaise = closingSum
+            closingZeroSumPaise = closingSum,
+            regularSpendPaise = regularSpend,
+            lateSpendPaise = lateSpend,
+            totalPendingSettlementsPaise = totalPendingSettlements
         )
+    }
+
+    /**
+     * Reconstructs expected opening balances for `targetCycleId` by chaining forward from the
+     * earliest known cycle's opening balance across all strictly earlier closed cycles.
+     * Used to detect carry-forward drift if a historical cycle was edited out-of-band.
+     */
+    fun computeExpectedOpeningBalances(
+        targetCycleId: String,
+        closedCycles: Collection<String>,
+        storedOpeningsByCycle: Map<String, Map<String, Long>>,
+        memberIds: Collection<String>,
+        expenses: List<ExpenseLedgerEntry>,
+        settlements: List<SettlementLedgerEntry>,
+        adjustments: List<LedgerAdjustmentEntry> = emptyList()
+    ): Map<String, Long> {
+        val relevantClosed = closedCycles
+            .filter { CYCLE_REGEX.matches(it) && compareCycles(it, targetCycleId) < 0 }
+            .distinct()
+            .sortedWith { a, b -> compareCycles(a, b) }
+        if (relevantClosed.isEmpty()) {
+            return storedOpeningsByCycle[targetCycleId]?.filterValues { it != 0L }.orEmpty()
+        }
+
+        var carry = storedOpeningsByCycle[relevantClosed.first()]?.filterValues { it != 0L }.orEmpty()
+        for (cycle in relevantClosed) {
+            val summary = computeCycleSummary(
+                cycleId = cycle,
+                memberIds = memberIds,
+                openingBalancesPaise = carry,
+                expenses = expenses,
+                settlements = settlements,
+                adjustments = adjustments
+            )
+            carry = summary.carryForwardBalancesPaise
+        }
+        return carry
     }
 
     /**

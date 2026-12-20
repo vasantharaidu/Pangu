@@ -59,13 +59,19 @@ fun GroupChartTab(detail: GroupDetailState) {
     val layout = LocalPanguLayout.current
     val context = LocalContext.current
     val memberNames = detail.group.memberNamesMap()
-    val categoryTotals = detail.cycleExpenses
-        .filterNot { it.deleted }
+    val activeExpenses = detail.cycleExpenses.filterNot { it.deleted }
+    val categoryTotals = activeExpenses
         .groupBy { it.category }
         .mapValues { (_, list) -> list.sumOf { it.amountPaise } }
         .entries
         .sortedByDescending { it.value }
+    val categoryLateTotals = activeExpenses
+        .filter { it.isLateEntry }
+        .groupBy { it.category }
+        .mapValues { (_, list) -> list.sumOf { it.amountPaise } }
     val totalSpend = categoryTotals.sumOf { it.value }
+    val regularSpend = detail.cycleSummary.regularSpendPaise
+    val lateSpend = detail.cycleSummary.lateSpendPaise
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -119,6 +125,13 @@ fun GroupChartTab(detail: GroupDetailState) {
                         text = "Category Spend • ${MonthlyRolloverManager.formatCycleLabel(detail.viewingCycleId)}",
                         style = MaterialTheme.typography.titleMedium
                     )
+                    if (lateSpend > 0L) {
+                        Text(
+                            text = "Current month: ${PaiseFormatter.formatInr(regularSpend)} • Late entries: ${PaiseFormatter.formatInr(lateSpend)} • Total posted: ${PaiseFormatter.formatInr(totalSpend)}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
                     if (totalSpend == 0L) {
                         Text(
                             text = "Add expenses in this cycle to visualize category splits.",
@@ -190,7 +203,7 @@ fun GroupChartTab(detail: GroupDetailState) {
                                             )
                                             Spacer(Modifier.width(8.dp))
                                             Text(
-                                                text = entry.key,
+                                                text = if ((categoryLateTotals[entry.key] ?: 0L) > 0L) "${entry.key} (incl. late)" else entry.key,
                                                 style = MaterialTheme.typography.bodySmall,
                                                 maxLines = 1
                                             )
@@ -278,6 +291,51 @@ fun GroupChartTab(detail: GroupDetailState) {
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text("Current-Month Spend", style = MaterialTheme.typography.bodySmall)
+                        PanguAmountText(
+                            text = PaiseFormatter.formatInr(regularSpend),
+                            style = MaterialTheme.typography.labelLarge
+                        )
+                    }
+                    if (lateSpend > 0L) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text("Late Entries (Prior Months)", style = MaterialTheme.typography.bodySmall)
+                            PanguAmountText(
+                                text = PaiseFormatter.formatInr(lateSpend),
+                                style = MaterialTheme.typography.labelLarge
+                            )
+                        }
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text("Confirmed Settlements", style = MaterialTheme.typography.bodySmall)
+                        PanguAmountText(
+                            text = PaiseFormatter.formatInr(detail.cycleSummary.totalConfirmedSettlementsPaise),
+                            style = MaterialTheme.typography.labelLarge,
+                            color = PanguCreditGreen
+                        )
+                    }
+                    if (detail.cycleSummary.totalPendingSettlementsPaise > 0L) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text("Pending Settlements (Excluded)", style = MaterialTheme.typography.bodySmall)
+                            PanguAmountText(
+                                text = PaiseFormatter.formatInr(detail.cycleSummary.totalPendingSettlementsPaise),
+                                style = MaterialTheme.typography.labelLarge
+                            )
+                        }
+                    }
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween

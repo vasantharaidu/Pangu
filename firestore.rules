@@ -235,7 +235,14 @@ service cloud.firestore {
     function isValidGroupMessage(data, groupId) {
       return data.groupId == groupId &&
              isCycleId(data.cycleId) &&
-             data.type in ['TEXT', 'CARRY_FORWARD', 'SETTLEMENT_UPDATE', 'EXPENSE_UPDATE'] &&
+             data.type in [
+               'TEXT',
+               'CARRY_FORWARD',
+               'SETTLEMENT_UPDATE',
+               'EXPENSE_UPDATE',
+               'LATE_EXPENSE_ADJUSTMENT',
+               'SETTLEMENT_ADJUSTMENT'
+             ] &&
              isBoundedString(data.senderId, 1, 128) &&
              isBoundedString(data.senderName, 1, 80) &&
              isBoundedString(data.body, 1, 1500) &&

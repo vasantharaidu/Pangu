@@ -412,4 +412,132 @@ class MonthlyRolloverManagerTest {
         assertTrue(body.contains("Ananya: +₹377.50 (advance credit)"))
         assertTrue(body.contains("Karthik: -₹377.50 (payable deficit)"))
     }
+
+    @Test
+    fun `separates regular current-month spend from late entries and pending settlements`() {
+        val expenses = listOf(
+            ExpenseLedgerEntry(
+                id = "e_reg",
+                cycleId = "2026-12",
+                amountPaise = 120_000L,
+                paidByMemberId = "alice",
+                splitsPaise = mapOf("alice" to 60_000L, "bob" to 60_000L),
+                isLateEntry = false
+            ),
+            ExpenseLedgerEntry(
+                id = "e_late",
+                cycleId = "2026-12",
+                amountPaise = 40_000L,
+                paidByMemberId = "bob",
+                splitsPaise = mapOf("alice" to 20_000L, "bob" to 20_000L),
+                isLateEntry = true
+            )
+        )
+        val adjustments = listOf(
+            LedgerAdjustmentEntry(
+                id = "adj_late",
+                cycleId = "2026-12",
+                originalCycleId = "2026-11",
+                type = "LATE_EXPENSE",
+                memberDeltasPaise = mapOf("bob" to 20_000L, "alice" to -20_000L),
+                idempotencyKey = "late:e_late"
+            )
+        )
+        val settlements = listOf(
+            SettlementLedgerEntry(
+                id = "s_conf",
+                cycleId = "2026-12",
+                fromMemberId = "bob",
+                toMemberId = "alice",
+                expectedAmountPaise = 40_000L,
+                actualPaidPaise = 15_000L,
+                status = SettlementStatus.CONFIRMED,
+                upiTxnId = "TXN-CONF"
+            ),
+            SettlementLedgerEntry(
+                id = "s_pend_1",
+                cycleId = "2026-12",
+                fromMemberId = "bob",
+                toMemberId = "alice",
+                expectedAmountPaise = 25_000L,
+                actualPaidPaise = 25_000L,
+                status = SettlementStatus.PENDING_CONFIRMATION,
+                upiTxnId = "TXN-PEND"
+            ),
+            SettlementLedgerEntry(
+                id = "s_pend_dup",
+                cycleId = "2026-12",
+                fromMemberId = "bob",
+                toMemberId = "alice",
+                expectedAmountPaise = 25_000L,
+                actualPaidPaise = 25_000L,
+                status = SettlementStatus.PENDING_CONFIRMATION,
+                upiTxnId = "txn-pend"
+            )
+        )
+
+        val summary = MonthlyRolloverManager.computeCycleSummary(
+            cycleId = "2026-12",
+            memberIds = listOf("alice", "bob"),
+            openingBalancesPaise = mapOf("alice" to 10_000L, "bob" to -10_000L),
+            expenses = expenses,
+            settlements = settlements,
+            adjustments = adjustments
+        )
+
+        assertEquals(120_000L, summary.regularSpendPaise)
+        assertEquals(40_000L, summary.lateSpendPaise)
+        assertEquals(160_000L, summary.totalSpendPaise)
+        assertEquals(15_000L, summary.totalConfirmedSettlementsPaise)
+        assertEquals(25_000L, summary.totalPendingSettlementsPaise)
+
+        summary.breakdowns.values.forEach { b ->
+            val recomputed = b.openingPaise + b.paidInMonthPaise - b.shareInMonthPaise +
+                b.settlementsPaidPaise - b.settlementsReceivedPaise + b.adjustmentsPaise
+            assertEquals(recomputed, b.closingPaise)
+        }
+    }
+
+    @Test
+    fun `computeExpectedOpeningBalances chains carry-forward across closed cycles`() {
+        val expenses = listOf(
+            ExpenseLedgerEntry(
+                id = "e_oct",
+                cycleId = "2026-10",
+                amountPaise = 100_000L,
+                paidByMemberId = "alice",
+                splitsPaise = mapOf("alice" to 50_000L, "bob" to 50_000L)
+            ),
+            ExpenseLedgerEntry(
+                id = "e_nov",
+                cycleId = "2026-11",
+                amountPaise = 60_000L,
+                paidByMemberId = "bob",
+                splitsPaise = mapOf("alice" to 30_000L, "bob" to 30_000L)
+            )
+        )
+        val settlements = listOf(
+            SettlementLedgerEntry(
+                id = "s_oct",
+                cycleId = "2026-10",
+                fromMemberId = "bob",
+                toMemberId = "alice",
+                expectedAmountPaise = 50_000L,
+                actualPaidPaise = 20_000L,
+                status = SettlementStatus.CONFIRMED,
+                upiTxnId = "TXN-OCT-1"
+            )
+        )
+        // Oct closing: alice = +30000, bob = -30000
+        // Nov closing: alice = +30000 - 30000 = 0, bob = -30000 + 30000 = 0
+        val expectedDecOpening = MonthlyRolloverManager.computeExpectedOpeningBalances(
+            targetCycleId = "2026-12",
+            closedCycles = listOf("2026-10", "2026-11"),
+            storedOpeningsByCycle = mapOf("2026-10" to emptyMap(), "2026-11" to mapOf("alice" to 99_999L, "bob" to -99_999L)),
+            memberIds = listOf("alice", "bob"),
+            expenses = expenses,
+            settlements = settlements
+        )
+        assertTrue(expectedDecOpening.isEmpty())
+    }
 }

@@ -15,6 +15,7 @@ import com.example.data.model.PanguSettlement
 import com.example.domain.accounting.MonthlyRolloverManager
 import com.example.domain.accounting.PaiseFormatter
 import com.example.ui.viewmodel.GroupDetailState
+import java.math.BigDecimal
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -199,13 +200,14 @@ object PanguReportExporter {
         val totalSpend = postedExpenseTotalPaise(detail.cycleExpenses)
         val lateSpend = lateExpenseTotalPaise(detail.cycleExpenses)
         val regularSpend = totalSpend - lateSpend
-        val totalSettled = detail.cycleSettlements.sumOf { it.actualPaidPaise }
+        val totalSettled = detail.cycleSummary.totalConfirmedSettlementsPaise
+        val pendingSettled = detail.cycleSummary.totalPendingSettlementsPaise
         val cardGap = 8f
         val cardWidth = (contentWidth - cardGap * 2) / 3f
         val metrics = listOf(
-            "POSTED EXPENSES" to PaiseFormatter.formatInr(totalSpend),
-            "LATE EXPENSES" to PaiseFormatter.formatInr(lateSpend),
-            "SETTLEMENTS PAID" to PaiseFormatter.formatInr(totalSettled)
+            "CURRENT MONTH" to PaiseFormatter.formatInr(regularSpend),
+            "LATE ENTRIES" to PaiseFormatter.formatInr(lateSpend),
+            "CONFIRMED SETTLED" to PaiseFormatter.formatInr(totalSettled)
         )
         metrics.forEachIndexed { index, metric ->
             val left = margin + index * (cardWidth + cardGap)
@@ -215,31 +217,33 @@ object PanguReportExporter {
             page.canvas.drawText(metric.second, left + 9f, y + 35f, bold)
         }
         y += 64f
-        note("Posted expenses include regular transactions (" + PaiseFormatter.formatInr(regularSpend) + ") plus late entries from earlier closed months (" + PaiseFormatter.formatInr(lateSpend) + "). Late-entry balances are posted once through adjustments.")
+        val pendingNote = if (pendingSettled > 0L) {
+            " Pending settlements excluded from balances: " + PaiseFormatter.formatInr(pendingSettled) + "."
+        } else ""
+        note("Total posted: " + PaiseFormatter.formatInr(totalSpend) + " = current month (" + PaiseFormatter.formatInr(regularSpend) + ") + late entries from earlier closed months (" + PaiseFormatter.formatInr(lateSpend) + "). Late-entry balances apply once via adjustments." + pendingNote)
 
-        val lateExpenseDeltas = detail.cycleAdjustments
-            .filter { it.originalCycleId.isNotBlank() && it.originalCycleId != detail.viewingCycleId && it.sourceExpenseId.isNotBlank() }
-            .flatMap { it.parsedMemberDeltasPaise().entries }
-            .groupBy({ it.key }, { it.value })
-            .mapValues { (_, deltas) -> deltas.sum() }
+        val lateExpenseDeltas = lateExpenseMemberDeltas(detail)
 
         section("Member balances")
         table(
-            listOf("Member", "Opening", "Paid", "Current share", "Late expense impact", "Other adjustments", "Closing"),
+            listOf("Member", "Opening", "Paid", "Share", "S. paid", "S. recv", "Late impact", "Other adj", "Closing"),
             detail.cycleSummary.breakdowns.values.map { row ->
                 val lateImpact = lateExpenseDeltas[row.memberId] ?: 0L
                 listOf(
                     names[row.memberId] ?: row.memberId,
-                    PaiseFormatter.formatInr(row.openingPaise),
+                    PaiseFormatter.formatInr(row.openingPaise, showPlusSign = true),
                     PaiseFormatter.formatInr(row.paidInMonthPaise),
                     PaiseFormatter.formatInr(row.shareInMonthPaise),
+                    PaiseFormatter.formatInr(row.settlementsPaidPaise),
+                    PaiseFormatter.formatInr(row.settlementsReceivedPaise),
                     PaiseFormatter.formatInr(lateImpact, showPlusSign = true),
-                    PaiseFormatter.formatInr(row.adjustmentsPaise - lateImpact),
-                    PaiseFormatter.formatInr(row.closingPaise)
+                    PaiseFormatter.formatInr(row.adjustmentsPaise - lateImpact, showPlusSign = true),
+                    PaiseFormatter.formatInr(row.closingPaise, showPlusSign = true)
                 )
             },
-            listOf(1.35f, 0.9f, 0.9f, 1f, 1.25f, 1.1f, 1f)
+            listOf(1.25f, 0.88f, 0.82f, 0.82f, 0.78f, 0.78f, 0.92f, 0.85f, 0.92f)
         )
+        note("Formula: Closing = Opening + Paid − Share + Settlements Paid − Settlements Received + Late Impact + Other Adjustments.")
 
         section("Category summary")
         val categories = activeExpenses.groupBy { it.category }.toSortedMap()
@@ -319,6 +323,7 @@ object PanguReportExporter {
         }
 
         section("Settlements")
+        note("Confirmed (included in balances): " + PaiseFormatter.formatInr(totalSettled) + "  •  Pending (excluded): " + PaiseFormatter.formatInr(pendingSettled))
         if (detail.cycleSettlements.isEmpty()) note("No settlements recorded for this cycle.")
         else table(
             listOf("Date", "From", "To", "Expected", "Paid", "Method / status", "UPI ref / note"),
@@ -356,7 +361,7 @@ object PanguReportExporter {
                 listOf(
                     adjustment.type,
                     "${adjustment.originalCycleId} → ${adjustment.cycleId}",
-                    PaiseFormatter.formatInr(adjustment.amountPaise),
+                    PaiseFormatter.formatInr(adjustment.amountPaise, showPlusSign = true),
                     adjustment.reason.ifBlank { "—" }
                 )
             },
@@ -398,6 +403,17 @@ object PanguReportExporter {
     internal fun lateExpenseTotalPaise(expenses: List<PanguExpense>): Long =
         expenses.filter { !it.deleted && it.isLateEntry }.sumOf { it.amountPaise }
 
+    internal fun lateExpenseMemberDeltas(detail: GroupDetailState): Map<String, Long> =
+        detail.cycleAdjustments
+            .filter {
+                it.originalCycleId.isNotBlank() &&
+                    it.originalCycleId != detail.viewingCycleId &&
+                    it.sourceExpenseId.isNotBlank()
+            }
+            .flatMap { it.parsedMemberDeltasPaise().entries }
+            .groupBy({ it.key }, { it.value })
+            .mapValues { (_, deltas) -> deltas.sum() }
+
     internal fun buildCsv(detail: GroupDetailState): String =
         buildRows(detail).joinToString("\n") { row -> row.joinToString(",") { csvEscape(it) } }
 
@@ -408,18 +424,26 @@ object PanguReportExporter {
             add(listOf("Cycle", detail.viewingCycleId))
             val postedTotal = postedExpenseTotalPaise(detail.cycleExpenses)
             val lateTotal = lateExpenseTotalPaise(detail.cycleExpenses)
+            val confirmedSettled = detail.cycleSummary.totalConfirmedSettlementsPaise
+            val pendingSettled = detail.cycleSummary.totalPendingSettlementsPaise
+            val lateExpenseDeltas = lateExpenseMemberDeltas(detail)
             add(listOf("Regular expenses (Paise)", (postedTotal - lateTotal).toString()))
             add(listOf("Late expenses posted this month (Paise)", lateTotal.toString()))
             add(listOf("Total posted expenses (Paise)", postedTotal.toString()))
+            add(listOf("Confirmed settlements (Paise)", confirmedSettled.toString()))
+            add(listOf("Pending settlements excluded (Paise)", pendingSettled.toString()))
             add(emptyList())
             add(listOf(
                 "Member", "Opening Balance (Paise)", "Paid (Paise)", "Actual Share (Paise)",
                 "Settlements Paid (Paise)", "Settlements Received (Paise)",
-                "Adjustments (Paise)", "Amount Owed (Paise)", "Amount Receivable (Paise)",
+                "Late Expense Impact (Paise)", "Other Adjustments (Paise)", "Adjustments Total (Paise)",
+                "Amount Owed (Paise)", "Amount Receivable (Paise)",
                 "Outstanding (Paise)", "Closing Balance (Paise)"
             ))
             val names = detail.group.memberNamesMap()
             detail.cycleSummary.breakdowns.values.forEach { row ->
+                val lateImpact = lateExpenseDeltas[row.memberId] ?: 0L
+                val otherAdj = row.adjustmentsPaise - lateImpact
                 add(listOf(
                     names[row.memberId] ?: row.memberId,
                     row.openingPaise.toString(),
@@ -427,6 +451,8 @@ object PanguReportExporter {
                     row.shareInMonthPaise.toString(),
                     row.settlementsPaidPaise.toString(),
                     row.settlementsReceivedPaise.toString(),
+                    lateImpact.toString(),
+                    otherAdj.toString(),
                     row.adjustmentsPaise.toString(),
                     if (row.closingPaise < 0L) (-row.closingPaise).toString() else "0",
                     if (row.closingPaise > 0L) row.closingPaise.toString() else "0",
@@ -457,6 +483,7 @@ object PanguReportExporter {
             }
             add(emptyList())
             add(listOf("SETTLEMENTS"))
+            add(listOf("Confirmed Total (Paise)", confirmedSettled.toString(), "Pending Excluded (Paise)", pendingSettled.toString()))
             add(listOf("Settlement ID", "From", "To", "Expected (Paise)", "Paid (Paise)", "Status", "UPI Transaction ID"))
             detail.cycleSettlements.forEach { settlement ->
                 add(settlementRow(settlement, names))
@@ -465,7 +492,7 @@ object PanguReportExporter {
             add(listOf("CARRY-FORWARD / CORRECTION ADJUSTMENTS"))
             add(listOf("Adjustment ID", "Type", "Original Month", "Posted Month", "Amount (Paise)", "Member Deltas", "Reason", "Idempotency Key"))
             detail.cycleAdjustments.forEach { adjustment ->
-                add(adjustmentRow(adjustment))
+                add(adjustmentRow(adjustment, names))
             }
             add(emptyList())
             add(listOf("AUDIT LOG"))
@@ -489,18 +516,16 @@ object PanguReportExporter {
     internal fun buildXlsx(detail: GroupDetailState): ByteArray {
         val names = detail.group.memberNamesMap()
         val expenses = detail.cycleExpenses.filterNot { it.deleted }
+        val confirmedSettled = detail.cycleSummary.totalConfirmedSettlementsPaise
+        val pendingSettled = detail.cycleSummary.totalPendingSettlementsPaise
         fun t(v: Any?) = XCell(v?.toString().orEmpty())
-        fun money(v: Long) = XCell((v.toDouble() / 100.0).toString(), 4, true)
+        fun money(v: Long) = XCell(BigDecimal.valueOf(v, 2).toPlainString(), 4, true)
         fun head(vararg v: String) = v.map { XCell(it, 3) }
         fun title(v: String) = listOf(XCell(v, 1))
         fun who(id: String) = names[id] ?: id
         // Late expenses are posted to the active cycle through append-only adjustments.
         // Split those deltas out of the generic adjustment column so members can see the exact impact.
-        val lateExpenseDeltas = detail.cycleAdjustments
-            .filter { it.originalCycleId.isNotBlank() && it.originalCycleId != detail.viewingCycleId && it.sourceExpenseId.isNotBlank() }
-            .flatMap { it.parsedMemberDeltasPaise().entries }
-            .groupBy({ it.key }, { it.value })
-            .mapValues { (_, deltas) -> deltas.sum() }
+        val lateExpenseDeltas = lateExpenseMemberDeltas(detail)
         val balances = detail.cycleSummary.breakdowns.values.map { b ->
             val lateImpact = lateExpenseDeltas[b.memberId] ?: 0L
             val otherAdjustments = b.adjustmentsPaise - lateImpact
@@ -515,11 +540,10 @@ object PanguReportExporter {
             val lateExpenses = expenses.filter { it.isLateEntry }
             val lateTotal = lateExpenses.sumOf { it.amountPaise }
             val postedTotal = postedExpenseTotalPaise(detail.cycleExpenses)
-            add(listOf(t("Regular expenses"), money(postedTotal - lateTotal), t("Late expenses"), money(lateTotal)))
-            add(listOf(t("Total posted expenses"), money(postedTotal), t("Transactions"), XCell(expenses.size.toString(), 5, true)))
-            add(listOf(t("Late expenses carried from prior months"), money(lateExpenses.sumOf { it.amountPaise }),
-                t("Late transactions"), XCell(lateExpenses.size.toString(), 5, true)))
-            add(listOf(t("Settlements paid in this month"), money(detail.cycleSettlements.sumOf { it.actualPaidPaise })))
+            add(listOf(t("Current-month expenses"), money(postedTotal - lateTotal), t("Late entries"), money(lateTotal)))
+            add(listOf(t("Total posted expenses"), money(postedTotal), t("Transactions (late)"),
+                XCell("${expenses.size} (${lateExpenses.size})")))
+            add(listOf(t("Confirmed settlements"), money(confirmedSettled), t("Pending settlements (excluded)"), money(pendingSettled)))
             add(emptyList())
             add(title("MEMBER BALANCES"))
             add(head("Member", "Opening", "Paid", "Current-month share", "Settlements paid", "Settlements received", "Late expense impact", "Other adjustments", "Owed", "Receivable", "Closing"))
@@ -541,7 +565,7 @@ object PanguReportExporter {
                         t(expense.expenseDateMillis?.let { formatDate(Date(it)) } ?: expense.createdAt?.toDate()?.let(::formatDate).orEmpty()),
                         t(expense.title), t(expense.category), t(who(expense.paidByMemberId)), money(expense.amountPaise),
                         t(expense.splitType), t(who(memberId)), money(sharePaise),
-                        t(PaiseFormatter.formatInr((if (memberId == expense.paidByMemberId) expense.amountPaise else 0L) - sharePaise, showPlusSign = true)),
+                        money((if (memberId == expense.paidByMemberId) expense.amountPaise else 0L) - sharePaise),
                         t(expense.originalCycleId.ifBlank { expense.cycleId }), t(expense.cycleId), t(if (expense.isLateEntry) "Yes" else "No")
                     ))
                 }
@@ -563,7 +587,7 @@ object PanguReportExporter {
             detail.cycleAdjustments.forEach { adjustment ->
                 add(listOf(t(adjustment.id), t(adjustment.type), t(adjustment.originalCycleId), t(adjustment.cycleId),
                     money(adjustment.amountPaise),
-                    t(adjustment.parsedMemberDeltasPaise().entries.joinToString("; ") { who(it.key) + "=" + PaiseFormatter.formatInr(it.value) }),
+                    t(adjustment.parsedMemberDeltasPaise().entries.joinToString("; ") { who(it.key) + "=" + PaiseFormatter.formatInr(it.value, showPlusSign = true) }),
                     t(adjustment.reason)))
             }
             val audit = detail.auditLogs.filter { it.cycleId == detail.viewingCycleId }
@@ -585,11 +609,12 @@ object PanguReportExporter {
                 add(head("Metric", "Value"))
                 val lateTotal = lateExpenseTotalPaise(detail.cycleExpenses)
                 val postedTotal = postedExpenseTotalPaise(detail.cycleExpenses)
-                add(listOf(t("Regular expenses"), money(postedTotal - lateTotal)))
+                add(listOf(t("Current-month expenses"), money(postedTotal - lateTotal)))
                 add(listOf(t("Late expenses posted this month"), money(lateTotal)))
                 add(listOf(t("Total posted expenses"), money(postedTotal)))
                 add(listOf(t("Transactions"), XCell(expenses.size.toString(), 5, true)))
-                add(listOf(t("Settlements paid"), money(detail.cycleSettlements.sumOf { it.actualPaidPaise })))
+                add(listOf(t("Confirmed settlements"), money(confirmedSettled)))
+                add(listOf(t("Pending settlements (excluded)"), money(pendingSettled)))
                 add(emptyList()); add(title("MEMBER CLOSING BALANCES"))
                 add(head("Member", "Opening", "Paid", "Actual share", "Settlements paid", "Settlements received", "Late expense impact", "Other adjustments", "Owed", "Receivable", "Closing"))
                 addAll(balances)
@@ -626,14 +651,16 @@ object PanguReportExporter {
                     t(e.parsedSplitsPaise().entries.joinToString("; ") { who(it.key) + "=" + PaiseFormatter.formatInr(it.value) }))) }
             }),
             XSheet("Settlements", buildList {
-                add(title("SETTLEMENTS")); add(head("From", "To", "Expected", "Paid", "Status", "UPI transaction ID"))
+                add(title("SETTLEMENTS"))
+                add(listOf(t("Confirmed total"), money(confirmedSettled), t("Pending excluded"), money(pendingSettled)))
+                add(head("From", "To", "Expected", "Paid", "Status", "UPI transaction ID"))
                 detail.cycleSettlements.forEach { x -> add(listOf(t(who(x.fromMemberId)), t(who(x.toMemberId)), money(x.expectedAmountPaise), money(x.actualPaidPaise), t(x.status), t(x.upiTxnId))) }
             }),
             XSheet("Adjustments", buildList {
                 add(title("CARRY-FORWARD AND CORRECTIONS"))
                 add(head("Adjustment ID", "Type", "Original month", "Posted month", "Amount", "Member deltas", "Reason", "Idempotency key"))
                 detail.cycleAdjustments.forEach { x -> add(listOf(t(x.id), t(x.type), t(x.originalCycleId), t(x.cycleId), money(x.amountPaise),
-                    t(x.parsedMemberDeltasPaise().entries.joinToString("; ") { it.key + "=" + PaiseFormatter.formatInr(it.value) }), t(x.reason), t(x.idempotencyKey))) }
+                    t(x.parsedMemberDeltasPaise().entries.joinToString("; ") { who(it.key) + "=" + PaiseFormatter.formatInr(it.value, showPlusSign = true) }), t(x.reason), t(x.idempotencyKey))) }
             }),
             XSheet("Audit Log", buildList {
                 add(title("AUDIT HISTORY")); add(head("Date / time", "Action", "Member", "Target", "Reason", "Before", "After"))
@@ -817,13 +844,13 @@ object PanguReportExporter {
         settlement.upiTxnId
     )
 
-    private fun adjustmentRow(adjustment: PanguLedgerAdjustment) = listOf(
+    private fun adjustmentRow(adjustment: PanguLedgerAdjustment, names: Map<String, String>) = listOf(
         adjustment.id,
         adjustment.type,
         adjustment.originalCycleId,
         adjustment.cycleId,
         adjustment.amountPaise.toString(),
-        adjustment.parsedMemberDeltasPaise().entries.joinToString("; ") { "${it.key}=${it.value}" },
+        adjustment.parsedMemberDeltasPaise().entries.joinToString("; ") { "${names[it.key] ?: it.key}=${it.value}" },
         adjustment.reason,
         adjustment.idempotencyKey
     )

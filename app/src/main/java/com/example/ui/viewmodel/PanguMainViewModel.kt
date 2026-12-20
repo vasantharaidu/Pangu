@@ -61,7 +61,10 @@ data class GroupDetailState(
     val auditLogs: List<ActivityAuditLog>,
     val cycleSummary: MonthlyCycleSummary,
     val simplifiedDebts: List<PairwiseDebt>,
-    val autoRolloverPending: Boolean
+    val autoRolloverPending: Boolean,
+    val hasCarryForwardDrift: Boolean = false,
+    val expectedOpeningBalancesPaise: Map<String, Long> = emptyMap(),
+    val hasBalanceMismatch: Boolean = false
 )
 
 class PanguMainViewModel(
@@ -145,6 +148,7 @@ class PanguMainViewModel(
                     }
 
                     val availableCycles = (group.closedCycles + group.activeCycleId +
+                        group.openingBalancesByCycle.keys +
                         expenses.map { it.cycleId } + settlements.map { it.cycleId } +
                         adjustments.flatMap { listOf(it.cycleId, it.originalCycleId) })
                         .filter { it.matches(Regex("^\\d{4}-\\d{2}$")) }
@@ -154,15 +158,37 @@ class PanguMainViewModel(
                     val viewingCycle = cycleOverride?.takeIf { it in availableCycles }
                         ?: group.activeCycleId
 
-                    val openingForCycle = group.parsedOpeningBalances(viewingCycle)
+                    val ledgerExpenses = expenses.map { it.toLedgerEntry() }
+                    val ledgerSettlements = settlements.map { it.toLedgerEntry() }
+                    val ledgerAdjustments = adjustments.map { it.toLedgerEntry() }
+                    val storedOpenings = group.openingBalancesByCycle.mapValues { (cycle, _) ->
+                        group.parsedOpeningBalances(cycle)
+                    }
+                    val openingForCycle = storedOpenings[viewingCycle].orEmpty()
                     val summary = MonthlyRolloverManager.computeCycleSummary(
                         cycleId = viewingCycle,
                         memberIds = group.members.keys,
                         openingBalancesPaise = openingForCycle,
-                        expenses = expenses.map { it.toLedgerEntry() },
-                        settlements = settlements.map { it.toLedgerEntry() },
-                        adjustments = adjustments.map { it.toLedgerEntry() }
+                        expenses = ledgerExpenses,
+                        settlements = ledgerSettlements,
+                        adjustments = ledgerAdjustments
                     )
+                    val expectedOpening = runCatching {
+                        MonthlyRolloverManager.computeExpectedOpeningBalances(
+                            targetCycleId = viewingCycle,
+                            closedCycles = group.closedCycles,
+                            storedOpeningsByCycle = storedOpenings,
+                            memberIds = group.members.keys,
+                            expenses = ledgerExpenses,
+                            settlements = ledgerSettlements,
+                            adjustments = ledgerAdjustments
+                        )
+                    }.getOrElse { openingForCycle.filterValues { v -> v != 0L } }
+                    val hasCarryForwardDrift =
+                        expectedOpening.filterValues { it != 0L } != openingForCycle.filterValues { it != 0L }
+                    val hasBalanceMismatch = viewingCycle == group.activeCycleId &&
+                        group.parsedMemberBalances().filterValues { it != 0L } !=
+                        summary.closingBalancesPaise.filterValues { it != 0L }
 
                     val debts = SettlementEngine.simplifyDebts(summary.closingBalancesPaise)
                     val calendarCycle = MonthlyRolloverManager.currentCycleId()
@@ -187,7 +213,10 @@ class PanguMainViewModel(
                             auditLogs = auditLogs,
                             cycleSummary = summary,
                             simplifiedDebts = debts,
-                            autoRolloverPending = needsAutoRollover
+                            autoRolloverPending = needsAutoRollover,
+                            hasCarryForwardDrift = hasCarryForwardDrift,
+                            expectedOpeningBalancesPaise = expectedOpening,
+                            hasBalanceMismatch = hasBalanceMismatch
                         )
                     )
                     state
