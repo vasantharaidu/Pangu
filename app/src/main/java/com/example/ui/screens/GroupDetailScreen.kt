@@ -1259,6 +1259,15 @@ private fun buildGroupCycleEmailReport(detail: GroupDetailState): String {
             }
         }
         appendLine()
+        appendLine("WHO PAYS WHOM (SUGGESTED PAYMENTS)")
+        if (detail.simplifiedDebts.isEmpty()) {
+            appendLine("No payments are currently required; all member balances are settled.")
+        } else {
+            detail.simplifiedDebts.forEach { debt ->
+                appendLine("• ${memberName(debt.fromMemberId)} pays ${memberName(debt.toMemberId)}: ${money(debt.amountPaise)}")
+            }
+        }
+        appendLine()
         appendLine("The attached PDF and Excel files contain the detailed expense list, member-wise shares, settlements, opening and closing balances, carry-forward details, adjustments and activity history.")
         appendLine()
         appendLine("Please review the report and let the group know if you notice any discrepancy. Only confirmed settlements are treated as completed in Pangu.")
