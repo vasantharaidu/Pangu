@@ -474,6 +474,49 @@ test("Every active group member can add, edit, and remove roster members", async
   );
 });
 
+test("Verified email of an active manual member can remove another roster member", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const charlieDb = testEnv.authenticatedContext(CHARLIE_UID, {
+    email: "charlie@example.com",
+    email_verified: true,
+  }).firestore();
+  const group = validGroupPayload();
+  group.members.manual_charlie = {
+    memberId: "manual_charlie",
+    name: "Charlie",
+    email: "charlie@example.com",
+    phone: "9876500000",
+    upiId: "",
+    uid: "",
+    active: true,
+  };
+  group.activeMemberIds.push("manual_charlie");
+  group.memberEmails = ["charlie@example.com"];
+  group.memberIdentityByEmail = {
+    "charlie@example.com": { memberId: "manual_charlie", uid: "" },
+  };
+  group.memberBalancesPaise.manual_charlie = 0;
+  const groupRef = aliceDb.collection("groups").doc("grp_verified_email_remove");
+  await assertSucceeds(groupRef.set(group));
+
+  // The signed-in user is represented by a verified email, not yet by a UID
+  // in memberUids. The same roster update used by Android removal must succeed.
+  await assertSucceeds(charlieDb.collection("groups").doc("grp_verified_email_remove").update({
+    members: {
+      ...group.members,
+      [BOB_UID]: { ...group.members[BOB_UID], active: false, removedBy: CHARLIE_UID, removalReason: "Duplicate entry" },
+    },
+    memberUids: [ALICE_UID],
+    activeMemberIds: [ALICE_UID, "manual_charlie"],
+    memberEmails: ["charlie@example.com"],
+    memberIdentityByEmail: {
+      "charlie@example.com": { memberId: "manual_charlie", uid: "" },
+    },
+    memberBalancesPaise: { ...group.memberBalancesPaise },
+    updatedAt: pastDate(),
+  }));
+});
+
 test("Group roster updates cannot remove the final active member", async () => {
   const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
   const group = validGroupPayload([ALICE_UID]);
