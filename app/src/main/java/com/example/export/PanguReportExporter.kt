@@ -245,6 +245,24 @@ object PanguReportExporter {
         )
         note("Formula: Closing = Opening + Paid − Share + Settlements Paid − Settlements Received + Late Impact + Other Adjustments.")
 
+        section("Who pays whom — suggested payments")
+        if (detail.simplifiedDebts.isEmpty()) {
+            note("No payments are currently required; all member balances are settled.")
+        } else {
+            table(
+                listOf("Payer", "Receiver", "Suggested amount"),
+                detail.simplifiedDebts.map { debt ->
+                    listOf(
+                        names[debt.fromMemberId] ?: debt.fromMemberId,
+                        names[debt.toMemberId] ?: debt.toMemberId,
+                        PaiseFormatter.formatInr(debt.amountPaise)
+                    )
+                },
+                listOf(1.35f, 1.35f, 1f)
+            )
+            note("These are suggested transfers calculated from the selected month's closing balances. They are not confirmed settlements.")
+        }
+
         section("Category summary")
         val categories = activeExpenses.groupBy { it.category }.toSortedMap()
         if (categories.isEmpty()) note("No category expenses for this cycle.")
@@ -548,6 +566,17 @@ object PanguReportExporter {
             add(title("MEMBER BALANCES"))
             add(head("Member", "Opening", "Paid", "Current-month share", "Settlements paid", "Settlements received", "Late expense impact", "Other adjustments", "Owed", "Receivable", "Closing"))
             addAll(balances)
+            add(emptyList())
+            add(title("WHO PAYS WHOM — SUGGESTED PAYMENTS"))
+            add(head("Payer", "Receiver", "Suggested amount"))
+            if (detail.simplifiedDebts.isEmpty()) {
+                add(listOf(t("No payments required"), t("Balances are settled"), money(0L)))
+            } else {
+                detail.simplifiedDebts.forEach { debt ->
+                    add(listOf(t(who(debt.fromMemberId)), t(who(debt.toMemberId)), money(debt.amountPaise)))
+                }
+            }
+            add(listOf(t("Note"), t("Suggested transfers from selected-month closing balances; not confirmed settlements.")))
             add(emptyList())
             add(title("EXPENSE LEDGER — ONE ROW PER MEMBER SHARE"))
             add(head("Expense date", "Expense", "Category", "Paid by", "Expense total", "Split method", "Member", "Member share", "Member balance impact", "Original month", "Posted month", "Late entry"))
