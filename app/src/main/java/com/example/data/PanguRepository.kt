@@ -140,7 +140,7 @@ class PanguRepository(
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
                 docRef.set(payload).await()
-            } else if (loginEmail != null && snap.getString("email") != loginEmail) {
+            } else if (snap.getString("email") != loginEmail) {
                 // Firebase Authentication is the source of truth for the signed-in
                 // account email. Sync only this user's own profile; never replace it
                 // with the placeholder used by older app versions.
