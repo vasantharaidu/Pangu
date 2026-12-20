@@ -561,6 +561,7 @@ const [expenses, setExpenses] = useState<Expense[]>([]);
   const [settlementNote, setSettlementNote] = useState("");
   const [settlementSaving, setSettlementSaving] = useState(false);
   const [settlementMessage, setSettlementMessage] = useState("");
+  const [reportEmailMessage, setReportEmailMessage] = useState("");
   const [correctionDraft, setCorrectionDraft] = useState<Settlement | null>(null);
   const [correctionAmount, setCorrectionAmount] = useState("");
   const [correctionReason, setCorrectionReason] = useState("");
@@ -1844,8 +1845,7 @@ const [expenses, setExpenses] = useState<Expense[]>([]);
                             link.href = url; link.download = file.name; link.click();
                             window.setTimeout(() => URL.revokeObjectURL(url), 1500);
                           });
-                          window.location.href = "mailto:?subject=" + encodeURIComponent(subject) + "&body=" +
-                            encodeURIComponent(body + "\n\nBoth reports were downloaded. Please attach " + excelName + " and " + pdfName + " before sending.");
+                          setReportEmailMessage("Both reports were downloaded. Open your email app and attach " + excelName + " and " + pdfName + " manually.");
                         }
                       } catch (err) {
                         if (err instanceof Error && err.name === "AbortError") return;
@@ -1868,8 +1868,7 @@ const [expenses, setExpenses] = useState<Expense[]>([]);
                               link.href = url; link.download = file.name; link.click();
                               window.setTimeout(() => URL.revokeObjectURL(url), 1500);
                             });
-                            window.location.href = "mailto:?subject=" + encodeURIComponent(subject) + "&body=" +
-                              encodeURIComponent(body + "\n\nBoth Excel and PDF reports were downloaded. Please attach both files before sending.");
+                            setReportEmailMessage("Both reports were downloaded. Open your email app and attach the Excel and PDF files manually.");
                             return;
                           } catch (fallbackError) {
                             setError(fallbackError instanceof Error ? fallbackError.message : "Unable to download the report.");
@@ -1884,6 +1883,7 @@ const [expenses, setExpenses] = useState<Expense[]>([]);
                       catch (err) { setError(err instanceof Error ? err.message : "Report export failed."); }
                     }}>{format === "excel" ? "Export Excel" : "Save PDF"}</button>)}
                   </div>
+                  {reportEmailMessage && <p className="profile-save-message" role="status">{reportEmailMessage}</p>}
                   <div className="report-total-card"><span>Total group spending</span><strong>{fmt(total)}</strong><small>Expenses posted to this accounting cycle. Late-entry adjustments are shown separately below.</small></div>
                   <section className="report-section">
                     <h3>Category Spend · {cycleLabel(cycle)}</h3>
