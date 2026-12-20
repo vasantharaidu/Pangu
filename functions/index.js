@@ -198,10 +198,18 @@ exports.claimGroupInvite = onCall({ region: "asia-south1" }, async (request) => 
     const group = groupSnapshot.data();
     const invitation = invitationSnapshot.data();
     const expiry = invitation.expiresAt?.toMillis?.() || 0;
+    // A claimed link may be opened again by the exact same signed-in account.
+    // It is not reusable by another account, and it cannot reactivate a removed member.
+    const repeatClaim =
+      invitation.status === "CLAIMED" &&
+      invitation.claimedBy === uid &&
+      normalizeEmail(invitation.claimedEmail) === email &&
+      typeof invitation.claimedMemberId === "string" &&
+      invitation.claimedMemberId.length > 0;
     if (
       group.archived === true ||
       invitation.groupId !== groupId ||
-      invitation.status !== "ACTIVE" ||
+      (invitation.status !== "ACTIVE" && !repeatClaim) ||
       expiry <= Date.now()
     ) {
       throw new HttpsError("failed-precondition", "This invitation has expired or has already been used.");
@@ -264,6 +272,24 @@ exports.claimGroupInvite = onCall({ region: "asia-south1" }, async (request) => 
         uid,
         active: true,
       };
+    }
+
+    if (repeatClaim) {
+      const claimedMember = members[memberId];
+      if (
+        memberId !== invitation.claimedMemberId ||
+        !claimedMember ||
+        claimedMember.active === false ||
+        claimedMember.uid !== uid ||
+        normalizeEmail(claimedMember.email) !== email
+      ) {
+        throw new HttpsError(
+          "failed-precondition",
+          "This invitation was already used. Ask a group member for a new invite if you were removed."
+        );
+      }
+      // Idempotent re-open: preserve the existing roster, balances and invitation.
+      return { memberId };
     }
 
     const memberUids = [...new Set([...(group.memberUids || []), uid])];
