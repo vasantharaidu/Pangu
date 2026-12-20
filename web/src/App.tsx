@@ -102,7 +102,7 @@ type Expense = {
 
 type Settlement = { id: string; groupId?: string; cycleId: string; fromMemberId: string; toMemberId: string; expectedAmountPaise?: number; actualPaidPaise?: number; variancePaise?: number; varianceType?: string; status: string; paymentMethod?: string; upiId?: string; upiTxnId?: string; note?: string; initiatedBy?: string; confirmedBy?: string; };
 
-type LedgerAdjustment = { id: string; cycleId: string; originalCycleId?: string; type?: string; amountPaise?: number; memberDeltasPaise?: Record<string, number | string>; idempotencyKey?: string; reason?: string; };
+type LedgerAdjustment = { id: string; cycleId: string; originalCycleId?: string; sourceExpenseId?: string; type?: string; amountPaise?: number; memberDeltasPaise?: Record<string, number | string>; idempotencyKey?: string; reason?: string; };
 type AuditLog = { id: string; cycleId: string; actionType: string; targetId: string; targetLabel: string; actorId: string; actorName: string; reason: string; beforeState?: Record<string, string>; afterState?: Record<string, string>; timestamp?: { toMillis?: () => number } | null; };
 type GroupMessage = { id: string; cycleId: string; type: string; senderId: string; senderName: string; body: string; createdAt?: { toMillis?: () => number } | null; };
 
@@ -239,6 +239,25 @@ function buildSuggestedSettlementPlan(members: Array<{ name: string; balance: nu
   return plan;
 }
 
+function lateExpenseReconciliation(items: Expense[], adjustments: LedgerAdjustment[]): string[] {
+  return items.filter(expense => !expense.deleted && expense.isLateEntry).flatMap(expense => {
+    const expected: Record<string, number> = {};
+    expected[expense.paidByMemberId] = (expected[expense.paidByMemberId] || 0) + Math.round(Number(expense.amountPaise) || 0);
+    Object.entries(expense.splitsPaise || {}).forEach(([memberId, value]) => {
+      expected[memberId] = (expected[memberId] || 0) - Math.round(Number(value) || 0);
+    });
+    const actual: Record<string, number> = {};
+    adjustments.filter(adjustment => adjustment.sourceExpenseId === expense.id &&
+      (adjustment.type === "LATE_EXPENSE" || adjustment.type === "EXPENSE_REVERSAL"))
+      .forEach(adjustment => Object.entries(adjustment.memberDeltasPaise || {}).forEach(([memberId, value]) => {
+        actual[memberId] = (actual[memberId] || 0) + Math.round(Number(value) || 0);
+      }));
+    const memberIds = new Set([...Object.keys(expected), ...Object.keys(actual)]);
+    const reconciled = Array.from(memberIds).every(memberId => (expected[memberId] || 0) === (actual[memberId] || 0));
+    return reconciled ? [] : [expense.title || expense.id];
+  });
+}
+
 function exportGroupReport(format: "excel" | "pdf", groupName: string, cycle: string,
   members: Array<{ memberId: string; name: string; paid: number; share: number; balance: number; opening?: number; settlementsPaid?: number; settlementsReceived?: number; adjustment?: number }>,
   categories: Array<[string, number]>, items: Expense[], memberNames: Record<string, string> = {},
@@ -246,6 +265,7 @@ function exportGroupReport(format: "excel" | "pdf", groupName: string, cycle: st
   const amount = (n: number) => (Number(n || 0) / 100).toFixed(2);
   const confirmedSettlements = settlements.filter(item => item.status === "CONFIRMED");
   const finalSettlementTotal = members.filter(member => member.balance < 0).reduce((sum, member) => sum + Math.abs(Math.round(Number(member.balance) || 0)), 0);
+  const lateExpenseIssues = lateExpenseReconciliation(items, adjustments);
   const expenseRows = items.map(e => ({
     "Expense ID": e.id,
     "Date": e.expenseDateMillis ? new Date(e.expenseDateMillis).toLocaleDateString("en-IN") : e.createdAt?.toMillis ? new Date(e.createdAt.toMillis()).toLocaleDateString("en-IN") : "",
@@ -271,6 +291,7 @@ function exportGroupReport(format: "excel" | "pdf", groupName: string, cycle: st
       ["Transactions", items.length], ["Confirmed settlements paid (INR)", amount(confirmedSettlements.reduce((sum,item)=>sum+(Number(item.actualPaidPaise)||0),0))],
       ["FINAL SETTLEMENT DUE AFTER LATE EXPENSES AND CONFIRMED SETTLEMENTS (INR)", amount(finalSettlementTotal)],
       ["Final settlement is calculated from closing balances after opening carry-forward, regular expenses, late-entry adjustments, other adjustments and confirmed settlements."],
+      ["Late-expense reconciliation", lateExpenseIssues.length ? "REVIEW REQUIRED — " + lateExpenseIssues.join(", ") : "All late expenses reconciled"],
     ]);
     const lateExpenseDeltas = adjustments
       .filter(a => !!a.originalCycleId && a.originalCycleId !== cycle && !!(a as LedgerAdjustment & { sourceExpenseId?: string }).sourceExpenseId)
@@ -806,6 +827,8 @@ const [expenses, setExpenses] = useState<Expense[]>([]);
       const settlementId = await stableSettlementDocumentId(txn);
       const settlementRef = doc(db, "groups", selectedGroup.id, "settlements", settlementId);
       const auditRef = doc(collection(db, "groups", selectedGroup.id, "audit_logs"));
+      const adjustmentRef = doc(collection(db, "groups", selectedGroup.id, "adjustments"));
+      const adjustmentAuditRef = doc(collection(db, "groups", selectedGroup.id, "audit_logs"));
       const messageRef = doc(collection(db, "groups", selectedGroup.id, "messages"));
       await runTransaction(db, async (transaction) => {
         const [groupSnapshot, existingSettlement] = await Promise.all([
@@ -1290,6 +1313,7 @@ const [expenses, setExpenses] = useState<Expense[]>([]);
         if (!group.activeCycleId) throw new Error("This group has no open accounting month.");
         if (dateCycle > group.activeCycleId) throw new Error("Future-dated expenses cannot be added.");
         const isLateEntry = dateCycle < group.activeCycleId;
+        if (isLateEntry && !(group.closedCycles || []).includes(dateCycle)) throw new Error("Close the original month before adding a late expense.");
         const activeMembers = readMembers(group).filter((member) => member.active !== false);
         const activeIds = new Set(activeMembers.map((member) => member.memberId));
         if (!activeIds.has(input.paidByMemberId)) throw new Error("Choose an active group member as payer.");
@@ -1364,6 +1388,46 @@ const [expenses, setExpenses] = useState<Expense[]>([]);
           expenseDateMillis: String(input.expenseDateMillis),
         };
         tx.set(expenseRef, payload, { merge: Boolean(editingExpense) });
+        if (isLateEntry && !editingExpense) {
+          const memberDeltas: Record<string, number> = { [input.paidByMemberId]: input.amountPaise };
+          Object.entries(input.splitsPaise).forEach(([memberId, share]) => {
+            memberDeltas[memberId] = (memberDeltas[memberId] || 0) - share;
+          });
+          tx.set(adjustmentRef, {
+            groupId: selectedGroup.id,
+            cycleId: group.activeCycleId,
+            originalCycleId: dateCycle,
+            type: "LATE_EXPENSE",
+            sourceExpenseId: expenseRef.id,
+            amountPaise: input.amountPaise,
+            memberDeltasPaise: memberDeltas,
+            idempotencyKey: "late-expense:" + expenseRef.id,
+            reason: "Expense dated " + dateCycle + " entered after settlement",
+            createdBy: user.uid,
+            memberUids: group.memberUids || [],
+            createdAt: serverTimestamp(),
+          });
+          tx.set(adjustmentAuditRef, {
+            groupId: selectedGroup.id,
+            cycleId: group.activeCycleId,
+            actionType: "EXPENSE_CREATED",
+            targetId: adjustmentRef.id,
+            targetLabel: ("Late expense adjustment: " + input.title).slice(0, 160),
+            actorId: user.uid,
+            actorName,
+            reason: "Late entry from " + dateCycle + "; posted to " + group.activeCycleId,
+            beforeState: {},
+            afterState: {
+              sourceExpenseId: expenseRef.id,
+              originalCycleId: dateCycle,
+              postedCycleId: group.activeCycleId,
+              amountPaise: String(input.amountPaise),
+              memberDeltasPaise: Object.entries(memberDeltas).map(([id, value]) => id + ":" + value).join(", "),
+            },
+            memberUids: group.memberUids || [],
+            timestamp: serverTimestamp(),
+          });
+        }
         tx.update(groupRef, { memberBalancesPaise: balances, updatedAt: serverTimestamp() });
         tx.set(auditRef, {
           groupId: selectedGroup.id,
