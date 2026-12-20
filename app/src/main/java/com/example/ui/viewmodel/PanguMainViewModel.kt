@@ -259,7 +259,7 @@ class PanguMainViewModel(
         inviteToken: String,
         name: String,
         phone: String,
-        upiId: String
+        upiId: String = ""
     ): Boolean {
         return repository.claimSecureGroupInvite(groupId, inviteToken, name, phone, upiId)
             .onFailure { error ->
