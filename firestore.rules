@@ -107,20 +107,33 @@ service cloud.firestore {
              after.members.size() == before.members.size() + 1 &&
              after.members.diff(before.members).affectedKeys().hasOnly([memberId]) &&
              after.members[memberId].memberId == memberId &&
+             ('email_verified' in request.auth.token) &&
+             request.auth.token.email_verified == true &&
+             ('email' in request.auth.token) &&
+             request.auth.token.email is string &&
+             request.auth.token.email.size() >= 3 &&
              after.members[memberId].uid == request.auth.uid &&
              after.members[memberId].active == true &&
              after.members[memberId].name is string &&
              after.members[memberId].name.size() >= 1 &&
              after.members[memberId].name.size() <= 80 &&
-             after.members[memberId].email == '' &&
+             after.members[memberId].email == request.auth.token.email &&
              after.members[memberId].phone == '' &&
              after.members[memberId].upiId == '' &&
+             before.memberEmails is list &&
+             after.memberEmails is list &&
+             after.memberEmails.size() == before.memberEmails.size() + 1 &&
+             after.memberEmails.hasAll(before.memberEmails) &&
+             request.auth.token.email.lower() in after.memberEmails &&
+             after.memberIdentityByEmail is map &&
+             after.memberIdentityByEmail[request.auth.token.email.lower()].memberId == memberId &&
+             after.memberIdentityByEmail[request.auth.token.email.lower()].uid == request.auth.uid &&
              after.memberBalancesPaise.size() == before.memberBalancesPaise.size() + 1 &&
              after.memberBalancesPaise.diff(before.memberBalancesPaise).affectedKeys().hasOnly([memberId]) &&
              after.memberBalancesPaise[memberId] == 0 &&
              after.diff(before).affectedKeys().hasOnly([
-               'members', 'memberUids', 'activeMemberIds', 'memberBalancesPaise',
-               'lastJoinedMemberId', 'updatedAt'
+               'members', 'memberUids', 'activeMemberIds', 'memberEmails',
+               'memberIdentityByEmail', 'memberBalancesPaise', 'lastJoinedMemberId', 'updatedAt'
              ]);
     }
 
