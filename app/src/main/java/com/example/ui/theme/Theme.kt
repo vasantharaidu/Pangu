@@ -30,7 +30,7 @@ enum class PanguLayoutPreset(
     val isGlassStyle: Boolean = false
 ) {
     PILL_MODERN(
-        displayName = "ColorOS-inspired Glass",
+        displayName = "Pangu Liquid Glass",
         description = "Pangu glass styling with luminous layers, soft depth & floating navigation",
         cardCornerRadius = 26.dp,
         cardPadding = 16.dp,

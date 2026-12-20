@@ -1,0 +1,44 @@
+name: Pangu Web PWA CI
+
+on:
+  pull_request:
+    paths:
+      - "web/**"
+      - ".github/workflows/pangu-web-ci.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build-web:
+    name: Type-check and build Pangu Web
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Install dependencies
+        run: npm install --no-audit --no-fund
+
+      - name: Verify shared Pangu design tokens
+        run: node ../design-system/sync-tokens.mjs --check
+
+      - name: Type-check and build PWA
+        run: npm run build
+
+      - name: Upload web preview
+        uses: actions/upload-artifact@v4
+        with:
+          name: pangu-web-pwa-preview
+          path: public/app/
+          if-no-files-found: error
+          retention-days: 7

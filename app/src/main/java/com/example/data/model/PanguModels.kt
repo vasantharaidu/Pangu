@@ -138,7 +138,8 @@ data class PanguExpense(
         paidByMemberId = paidByMemberId,
         splitsPaise = parsedSplitsPaise(),
         deleted = deleted,
-        isLateEntry = isLateEntry
+        isLateEntry = isLateEntry,
+        originalCycleId = originalCycleId.ifBlank { cycleId }
     )
 }
 

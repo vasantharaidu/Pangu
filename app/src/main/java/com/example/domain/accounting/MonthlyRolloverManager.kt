@@ -259,6 +259,64 @@ object MonthlyRolloverManager {
     }
 
     /**
+     * Rebuilds chronological per-member balances from source transactions.
+     *
+     * Late expenses are attributed to originalCycleId, not their posting cycle. Their
+     * LATE_EXPENSE / EXPENSE_REVERSAL adjustments are intentionally ignored here because
+     * the source expense document already contains its current effective state (including
+     * edits/deletions). Settlement corrections remain append-only and are attributed to
+     * the original settlement month.
+     *
+     * The first available cycle uses its persisted opening balance; every later cycle opens
+     * with the immediately preceding recalculated close. This is a pure calculation and
+     * never mutates stored settlements or historical records.
+     */
+    fun computeCascadedCycleSummaries(
+        cycleIds: Collection<String>,
+        memberIds: Collection<String>,
+        openingBalancesByCycle: Map<String, Map<String, Long>>,
+        expenses: List<ExpenseLedgerEntry>,
+        settlements: List<SettlementLedgerEntry>,
+        adjustments: List<LedgerAdjustmentEntry> = emptyList()
+    ): Map<String, MonthlyCycleSummary> {
+        val orderedCycles = cycleIds.distinct().sortedWith(Comparator { left, right -> compareCycles(left, right) })
+        if (orderedCycles.isEmpty()) return emptyMap()
+        orderedCycles.forEach { parseCycleId(it) }
+
+        val allMembers = (memberIds +
+            expenses.flatMap { listOf(it.paidByMemberId) + it.splitsPaise.keys } +
+            settlements.flatMap { listOf(it.fromMemberId, it.toMemberId) } +
+            adjustments.flatMap { it.memberDeltasPaise.keys }).filter { it.isNotBlank() }.toSet()
+
+        var opening = openingBalancesByCycle[orderedCycles.first()].orEmpty()
+        val summaries = linkedMapOf<String, MonthlyCycleSummary>()
+
+        for (cycle in orderedCycles) {
+            val cycleExpenses = expenses.filter { !it.deleted &&
+                (it.originalCycleId.ifBlank { it.cycleId } == cycle)
+            }.map { it.copy(cycleId = cycle, isLateEntry = false) }
+
+            val historicalSettlementCorrections = adjustments
+                .filter { it.type == "SETTLEMENT_CORRECTION" &&
+                    (it.originalCycleId.ifBlank { it.cycleId } == cycle)
+                }
+                .map { it.copy(cycleId = cycle) }
+
+            val summary = computeCycleSummary(
+                cycleId = cycle,
+                memberIds = allMembers,
+                openingBalancesPaise = opening,
+                expenses = cycleExpenses,
+                settlements = settlements,
+                adjustments = historicalSettlementCorrections
+            )
+            summaries[cycle] = summary
+            opening = summary.carryForwardBalancesPaise
+        }
+        return summaries
+    }
+
+    /**
      * Generates a human-readable CARRY_FORWARD summary message for Group Chat and Activity cards.
      */
     fun buildCarryForwardSummaryBody(

@@ -98,6 +98,9 @@ jobs:
         with:
           deno-version: v2.x
 
+      - name: Verify shared Pangu design tokens
+        run: node design-system/sync-tokens.mjs --check
+
       - name: Test and type-check Supabase reminder Edge Function
         run: |
           deno check supabase/functions/notify-group-message/index.ts
