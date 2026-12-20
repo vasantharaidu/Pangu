@@ -591,13 +591,14 @@ private fun AuthenticatedPanguShell(
                     showSecureInviteDialog = false
                     onGroupLinkHandled()
                 },
-                onVerified = { name, phone ->
+                onVerified = { name, phone, upiId ->
                     scope.launch {
                         val claimed = viewModel.claimSecureGroupInvite(
                             groupId = inviteGroupId,
                             inviteToken = inviteToken,
                             name = name,
-                            phone = phone
+                            phone = phone,
+                            upiId = upiId
                         )
                         if (claimed) {
                             activeTabIndex = 1
