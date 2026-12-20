@@ -226,28 +226,58 @@ class PanguRepository(
         val uid = requireUserId()
         check(uid == userId) { "Refusing cross-user group list." }
         val listenerKey = "groups:$uid"
-        emitAll(
+        val verifiedEmail = auth.currentUser?.takeIf { it.isEmailVerified }
+            ?.email?.let(::normalizeMemberEmail).orEmpty()
+
+        // Older/manual roster entries may have a verified email but no UID yet.
+        // Query both identity indexes so those existing groups are discoverable
+        // and can be linked before the user opens the group.
+        val uidGroups: Flow<List<DocumentSnapshot>> = db.collection("groups")
+            .whereArrayContains("memberUids", uid)
+            .snapshots()
+            .onStart { PanguDiagnosticsTracker.onListenerStarted(listenerKey, "groups-by-uid") }
+            .map { snapshot ->
+                PanguDiagnosticsTracker.onListenerSnapshot(
+                    key = listenerKey,
+                    path = "groups-by-uid",
+                    documentCount = snapshot.size(),
+                    fromCache = snapshot.metadata.isFromCache,
+                    hasPendingWrites = snapshot.metadata.hasPendingWrites()
+                )
+                snapshot.documents
+            }
+
+        val emailGroups: Flow<List<DocumentSnapshot>> = if (verifiedEmail.isBlank()) {
+            flowOf(emptyList())
+        } else {
             db.collection("groups")
-                .whereArrayContains("memberUids", uid)
+                .whereArrayContains("memberEmails", verifiedEmail)
                 .snapshots()
-                .onStart { PanguDiagnosticsTracker.onListenerStarted(listenerKey, "groups") }
+                .onStart { PanguDiagnosticsTracker.onListenerStarted(listenerKey, "groups-by-email") }
                 .map { snapshot ->
                     PanguDiagnosticsTracker.onListenerSnapshot(
                         key = listenerKey,
-                        path = "groups",
+                        path = "groups-by-email",
                         documentCount = snapshot.size(),
                         fromCache = snapshot.metadata.isFromCache,
                         hasPendingWrites = snapshot.metadata.hasPendingWrites()
                     )
-                    val groups = snapshot.toObjects(PanguGroup::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
-                        .filterNot { it.archived }
-                        .sortedByDescending { it.updatedAt ?: it.createdAt ?: Timestamp(0, 0) }
+                    snapshot.documents
+                }
+        }
 
-                    // Linking is a separate, best-effort operation: never let a denied
-                    // roster claim prevent Home, Groups, or Activity from loading.
-                    val currentUser = auth.currentUser
-                    val verifiedEmail = currentUser?.takeIf { it.isEmailVerified }
-                        ?.email?.let(::normalizeMemberEmail).orEmpty()
+        emitAll(
+            combine(uidGroups, emailGroups) { uidDocuments, emailDocuments ->
+                (uidDocuments + emailDocuments)
+                    .associateBy { it.id }
+                    .values
+                    .mapNotNull { it.toObject(PanguGroup::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) }
+                    .filterNot { it.archived }
+                    .sortedByDescending { it.updatedAt ?: it.createdAt ?: Timestamp(0, 0) }
+            }
+                .map { groups ->
+                    // Linking is best-effort: a denied roster claim must never prevent
+                    // Home, Groups, or Activity from loading.
                     if (verifiedEmail.isNotBlank()) {
                         groups.forEach { group ->
                             val hasMatchingManualMember = group.parsedMembers().any { member ->
@@ -270,19 +300,37 @@ class PanguRepository(
                     logStreamErrorIfAuthenticated(error, uid, OperationType.LIST, "groups")
                     throw error
                 }
-                .onCompletion { PanguDiagnosticsTracker.onListenerClosed(listenerKey) }
+                .onCompletion {
+                    PanguDiagnosticsTracker.onListenerClosed(listenerKey)
+                    PanguDiagnosticsTracker.onListenerClosed(listenerKey)
+                }
         )
     }
 
     suspend fun getGroupsOnce(userId: String): List<PanguGroup> {
         val uid = requireUserId()
         check(uid == userId) { "Refusing cross-user group list." }
-        val snapshot = db.collection("groups")
+        val verifiedEmail = auth.currentUser?.takeIf { it.isEmailVerified }
+            ?.email?.let(::normalizeMemberEmail).orEmpty()
+        val uidSnapshot = db.collection("groups")
             .whereArrayContains("memberUids", uid)
             .get()
             .await()
-        return snapshot.toObjects(PanguGroup::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+        val emailDocuments = if (verifiedEmail.isBlank()) {
+            emptyList()
+        } else {
+            db.collection("groups")
+                .whereArrayContains("memberEmails", verifiedEmail)
+                .get()
+                .await()
+                .documents
+        }
+        return (uidSnapshot.documents + emailDocuments)
+            .associateBy { it.id }
+            .values
+            .mapNotNull { it.toObject(PanguGroup::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) }
             .filterNot { it.archived }
+            .sortedByDescending { it.updatedAt ?: it.createdAt ?: Timestamp(0, 0) }
     }
 
     fun observeGroup(groupId: String): Flow<PanguGroup?> = flow {
