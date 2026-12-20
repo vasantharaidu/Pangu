@@ -114,3 +114,54 @@ The document ID is the stable Member ID, not the display name or email.
 The migration is ready for review only when the Firestore emulator suite and
 Android CI pass, existing group/report behavior is preserved, and the new
 invite path passes verified-email, duplicate, rejoin, and authorization tests.
+
+
+## CI findings and Android read-path inventory
+
+### Permanent-link join blocker
+
+The emulator test `Anyone with a permanent group link can join without reading private group data`
+still fails because Firestore Rules evaluation reaches the 1,000-expression limit
+at the group update rule (currently reported at line 371). The failure is not an
+ordinary field-validation denial: the emulator reports an expression-budget
+exhaustion while evaluating `isPublicGroupJoin()`.
+
+The public join currently updates the embedded group document and validates
+multiple large roster/index maps and arrays in one rules evaluation. Merely
+shortening the expression or removing a check is not an acceptable fix because
+it could permit an invitee to overwrite existing identities or balances.
+
+The safe architectural resolution is to make a migrated group's join create
+the caller's own `groups/{groupId}/members/{memberId}` document, without
+rewriting the group roster document. That requires a coordinated app and rules
+change, including an explicit migration marker and compatibility behavior.
+Do not switch the Android join path to subcollection-only until all member
+listing, identity resolution, balance/report, and ledger paths are proven
+compatible.
+
+### Android consumers identified for dual-read review
+
+Repository search found member/balance consumers in:
+- `PanguModels.kt` — `parsedMembers()` and `parsedMemberBalances()`.
+- `PanguRepository.kt` — group creation, invite joining, member edits and
+  roster/index updates.
+- `HomeAndGroupsTabs.kt` — group/member presentation.
+- `GroupDetailScreen.kt` — group detail and member presentation.
+- `PanguMainViewModel.kt` — member/balance aggregation.
+- `OverdueReminderWorker.kt` — member and balance use for reminders.
+- `functions/index.js`, `cloudflare-worker/worker.js`, and
+  `supabase/functions/notify-group-message/index.ts` — server/worker
+  consumers of embedded group membership and balance data.
+
+This is an inventory for the next review, not proof that these consumers are
+already compatible with subcollection membership. Each consumer must be
+classified as roster read, identity lookup, balance source, or notification
+recipient source before dual-read implementation.
+
+### Current validation
+
+- Membership subcollection security test: passing after correcting the test
+  to allow active group members to read roster documents.
+- Permanent-link join emulator test: still failing at the expression budget.
+- No production rules deployment, data backfill, PR merge, or APK release
+  has been performed.
