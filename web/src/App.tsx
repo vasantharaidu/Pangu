@@ -2003,7 +2003,6 @@ const [expenses, setExpenses] = useState<Expense[]>([]);
               const selectedSummary = cascaded.get(cycle);
               if (!selectedSummary) throw new Error("Unable to calculate monthly balances for " + cycle + ".");
               const currentExpenses = expenses.filter(item => !item.deleted && (item.originalCycleId || item.cycleId) === cycle);
-              const currentSettlements = settlements.filter(item => item.cycleId === cycle && item.status === "CONFIRMED");
               const settlementHistory = settlements.filter(item => item.cycleId === cycle);
               const currentAdjustments = adjustments.filter(item => item.cycleId === cycle);
               const opening = selectedSummary.opening;
