@@ -180,9 +180,9 @@ class PanguReportExporterTest {
     @Test
     fun removesXmlForbiddenControlCharactersButPreservesValidUnicodeAndWhitespace() {
         val sanitized = PanguReportExporter.sanitizeXmlText(
-            "A\u0000B\u0001C\\tD\\nதமிழ் 😀 & <tag>"
+            "A\u0000B\u0001C\tD\nதமிழ் 😀 & <tag>"
         )
-        assertEquals("ABC\\tD\\nதமிழ் 😀 & <tag>", sanitized)
+        assertEquals("ABC\tD\nதமிழ் 😀 & <tag>", sanitized)
         val xlsx = PanguReportExporter.buildXlsx(
             listOf(listOf("Member"), listOf("A\u0000B & தமிழ்"))
         )
