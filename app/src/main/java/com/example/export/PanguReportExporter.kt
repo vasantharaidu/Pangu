@@ -709,7 +709,7 @@ object PanguReportExporter {
     private fun buildWorksheetXml(sheet: XSheet): String = buildString {
         val count = sheet.rows.maxOfOrNull { it.size } ?: 1
         val lastColumn = columnName(count)
-        append("""<?xml version="1.0" encoding="UTF-8" standalone="yes"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetViews><sheetView workbookViewId="0" showGridLines="0" zoomScale="85"><pane ySplit="2" topLeftCell="A3" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews>""")
+        append("""<?xml version="1.0" encoding="UTF-8" standalone="yes"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetPr><pageSetUpPr fitToPage="1"/></sheetPr><sheetViews><sheetView workbookViewId="0" showGridLines="0" zoomScale="85"><pane ySplit="2" topLeftCell="A3" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews>""")
         append("<sheetFormatPr defaultRowHeight=\"21\"/>")
         append("<cols>")
         repeat(count) { i ->
@@ -743,7 +743,7 @@ object PanguReportExporter {
         }
         val hr = sheet.rows.indexOfFirst { row -> row.any { it.style == 3 } }
         if (hr >= 0 && sheet.rows.size > hr + 1) append("""<autoFilter ref="A${hr + 1}:${lastColumn}${sheet.rows.size}"/>""")
-        append("""<pageMargins left="0.25" right="0.25" top="0.45" bottom="0.45" header="0.2" footer="0.2"/><pageSetup orientation="landscape" fitToWidth="1" fitToHeight="0" paperSize="9"/><sheetPr><pageSetUpPr fitToPage="1"/></sheetPr></worksheet>""")
+        append("""<pageMargins left="0.25" right="0.25" top="0.45" bottom="0.45" header="0.2" footer="0.2"/><pageSetup orientation="landscape" fitToWidth="1" fitToHeight="0" paperSize="9"/></worksheet>""")
     }
 
     internal fun buildXlsx(rows: List<List<String>>): ByteArray {
