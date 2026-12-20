@@ -923,7 +923,7 @@ private fun GroupOverviewTab(
                                 val opened = PanguIntentHelper.launchEmailWithAttachments(
                                     context = context,
                                     recipients = reportRecipients,
-                                    subject = "Pangu group expense report - ${detail.group.name} - ${detail.viewingCycleId}",
+                                    subject = "Pangu | ${detail.group.name} | ${MonthlyRolloverManager.formatCycleLabel(selectedCycleId)} Expense Report",
                                     body = report,
                                     attachments = listOf(excelUri, pdfUri)
                                 )
