@@ -412,4 +412,98 @@ class MonthlyRolloverManagerTest {
         assertTrue(body.contains("Ananya: +₹377.50 (advance credit)"))
         assertTrue(body.contains("Karthik: -₹377.50 (payable deficit)"))
     }
+
+    @Test
+    fun `late expense after settled month carries only revised per member residual into next month`() {
+        val expenses = listOf(
+            ExpenseLedgerEntry(
+                id = "nov-original",
+                cycleId = "2026-11",
+                amountPaise = 100_000L,
+                paidByMemberId = "alice",
+                splitsPaise = mapOf("alice" to 50_000L, "bob" to 50_000L)
+            ),
+            ExpenseLedgerEntry(
+                id = "nov-late",
+                cycleId = "2026-12",
+                originalCycleId = "2026-11",
+                amountPaise = 20_000L,
+                paidByMemberId = "alice",
+                splitsPaise = mapOf("alice" to 10_000L, "bob" to 10_000L),
+                isLateEntry = true
+            ),
+            ExpenseLedgerEntry(
+                id = "dec-current",
+                cycleId = "2026-12",
+                amountPaise = 30_000L,
+                paidByMemberId = "bob",
+                splitsPaise = mapOf("alice" to 15_000L, "bob" to 15_000L)
+            )
+        )
+        val settlements = listOf(
+            SettlementLedgerEntry(
+                id = "nov-settlement",
+                cycleId = "2026-11",
+                fromMemberId = "bob",
+                toMemberId = "alice",
+                expectedAmountPaise = 50_000L,
+                actualPaidPaise = 50_000L,
+                status = SettlementStatus.CONFIRMED,
+                upiTxnId = "NOV-SETTLED"
+            )
+        )
+
+        val summaries = MonthlyRolloverManager.computeCascadedCycleSummaries(
+            cycleIds = listOf("2026-11", "2026-12"),
+            memberIds = listOf("alice", "bob"),
+            openingBalancesByCycle = emptyMap(),
+            expenses = expenses,
+            settlements = settlements
+        )
+
+        val november = summaries.getValue("2026-11")
+        assertEquals(10_000L, november.closingBalancesPaise["alice"])
+        assertEquals(-10_000L, november.closingBalancesPaise["bob"])
+        assertEquals(0L, november.closingZeroSumPaise)
+
+        val december = summaries.getValue("2026-12")
+        assertEquals(-5_000L, december.closingBalancesPaise["alice"])
+        assertEquals(5_000L, december.closingBalancesPaise["bob"])
+        assertEquals(0L, december.closingZeroSumPaise)
+        assertEquals(-5_000L, december.openingBalancesPaise["alice"])
+        assertEquals(5_000L, december.openingBalancesPaise["bob"])
+    }
+
+    @Test
+    fun `fully settled historical month carries zero when no late activity exists`() {
+        val summary = MonthlyRolloverManager.computeCascadedCycleSummaries(
+            cycleIds = listOf("2026-11", "2026-12"),
+            memberIds = listOf("alice", "bob"),
+            openingBalancesByCycle = emptyMap(),
+            expenses = listOf(
+                ExpenseLedgerEntry(
+                    id = "nov-expense",
+                    cycleId = "2026-11",
+                    amountPaise = 100_000L,
+                    paidByMemberId = "alice",
+                    splitsPaise = mapOf("alice" to 50_000L, "bob" to 50_000L)
+                )
+            ),
+            settlements = listOf(
+                SettlementLedgerEntry(
+                    id = "nov-paid",
+                    cycleId = "2026-11",
+                    fromMemberId = "bob",
+                    toMemberId = "alice",
+                    expectedAmountPaise = 50_000L,
+                    actualPaidPaise = 50_000L,
+                    status = SettlementStatus.CONFIRMED,
+                    upiTxnId = "NOV-FULL"
+                )
+            )
+        )
+        assertTrue(summary.getValue("2026-11").carryForwardBalancesPaise.isEmpty())
+        assertEquals(0L, summary.getValue("2026-12").openingBalancesPaise.values.sum())
+    }
+
 }
