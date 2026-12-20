@@ -244,6 +244,8 @@ function exportGroupReport(format: "excel" | "pdf", groupName: string, cycle: st
   categories: Array<[string, number]>, items: Expense[], memberNames: Record<string, string> = {},
   settlements: Settlement[] = [], adjustments: LedgerAdjustment[] = [], downloadExcel = true, auditLogs: AuditLog[] = []): Blob | void {
   const amount = (n: number) => (Number(n || 0) / 100).toFixed(2);
+  const confirmedSettlements = settlements.filter(item => item.status === "CONFIRMED");
+  const finalSettlementTotal = members.filter(member => member.balance < 0).reduce((sum, member) => sum + Math.abs(Math.round(Number(member.balance) || 0)), 0);
   const expenseRows = items.map(e => ({
     "Expense ID": e.id,
     "Date": e.expenseDateMillis ? new Date(e.expenseDateMillis).toLocaleDateString("en-IN") : e.createdAt?.toMillis ? new Date(e.createdAt.toMillis()).toLocaleDateString("en-IN") : "",
@@ -266,8 +268,9 @@ function exportGroupReport(format: "excel" | "pdf", groupName: string, cycle: st
       ["Regular expenses (INR)", amount(items.filter(item => !item.isLateEntry).reduce((sum,item)=>sum+(Number(item.amountPaise)||0),0))],
       ["Late expenses posted this month (INR)", amount(items.filter(item => item.isLateEntry).reduce((sum,item)=>sum+(Number(item.amountPaise)||0),0))],
       ["Total posted expenses (INR)", amount(items.reduce((sum,item)=>sum+(Number(item.amountPaise)||0),0))],
-      ["Transactions", items.length], ["Settlements paid (INR)", amount(settlements.reduce((sum,item)=>sum+(Number(item.actualPaidPaise)||0),0))],
-      ["Closing balance includes opening carry-forward and this cycle ledger movements."],
+      ["Transactions", items.length], ["Confirmed settlements paid (INR)", amount(confirmedSettlements.reduce((sum,item)=>sum+(Number(item.actualPaidPaise)||0),0))],
+      ["FINAL SETTLEMENT DUE AFTER LATE EXPENSES AND CONFIRMED SETTLEMENTS (INR)", amount(finalSettlementTotal)],
+      ["Final settlement is calculated from closing balances after opening carry-forward, regular expenses, late-entry adjustments, other adjustments and confirmed settlements."],
     ]);
     const lateExpenseDeltas = adjustments
       .filter(a => !!a.originalCycleId && a.originalCycleId !== cycle && !!(a as LedgerAdjustment & { sourceExpenseId?: string }).sourceExpenseId)
@@ -494,12 +497,15 @@ function exportGroupReport(format: "excel" | "pdf", groupName: string, cycle: st
     write("Accounting month: " + cycle + "    Generated: " + new Date().toLocaleString("en-IN"), 9);
     const lateTotal = items.filter(item => item.isLateEntry).reduce((sum,item)=>sum+(Number(item.amountPaise)||0),0);
     const postedTotal = items.reduce((sum,item)=>sum+(Number(item.amountPaise)||0),0);
-    const settledTotal = settlements.reduce((sum,item)=>sum+(Number(item.actualPaidPaise)||0),0);
-    write("Total posted expenses: INR " + amount(postedTotal) + "    Late expenses: INR " + amount(lateTotal) + "    Settlements paid: INR " + amount(settledTotal), 9, true);
+    const settledTotal = confirmedSettlements.reduce((sum,item)=>sum+(Number(item.actualPaidPaise)||0),0);
+    write("Total posted expenses: INR " + amount(postedTotal) + "    Late expenses: INR " + amount(lateTotal) + "    Confirmed settlements: INR " + amount(settledTotal), 9, true);
+    const finalSettlementTotal = members.filter(member => member.balance < 0).reduce((sum, member) => sum + Math.abs(Math.round(Number(member.balance) || 0)), 0);
+    write("FINAL SETTLEMENT DUE (after late expenses and confirmed settlements): INR " + amount(finalSettlementTotal), 12, true);
+    write("This is the remaining amount to be paid now. It is calculated from closing member balances and already includes late-entry adjustments and confirmed settlements.", 8);
     section("Member balances — positive = owed to member; negative = member owes", ["Member","Opening","Paid","Share","Settlements paid","Settlements received","Adjustments","Closing","Position"],
       members.map(m => { const row = m as typeof m & { opening?:number; settlementsPaid?:number; settlementsReceived?:number; adjustment?:number }; return [m.name,amount(row.opening||0),amount(m.paid),amount(m.share),amount(row.settlementsPaid||0),amount(row.settlementsReceived||0),amount(row.adjustment||0),amount(m.balance),m.balance>0?"Owed":m.balance<0?"Owes":"Settled"]; }));
     const suggestedPlan = buildSuggestedSettlementPlan(members);
-    section("Suggested settlement plan — who pays whom", ["Who pays","Who receives","Amount (INR)"],
+    section("FINAL SETTLEMENT — WHO PAYS WHOM (AFTER LATE EXPENSES AND CONFIRMED SETTLEMENTS)", ["Who pays","Who receives","Final amount to pay (INR)"],
       suggestedPlan.length
         ? suggestedPlan.map(entry => [entry.from, entry.to, amount(entry.amountPaise)])
         : [["—","—","No payment required; all member balances are settled."]]);
@@ -530,7 +536,7 @@ function exportGroupReport(format: "excel" | "pdf", groupName: string, cycle: st
     write("Opening zero-sum check: INR " + amount(members.reduce((sum,m)=>sum+(Number(m.opening)||0),0)) +
       "    Closing zero-sum check: INR " + amount(members.reduce((sum,m)=>sum+(Number(m.balance)||0),0)), 8);
 
-    section("Settlements — confirmed and pending", ["Month","From","To","Expected","Paid","Method","Status","UPI reference","Note"],
+    section("Settlement history — confirmed amounts are included in the final balance", ["Month","From","To","Expected","Paid","Method","Status","UPI reference","Note"],
       settlements.map(s => [s.cycleId,memberNames[s.fromMemberId]||s.fromMemberId,memberNames[s.toMemberId]||s.toMemberId,amount(s.expectedAmountPaise||0),amount(s.actualPaidPaise||0),s.paymentMethod||"",s.status,s.upiTxnId||"",s.note||""]));
     section("Carry-forward and corrections", ["Month","Original month","Type","INR","Member deltas","Reason"],
       adjustments.map(a => [a.cycleId,a.originalCycleId||"",a.type||"",amount(a.amountPaise||0),
