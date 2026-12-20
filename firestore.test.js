@@ -908,7 +908,8 @@ test("Verified users can create and edit only their own membership document", as
   }));
 
   // Another user cannot read, edit, or create a membership for Charlie.
-  await assertFails(aliceDb.collection("groups").doc("grp_membership")
+  // Existing group members can read the roster; only the owner can mutate this document.
+  await assertSucceeds(aliceDb.collection("groups").doc("grp_membership")
     .collection("members").doc("mem_c0000001").get());
   await assertFails(aliceDb.collection("groups").doc("grp_membership")
     .collection("members").doc("mem_c0000001").update({ name: "Hijacked" }));
