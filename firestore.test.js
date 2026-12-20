@@ -247,6 +247,7 @@ test("Anyone with a permanent group link can join without reading private group 
   const charlieDb = testEnv.authenticatedContext(CHARLIE_UID, {
     name: "Charlie New",
     email: "charlie@example.com",
+    email_verified: true,
   }).firestore();
   const groupRef = aliceDb.collection("groups").doc("grp_public_join");
   await assertSucceeds(groupRef.set(validGroupPayload()));
@@ -262,13 +263,15 @@ test("Anyone with a permanent group link can join without reading private group 
         memberId: "mem_c0000001",
         name: "Charlie New",
         phone: "",
-        email: "",
+        email: "charlie@example.com",
         upiId: "",
         uid: CHARLIE_UID,
         active: true,
       },
       memberUids: [ALICE_UID, BOB_UID, CHARLIE_UID],
       activeMemberIds: [ALICE_UID, BOB_UID, "mem_c0000001"],
+      memberEmails: ["charlie@example.com"],
+      "memberIdentityByEmail.charlie@example.com": { memberId: "mem_c0000001", uid: CHARLIE_UID },
       "memberBalancesPaise.mem_c0000001": 0,
       lastJoinedMemberId: "mem_c0000001",
       updatedAt: pastDate(),
