@@ -177,8 +177,7 @@ exports.claimGroupInvite = onCall({ region: "asia-south1" }, async (request) => 
   const token = String(request.data?.inviteToken || "");
   const name = String(request.data?.name || "").trim();
   const phone = normalizePhone(request.data?.phone);
-  const verifiedPhone = normalizePhone(request.auth.token.phone_number);
-  const phoneIsVerified = verifiedPhone.length >= 10 && verifiedPhone === phone;
+  const upiId = String(request.data?.upiId || "").trim();
   if (!email || email.length > 160 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
     throw new HttpsError("failed-precondition", "A verified email address is required.");
   }
@@ -237,11 +236,8 @@ exports.claimGroupInvite = onCall({ region: "asia-south1" }, async (request) => 
       if (name.length < 1 || name.length > 60) {
         throw new HttpsError("invalid-argument", "Enter your name (up to 60 characters).");
       }
-      if (phone.length < 10 || phone.length > 13) {
+      if (phone.length !== 10 || !/^[6-9]/.test(phone)) {
         throw new HttpsError("invalid-argument", "Enter a valid mobile number.");
-      }
-      if (!phoneIsVerified) {
-        throw new HttpsError("failed-precondition", "Verify this mobile number with an OTP before creating a new group member.");
       }
       if (activeEntries.length >= 50) {
         throw new HttpsError("resource-exhausted", "This group has reached the 50-member limit.");
@@ -255,13 +251,16 @@ exports.claimGroupInvite = onCall({ region: "asia-south1" }, async (request) => 
           "This mobile number is already recorded for another member. Ask the group to verify and update that member's email; phone number alone cannot claim an account."
         );
       }
+      if (upiId.length > 80 || (upiId && !/^[A-Za-z0-9._-]{2,}@[A-Za-z0-9.-]{2,}$/.test(upiId))) {
+        throw new HttpsError("invalid-argument", "Enter a valid UPI ID or leave it blank.");
+      }
       memberId = "mem_" + crypto.randomUUID().replace(/-/g, "").slice(0, 12);
       members[memberId] = {
         memberId,
         name,
         phone,
         email,
-        upiId: "",
+        upiId,
         uid,
         active: true,
       };
