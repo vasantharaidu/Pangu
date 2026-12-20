@@ -8,7 +8,8 @@
         "userId": { "type": "string", "description": "Firebase Auth UID" },
         "displayName": { "type": "string", "description": "User display name" },
         "email": { "type": "string", "format": "email", "description": "Google account email" },
-        "phone": { "type": "string", "description": "Indian mobile number (+91 normalized)" },
+        "phone": { "type": "string", "description": "Indian mobile number (+91 formatted or raw)" },
+        "normalizedPhone": { "type": "string", "description": "Digits-only normalized phone (e.g., 919876543210) for phone-only invite linking" },
         "upiId": { "type": "string", "description": "User UPI VPA (e.g., name@upi)" },
         "notificationsEnabled": { "type": "boolean" },
         "quietStartHour": { "type": "integer" },
@@ -22,7 +23,7 @@
     },
     "Group": {
       "title": "Group",
-      "description": "Collaborative expense group with monthly cycle accounting and carry-forward balances.",
+      "description": "Collaborative expense group with monthly cycle accounting, placeholder member slots, and contact-based invite arrays.",
       "type": "object",
       "properties": {
         "name": { "type": "string" },
@@ -31,6 +32,8 @@
         "createdBy": { "type": "string" },
         "memberUids": { "type": "array" },
         "members": { "type": "object" },
+        "pendingInviteEmails": { "type": "array", "description": "Normalized lowercase emails of unlinked members" },
+        "pendingInvitePhones": { "type": "array", "description": "Normalized phones of phone-only unlinked members" },
         "activeCycleId": { "type": "string", "description": "YYYY-MM cycle identifier" },
         "closedCycles": { "type": "array" },
         "processedTransactions": { "type": "array" },
@@ -54,6 +57,56 @@
         "updatedAt"
       ]
     },
+    "GroupInvite": {
+      "title": "GroupInvite",
+      "description": "Contact-targeted or shareable link/code invite allowing a verified Google user to join a group and claim a placeholder member slot.",
+      "type": "object",
+      "properties": {
+        "groupId": { "type": "string" },
+        "groupName": { "type": "string" },
+        "inviteType": { "type": "string", "enum": ["MEMBER_CONTACT", "LINK"] },
+        "targetMemberId": { "type": "string" },
+        "targetMemberName": { "type": "string" },
+        "invitedEmail": { "type": "string", "description": "Lowercase normalized email or empty string" },
+        "invitedPhone": { "type": "string", "description": "Normalized digits phone or empty string" },
+        "phoneOnlyKey": { "type": "string", "description": "Equals invitedPhone only when invitedEmail is empty, else empty string" },
+        "status": { "type": "string", "enum": ["PENDING", "ACTIVE", "ACCEPTED", "REVOKED"] },
+        "createdBy": { "type": "string" },
+        "createdByName": { "type": "string" },
+        "groupMemberUids": { "type": "array" },
+        "acceptedByUid": { "type": "string" },
+        "acceptedByEmail": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "groupId",
+        "groupName",
+        "inviteType",
+        "invitedEmail",
+        "invitedPhone",
+        "phoneOnlyKey",
+        "status",
+        "createdBy",
+        "createdByName",
+        "groupMemberUids",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "InviteClaim": {
+      "title": "InviteClaim",
+      "description": "Short-lived verified invite proof written by a joiner before reading and joining a group via invite code.",
+      "type": "object",
+      "properties": {
+        "inviteId": { "type": "string" },
+        "groupId": { "type": "string" },
+        "uid": { "type": "string" },
+        "email": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["inviteId", "groupId", "uid", "email", "createdAt"]
+    },
     "Expense": {
       "title": "Expense",
       "description": "Group expense in exact integer paise partitioned by YYYY-MM cycle.",
@@ -61,11 +114,14 @@
       "properties": {
         "groupId": { "type": "string" },
         "cycleId": { "type": "string" },
+        "originalCycleId": { "type": "string" },
+        "expenseDateMillis": { "type": "integer" },
+        "isLateEntry": { "type": "boolean" },
         "title": { "type": "string" },
         "category": { "type": "string" },
         "amountPaise": { "type": "integer" },
         "paidByMemberId": { "type": "string" },
-        "splitType": { "type": "string", "enum": ["EQUAL", "EXACT"] },
+        "splitType": { "type": "string", "enum": ["EQUAL", "EXACT", "PERCENTAGE"] },
         "splitsPaise": { "type": "object" },
         "notes": { "type": "string" },
         "deleted": { "type": "boolean" },
@@ -134,14 +190,58 @@
         "updatedAt"
       ]
     },
-    "GroupMessage": {
-      "title": "GroupMessage",
-      "description": "Group chat message or CARRY_FORWARD / ledger system card.",
+    "LedgerAdjustment": {
+      "title": "LedgerAdjustment",
+      "description": "Immutable append-only accounting adjustment posted into an open cycle.",
       "type": "object",
       "properties": {
         "groupId": { "type": "string" },
         "cycleId": { "type": "string" },
-        "type": { "type": "string", "enum": ["TEXT", "CARRY_FORWARD", "SETTLEMENT_UPDATE", "EXPENSE_UPDATE"] },
+        "originalCycleId": { "type": "string" },
+        "type": { "type": "string", "enum": ["LATE_EXPENSE", "EXPENSE_REVERSAL", "SETTLEMENT_CORRECTION", "MANUAL_ADJUSTMENT"] },
+        "sourceExpenseId": { "type": "string" },
+        "sourceSettlementId": { "type": "string" },
+        "amountPaise": { "type": "integer" },
+        "memberDeltasPaise": { "type": "object" },
+        "idempotencyKey": { "type": "string" },
+        "reason": { "type": "string" },
+        "createdBy": { "type": "string" },
+        "memberUids": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "groupId",
+        "cycleId",
+        "originalCycleId",
+        "type",
+        "amountPaise",
+        "memberDeltasPaise",
+        "idempotencyKey",
+        "reason",
+        "createdBy",
+        "memberUids",
+        "createdAt"
+      ]
+    },
+    "GroupMessage": {
+      "title": "GroupMessage",
+      "description": "Group chat message or CARRY_FORWARD / ledger / member-join system card.",
+      "type": "object",
+      "properties": {
+        "groupId": { "type": "string" },
+        "cycleId": { "type": "string" },
+        "type": {
+          "type": "string",
+          "enum": [
+            "TEXT",
+            "CARRY_FORWARD",
+            "SETTLEMENT_UPDATE",
+            "EXPENSE_UPDATE",
+            "LATE_EXPENSE_ADJUSTMENT",
+            "SETTLEMENT_ADJUSTMENT",
+            "MEMBER_JOINED"
+          ]
+        },
         "senderId": { "type": "string" },
         "senderName": { "type": "string" },
         "body": { "type": "string" },
@@ -176,7 +276,8 @@
             "SETTLEMENT_INITIATED",
             "SETTLEMENT_CONFIRMED",
             "SETTLEMENT_UPDATED",
-            "MONTHLY_ROLLOVER"
+            "MONTHLY_ROLLOVER",
+            "MEMBER_LINKED"
           ]
         },
         "targetId": { "type": "string" },
@@ -208,11 +309,19 @@
   "firestore": {
     "/users/{userId}": {
       "schema": { "$ref": "#/entities/UserProfile" },
-      "description": "Private user profile, UPI ID, +91 phone, and reminder/theme preferences."
+      "description": "Private user profile, UPI ID, +91 phone, normalizedPhone, and reminder/theme preferences."
+    },
+    "/group_invites/{inviteId}": {
+      "schema": { "$ref": "#/entities/GroupInvite" },
+      "description": "Pending contact-matched invites (email/phone) and shareable group invite links/codes."
     },
     "/groups/{groupId}": {
       "schema": { "$ref": "#/entities/Group" },
-      "description": "Collaborative expense groups scoped to memberUids."
+      "description": "Collaborative expense groups scoped to memberUids and verified invitees."
+    },
+    "/groups/{groupId}/invite_claims/{claimUid}": {
+      "schema": { "$ref": "#/entities/InviteClaim" },
+      "description": "Verified invite claim proof written by an invitee before joining."
     },
     "/groups/{groupId}/expenses/{expenseId}": {
       "schema": { "$ref": "#/entities/Expense" },
@@ -222,9 +331,13 @@
       "schema": { "$ref": "#/entities/Settlement" },
       "description": "Variable UPI and manual settlements with PENDING_CONFIRMATION vs CONFIRMED states."
     },
+    "/groups/{groupId}/adjustments/{adjustmentId}": {
+      "schema": { "$ref": "#/entities/LedgerAdjustment" },
+      "description": "Immutable append-only adjustments posted into the active cycle."
+    },
     "/groups/{groupId}/messages/{messageId}": {
       "schema": { "$ref": "#/entities/GroupMessage" },
-      "description": "Group chat messages and CARRY_FORWARD summary cards."
+      "description": "Group chat messages and CARRY_FORWARD / member-join system cards."
     },
     "/groups/{groupId}/audit_logs/{logId}": {
       "schema": { "$ref": "#/entities/ActivityAuditLog" },
