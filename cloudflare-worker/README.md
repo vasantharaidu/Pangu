@@ -151,11 +151,13 @@ The Worker validates the Firebase ID token through Firebase Identity Toolkit and
 
 Configure the project ID, database ID, and Web API key as Worker variables; configure the service-account JSON as a **Worker secret**. Never put the service-account JSON in Android BuildConfig values or Git files:
 
-- `FIREBASE_PROJECT_ID` = `gen-lang-client-0094084672`
-- `FIRESTORE_DATABASE_ID` = `ai-studio-android-907d30a6-e6e5-46c2-9219-9e53d1c984dd`
+- `FIREBASE_PROJECT_ID` = the ID of a **separate Firebase test project** (not `gen-lang-client-0094084672`, which is the current Pangu project)
+- `FIRESTORE_DATABASE_ID` = the database ID created inside that isolated test project
 - `FIREBASE_SERVICE_ACCOUNT_JSON` = a dedicated service-account JSON key with only the Firestore document permissions and FCM send permission required by this Worker.
 
-Use a dedicated service account with least privilege: Firestore document access (for example `roles/datastore.user`, or a narrower custom role) and FCM send access (`roles/firebasecloudmessaging.admin`, or a custom role limited to `cloudmessaging.messages.create`). Do not use an owner/editor key. Never paste the private key into chat or commit it to the repository. Store it only through Cloudflare's secret input. Rotate and revoke the key if it is ever exposed.
+**Do not attach the current Pangu production Firebase project or its service-account key to `pangu-api-test`.** The Android app currently uses the production Firebase project, so pointing a test Worker at it could write real group memberships and invitation records. Keep the test Worker unconfigured until an isolated Firebase test project and test-only credentials are available. The automated tests use mocked Firebase/Firestore responses and do not need live credentials.
+
+Use a dedicated service account in that isolated test project with least privilege: Firestore document access (for example `roles/datastore.user`, or a narrower custom role) and FCM send access (`roles/firebasecloudmessaging.admin`, or a custom role limited to `cloudmessaging.messages.create`). Do not use an owner/editor key. Never paste the private key into chat or commit it to the repository. Store it only through Cloudflare's secret input. Rotate and revoke the key if it is ever exposed.
 
 After deploying the Worker, copy its actual test `workers.dev` HTTPS base URL into a local, ignored `.env` file as `PANGU_API_WORKER_URL` only for a separate test build. Do not set this value in a production APK yet. The Android app uses that base URL for `/create-group-invite` and `/claim-group-invite`. The setting is intentionally blank by default; the existing Supabase reminder configuration is separate. Do not put a guessed Workers subdomain into the APK.
 
@@ -167,6 +169,6 @@ The current Workers Free plan documents 10 ms CPU per invocation and 50 outgoing
 
 - Unit tests cover request validation, route isolation, and Firestore timestamp decoding.
 - A successful Pages deployment only publishes the static invite landing page; it does not deploy this Worker.
-- The Worker must be deployed separately from `cloudflare-worker/wrangler.toml`. Its default name is deliberately `pangu-api-test`; do not rename it to `pangu-api` or connect a production domain until test sign-off.
+- The Worker must be deployed separately from `cloudflare-worker/wrangler.toml`. Its default name is deliberately `pangu-api-test`; do not rename it to `pangu-api` or connect a production domain until test sign-off. Do not configure production Firebase credentials or test against live group data.
 - The Android API URL must remain blank until the Worker is deployed and tested.
 - Do not merge, deploy, configure secrets, change Firebase IAM, enable billing, or modify production data without explicit approval.
