@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "495118744808",
+    "project_id": "pangu-isolated-test",
+    "storage_bucket": "pangu-isolated-test.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:495118744808:android:06a2cff7f283362babdd5d",
+        "android_client_info": {
+          "package_name": "com.aistudio.pangu.kmxqvr.test"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyDrrmtjaiaPiWrCwABNOcNg8SJQWYWt2UU"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}
