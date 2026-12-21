@@ -431,3 +431,31 @@ The Android call-site inspection identifies an additional blocker that must be a
 - No production data, rules, functions, app release, or version were changed.
 
 This audit is evidence for implementation planning; it is not a claim that the invite flow has been fixed.
+
+
+## Candidate rules review (2026-12-21)
+
+A later candidate `firestore.rules` was reviewed against the migration design. It is not yet accepted as the branch implementation and must not be deployed. The review found these blockers:
+
+1. **No migrated-group authorization path:** group `get/list` and `isGroupMemberData()` still authorize through the legacy parent `memberUids` / `memberEmails` fields. The candidate does not consult `users/{uid}/groups/{groupId}` or the active membership subcollection. A new member can therefore create membership documents but cannot reliably discover or access the migrated group and its ledgers.
+2. **No peer removal or self-exit lifecycle:** `/members/{memberId}` update is restricted to the member's own UID and makes `active` immutable. It cannot implement the agreed any-active-member removal rule or a member's own exit. It also does not atomically mark the email index and user-group pointer inactive after checking pending settlements and ledger-derived zero balance.
+3. **Reactivation is impossible:** `/member_emails/{emailKey}` is create-only and permanently locked, while member documents cannot be recreated at the same path. The design requires same-UID reactivation of the original stable Member ID and must reject a different UID taking over the identity. This needs explicit active/inactive state transitions and rule-enforced ownership, not deletion/recreation.
+4. **Stale legacy email access remains:** `hasVerifiedGroupEmail()` authorizes against the parent `memberEmails` array without proving that the corresponding member is active. Retained email addresses for removed members must not grant access.
+5. **Invite token representation must match the backend:** the existing `createGroupInvite` callable stores a SHA-256 hash as the invitation document ID and returns the raw token in the link. The client must hash the raw token before looking up the invitation path; the membership write must prove that the stored hash corresponds to the presented token. A direct raw-token path lookup will fail. Tests must cover this exact transformation and wrong-group/expired tokens.
+6. **Atomic write set is incomplete:** the candidate creates the member and `member_emails` documents but does not create the required `users/{uid}/groups/{groupId}` pointer in the same batch. Rules must validate all three records with `getAfter/existsAfter`, including exact cross-document identity consistency.
+7. **Legacy expression-limit failure is not resolved by these rules alone:** the old permanent-link Android path still updates the oversized parent group roster. It must be restricted to schema-v1 groups only, while schema-v2 groups use the new membership batch. The Android invite creation and deep-link call sites must be switched together before a migrated-group join is enabled.
+
+### Required tests before accepting candidate rules
+
+- Schema-v1 existing-member reads and writes remain unchanged.
+- Schema-v2 member can discover group and read roster/expenses/settlements through an active user-group pointer.
+- Forged, inactive, or cross-group discovery pointers do not grant access.
+- Raw invite token is hashed to the stored invitation ID; missing, expired, revoked, and wrong-group invitations fail.
+- Member + email index + user-group pointer are created atomically; partial writes fail.
+- Duplicate normalized email attempts race safely; only one identity wins.
+- Same UID can rejoin by reactivating the original Member ID; a different UID cannot take over the email.
+- Any active member can remove another member only after pending settlements are absent and ledger-derived closing balance is zero; self-exit has the same financial guards.
+- Removed users lose group access even when legacy email arrays retain historical addresses.
+- The existing 18-test emulator suite, including the 1,000-expression regression case, passes.
+
+This review is documentation only. No candidate rules, Android join path, production data, Firebase deployment, PR merge, app release, or version change was made.
