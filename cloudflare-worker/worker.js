@@ -51,6 +51,7 @@ function firestoreValue(value) {
   if ("stringValue" in value) return value.stringValue;
   if ("integerValue" in value) return Number(value.integerValue);
   if ("doubleValue" in value) return Number(value.doubleValue);
+  if ("timestampValue" in value) return value.timestampValue;
   if ("booleanValue" in value) return value.booleanValue;
   if ("nullValue" in value) return null;
   if ("mapValue" in value) return firestoreFields(value.mapValue.fields || {});
