@@ -79,6 +79,9 @@ data class PanguGroup(
     val memberEmails: List<String> = emptyList(),
     val memberIdentityByEmail: Map<String, Map<String, Any>> = emptyMap(),
     val archived: Boolean = false,
+    // Version 1/absent: embedded roster. Version 2: groups/{id}/members subcollection.
+    // The marker is set only after a verified, complete migration.
+    val membershipSchemaVersion: Int = 1,
     val members: Map<String, Map<String, Any>> = emptyMap(),
     val activeCycleId: String = MonthlyRolloverManager.currentCycleId(),
     val closedCycles: List<String> = emptyList(),
@@ -104,6 +107,18 @@ data class PanguGroup(
         return raw.mapValues { (_, v) -> (v as? Number)?.toLong() ?: 0L }
     }
 }
+
+/**
+ * Repository-resolved membership roster. Member IDs remain the stable keys used by
+ * expenses, settlements, adjustments and carry-forward balances.
+ */
+data class GroupMembershipSnapshot(
+    val groupId: String,
+    val members: List<GroupMember>,
+    val balancesPaise: Map<String, Long>,
+    val schemaVersion: Int,
+    val fromSubcollection: Boolean
+)
 
 @Keep
 @IgnoreExtraProperties
