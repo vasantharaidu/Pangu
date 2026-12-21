@@ -65,6 +65,22 @@ android {
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }
 
+  // A side-by-side test app. Its Firebase config and Worker URL are isolated from production.
+  flavorDimensions += "environment"
+  productFlavors {
+    create("isolatedTest") {
+      dimension = "environment"
+      applicationId = "com.aistudio.pangu.kmxqvr.test"
+      versionNameSuffix = "-test"
+      manifestPlaceholders["appLabel"] = "Pangu TEST $panguVersionName"
+      buildConfigField(
+        "String",
+        "PANGU_API_WORKER_URL",
+        buildConfigString(panguConfigValue("PANGU_TEST_API_WORKER_URL"))
+      )
+    }
+  }
+
   // Do not remove or modify these signingConfigs. They are necessary for building, installing,
   // and updating Android apps in AI Studio.
   signingConfigs {
