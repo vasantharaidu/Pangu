@@ -276,3 +276,21 @@ recipient source before dual-read implementation.
 
 No Android source, production rules, data, APK, version, or release was
 changed as part of this dependency review.
+
+## Follow-up validation update (2026-12-21)
+
+- Android CI was previously restricted to pushes on `main`, pull requests
+  targeting `main`, and manual dispatch. The workflow now also runs on
+  pushes to `feature/**` branches so Kotlin/unit/lint/debug-APK validation
+  is available before merging this migration branch.
+- The first feature-branch Android CI run was queued for commit
+  `78ae3eb4512deaa60468c29ab447200828cf4207` (run
+  `50746163352`) at the time of this update. Its result is not yet known.
+- The latest Firestore emulator run on the preceding migration commit
+  completed with 17/18 tests passing. The one failing case is the public
+  permanent-link join, which exhausts the 1,000-expression rules evaluation
+  budget at the legacy group update rule. This confirms the blocker described
+  above; it is not a reason to weaken validation.
+- No migrated group is enabled, no membership write has moved to the
+  subcollection, and no production rules/data/deployment or app version has
+  changed. Version 1.0.25 remains unchanged.
