@@ -57,7 +57,7 @@ The existing Firebase Functions source also contains `notifyGroupMembers` for th
 Set these as Cloudflare Worker variables/secrets only after explicit deployment approval:
 
 - `FIREBASE_PROJECT_ID`: Firebase project ID.
-- `FIREBASE_WEB_API_KEY`: the Firebase project's Web API key from `google-services.json` (public client configuration; not a private service-account secret). Invitation requests use Firebase Identity Toolkit to validate the ID token and retrieve verified email/phone claims.
+- `FIREBASE_WEB_API_KEY`: a Firebase Web API key (public client configuration; not a private service-account secret). It must allow the Identity Toolkit API and must not be restricted to Android app-origin traffic, because the Worker calls the Auth REST endpoint server-to-server. If the key in `google-services.json` is Android-restricted, create a separate API key restricted to the Identity Toolkit API only.
 - `FIRESTORE_DATABASE_ID`: Pangu's named Firestore database ID.
 - `FIREBASE_SERVICE_ACCOUNT_JSON`: secret containing a service account JSON key with the minimum required Firestore read and FCM send permissions.
 
@@ -155,7 +155,7 @@ Configure the project ID, database ID, and Web API key as Worker variables; conf
 - `FIRESTORE_DATABASE_ID` = `ai-studio-android-907d30a6-e6e5-46c2-9219-9e53d1c984dd`
 - `FIREBASE_SERVICE_ACCOUNT_JSON` = a dedicated service-account JSON key with only the Firestore document permissions and FCM send permission required by this Worker.
 
-Use a dedicated service account and least-privilege custom IAM permissions. Do not use an owner/editor key. Never paste the private key into chat or commit it to the repository. Store it only through Cloudflare's secret input. Rotate and revoke the key if it is ever exposed.
+Use a dedicated service account with least privilege: Firestore document access (for example `roles/datastore.user`, or a narrower custom role) and FCM send access (`roles/firebasecloudmessaging.admin`, or a custom role limited to `cloudmessaging.messages.create`). Do not use an owner/editor key. Never paste the private key into chat or commit it to the repository. Store it only through Cloudflare's secret input. Rotate and revoke the key if it is ever exposed.
 
 After deploying the Worker, copy its actual `workers.dev` HTTPS base URL into the ignored local `.env` file as `PANGU_API_WORKER_URL`. The Android app uses that base URL for `/create-group-invite` and `/claim-group-invite`. The setting is intentionally blank by default; the existing Supabase reminder configuration is separate. Do not put a guessed Workers subdomain into the APK.
 
