@@ -157,7 +157,7 @@ Configure the project ID, database ID, and Web API key as Worker variables; conf
 
 Use a dedicated service account with least privilege: Firestore document access (for example `roles/datastore.user`, or a narrower custom role) and FCM send access (`roles/firebasecloudmessaging.admin`, or a custom role limited to `cloudmessaging.messages.create`). Do not use an owner/editor key. Never paste the private key into chat or commit it to the repository. Store it only through Cloudflare's secret input. Rotate and revoke the key if it is ever exposed.
 
-After deploying the Worker, copy its actual `workers.dev` HTTPS base URL into the ignored local `.env` file as `PANGU_API_WORKER_URL`. The Android app uses that base URL for `/create-group-invite` and `/claim-group-invite`. The setting is intentionally blank by default; the existing Supabase reminder configuration is separate. Do not put a guessed Workers subdomain into the APK.
+After deploying the Worker, copy its actual test `workers.dev` HTTPS base URL into a local, ignored `.env` file as `PANGU_API_WORKER_URL` only for a separate test build. Do not set this value in a production APK yet. The Android app uses that base URL for `/create-group-invite` and `/claim-group-invite`. The setting is intentionally blank by default; the existing Supabase reminder configuration is separate. Do not put a guessed Workers subdomain into the APK.
 
 ### Free-plan qualification
 
@@ -167,6 +167,6 @@ The current Workers Free plan documents 10 ms CPU per invocation and 50 outgoing
 
 - Unit tests cover request validation, route isolation, and Firestore timestamp decoding.
 - A successful Pages deployment only publishes the static invite landing page; it does not deploy this Worker.
-- The Worker must be deployed separately from `cloudflare-worker/wrangler.toml`.
+- The Worker must be deployed separately from `cloudflare-worker/wrangler.toml`. Its default name is deliberately `pangu-api-test`; do not rename it to `pangu-api` or connect a production domain until test sign-off.
 - The Android API URL must remain blank until the Worker is deployed and tested.
 - Do not merge, deploy, configure secrets, change Firebase IAM, enable billing, or modify production data without explicit approval.
