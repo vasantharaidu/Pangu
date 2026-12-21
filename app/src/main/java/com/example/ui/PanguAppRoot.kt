@@ -153,7 +153,10 @@ fun PanguAppRoot(
                         AuthenticatedPanguShell(
                             currentUserId = uid,
                             userDisplayName = user.displayName ?: "Member",
-                            userEmail = user.email ?: "",
+                            userEmail = com.example.data.resolveUserEmail(
+                                primaryEmail = user.email,
+                                providerEmails = user.providerData.map { it.email }
+                            ),
                             playUpdateState = playUpdateState,
                             pendingGroupId = pendingGroupId,
                             pendingInviteToken = pendingInviteToken,
