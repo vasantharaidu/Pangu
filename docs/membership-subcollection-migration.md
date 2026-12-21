@@ -484,3 +484,12 @@ This recheck is documentation only. No Android source, Firestore rules, Firebase
 The schema-aware roster snapshot is now consumed by the home group summary cards for member counts and per-user balance lookup. The group-cycle email report now resolves member names from the same roster supplied by `GroupDetailState.members`. Both retain the legacy embedded-roster fallback only where the home overview has not yet received a snapshot. The overdue reminder worker and group detail screen already consume the resolved snapshot/member list.
 
 This is a read-side consistency improvement only. It does not activate schema version 2, create invitation tokens, write membership subcollection documents, migrate existing group data, or change Firestore authorization. The existing invite-join implementation still writes the embedded parent roster and the rules test suite remains the release gate.
+
+
+### CI verification — 2026-12-21 (latest)
+
+- Android CI for commit `423bc945f7b820d3a0238ee87f98bb39bfbd9099` completed successfully (run 50810323864).
+- Firestore Rules Tests for the same PR head completed with 17 passing and 1 failing (run 50810336462).
+- The remaining failing case is `Anyone with a permanent group link can join without reading private group data`. The emulator reports the 1,000-expression evaluation ceiling in the legacy parent-group update path at the public-join authorization branch (current rules line 371).
+- This confirms the Groups tab membership-snapshot call-site fix compiles. It does not validate or authorize the legacy invite flow, and it does not authorize deployment.
+- Do not weaken the existing-member preservation checks or remove the failing regression test merely to obtain a green run. The invite write path must be migrated to the member subcollection and atomically validated before schema-v2 activation.
