@@ -48,7 +48,7 @@ rather than incur charges.
 
 ## Important: not connected or deployed
 
-The Android app does not call this Worker. No Cloudflare account, Worker, secrets, Firebase IAM permissions, or production configuration were changed. Do not deploy until the proof of concept has been reviewed and tested against a separate Firebase test project.
+The Android client now contains configurable calls for the invitation endpoints and the existing reminder endpoint, but the Worker URL defaults to blank. No Cloudflare account, Worker, secrets, Firebase IAM permissions, or production configuration have been changed. Do not connect the Android client until a separate test project and deployed Worker have passed the integration checks.
 
 The existing Firebase Functions source also contains `notifyGroupMembers` for the same group-message event. **Do not enable both dispatch paths for the same message**, or members may receive duplicate notifications. Choose one sender before production rollout.
 
@@ -105,3 +105,67 @@ The pure settlement debt simplifier is covered by Node's built-in test runner:
 `npm test`
 
 No deployment command is included in this POC.
+
+
+## Secure group invitation API
+
+The same Worker now exposes two additional HTTPS endpoints:
+
+### Create an invitation
+
+`POST /create-group-invite`
+
+Headers:
+- `Authorization: Bearer <Firebase ID token>`
+- `Content-Type: application/json`
+
+Body:
+```json
+{ "groupId": "group-document-id" }
+```
+
+The Worker verifies the Firebase ID token, checks that the caller is an active member of the group, creates a 32-byte random invitation token, stores only its SHA-256 hash at `groups/{groupId}/invitations/{tokenHash}`, and returns a seven-day link hosted at `https://pangu-72k.pages.dev/join`.
+
+### Claim an invitation
+
+`POST /claim-group-invite`
+
+Headers:
+- `Authorization: Bearer <Firebase ID token>`
+- `Content-Type: application/json`
+
+Body:
+```json
+{
+  "groupId": "group-document-id",
+  "inviteToken": "raw-token-from-the-invite-link",
+  "name": "Member name",
+  "phone": "Verified mobile number"
+}
+```
+
+The Worker requires a verified Firebase email. Existing manual member records are linked by normalized verified email. A new member requires a Firebase-verified phone number matching the supplied phone. The group document and invitation document are claimed in one Firestore REST commit with update-time preconditions, so concurrent claims fail closed. Raw tokens are never written to Firestore.
+
+### Required secrets and app setting
+
+Configure these as **Worker secrets**, never as Android BuildConfig values or Git files:
+
+- `FIREBASE_PROJECT_ID` = `gen-lang-client-0094084672`
+- `FIRESTORE_DATABASE_ID` = `ai-studio-android-907d30a6-e6e5-46c2-9219-9e53d1c984dd`
+- `FIREBASE_SERVICE_ACCOUNT_JSON` = a dedicated service-account JSON key with only the Firestore document permissions and FCM send permission required by this Worker.
+
+Use a dedicated service account and least-privilege custom IAM permissions. Do not use an owner/editor key. Never paste the private key into chat or commit it to the repository. Store it only through Cloudflare's secret input. Rotate and revoke the key if it is ever exposed.
+
+After deploying the Worker, copy its actual `workers.dev` HTTPS base URL into the ignored local `.env` file as `PANGU_REMINDER_WORKER_URL`. The Android app uses that same base URL for `/create-group-invite`, `/claim-group-invite`, and the configured reminder route. The setting is intentionally blank by default. Do not put a guessed Workers subdomain into the APK.
+
+### Free-plan qualification
+
+The current Workers Free plan documents 10 ms CPU per invocation and 50 outgoing subrequests per request. This API performs Firebase token verification and service-account authentication, including cryptographic operations. The code is designed to avoid paid products, but it is **not yet proven to remain below the Free CPU ceiling**. Measure cold and warm invocation CPU on a dedicated test Worker before any production use. If it consistently exceeds 10 ms, stop; do not upgrade or enable billing without explicit approval.
+
+### Test and release status
+
+- Unit tests cover request validation, route isolation, and Firestore timestamp decoding.
+- A successful Pages deployment only publishes the static invite landing page; it does not deploy this Worker.
+- The Worker must be deployed separately from `cloudflare-worker/wrangler.toml`.
+- The Android API URL must remain blank until the Worker is deployed and tested.
+- Do not merge, deploy, configure secrets, change Firebase IAM, enable billing, or modify production data without explicit approval.
