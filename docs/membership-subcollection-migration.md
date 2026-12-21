@@ -353,3 +353,52 @@ group discovery; roster reads for every Android and notification consumer;
 and ledger-derived balance/pending-settlement guards for removal and exit.
 A partial change that only moves the callable write would make new members
 invisible to existing group queries or break ledger/report consumers.
+
+
+## Atomic identity and group-discovery design (review proposal)
+
+The call-path review confirms that the current callable is not a safe migration endpoint: it updates the parent group roster and its large indexes. The replacement must avoid all roster/index writes to `groups/{groupId}`.
+
+### Canonical documents
+
+1. `groups/{groupId}/members/{memberId}` — canonical member identity and active status. The document ID remains the existing stable `mem_...` ID.
+2. `groups/{groupId}/memberEmailIndex/{normalizedEmail}` — one identity reservation per normalized email per group. Fields: `groupId`, `normalizedEmail`, `memberId`, `uid`, `active`, `createdAt`, `updatedAt`. Email is normalized with trim + lowercase before use. Email addresses contain no slash, so the normalized email can be a Firestore document ID; validate length and format in rules.
+3. `users/{uid}/groups/{groupId}` — signed-in user's group-discovery pointer. Fields: `groupId`, `memberId`, `active`, `updatedAt`. The app queries only the authenticated user's subcollection, then loads the referenced group documents.
+
+The email index is per-group, not global: the same verified email may join multiple groups. The user-group pointer is per UID and group. Do not put the full roster, balances, or email map back into either index.
+
+### New join: one atomic client batch
+
+After refreshing Firebase Auth and requiring `email_verified == true`, the client validates the invitation token and prepares three writes in one Firestore batch:
+- create the member document with the caller's UID and verified email;
+- create the email-index document (create-only, never overwrite an existing identity);
+- create the user-group discovery pointer.
+
+Firestore rules must validate the three documents together with `getAfter/existsAfter`: the member create must prove that the matching email-index and user-group pointer exist after the batch; each index create must prove that its matching member exists after the batch. The member rule also verifies the active, unexpired invitation document and that the invite belongs to this group. This makes a duplicate email race fail at the create-only email-index path rather than silently creating a second member. The group parent document is read for archive/metadata checks but is not updated.
+
+The current secure invite token is stored by SHA-256 hash. The Android client must hash the raw token before addressing the invitation document; never store the raw token in Firestore. Do not trust a caller-supplied email or UID.
+
+### Reopen, rejoin, and changed email
+
+- Existing active email index + same UID + same Member ID: idempotently open the existing group; do not create another membership.
+- Existing active email index + different UID: reject and require the explicit account-merge process; never take over the member by name or phone.
+- Inactive email index + same UID: atomically set the existing member, email index, and user-group pointer active again. Keep the original Member ID and all ledger references.
+- Inactive email index + different UID: reject; do not transfer identity automatically.
+- A verified account using a genuinely different email creates a new member identity and new Member ID. Do not overwrite the old member email or rewrite historical ledger references. Any merge remains an explicit, separately confirmed operation.
+
+### Removal and exit
+
+Removal/exit is a coordinated transaction or batch that marks the member, email index, and user-group pointer inactive. Before committing, retain the existing authoritative checks: no `PENDING_CONFIRMATION` settlement involving the member and ledger-derived closing balance exactly zero. A pending payment is not settled. Do not delete any of the three records or financial history. The rules must prevent a member from changing another member's status; if peer removal remains available to all active members, authorize it using group membership plus the existing ledger/pending-settlement guard, not a new admin role.
+
+### Group and roster reads
+
+For schema-v2 groups, `observeGroups(uid)` must discover groups from `users/{uid}/groups`, then load each referenced group. Group read authorization must recognize the caller's active user-group pointer for migrated groups while retaining the embedded-member checks for schema-v1 groups. Member roster reads are allowed to active group members; self-service edits remain limited to the caller's own profile fields. Home, Group Detail, reports, reminders, and notification recipient selection must use the resolved roster. Financial balances and all expense/settlement/adjustment ledgers remain unchanged in this first phase.
+
+### Rollout constraints and required tests
+
+- Keep schema-v1 behavior unchanged. Do not set `membershipSchemaVersion = 2` until a dry-run backfill verifies every legacy Member ID, normalized email uniqueness, UID, active flag, and ledger reference.
+- Keep the old embedded fields as a rollback copy during the compatibility window, but never dual-write them from the new join path.
+- Add emulator tests for atomic three-document creation, duplicate-email races, same-UID idempotent join, same-UID reactivation, different-UID takeover rejection, changed-email new identity, missing/expired/wrong-group invite, forged discovery pointer, cross-group reads, and removal/exit blocked by pending settlement or nonzero ledger balance.
+- Add Android tests for group discovery, member-ID stability, and report/balance parity for legacy and migrated groups.
+- The existing `claimGroupInvite` callable must not be considered migrated until its roster write is removed or the app no longer calls it. Prefer the free client batch for ordinary membership creation; do not introduce a new paid function dependency.
+- This is a design proposal only. No Android join path, production data, rules deployment, function deployment, PR merge, release, or version change is authorized by this document.
