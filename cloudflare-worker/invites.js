@@ -239,8 +239,11 @@ async function handleClaim(body, claims, env, accessToken) {
     memberId = activeEntries.find(([, member]) => member.uid === uid)?.[0] || "";
     if (!memberId) return json({ error: "Your account is listed in this group, but its member record could not be resolved. Ask a group member to review the roster." }, 409);
   } else {
-    const emailMatches = activeEntries.filter(
-      ([, member]) => normalizeEmail(member.email) === email
+    // Search the complete roster, not only active members. A previously removed
+    // member returning with the same verified email must reclaim the original
+    // Member ID so historical expenses and settlements remain attached.
+    const emailMatches = Object.entries(members).filter(
+      ([, member]) => member && normalizeEmail(member.email) === email
     );
     if (emailMatches.length > 1) {
       return json({ error: "More than one member uses this email. Ask the group to correct the duplicate." }, 412);
@@ -251,7 +254,10 @@ async function handleClaim(body, claims, env, accessToken) {
       if (existing.uid && existing.uid !== uid) {
         return json({ error: "This member is already linked to another account." }, 409);
       }
-      members[memberId] = { ...existing, uid, email, phone: existing.phone || "" };
+      if (existing.active === false && activeEntries.length >= 50) {
+        return json({ error: "This group has reached the 50-member limit." }, 422);
+      }
+      members[memberId] = { ...existing, uid, email, phone: existing.phone || "", active: true };
     } else {
       if (name.length < 1 || name.length > 60) {
         return json({ error: "Enter your name (up to 60 characters)." }, 400);
