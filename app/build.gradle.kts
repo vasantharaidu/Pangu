@@ -34,6 +34,7 @@ fun buildConfigString(value: String): String =
   "\"" + value.replace("\\", "\\\\").replace("\"", "\\\"") + "\""
 
 val panguApiWorkerUrl = panguConfigValue("PANGU_API_WORKER_URL")
+val panguTestApiWorkerUrl = panguConfigValue("PANGU_TEST_API_WORKER_URL")
 val panguSupabaseUrl = panguConfigValue(
   "PANGU_SUPABASE_URL",
   "https://zeipzwpjvnkncbkijjdl.supabase.co"
@@ -96,6 +97,14 @@ android {
       // Do not remove or modify this signingConfig assignment. It is necessary for Android apps in
       // AI Studio.
       signingConfig = signingConfigs.getByName("debugConfig")
+    }
+    create("isolatedTest") {
+      initWith(getByName("debug"))
+      applicationIdSuffix = ".test"
+      versionNameSuffix = "-test"
+      manifestPlaceholders["appLabel"] = "Pangu TEST $panguVersionName"
+      signingConfig = signingConfigs.getByName("debugConfig")
+      buildConfigField("String", "PANGU_API_WORKER_URL", buildConfigString(panguTestApiWorkerUrl))
     }
   }
   compileOptions {
@@ -241,3 +250,28 @@ tasks
   .matching { it.name == "validateSigningDebug" || it.name == "packageDebug" }
   .configureEach { dependsOn(ensureDebugKeystore) }
 
+
+// Never allow the isolated-test variant to fall back to the production Firebase config.
+// Its config is local-only at app/src/isolatedTest/google-services.json.
+tasks.matching { it.name == "processIsolatedTestGoogleServices" }.configureEach {
+  doFirst {
+    val isolatedConfig = project.file("src/isolatedTest/google-services.json")
+    require(isolatedConfig.isFile) {
+      "Missing app/src/isolatedTest/google-services.json. Register com.aistudio.pangu.kmxqvr.test in Firebase project pangu-isolated-test; refusing to build a test APK with production Firebase settings."
+    }
+    val config = groovy.json.JsonSlurper().parse(isolatedConfig) as Map<*, *>
+    val projectId = (config["project_info"] as? Map<*, *>)?.get("project_id")
+    require(projectId == "pangu-isolated-test") {
+      "Isolated test google-services.json must belong to Firebase project pangu-isolated-test; refusing to build."
+    }
+    val clients = config["client"] as? List<*> ?: emptyList<Any>()
+    val hasTestPackage = clients.any { client ->
+      val info = (client as? Map<*, *>)?.get("client_info") as? Map<*, *>
+      val android = info?.get("android_client_info") as? Map<*, *>
+      android?.get("package_name") == "com.aistudio.pangu.kmxqvr.test"
+    }
+    require(hasTestPackage) {
+      "Isolated test google-services.json must contain Android package com.aistudio.pangu.kmxqvr.test."
+    }
+  }
+}
