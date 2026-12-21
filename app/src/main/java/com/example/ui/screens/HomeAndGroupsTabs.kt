@@ -55,6 +55,7 @@ import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.data.model.PanguGroup
 import com.example.data.model.PanguSettlement
+import com.example.data.model.GroupMembershipSnapshot
 import com.example.domain.accounting.MonthlyRolloverManager
 import com.example.domain.accounting.PaiseFormatter
 import com.example.ui.components.PanguCard
@@ -76,6 +77,7 @@ fun HomeTabScreen(
     currentUserId: String,
     userDisplayName: String,
     groupsState: UiState<List<PanguGroup>>,
+    membershipsState: UiState<Map<String, GroupMembershipSnapshot>>,
     pendingSettlementsState: UiState<List<Pair<PanguGroup, PanguSettlement>>>,
     onOpenGroup: (String) -> Unit,
     onCreateGroupClick: () -> Unit,
@@ -88,13 +90,17 @@ fun HomeTabScreen(
 
     val groups = (groupsState as? UiState.Success)?.data.orEmpty()
     val pendingList = (pendingSettlementsState as? UiState.Success)?.data.orEmpty()
+    val membershipSnapshots = (membershipsState as? UiState.Success)?.data.orEmpty()
 
     var totalOwedToYouPaise = 0L
     var totalYouOwePaise = 0L
     groups.forEach { g ->
-        val myMemberId = g.parsedMembers().firstOrNull { it.active && it.uid == currentUserId }?.memberId
+        val membership = membershipSnapshots[g.id]
+        val roster = membership?.members ?: g.parsedMembers()
+        val balances = membership?.balancesPaise ?: g.parsedMemberBalances()
+        val myMemberId = roster.firstOrNull { it.active && it.uid == currentUserId }?.memberId
             ?: currentUserId
-        val myBal = g.parsedMemberBalances()[myMemberId] ?: 0L
+        val myBal = balances[myMemberId] ?: 0L
         if (myBal > 0L) totalOwedToYouPaise += myBal else if (myBal < 0L) totalYouOwePaise += -myBal
     }
     val netPositionPaise = totalOwedToYouPaise - totalYouOwePaise
