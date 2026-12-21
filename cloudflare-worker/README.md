@@ -145,7 +145,7 @@ Body:
 }
 ```
 
-The Worker validates the Firebase ID token through Firebase Identity Toolkit and requires a verified Firebase email. Existing manual member records are linked by normalized verified email. A new member requires a Firebase-verified phone number matching the supplied phone. The group document and invitation document are claimed in one Firestore REST commit with update-time preconditions, so concurrent claims fail closed. Raw tokens are never written to Firestore.
+The Worker validates the Firebase ID token through Firebase Identity Toolkit and requires a verified Firebase email. Existing manual member records are linked by normalized verified email. If a previously removed member returns with the same verified email, the Worker reactivates the original Member ID to preserve ledger history. A genuinely new member requires a Firebase-verified phone number matching the supplied phone. The group document and invitation document are claimed in one Firestore REST commit with update-time preconditions, so concurrent claims fail closed. Raw tokens are never written to Firestore.
 
 ### Required secrets and app setting
 
