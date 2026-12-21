@@ -88,6 +88,10 @@ service cloud.firestore {
       let memberId = after.get('lastJoinedMemberId', '');
       let member = after.get('members', {}).get(memberId, {});
       let identity = after.get('memberIdentityByEmail', {}).get(email, {});
+      let changedKeys = after.diff(before).affectedKeys();
+      let memberChanges = after.members.diff(before.members).affectedKeys();
+      let identityChanges = after.memberIdentityByEmail.diff(before.memberIdentityByEmail).affectedKeys();
+      let balanceChanges = after.memberBalancesPaise.diff(before.memberBalancesPaise).affectedKeys();
       return isSignedIn() &&
              request.auth.token.get('email_verified', false) == true &&
              email.size() >= 3 &&
@@ -99,7 +103,7 @@ service cloud.firestore {
              !(memberId in before.activeMemberIds) &&
              !(memberId in before.members) &&
              !(memberId in before.memberBalancesPaise) &&
-             after.diff(before).affectedKeys().hasOnly([
+             changedKeys.hasOnly([
                'members', 'memberUids', 'activeMemberIds', 'memberEmails',
                'memberIdentityByEmail', 'memberBalancesPaise', 'lastJoinedMemberId', 'updatedAt'
              ]) &&
@@ -118,14 +122,14 @@ service cloud.firestore {
              member.name.size() <= 80 &&
              member.phone == '' &&
              member.upiId == '' &&
-             after.members.diff(before.members).affectedKeys().hasOnly([memberId]) &&
+             memberChanges.hasOnly([memberId]) &&
              after.memberEmails.size() == before.memberEmails.size() + 1 &&
              after.memberEmails.hasAll(before.memberEmails) &&
              email in after.memberEmails &&
-             after.memberIdentityByEmail.diff(before.memberIdentityByEmail).affectedKeys().hasOnly([email]) &&
+             identityChanges.hasOnly([email]) &&
              identity.memberId == memberId &&
              identity.uid == request.auth.uid &&
-             after.memberBalancesPaise.diff(before.memberBalancesPaise).affectedKeys().hasOnly([memberId]) &&
+             balanceChanges.hasOnly([memberId]) &&
              after.memberBalancesPaise[memberId] == 0;
     }
 
