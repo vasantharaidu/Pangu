@@ -1223,7 +1223,7 @@ private fun GroupOverviewTab(
 }
 
 private fun buildGroupCycleEmailReport(detail: GroupDetailState): String {
-    val memberNames = detail.group.parsedMembers().associate { it.memberId to it.name }
+    val memberNames = detail.members.associate { it.memberId to it.name }
     fun memberName(id: String): String = memberNames[id] ?: id
     fun money(value: Long): String = PaiseFormatter.formatInr(value, showPlusSign = false)
     fun signedMoney(value: Long): String = PaiseFormatter.formatInr(value, showPlusSign = true)
