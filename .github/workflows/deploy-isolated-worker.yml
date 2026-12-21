@@ -2,12 +2,6 @@ name: Deploy isolated Pangu invitation Worker
 
 on:
   workflow_dispatch:
-  push:
-    branches:
-      - feature/isolated-firebase-test
-    paths:
-      - "cloudflare-worker/**"
-      - ".github/workflows/deploy-isolated-worker.yml"
 
 permissions:
   contents: read
