@@ -242,6 +242,24 @@ async function handleClaim(body, claims, env, accessToken) {
   if (groupHasUid(group, uid)) {
     memberId = activeEntries.find(([, member]) => member.uid === uid)?.[0] || "";
     if (!memberId) return json({ error: "Your account is listed in this group, but its member record could not be resolved. Ask a group member to review the roster." }, 409);
+
+    // Refresh the roster email from the current verified Firebase token while
+    // preserving the existing Member ID, profile fields, and ledger history.
+    members[memberId] = { ...members[memberId], email };
+    const identityIndex = {};
+    for (const [id, member] of activeMemberEntries(members)) {
+      const normalized = normalizeEmail(member.email);
+      if (normalized) identityIndex[normalized] = { memberId: id, uid: String(member.uid || "") };
+    }
+    groupUpdates = {
+      members,
+      memberUids: [...new Set([...(group.memberUids || []), uid])],
+      activeMemberIds: activeMemberEntries(members).map(([id]) => id),
+      memberEmails: Object.keys(identityIndex).sort(),
+      memberIdentityByEmail: identityIndex,
+      memberBalancesPaise: { ...(group.memberBalancesPaise || {}) },
+      updatedAt: firestoreTimestamp(new Date().toISOString()),
+    };
   } else {
     // Search the complete roster, not only active members. A previously removed
     // member returning with the same verified email must reclaim the original
