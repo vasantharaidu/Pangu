@@ -68,6 +68,19 @@ jobs:
       # The subsequent Wrangler secret/deploy commands use the explicit account ID
       # and validate the token against that account's Workers API directly.
 
+      - name: Deploy isolated Worker only
+        id: deploy
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          FIREBASE_PROJECT_ID: ${{ secrets.PANGU_TEST_FIREBASE_PROJECT_ID }}
+          FIRESTORE_DATABASE_ID: ${{ secrets.PANGU_TEST_FIRESTORE_DATABASE_ID }}
+        run: |
+          set -euo pipefail
+          wrangler deploy --config cloudflare-worker/wrangler.toml \
+            --var "FIREBASE_PROJECT_ID:$FIREBASE_PROJECT_ID" \
+            --var "FIRESTORE_DATABASE_ID:$FIRESTORE_DATABASE_ID"
+
       - name: Set Firebase API key as a Worker secret
         env:
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
@@ -82,15 +95,3 @@ jobs:
           FIREBASE_SERVICE_ACCOUNT_JSON: ${{ secrets.PANGU_TEST_FIREBASE_SERVICE_ACCOUNT_JSON }}
         run: printf '%s' "$FIREBASE_SERVICE_ACCOUNT_JSON" | wrangler secret put FIREBASE_SERVICE_ACCOUNT_JSON --config cloudflare-worker/wrangler.toml
 
-      - name: Deploy isolated Worker only
-        id: deploy
-        env:
-          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          FIREBASE_PROJECT_ID: ${{ secrets.PANGU_TEST_FIREBASE_PROJECT_ID }}
-          FIRESTORE_DATABASE_ID: ${{ secrets.PANGU_TEST_FIRESTORE_DATABASE_ID }}
-        run: |
-          set -euo pipefail
-          wrangler deploy --config cloudflare-worker/wrangler.toml \
-            --var "FIREBASE_PROJECT_ID:$FIREBASE_PROJECT_ID" \
-            --var "FIRESTORE_DATABASE_ID:$FIRESTORE_DATABASE_ID"
