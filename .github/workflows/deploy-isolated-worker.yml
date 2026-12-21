@@ -1,0 +1,97 @@
+name: Deploy isolated Pangu invitation Worker
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - feature/isolated-firebase-test
+    paths:
+      - "cloudflare-worker/**"
+      - ".github/workflows/deploy-isolated-worker.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pangu-isolated-worker
+  cancel-in-progress: false
+
+jobs:
+  test-and-deploy:
+    name: Test and deploy pangu-api-test
+    runs-on: ubuntu-latest
+    environment: pangu-isolated-test
+    steps:
+      - name: Check out isolated test branch
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Run Worker unit tests
+        working-directory: cloudflare-worker
+        run: npm test
+
+      - name: Validate isolated deployment secrets
+        env:
+          CF_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CF_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          FIREBASE_PROJECT_ID: ${{ secrets.PANGU_TEST_FIREBASE_PROJECT_ID }}
+          FIRESTORE_DATABASE_ID: ${{ secrets.PANGU_TEST_FIRESTORE_DATABASE_ID }}
+          FIREBASE_WEB_API_KEY: ${{ secrets.PANGU_TEST_FIREBASE_WEB_API_KEY }}
+          FIREBASE_SERVICE_ACCOUNT_JSON: ${{ secrets.PANGU_TEST_FIREBASE_SERVICE_ACCOUNT_JSON }}
+        run: |
+          set -euo pipefail
+          for name in CF_API_TOKEN CF_ACCOUNT_ID FIREBASE_PROJECT_ID FIRESTORE_DATABASE_ID FIREBASE_WEB_API_KEY FIREBASE_SERVICE_ACCOUNT_JSON; do
+            if [ -z "${!name}" ]; then
+              echo "::error::Missing required GitHub Actions secret for $name."
+              exit 1
+            fi
+          done
+          python3 - <<'PY'
+          import json, os
+          value = json.loads(os.environ["FIREBASE_SERVICE_ACCOUNT_JSON"])
+          if value.get("project_id") != os.environ["FIREBASE_PROJECT_ID"]:
+              raise SystemExit("Service-account project_id does not match the isolated Firebase project.")
+          if not value.get("client_email") or not value.get("private_key"):
+              raise SystemExit("Service-account JSON is missing client_email or private_key.")
+          print("Isolated Firebase configuration validated; no secret values printed.")
+          PY
+
+      - name: Install pinned Wrangler CLI
+        run: npm install --global wrangler@4
+
+      - name: Set isolated Cloudflare account
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: wrangler whoami
+
+      - name: Set Firebase API key as a Worker secret
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          FIREBASE_WEB_API_KEY: ${{ secrets.PANGU_TEST_FIREBASE_WEB_API_KEY }}
+        run: printf '%s' "$FIREBASE_WEB_API_KEY" | wrangler secret put FIREBASE_WEB_API_KEY --config cloudflare-worker/wrangler.toml
+
+      - name: Set isolated service account as a Worker secret
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          FIREBASE_SERVICE_ACCOUNT_JSON: ${{ secrets.PANGU_TEST_FIREBASE_SERVICE_ACCOUNT_JSON }}
+        run: printf '%s' "$FIREBASE_SERVICE_ACCOUNT_JSON" | wrangler secret put FIREBASE_SERVICE_ACCOUNT_JSON --config cloudflare-worker/wrangler.toml
+
+      - name: Deploy isolated Worker only
+        id: deploy
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          FIREBASE_PROJECT_ID: ${{ secrets.PANGU_TEST_FIREBASE_PROJECT_ID }}
+          FIRESTORE_DATABASE_ID: ${{ secrets.PANGU_TEST_FIRESTORE_DATABASE_ID }}
+        run: |
+          set -euo pipefail
+          wrangler deploy --config cloudflare-worker/wrangler.toml \
+            --var "FIREBASE_PROJECT_ID:$FIREBASE_PROJECT_ID" \
+            --var "FIRESTORE_DATABASE_ID:$FIRESTORE_DATABASE_ID"
