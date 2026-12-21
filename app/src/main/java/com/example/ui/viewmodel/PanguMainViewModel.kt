@@ -183,7 +183,7 @@ class PanguMainViewModel(
                             targetCycleId = viewingCycle,
                             closedCycles = group.closedCycles,
                             storedOpeningsByCycle = storedOpenings,
-                            memberIds = group.members.keys,
+                            memberIds = memberIds,
                             expenses = ledgerExpenses,
                             settlements = ledgerSettlements,
                             adjustments = ledgerAdjustments
