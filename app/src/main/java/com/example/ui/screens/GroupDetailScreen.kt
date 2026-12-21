@@ -209,6 +209,12 @@ fun GroupDetailScreen(
                     }
                 },
                 actions = {
+                    IconButton(
+                        onClick = onCreateInvite,
+                        modifier = Modifier.testTag("group_topbar_invite_button")
+                    ) {
+                        Icon(Icons.Rounded.Share, contentDescription = "Invite to group")
+                    }
                     if (activeMembers.size == 1 && activeMembers.single().uid == currentUserId) {
                         IconButton(onClick = { showDeleteGroupDialog = true }) {
                             Icon(Icons.Rounded.DeleteOutline, contentDescription = "Delete group")

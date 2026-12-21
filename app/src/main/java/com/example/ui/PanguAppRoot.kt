@@ -59,6 +59,7 @@ import com.example.data.PanguFirestoreProvider
 import com.example.data.PanguPreferencesRepository
 import com.example.data.PanguRepository
 import com.example.ui.components.CreateGroupDialog
+import com.example.ui.components.InviteGroupDialog
 import com.example.ui.components.JoinGroupDialog
 import com.example.ui.components.SecureInviteClaimDialog
 import com.example.ui.components.PanguCard
@@ -281,6 +282,7 @@ private fun AuthenticatedPanguShell(
     var showDiagnosticsScreen by remember { mutableStateOf(false) }
     var showSecureInviteDialog by remember { mutableStateOf(false) }
     var manualSecureInvite by remember { mutableStateOf<PanguDeepLink.GroupInvite?>(null) }
+    var inviteDialogState by remember { mutableStateOf<Triple<String, String, String>?>(null) } // groupId, groupName, inviteLink
 
     suspend fun handleInviteClaim(
         requestedGroupId: String,
@@ -487,12 +489,7 @@ private fun AuthenticatedPanguShell(
                             },
                             onCreateInvite = {
                                 viewModel.createSecureGroupInvite(detail.group.id) { inviteLink ->
-                                    val launched = PanguIntentHelper.launchGroupInviteLink(
-                                        context = context,
-                                        groupName = detail.group.name,
-                                        inviteLink = inviteLink
-                                    )
-                                    if (!launched) viewModel.emitMessage("No compatible sharing app is available.")
+                                    inviteDialogState = Triple(detail.group.id, detail.group.name, inviteLink)
                                 }
                             }
                         )
@@ -654,6 +651,31 @@ private fun AuthenticatedPanguShell(
                     )
                 }
             }
+        )
+    }
+    inviteDialogState?.let { (invGroupId, invGroupName, invLink) ->
+        InviteGroupDialog(
+            groupName = invGroupName,
+            groupId = invGroupId,
+            inviteLink = invLink,
+            onDismiss = { inviteDialogState = null },
+            onShare = {
+                val launched = PanguIntentHelper.launchGroupInviteLink(
+                    context = context,
+                    groupName = invGroupName,
+                    inviteLink = invLink
+                )
+                if (!launched) viewModel.emitMessage("No sharing app available — use Copy Link or Copy ID instead.")
+            },
+            onShareWhatsApp = {
+                val launched = PanguIntentHelper.launchGroupInviteWhatsApp(
+                    context = context,
+                    groupName = invGroupName,
+                    inviteLink = invLink
+                )
+                if (!launched) viewModel.emitMessage("WhatsApp unavailable — use Copy Link or Copy ID instead.")
+            },
+            onCopied = { msg -> viewModel.emitMessage(msg) }
         )
     }
     if (showCreateGroupDialog) {

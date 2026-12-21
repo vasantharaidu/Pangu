@@ -160,7 +160,16 @@ object PanguIntentHelper {
         }
     }
 
-    /** Shares a server-issued, single-use HTTPS group invitation. */
+    /** Builds shareable plain-text invitation message for WhatsApp or Android share sheet. */
+    fun buildGroupInviteMessage(groupName: String, inviteLink: String): String = buildString {
+        appendLine("You're invited to join the Pangu (பங்கு) group \"$groupName\".")
+        appendLine()
+        appendLine("Join the group using this link: $inviteLink")
+        appendLine()
+        append("Open the link (or paste it in Groups → Join inside Pangu) and sign in with Google.")
+    }
+
+    /** Shares a group HTTPS invitation via Android's native share sheet. */
     fun launchGroupInviteLink(
         context: Context,
         groupName: String,
@@ -168,19 +177,14 @@ object PanguIntentHelper {
         newTask: Boolean = false
     ): Boolean {
         val parsed = runCatching { Uri.parse(inviteLink) }.getOrNull() ?: return false
+        val validPath = parsed.path == "/join" || parsed.path == "/join/"
         if (parsed.scheme != "https" ||
             parsed.host != "gen-lang-client-0094084672.web.app" ||
-            parsed.path != "/join" ||
+            !validPath ||
             parsed.getQueryParameter("groupId").isNullOrBlank()
         ) return false
 
-        val message = buildString {
-            appendLine("You're invited to join the Pangu (பங்கு) group \"$groupName\".")
-            appendLine()
-            appendLine("Join the group using this link: $inviteLink")
-            appendLine()
-            append("Open the link, sign in to Pangu, and tap Join. Existing group members can remove unwanted members.")
-        }
+        val message = buildGroupInviteMessage(groupName, inviteLink)
         val intent = Intent(Intent.ACTION_SEND).apply {
             type = "text/plain"
             putExtra(Intent.EXTRA_SUBJECT, "Pangu group invite - $groupName")
@@ -192,8 +196,28 @@ object PanguIntentHelper {
                 if (newTask) addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             })
             true
-        } catch (_: ActivityNotFoundException) {
+        } catch (_: Exception) {
             false
+        }
+    }
+
+    /** Shares a group HTTPS invitation directly via WhatsApp, falling back to the share sheet. */
+    fun launchGroupInviteWhatsApp(
+        context: Context,
+        groupName: String,
+        inviteLink: String,
+        newTask: Boolean = false
+    ): Boolean {
+        val message = buildGroupInviteMessage(groupName, inviteLink)
+        val encoded = URLEncoder.encode(message, StandardCharsets.UTF_8.name())
+        val waIntent = Intent(Intent.ACTION_VIEW, Uri.parse("https://wa.me/?text=$encoded")).apply {
+            if (newTask) addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        try {
+            context.startActivity(waIntent)
+            return true
+        } catch (_: Exception) {
+            return launchGroupInviteLink(context, groupName, inviteLink, newTask)
         }
     }
 
