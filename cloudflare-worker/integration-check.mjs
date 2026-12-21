@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { createSign, randomBytes, randomUUID } from "node:crypto";
+import { createSign, randomUUID } from "node:crypto";
 
 const projectId = process.env.FIREBASE_PROJECT_ID;
 const databaseId = process.env.FIRESTORE_DATABASE_ID;
@@ -45,7 +45,6 @@ async function expectOk(response, label) {
 
 const root = `https://firestore.googleapis.com/v1/projects/${projectId}/databases/${encodeURIComponent(databaseId)}/documents`;
 const email = `pangu-worker-smoke+${randomUUID()}@example.com`;
-const password = randomBytes(24).toString("base64url") + "aA1!";
 const groupId = "worker_smoke_" + randomUUID().replaceAll("-", "").slice(0, 20);
 let idToken = "";
 let uid = "";
@@ -54,18 +53,36 @@ let invitePath = "";
 let groupPath = "";
 
 try {
-  const signupResponse = await expectOk(await fetch(
-    `https://identitytoolkit.googleapis.com/v1/accounts:signUp?key=${encodeURIComponent(apiKey)}`,
+  // Use a Firebase custom token so the test does not depend on Email/Password being enabled.
+  uid = "worker-smoke-" + randomUUID();
+  const now = Math.floor(Date.now() / 1000);
+  const header = base64url(JSON.stringify({ alg: "RS256", typ: "JWT" }));
+  const payload = base64url(JSON.stringify({
+    iss: serviceAccount.client_email,
+    sub: serviceAccount.client_email,
+    aud: "https://identitytoolkit.googleapis.com/google.identity.identitytoolkit.v1.IdentityToolkit",
+    iat: now,
+    exp: now + 600,
+    uid,
+    claims: { email, email_verified: true },
+  }));
+  const unsigned = header + "." + payload;
+  const signer = createSign("RSA-SHA256");
+  signer.update(unsigned);
+  signer.end();
+  const customToken = unsigned + "." + signer.sign(serviceAccount.private_key, "base64url");
+  const signinResponse = await expectOk(await fetch(
+    `https://identitytoolkit.googleapis.com/v1/accounts:signInWithCustomToken?key=${encodeURIComponent(apiKey)}`,
     {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ email, password, returnSecureToken: true }),
+      body: JSON.stringify({ token: customToken, returnSecureToken: true }),
     }
-  ), "Create temporary isolated Firebase Auth user");
-  const auth = await signupResponse.json();
+  ), "Create temporary isolated Firebase custom-token identity");
+  const auth = await signinResponse.json();
   idToken = auth.idToken;
   uid = auth.localId;
-  assert.ok(idToken && uid, "Firebase did not return a temporary test identity");
+  assert.ok(idToken && uid, "Firebase did not return a temporary custom-token identity");
 
   accessToken = await googleAccessToken();
   groupPath = `${root}/groups/${groupId}`;
