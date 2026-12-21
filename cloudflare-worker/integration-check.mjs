@@ -80,9 +80,12 @@ try {
     }
   ), "Create temporary isolated Firebase custom-token identity");
   const auth = await signinResponse.json();
+  if (!auth.idToken || !auth.localId) {
+    const safeError = auth.error ? { code: auth.error.code, message: auth.error.message } : null;
+    throw new Error("Firebase custom-token sign-in response missing identity fields; returned keys: " + Object.keys(auth).sort().join(", ") + (safeError ? "; Firebase error: " + JSON.stringify(safeError) : ""));
+  }
   idToken = auth.idToken;
   uid = auth.localId;
-  assert.ok(idToken && uid, "Firebase did not return a temporary custom-token identity");
 
   accessToken = await googleAccessToken();
   groupPath = `${root}/groups/${groupId}`;
