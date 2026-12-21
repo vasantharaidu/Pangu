@@ -57,6 +57,7 @@ The existing Firebase Functions source also contains `notifyGroupMembers` for th
 Set these as Cloudflare Worker variables/secrets only after explicit deployment approval:
 
 - `FIREBASE_PROJECT_ID`: Firebase project ID.
+- `FIREBASE_WEB_API_KEY`: the Firebase project's Web API key from `google-services.json` (public client configuration; not a private service-account secret). Invitation requests use Firebase Identity Toolkit to validate the ID token and retrieve verified email/phone claims.
 - `FIRESTORE_DATABASE_ID`: Pangu's named Firestore database ID.
 - `FIREBASE_SERVICE_ACCOUNT_JSON`: secret containing a service account JSON key with the minimum required Firestore read and FCM send permissions.
 
@@ -124,7 +125,7 @@ Body:
 { "groupId": "group-document-id" }
 ```
 
-The Worker verifies the Firebase ID token, checks that the caller is an active member of the group, creates a 32-byte random invitation token, stores only its SHA-256 hash at `groups/{groupId}/invitations/{tokenHash}`, and returns a seven-day link hosted at `https://pangu-72k.pages.dev/join`.
+The Worker validates the Firebase ID token through Firebase Identity Toolkit, checks that the caller is an active member of the group, creates a 32-byte random invitation token, stores only its SHA-256 hash at `groups/{groupId}/invitations/{tokenHash}`, and returns a seven-day link hosted at `https://pangu-72k.pages.dev/join`.
 
 ### Claim an invitation
 
@@ -144,11 +145,11 @@ Body:
 }
 ```
 
-The Worker requires a verified Firebase email. Existing manual member records are linked by normalized verified email. A new member requires a Firebase-verified phone number matching the supplied phone. The group document and invitation document are claimed in one Firestore REST commit with update-time preconditions, so concurrent claims fail closed. Raw tokens are never written to Firestore.
+The Worker validates the Firebase ID token through Firebase Identity Toolkit and requires a verified Firebase email. Existing manual member records are linked by normalized verified email. A new member requires a Firebase-verified phone number matching the supplied phone. The group document and invitation document are claimed in one Firestore REST commit with update-time preconditions, so concurrent claims fail closed. Raw tokens are never written to Firestore.
 
 ### Required secrets and app setting
 
-Configure these as **Worker secrets**, never as Android BuildConfig values or Git files:
+Configure the project ID, database ID, and Web API key as Worker variables; configure the service-account JSON as a **Worker secret**. Never put the service-account JSON in Android BuildConfig values or Git files:
 
 - `FIREBASE_PROJECT_ID` = `gen-lang-client-0094084672`
 - `FIRESTORE_DATABASE_ID` = `ai-studio-android-907d30a6-e6e5-46c2-9219-9e53d1c984dd`
