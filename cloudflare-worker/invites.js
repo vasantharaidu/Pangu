@@ -122,7 +122,7 @@ async function createInvitation(url, accessToken, fields) {
       authorization: `Bearer ${accessToken}`,
       "content-type": "application/json",
     },
-    body: JSON.stringify({ fields }),
+    body: JSON.stringify({ fields: encodeFirestoreFields(fields) }),
   });
   if (response.status === 409) throw new Error("Unable to create a unique invitation. Please try again.");
   if (!response.ok) throw new Error(`Unable to create invitation (${response.status}).`);
@@ -174,10 +174,10 @@ async function handleCreate(body, claims, env, accessToken) {
   await createInvitation(invitationPath, accessToken, {
     groupId,
     createdBy: claims.sub,
-    createdAt: { timestampValue: new Date(now).toISOString() },
-    expiresAt: { timestampValue: new Date(now + INVITE_TTL_MS).toISOString() },
-    status: { stringValue: "ACTIVE" },
-    tokenVersion: { integerValue: "1" },
+    createdAt: firestoreTimestamp(new Date(now).toISOString()),
+    expiresAt: firestoreTimestamp(new Date(now + INVITE_TTL_MS).toISOString()),
+    status: "ACTIVE",
+    tokenVersion: 1,
   });
 
   const link = new URL("/join", INVITE_HOST);
