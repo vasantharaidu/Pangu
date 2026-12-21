@@ -1,6 +1,27 @@
 # Pangu Membership Subcollection Migration
 
-Status: implementation plan; no production schema or data changes.
+Status: in-progress compatibility implementation; no production schema or data changes.
+
+## Implementation progress (2026-12-21)
+
+- Added the explicit `membershipSchemaVersion` marker (`1` = embedded,
+  `2` = subcollection) and a repository `GroupMembershipSnapshot` resolver.
+- Group Details and its ViewModel now consume the resolved roster. Ledger
+  balances remain sourced from the existing group document; member IDs are
+  preserved and historical embedded IDs are included in cycle calculations.
+- Home balance summaries and the local overdue-reminder worker now consume
+  resolved membership snapshots. The reminder worker remains device-local;
+  this does not send remote notifications.
+- These are dual-read compatibility changes only. No Android membership
+  create/edit/remove/rejoin path writes the subcollection yet, and no group
+  has been marked migrated.
+- Firestore emulator tests compile after removing an orphaned invite-rule
+  fragment. The current suite still has one known failure:
+  the legacy permanent-link join updates the large group document and exceeds
+  Firestore's 1,000-expression evaluation limit. The remaining 17 tests pass
+  in the observed run. Do not weaken the rule or mark this rollout ready;
+  finish the coordinated subcollection join path and its security tests.
+- Android compilation has not yet been confirmed by a completed CI run.
 
 ## Goal
 
