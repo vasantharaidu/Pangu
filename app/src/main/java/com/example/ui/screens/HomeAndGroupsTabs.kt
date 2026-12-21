@@ -422,6 +422,7 @@ fun HomeTabScreen(
                     items(groups, key = { it.id }) { group ->
                         GroupSummaryRowCard(
                             group = group,
+                            membership = membershipSnapshots[group.id],
                             currentUserId = currentUserId,
                             onClick = { onOpenGroup(group.id) }
                         )
@@ -546,13 +547,16 @@ fun GroupsTabScreen(
 @Composable
 private fun GroupSummaryRowCard(
     group: PanguGroup,
+    membership: GroupMembershipSnapshot?,
     currentUserId: String,
     onClick: () -> Unit
 ) {
-    val myMemberId = group.parsedMembers().firstOrNull { it.active && it.uid == currentUserId }?.memberId
+    val roster = membership?.members ?: group.parsedMembers()
+    val balances = membership?.balancesPaise ?: group.parsedMemberBalances()
+    val myMemberId = roster.firstOrNull { it.active && it.uid == currentUserId }?.memberId
         ?: currentUserId
-    val myBalance = group.parsedMemberBalances()[myMemberId] ?: 0L
-    val memberCount = group.parsedMembers().count { it.active }
+    val myBalance = balances[myMemberId] ?: 0L
+    val memberCount = roster.count { it.active }
     val hasCarryForward = group.parsedOpeningBalances(group.activeCycleId).values.any { it != 0L }
     val isGlass = LocalPanguLayout.current.isGlassStyle || LocalPanguTheme.current.isGlassTheme
 
