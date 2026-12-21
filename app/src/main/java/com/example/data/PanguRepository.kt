@@ -605,7 +605,7 @@ class PanguRepository(
         endpoint: String,
         payload: JSONObject
     ): JSONObject {
-        val baseUrl = BuildConfig.PANGU_REMINDER_WORKER_URL.trim().trimEnd('/')
+        val baseUrl = BuildConfig.PANGU_API_WORKER_URL.trim().trimEnd('/')
         require(
             baseUrl.startsWith("https://", ignoreCase = true) &&
                 !baseUrl.contains("?") && !baseUrl.contains("#")
