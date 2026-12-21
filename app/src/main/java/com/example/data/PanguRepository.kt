@@ -2,6 +2,7 @@ package com.example.data
 
 import android.content.Context
 import android.util.Log
+import com.example.BuildConfig
 import com.example.data.model.ActivityAuditLog
 import com.example.data.model.AuditActionType
 import com.example.data.model.GroupMember
@@ -26,8 +27,8 @@ import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.FirebaseFirestoreException
 import com.google.firebase.firestore.snapshots
-import com.google.firebase.functions.FirebaseFunctions
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
@@ -40,7 +41,10 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onCompletion
 import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.tasks.await
+import kotlinx.coroutines.withContext
 import org.json.JSONObject
+import java.net.HttpURLConnection
+import java.net.URL
 import java.util.UUID
 
 /**
@@ -597,21 +601,66 @@ class PanguRepository(
      * Permanent, reusable group link. The random Firestore document ID is the join key;
      * joining is performed with a narrowly-scoped Firestore update, not Cloud Functions.
      */
-    suspend fun createSecureGroupInvite(groupId: String): Result<String> {
+    private suspend fun callSecureInviteWorker(
+        endpoint: String,
+        payload: JSONObject
+    ): JSONObject {
+        val baseUrl = BuildConfig.PANGU_REMINDER_WORKER_URL.trim().trimEnd('/')
+        require(
+            baseUrl.startsWith("https://", ignoreCase = true) &&
+                !baseUrl.contains("?") && !baseUrl.contains("#")
+        ) {
+            "Secure invitations are not configured yet. The Pangu Cloudflare API Worker URL is missing."
+        }
         val user = auth.currentUser
-            ?: return Result.failure(IllegalStateException("Sign in before sharing a group."))
+            ?: throw IllegalStateException("Sign in before continuing.")
+        val idToken = user.getIdToken(true).await().token
+            ?: throw IllegalStateException("Unable to obtain your Firebase sign-in token.")
+
+        return withContext(Dispatchers.IO) {
+            val connection = (URL("$baseUrl/$endpoint").openConnection() as HttpURLConnection)
+            try {
+                connection.requestMethod = "POST"
+                connection.connectTimeout = 10_000
+                connection.readTimeout = 15_000
+                connection.doOutput = true
+                connection.setRequestProperty("Authorization", "Bearer $idToken")
+                connection.setRequestProperty("Content-Type", "application/json; charset=utf-8")
+                connection.setRequestProperty("Accept", "application/json")
+                connection.outputStream.use { output ->
+                    output.write(payload.toString().toByteArray(Charsets.UTF_8))
+                }
+                val status = connection.responseCode
+                val stream = if (status in 200..299) connection.inputStream else connection.errorStream
+                val responseText = stream?.bufferedReader()?.use { it.readText() }.orEmpty()
+                if (status !in 200..299) {
+                    val message = runCatching { JSONObject(responseText).optString("error") }
+                        .getOrNull()
+                        ?.takeIf { it.isNotBlank() }
+                        ?: "Invitation service failed (HTTP $status)."
+                    throw IllegalStateException(message)
+                }
+                JSONObject(responseText)
+            } finally {
+                connection.disconnect()
+            }
+        }
+    }
+
+    suspend fun createSecureGroupInvite(groupId: String): Result<String> {
+        if (auth.currentUser == null) {
+            return Result.failure(IllegalStateException("Sign in before sharing a group."))
+        }
         if (groupId.isBlank() || !groupId.matches(Regex("^[A-Za-z0-9_-]{1,128}$"))) {
             return Result.failure(IllegalArgumentException("Invalid group."))
         }
         return try {
-            user.getIdToken(true).await()
-            val response = FirebaseFunctions.getInstance("asia-south1")
-                .getHttpsCallable("createGroupInvite")
-                .call(mapOf("groupId" to groupId))
-                .await()
-            val payload = response.data as? Map<*, *>
-                ?: throw IllegalStateException("The invite service returned an invalid response.")
-            val inviteLink = payload["inviteLink"] as? String
+            val payload = callSecureInviteWorker(
+                "create-group-invite",
+                JSONObject().put("groupId", groupId)
+            )
+            val inviteLink = payload.optString("inviteLink")
+                .takeIf { it.isNotBlank() }
                 ?: throw IllegalStateException("The invite service did not return a secure invitation link.")
             val parsed = android.net.Uri.parse(inviteLink)
             val token = parsed.getQueryParameter("inviteToken")
@@ -646,19 +695,18 @@ class PanguRepository(
             if (!user.isEmailVerified || user.email.isNullOrBlank()) {
                 throw IllegalStateException("Verify your email address before accepting this invitation.")
             }
-            user.getIdToken(true).await()
-            val response = FirebaseFunctions.getInstance("asia-south1")
-                .getHttpsCallable("claimGroupInvite")
-                .call(mapOf(
-                    "groupId" to groupId,
-                    "inviteToken" to inviteToken,
-                    "name" to name.trim(),
-                    "phone" to phone.trim()
-                ))
-                .await()
-            val payload = response.data as? Map<*, *>
-                ?: throw IllegalStateException("The invite service returned an invalid response.")
-            val memberId = payload["memberId"] as? String
+            require(groupId.matches(Regex("^[A-Za-z0-9_-]{1,128}$"))) { "Invalid group." }
+            require(inviteToken.matches(Regex("^[A-Za-z0-9_-]{40,50}$"))) { "This invitation link is invalid." }
+            val payload = callSecureInviteWorker(
+                "claim-group-invite",
+                JSONObject()
+                    .put("groupId", groupId)
+                    .put("inviteToken", inviteToken)
+                    .put("name", name.trim())
+                    .put("phone", phone.trim())
+            )
+            val memberId = payload.optString("memberId")
+                .takeIf { it.isNotBlank() }
                 ?: throw IllegalStateException("The invite service did not confirm group membership.")
             Result.success(memberId)
         } catch (e: CancellationException) {
