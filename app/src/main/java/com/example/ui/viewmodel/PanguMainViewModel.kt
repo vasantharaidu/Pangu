@@ -113,7 +113,7 @@ class PanguMainViewModel(
     val groupMembershipsState: StateFlow<UiState<Map<String, GroupMembershipSnapshot>>> =
         repository.observeGroups(currentUserId).flatMapLatest { groups ->
             if (groups.isEmpty()) {
-                flowOf(emptyMap())
+                flowOf(emptyMap<String, GroupMembershipSnapshot>())
             } else {
                 combine(*groups.map { repository.observeMemberships(it.id) }.toTypedArray()) { snapshots ->
                     snapshots.associateBy { it.groupId }
