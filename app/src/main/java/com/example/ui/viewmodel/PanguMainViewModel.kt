@@ -8,6 +8,7 @@ import com.example.data.PanguRepository
 import com.example.data.PanguUserPreferences
 import com.example.data.model.ActivityAuditLog
 import com.example.data.model.GroupMember
+import com.example.data.model.GroupMembershipSnapshot
 import com.example.data.model.GroupMessage
 import com.example.data.model.PanguExpense
 import com.example.data.model.PanguGroup
@@ -107,6 +108,18 @@ class PanguMainViewModel(
 
     val groupsState: StateFlow<UiState<List<PanguGroup>>> = repository.observeGroups(currentUserId)
         .toUiState("groups")
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    val groupMembershipsState: StateFlow<UiState<Map<String, GroupMembershipSnapshot>>> =
+        repository.observeGroups(currentUserId).flatMapLatest { groups ->
+            if (groups.isEmpty()) {
+                flowOf(emptyMap())
+            } else {
+                combine(*groups.map { repository.observeMemberships(it.id) }.toTypedArray()) { snapshots ->
+                    snapshots.associateBy { it.groupId }
+                }
+            }
+        }.toUiState("groupMemberships")
 
     val allAuditLogsState: StateFlow<UiState<List<Pair<PanguGroup, ActivityAuditLog>>>> =
         repository.observeAllAuditLogs(currentUserId)
