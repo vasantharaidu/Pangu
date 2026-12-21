@@ -107,20 +107,13 @@ jobs:
         run: npm test
         working-directory: cloudflare-worker
 
-      - name: Run unit tests, lint, and build debug APK
-        run: ./gradlew :app:testDebugUnitTest :app:lintDebug :app:assembleDebug :app:assembleIsolatedTestDebug --stacktrace
+      - name: Run isolated test unit tests, lint, and build test APK
+        run: ./gradlew :app:testIsolatedTestDebugUnitTest :app:lintIsolatedTestDebug :app:assembleIsolatedTestDebug --stacktrace
 
-      - name: Report debug APK signing certificate fingerprints
+      - name: Report isolated test APK signing certificate fingerprints
         run: |
           APKSIGNER="$ANDROID_HOME/build-tools/36.0.0/apksigner"
-          "$APKSIGNER" verify --print-certs app/build/outputs/apk/debug/app-debug.apk | grep -E 'Signer #1 certificate SHA-1 digest|Signer #1 certificate SHA-256 digest|Signer #1 certificate DN'
-
-      - name: Upload Debug APK
-        uses: actions/upload-artifact@v4
-        with:
-          name: pangu-debug-apk
-          path: app/build/outputs/apk/debug/app-debug.apk
-          if-no-files-found: error
+          "$APKSIGNER" verify --print-certs app/build/outputs/apk/isolatedTest/debug/app-isolatedTest-debug.apk | grep -E 'Signer #1 certificate SHA-1 digest|Signer #1 certificate SHA-256 digest|Signer #1 certificate DN'
 
       - name: Upload Isolated Test Debug APK
         uses: actions/upload-artifact@v4
