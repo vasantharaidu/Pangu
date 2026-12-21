@@ -1,3 +1,5 @@
+import { handleInviteRequest } from "./invites.js";
+
 /**
  * Pangu settlement push proof of concept.
  *
@@ -56,7 +58,7 @@ function firestoreValue(value) {
   return null;
 }
 
-function firestoreFields(fields = {}) {
+export function firestoreFields(fields = {}) {
   return Object.fromEntries(Object.entries(fields).map(([key, value]) => [key, firestoreValue(value)]));
 }
 
@@ -102,7 +104,7 @@ export function simplifyDebts(balances) {
   return debts;
 }
 
-async function verifyFirebaseIdToken(token, projectId) {
+export async function verifyFirebaseIdToken(token, projectId) {
   const parts = token.split(".");
   if (parts.length !== 3) throw new Error("Invalid Firebase ID token.");
   const header = decodeBase64UrlJson(parts[0]);
@@ -149,7 +151,7 @@ function pemToArrayBuffer(pem) {
   return base64UrlToBytes(base64.replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, ""));
 }
 
-async function createGoogleAccessToken(serviceAccount) {
+export async function createGoogleAccessToken(serviceAccount) {
   const owner = `${serviceAccount.client_email}:${serviceAccount.project_id}`;
   if (cachedGoogleAccessToken && googleAccessTokenOwner === owner &&
       googleAccessTokenExpiresAt > Date.now() + 60_000) {
@@ -307,6 +309,8 @@ function jsonResponse(body, status = 200) {
 
 export default {
   async fetch(request, env) {
+    const inviteResponse = await handleInviteRequest(request, env);
+    if (inviteResponse) return inviteResponse;
     if (new URL(request.url).pathname !== "/notify-group-message") {
       return jsonResponse({ error: "Not found." }, 404);
     }
