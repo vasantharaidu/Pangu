@@ -32,6 +32,7 @@ import com.google.firebase.Firebase
 import com.google.firebase.FirebaseApp
 import com.google.firebase.firestore.FirebaseFirestoreException
 import com.google.firebase.auth.auth
+import kotlinx.coroutines.flow.first
 import java.util.Calendar
 import java.util.concurrent.TimeUnit
 
@@ -70,9 +71,10 @@ class OverdueReminderWorker(
             val groups = repository.getGroupsOnce(user.uid)
             var posted = 0
             for (group in groups) {
-                val balances = group.parsedMemberBalances()
-                if (balances.values.sum() != 0L) continue
-                val members = group.parsedMembers()
+                if (group.parsedMemberBalances().values.sum() != 0L) continue
+                val membershipSnapshot = repository.observeMemberships(group.id).first()
+                val members = membershipSnapshot.members
+                val balances = membershipSnapshot.balancesPaise
                 val membersById = members.associateBy { it.memberId }
                 val currentMemberId = members.firstOrNull { it.active && it.uid == user.uid }?.memberId
                 // Debt endpoints use stable group member IDs, not Firebase auth UIDs.
