@@ -59,6 +59,7 @@ import com.example.data.PanguFirestoreProvider
 import com.example.data.PanguPreferencesRepository
 import com.example.data.PanguRepository
 import com.example.ui.components.CreateGroupDialog
+import com.example.ui.components.JoinGroupDialog
 import com.example.ui.components.SecureInviteClaimDialog
 import com.example.ui.components.PanguCard
 import com.example.ui.screens.ActivityTabScreen
@@ -76,6 +77,7 @@ import com.example.ui.theme.LocalPanguTheme
 import com.example.ui.theme.PanguTheme
 import com.example.ui.viewmodel.PanguMainViewModel
 import com.example.ui.viewmodel.UiState
+import com.example.util.PanguDeepLink
 import com.example.util.PanguIntentHelper
 import com.example.update.PlayUpdateUiState
 import androidx.compose.ui.text.style.TextAlign
@@ -275,8 +277,57 @@ private fun AuthenticatedPanguShell(
 
     var activeTabIndex by remember { mutableIntStateOf(0) }
     var showCreateGroupDialog by remember { mutableStateOf(false) }
+    var showJoinGroupDialog by remember { mutableStateOf(false) }
     var showDiagnosticsScreen by remember { mutableStateOf(false) }
     var showSecureInviteDialog by remember { mutableStateOf(false) }
+    var manualSecureInvite by remember { mutableStateOf<PanguDeepLink.GroupInvite?>(null) }
+
+    suspend fun handleInviteClaim(
+        requestedGroupId: String,
+        requestedToken: String?,
+        fromDeepLink: Boolean
+    ) {
+        if (!requestedToken.isNullOrBlank()) {
+            // First attempt the verified-email path without asking for mobile OTP.
+            // If no existing member matches, the callable rejects this attempt and
+            // the new-member flow collects a name and verified phone.
+            val linkedExisting = viewModel.claimSecureGroupInvite(
+                groupId = requestedGroupId,
+                inviteToken = requestedToken,
+                name = "",
+                phone = ""
+            )
+            if (linkedExisting) {
+                activeTabIndex = 1
+                viewModel.openGroup(requestedGroupId)
+                snackbarHostState.showSnackbar("Joined group!")
+                manualSecureInvite = null
+                if (fromDeepLink) onGroupLinkHandled()
+            } else {
+                manualSecureInvite = if (fromDeepLink) null else PanguDeepLink.GroupInvite(requestedGroupId, requestedToken)
+                showSecureInviteDialog = true
+            }
+            return
+        }
+        val claimResult = viewModel.claimInvitedGroup(requestedGroupId)
+        claimResult.onSuccess { linked ->
+            if (linked) {
+                activeTabIndex = 1
+                viewModel.openGroup(requestedGroupId)
+                snackbarHostState.showSnackbar("Joined group!")
+            } else {
+                snackbarHostState.showSnackbar(
+                    "No unique active member record matches this account's verified email. Ask a group member to check the email saved on your member record."
+                )
+            }
+        }.onFailure { error ->
+            snackbarHostState.showSnackbar(
+                error.message?.takeIf { it.isNotBlank() }
+                    ?: "Unable to join this group. Please check your internet connection and try again."
+            )
+        }
+        if (fromDeepLink) onGroupLinkHandled()
+    }
 
     // Track the initial activity snapshot silently, then surface remote group changes
     // as in-app alerts while Pangu is open. This uses the existing Firestore stream only.
@@ -321,45 +372,11 @@ private fun AuthenticatedPanguShell(
         // Keep the deep link pending until the invitee has signed in.
         if (currentUserId.isNullOrBlank()) return@LaunchedEffect
         val requestedGroupId = pendingGroupId ?: return@LaunchedEffect
-        if (!pendingInviteToken.isNullOrBlank()) {
-            // First attempt the verified-email path without asking for mobile OTP.
-            // If no existing member matches, the callable rejects this attempt and
-            // the new-member flow collects a name and verified phone.
-            scope.launch {
-                val linkedExisting = viewModel.claimSecureGroupInvite(
-                    groupId = requestedGroupId,
-                    inviteToken = pendingInviteToken,
-                    name = "",
-                    phone = ""
-                )
-                if (linkedExisting) {
-                    activeTabIndex = 1
-                    viewModel.openGroup(requestedGroupId)
-                    onGroupLinkHandled()
-                } else {
-                    showSecureInviteDialog = true
-                }
-            }
-            return@LaunchedEffect
-        }
-        // Legacy group-only links can still link a pre-existing manual member by verified email.
-        val claimResult = viewModel.claimInvitedGroup(requestedGroupId)
-        claimResult.onSuccess { linked ->
-            if (linked) {
-                activeTabIndex = 1
-                viewModel.openGroup(requestedGroupId)
-            } else {
-                snackbarHostState.showSnackbar(
-                    "No unique active member record matches this account's verified email. Ask a group member to check the email saved on your member record."
-                )
-            }
-        }.onFailure { error ->
-            snackbarHostState.showSnackbar(
-                error.message?.takeIf { it.isNotBlank() }
-                    ?: "Unable to join this group. Please check your internet connection and try again."
-            )
-        }
-        onGroupLinkHandled()
+        handleInviteClaim(
+            requestedGroupId = requestedGroupId,
+            requestedToken = pendingInviteToken,
+            fromDeepLink = true
+        )
     }
 
     LaunchedEffect(playUpdateState) {
@@ -456,6 +473,9 @@ private fun AuthenticatedPanguShell(
                             onRemoveMember = { memberId, reason ->
                                 viewModel.removeMember(detail.group.id, memberId, reason)
                             },
+                            onRestoreMember = { memberId ->
+                                viewModel.restoreMember(detail.group.id, memberId)
+                            },
                             onDeleteGroup = {
                                 viewModel.archiveGroup(detail.group.id) { viewModel.closeGroupDetail() }
                             },
@@ -535,6 +555,7 @@ private fun AuthenticatedPanguShell(
                         pendingSettlementsState = pendingSettlementsState,
                         onOpenGroup = { viewModel.openGroup(it) },
                         onCreateGroupClick = { showCreateGroupDialog = true },
+                        onJoinGroupClick = { showJoinGroupDialog = true },
                         onConfirmPendingSettlement = { gId, sId ->
                             viewModel.confirmSettlement(gId, sId)
                         }
@@ -543,7 +564,8 @@ private fun AuthenticatedPanguShell(
                         currentUserId = currentUserId,
                         groupsState = groupsState,
                         onOpenGroup = { viewModel.openGroup(it) },
-                        onCreateGroupClick = { showCreateGroupDialog = true }
+                        onCreateGroupClick = { showCreateGroupDialog = true },
+                        onJoinGroupClick = { showJoinGroupDialog = true }
                     )
                     2 -> ActivityTabScreen(
                         auditLogsState = allAuditLogsState
@@ -583,13 +605,16 @@ private fun AuthenticatedPanguShell(
     }
 
     if (showSecureInviteDialog) {
-        val inviteGroupId = pendingGroupId
-        val inviteToken = pendingInviteToken
+        val activeManual = manualSecureInvite
+        val inviteGroupId = activeManual?.groupId ?: pendingGroupId
+        val inviteToken = activeManual?.inviteToken ?: pendingInviteToken
+        val fromDeepLink = activeManual == null
         if (!inviteGroupId.isNullOrBlank() && !inviteToken.isNullOrBlank()) {
             SecureInviteClaimDialog(
                 onDismiss = {
                     showSecureInviteDialog = false
-                    onGroupLinkHandled()
+                    manualSecureInvite = null
+                    if (fromDeepLink) onGroupLinkHandled()
                 },
                 onVerified = { name, phone ->
                     scope.launch {
@@ -602,17 +627,34 @@ private fun AuthenticatedPanguShell(
                         if (claimed) {
                             activeTabIndex = 1
                             viewModel.openGroup(inviteGroupId)
+                            snackbarHostState.showSnackbar("Joined group!")
                         } else {
                             snackbarHostState.showSnackbar(
                                 "This invitation could not be accepted. Check that your email is verified and the invitation is still valid."
                             )
                         }
                         showSecureInviteDialog = false
-                        onGroupLinkHandled()
+                        manualSecureInvite = null
+                        if (fromDeepLink) onGroupLinkHandled()
                     }
                 }
             )
         }
+    }
+    if (showJoinGroupDialog) {
+        JoinGroupDialog(
+            onDismiss = { showJoinGroupDialog = false },
+            onJoin = { invite ->
+                showJoinGroupDialog = false
+                scope.launch {
+                    handleInviteClaim(
+                        requestedGroupId = invite.groupId,
+                        requestedToken = invite.inviteToken,
+                        fromDeepLink = false
+                    )
+                }
+            }
+        )
     }
     if (showCreateGroupDialog) {
         CreateGroupDialog(

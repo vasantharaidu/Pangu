@@ -20,13 +20,16 @@ import com.example.domain.accounting.SettlementStatus
 import com.google.firebase.Firebase
 import com.google.firebase.Timestamp
 import com.google.firebase.auth.FirebaseAuth
+import com.google.firebase.auth.FirebaseUser
 import com.google.firebase.auth.auth
 import com.google.firebase.firestore.DocumentSnapshot
+import com.google.firebase.firestore.FieldPath
 import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.FirebaseFirestoreException
 import com.google.firebase.firestore.snapshots
 import com.google.firebase.functions.FirebaseFunctions
+import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
@@ -55,13 +58,21 @@ class PanguRepository(
 ) {
     constructor(context: Context) : this(PanguFirestoreProvider.getInstance(context))
 
+    private val attemptedBackfills = ConcurrentHashMap.newKeySet<String>()
+
     private fun requireUserId(): String =
         auth.currentUser?.uid
             ?: throw IllegalStateException("User must be signed in with Google before accessing Firestore.")
 
+    private fun resolveAuthEmail(user: FirebaseUser?): String =
+        resolveUserEmail(
+            primaryEmail = user?.email,
+            providerEmails = user?.providerData?.map { it.email }.orEmpty()
+        )
+
     private fun currentActorName(): String =
         auth.currentUser?.displayName?.takeIf { it.isNotBlank() }
-            ?: auth.currentUser?.email?.substringBefore("@")
+            ?: resolveAuthEmail(auth.currentUser).takeIf { it.isNotBlank() }?.substringBefore("@")
             ?: "Member"
 
     private fun expenseMemberDeltas(
@@ -119,9 +130,11 @@ class PanguRepository(
         val docRef = db.collection("users").document(uid)
         return try {
             val snap = docRef.get().await()
-            val loginEmail = email.trim().takeIf {
-                it.isNotBlank() && !it.equals("member@pangu.app", ignoreCase = true)
-            }?.take(160)
+            val resolvedEmail = resolveUserEmail(
+                primaryEmail = email,
+                providerEmails = listOf(resolveAuthEmail(auth.currentUser))
+            ).takeIf { it.isNotBlank() }?.take(160)
+            val loginEmail = resolvedEmail
             if (!snap.exists()) {
                 val payload = mapOf(
                     "userId" to uid,
@@ -174,7 +187,7 @@ class PanguRepository(
             val cleanName = displayName.trim().ifBlank { "Pangu Member" }.take(80)
             val snap = docRef.get().await()
             if (!snap.exists()) {
-                val email = auth.currentUser?.email?.ifBlank { "member@pangu.app" } ?: "member@pangu.app"
+                val email = resolveAuthEmail(auth.currentUser).ifBlank { "member@pangu.app" }
                 docRef.set(
                     mapOf(
                         "userId" to uid,
@@ -242,18 +255,28 @@ class PanguRepository(
                     // roster claim prevent Home, Groups, or Activity from loading.
                     val currentUser = auth.currentUser
                     val verifiedEmail = currentUser?.takeIf { it.isEmailVerified }
-                        ?.email?.let(::normalizeMemberEmail).orEmpty()
+                        ?.let(::resolveAuthEmail)
+                        ?.let(::normalizeMemberEmail)
+                        .orEmpty()
                     if (verifiedEmail.isNotBlank()) {
                         groups.forEach { group ->
-                            val hasMatchingManualMember = group.parsedMembers().any { member ->
+                            val members = group.parsedMembers()
+                            val hasMatchingManualMember = members.any { member ->
                                 member.active && member.uid.isBlank() &&
                                     normalizeMemberEmail(member.email) == verifiedEmail
                             }
-                            if (hasMatchingManualMember) {
-                                runCatching {
-                                    backfillAndLinkVerifiedMember(group.id, uid, verifiedEmail)
-                                }.onFailure { error ->
-                                    Log.w("PanguRepository", "Verified member link deferred for group ${group.id}: ${error.message}")
+                            val ownMemberMissingEmail = members.any { member ->
+                                member.active && member.uid == uid && member.email.isBlank()
+                            }
+                            if (hasMatchingManualMember || ownMemberMissingEmail) {
+                                val key = "${group.id}:$uid:$verifiedEmail"
+                                if (attemptedBackfills.add(key)) {
+                                    runCatching {
+                                        backfillAndLinkVerifiedMember(group.id, uid, verifiedEmail)
+                                    }.onFailure { error ->
+                                        attemptedBackfills.remove(key)
+                                        Log.w("PanguRepository", "Verified member link deferred for group ${group.id}: ${error.message}")
+                                    }
                                 }
                             }
                         }
@@ -523,7 +546,7 @@ class PanguRepository(
                 name = currentActorName(),
                 phone = selfPhone.trim(),
                 upiId = selfUpiId.trim(),
-                email = auth.currentUser?.email?.trim()?.lowercase().orEmpty(),
+                email = normalizeMemberEmail(resolveAuthEmail(auth.currentUser)),
                 uid = uid,
                 active = true
             )
@@ -653,91 +676,147 @@ class PanguRepository(
         val uid = user.uid
         val groupRef = db.collection("groups").document(groupId)
         return try {
-            // Refresh Firebase Auth state before checking verification or reading the group.
-            // The cached user/token can lag immediately after email verification or account switch.
-            user.reload().await()
-            val refreshedUser = auth.currentUser
-                ?: throw IllegalStateException("Your sign-in session expired. Sign in again.")
-            refreshedUser.getIdToken(true).await()
+            // Refresh Firebase Auth state best-effort so cached token lag doesn't break valid joins,
+            // while avoiding hard failures during transient network blips.
+            runCatching { user.reload().await() }
+            val refreshedUser = auth.currentUser ?: user
+            runCatching { refreshedUser.getIdToken(true).await() }
 
-            // Preserve a pre-existing manual member record when the signed-in account has
-            // a verified matching email. If that does not apply, join as a new member.
-            var linkedExisting = false
-            // Keep both forms: normalized email is used for app-side matching,
-            // while the exact Firebase Auth spelling must be stored on the member
-            // because Firestore rules compare it to request.auth.token.email.
+            val authEmail = resolveAuthEmail(refreshedUser)
             val exactAuthEmail = if (refreshedUser.isEmailVerified) {
-                refreshedUser.email.orEmpty().trim().take(160)
+                authEmail.take(160)
             } else ""
             val email = normalizeMemberEmail(exactAuthEmail)
-            if (email.isNotBlank()) {
-                // Existing manual members must be linked to their original Member ID.
-                // A new invitee whose email is not on the roster is intentionally unable
-                // to read the private group document; in that one case, continue to the
-                // narrowly validated public-link join below.
-                try {
-                    linkedExisting = db.runTransaction { tx ->
-                        val snapshot = tx.get(groupRef)
-                        val group = snapshot.toObject(PanguGroup::class.java)
-                            ?: return@runTransaction false
-                        if (uid in group.memberUids) return@runTransaction true
-                        val matches = group.parsedMembers().filter {
-                            it.active && normalizeMemberEmail(it.email) == email
+
+            // 1. Try linking an existing manual member by verified email OR reactivating a
+            // self-left member record so the original Member ID and history are preserved.
+            var linkedOrRestored = false
+            try {
+                linkedOrRestored = db.runTransaction { tx ->
+                    val snapshot = tx.get(groupRef)
+                    val group = snapshot.toObject(PanguGroup::class.java)
+                        ?: return@runTransaction false
+                    val updatedMembers = group.members.toMutableMap()
+
+                    // Already an active member — backfill email if missing and return success.
+                    if (uid in group.memberUids) {
+                        val ownMember = group.parsedMembers().firstOrNull { it.active && it.uid == uid }
+                        if (ownMember != null && ownMember.email.isBlank() && exactAuthEmail.isNotBlank()) {
+                            val rawOwn = updatedMembers[ownMember.memberId]?.toMutableMap()
+                            if (rawOwn != null) {
+                                rawOwn["email"] = exactAuthEmail
+                                updatedMembers[ownMember.memberId] = rawOwn
+                                val identityIndex = buildMemberIdentityIndex(updatedMembers)
+                                tx.update(groupRef, mapOf(
+                                    "members" to updatedMembers,
+                                    "memberEmails" to identityIndex.keys.sorted(),
+                                    "memberIdentityByEmail" to identityIndex,
+                                    "updatedAt" to FieldValue.serverTimestamp()
+                                ))
+                            }
                         }
-                        if (matches.size != 1) return@runTransaction false
-                        val target = matches.single()
-                        if (target.uid.isNotBlank() && target.uid != uid) {
-                            throw IllegalStateException("This email is already linked to another Pangu account.")
-                        }
-                        val updatedMembers = group.members.toMutableMap()
-                        val raw = updatedMembers[target.memberId]?.toMutableMap()
-                            ?: return@runTransaction false
-                        raw["uid"] = uid
-                        raw["email"] = exactAuthEmail
-                        updatedMembers[target.memberId] = raw
-                        val identityIndex = buildMemberIdentityIndex(updatedMembers)
-                        tx.update(groupRef, mapOf(
-                            "members" to updatedMembers,
-                            "memberUids" to (group.memberUids + uid).distinct(),
-                            "memberEmails" to identityIndex.keys.sorted(),
-                            "memberIdentityByEmail" to identityIndex,
-                            "updatedAt" to FieldValue.serverTimestamp()
-                        ))
-                        true
-                    }.await()
-                } catch (error: FirebaseFirestoreException) {
-                    if (error.code == FirebaseFirestoreException.Code.PERMISSION_DENIED) {
-                    } else {
-                        throw error
+                        return@runTransaction true
                     }
+
+                    // Self-left member rejoining via the group link — reactivate original Member ID.
+                    val selfLeftMemberId = group.leftMemberByUid[uid]
+                    if (!selfLeftMemberId.isNullOrBlank()) {
+                        val rawLeft = updatedMembers[selfLeftMemberId]?.toMutableMap()
+                        val leftMember = rawLeft?.let { GroupMember.fromRawMap(selfLeftMemberId, it) }
+                        if (rawLeft != null && leftMember != null &&
+                            !leftMember.active &&
+                            leftMember.uid == uid &&
+                            rawLeft["removedBy"] as? String == uid
+                        ) {
+                            rawLeft["active"] = true
+                            rawLeft["restoredAt"] = FieldValue.serverTimestamp()
+                            rawLeft["restoredBy"] = uid
+                            if (leftMember.email.isBlank() && exactAuthEmail.isNotBlank()) {
+                                rawLeft["email"] = exactAuthEmail
+                            }
+                            updatedMembers[selfLeftMemberId] = rawLeft
+                            val updatedLeftMap = group.leftMemberByUid.toMutableMap().apply { remove(uid) }
+                            val identityIndex = buildMemberIdentityIndex(updatedMembers)
+                            tx.update(groupRef, mapOf(
+                                "members" to updatedMembers,
+                                "memberUids" to (group.memberUids + uid).distinct(),
+                                "activeMemberIds" to (group.activeMemberIds + selfLeftMemberId).distinct(),
+                                "memberEmails" to identityIndex.keys.sorted(),
+                                "memberIdentityByEmail" to identityIndex,
+                                "leftMemberByUid" to updatedLeftMap,
+                                "updatedAt" to FieldValue.serverTimestamp()
+                            ))
+                            return@runTransaction true
+                        }
+                    }
+
+                    // Pre-existing manual member matching verified email.
+                    if (email.isBlank()) return@runTransaction false
+                    val matches = group.parsedMembers().filter {
+                        it.active && normalizeMemberEmail(it.email) == email
+                    }
+                    if (matches.size != 1) return@runTransaction false
+                    val target = matches.single()
+                    if (target.uid.isNotBlank() && target.uid != uid) {
+                        throw IllegalStateException("This email is already linked to another Pangu account.")
+                    }
+                    val raw = updatedMembers[target.memberId]?.toMutableMap()
+                        ?: return@runTransaction false
+                    raw["uid"] = uid
+                    raw["email"] = exactAuthEmail
+                    updatedMembers[target.memberId] = raw
+                    val identityIndex = buildMemberIdentityIndex(updatedMembers)
+                    tx.update(groupRef, mapOf(
+                        "members" to updatedMembers,
+                        "memberUids" to (group.memberUids + uid).distinct(),
+                        "memberEmails" to identityIndex.keys.sorted(),
+                        "memberIdentityByEmail" to identityIndex,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    ))
+                    true
+                }.await()
+            } catch (error: FirebaseFirestoreException) {
+                if (error.code != FirebaseFirestoreException.Code.PERMISSION_DENIED) {
+                    throw error
                 }
             }
-            if (linkedExisting) return Result.success(true)
+            if (linkedOrRestored) return Result.success(true)
 
-            // If the verified email was not authorized to read the roster, Firestore rules
-            // independently reject public join when that email already matches a manual member.
+            // 2. Public-link join for a new member (no group read required).
+            // Capture the user's verified login email immediately when available.
             val memberId = "mem_${UUID.randomUUID().toString().replace("-", "").take(8)}"
-            val displayName = user.displayName?.trim()?.takeIf { it.isNotBlank() }
-                ?: user.email?.substringBefore("@")?.takeIf { it.isNotBlank() }
+            val displayName = refreshedUser.displayName?.trim()?.takeIf { it.isNotBlank() }
+                ?: authEmail.takeIf { it.isNotBlank() }?.substringBefore("@")
                 ?: "Pangu Member"
-            // No group read is required here. Firestore rules validate that this update adds
-            // exactly one member whose UID is the authenticated caller, without changing
-            // existing members, balances, expenses, or settlements.
-            groupRef.update(
-                mapOf(
-                    "members.$memberId" to GroupMember(
-                        memberId = memberId,
-                        name = displayName.take(80),
-                        uid = uid,
-                        active = true
-                    ).toMap(),
-                    "memberUids" to FieldValue.arrayUnion(uid),
-                    "activeMemberIds" to FieldValue.arrayUnion(memberId),
-                    "memberBalancesPaise.$memberId" to 0L,
-                    "lastJoinedMemberId" to memberId,
-                    "updatedAt" to FieldValue.serverTimestamp()
-                )
-            ).await()
+            val newMemberMap = GroupMember(
+                memberId = memberId,
+                name = displayName.take(80),
+                email = exactAuthEmail,
+                uid = uid,
+                active = true
+            ).toMap()
+
+            if (exactAuthEmail.isNotBlank() && email.isNotBlank()) {
+                groupRef.update(
+                    FieldPath.of("members", memberId), newMemberMap,
+                    FieldPath.of("memberUids"), FieldValue.arrayUnion(uid),
+                    FieldPath.of("activeMemberIds"), FieldValue.arrayUnion(memberId),
+                    FieldPath.of("memberEmails"), FieldValue.arrayUnion(email),
+                    FieldPath.of("memberIdentityByEmail", email), mapOf("memberId" to memberId, "uid" to uid),
+                    FieldPath.of("memberBalancesPaise", memberId), 0L,
+                    FieldPath.of("lastJoinedMemberId"), memberId,
+                    FieldPath.of("updatedAt"), FieldValue.serverTimestamp()
+                ).await()
+            } else {
+                groupRef.update(
+                    FieldPath.of("members", memberId), newMemberMap,
+                    FieldPath.of("memberUids"), FieldValue.arrayUnion(uid),
+                    FieldPath.of("activeMemberIds"), FieldValue.arrayUnion(memberId),
+                    FieldPath.of("memberBalancesPaise", memberId), 0L,
+                    FieldPath.of("lastJoinedMemberId"), memberId,
+                    FieldPath.of("updatedAt"), FieldValue.serverTimestamp()
+                ).await()
+            }
             Result.success(true)
         } catch (e: CancellationException) {
             throw e
@@ -812,6 +891,7 @@ class PanguRepository(
         members.forEach { (id, raw) ->
             if (id == excludeId) return@forEach
             val other = GroupMember.fromRawMap(id, raw)
+            if (!other.active) return@forEach
             require(other.email.isBlank() || normalizeMemberEmail(other.email) != cleanEmail) { "This email address already belongs to ${other.name}." }
             require(other.phone.isBlank() || normalizeMemberPhone(other.phone) != cleanPhone) { "This mobile number already belongs to ${other.name}." }
         }
@@ -820,29 +900,140 @@ class PanguRepository(
     suspend fun addGroupMember(groupId: String, name: String, phone: String, email: String, upiId: String): Result<Unit> {
         val groupRef = db.collection("groups").document(groupId)
         return try {
-            requireUserId()
+            val actorUid = requireUserId()
             val cleanName = name.trim()
             require(cleanName.isNotEmpty() && cleanName.length <= 60) { "Member name required." }
+            val cleanEmail = normalizeMemberEmail(email).take(160)
+            val cleanPhoneDigits = normalizeMemberPhone(phone)
             val newMemberId = "mem_${UUID.randomUUID().toString().take(8)}"
             db.runTransaction { tx ->
                 val group = tx.get(groupRef).toObject(PanguGroup::class.java) ?: throw IllegalStateException("Group not found")
                 validateMemberContacts(group.members, email, phone)
+
+                // If an inactive (left/removed) member matches this email or phone, restore their
+                // original Member ID and history instead of creating a duplicate member record.
+                val inactiveMatch = group.parsedMembers().firstOrNull { member ->
+                    !member.active && (
+                        (member.email.isNotBlank() && normalizeMemberEmail(member.email) == cleanEmail) ||
+                            (member.phone.isNotBlank() && normalizeMemberPhone(member.phone) == cleanPhoneDigits)
+                        )
+                }
+
                 val updatedMembers = group.members.toMutableMap()
-                updatedMembers[newMemberId] = GroupMember(memberId = newMemberId, name = cleanName, phone = phone.trim().take(20), email = normalizeMemberEmail(email).take(160), upiId = upiId.trim().take(120), uid = "", active = true).toMap()
                 val balances = group.parsedMemberBalances().toMutableMap()
-                balances.putIfAbsent(newMemberId, 0L)
+                val updatedLeftMap = group.leftMemberByUid.toMutableMap()
+                val updatedMemberUids = group.memberUids.toMutableSet()
+                val activeIds = group.parsedMembers().filter { it.active }.map { it.memberId }.toMutableSet()
+
+                if (inactiveMatch != null) {
+                    val raw = updatedMembers[inactiveMatch.memberId]?.toMutableMap() ?: mutableMapOf()
+                    raw["memberId"] = inactiveMatch.memberId
+                    raw["name"] = cleanName
+                    raw["phone"] = phone.trim().take(20)
+                    raw["email"] = cleanEmail
+                    raw["upiId"] = upiId.trim().take(120)
+                    raw["active"] = true
+                    raw["restoredAt"] = FieldValue.serverTimestamp()
+                    raw["restoredBy"] = actorUid
+                    updatedMembers[inactiveMatch.memberId] = raw
+                    activeIds.add(inactiveMatch.memberId)
+                    if (inactiveMatch.uid.isNotBlank()) {
+                        updatedMemberUids.add(inactiveMatch.uid)
+                        updatedLeftMap.remove(inactiveMatch.uid)
+                    }
+                    balances.putIfAbsent(inactiveMatch.memberId, 0L)
+                } else {
+                    updatedMembers[newMemberId] = GroupMember(
+                        memberId = newMemberId,
+                        name = cleanName,
+                        phone = phone.trim().take(20),
+                        email = cleanEmail,
+                        upiId = upiId.trim().take(120),
+                        uid = "",
+                        active = true
+                    ).toMap()
+                    activeIds.add(newMemberId)
+                    balances.putIfAbsent(newMemberId, 0L)
+                }
+
                 val identityIndex = buildMemberIdentityIndex(updatedMembers)
-                tx.update(groupRef, mapOf(
+                val updatePayload = mutableMapOf<String, Any>(
                     "members" to updatedMembers,
-                    "activeMemberIds" to (group.parsedMembers().filter { it.active }.map { it.memberId } + newMemberId).distinct(),
+                    "memberUids" to updatedMemberUids.toList(),
+                    "activeMemberIds" to activeIds.toList(),
                     "memberEmails" to identityIndex.keys.sorted(),
                     "memberIdentityByEmail" to identityIndex,
                     "memberBalancesPaise" to balances,
                     "updatedAt" to FieldValue.serverTimestamp()
-                ))
+                )
+                if (updatedLeftMap != group.leftMemberByUid) {
+                    updatePayload["leftMemberByUid"] = updatedLeftMap
+                }
+                tx.update(groupRef, updatePayload)
             }.await()
             Result.success(Unit)
         } catch (e: CancellationException) { throw e } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, groupRef.path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun restoreGroupMember(groupId: String, memberId: String): Result<Unit> {
+        val groupRef = db.collection("groups").document(groupId)
+        return try {
+            val actorUid = requireUserId()
+            db.runTransaction { tx ->
+                val group = tx.get(groupRef).toObject(PanguGroup::class.java)
+                    ?: throw IllegalStateException("Group not found")
+                val rawMember = group.members[memberId]
+                    ?: throw IllegalArgumentException("Member not found.")
+                val member = GroupMember.fromRawMap(memberId, rawMember)
+                require(!member.active) { "${member.name} is already active in this group." }
+
+                // Prevent duplicate active contacts before restoring.
+                val emailKey = normalizeMemberEmail(member.email)
+                val phoneKey = normalizeMemberPhone(member.phone)
+                group.parsedMembers().forEach { other ->
+                    if (other.memberId != memberId && other.active) {
+                        require(emailKey.isBlank() || normalizeMemberEmail(other.email) != emailKey) {
+                            "Cannot restore: email already belongs to active member ${other.name}."
+                        }
+                        require(phoneKey.isBlank() || normalizeMemberPhone(other.phone) != phoneKey) {
+                            "Cannot restore: mobile number already belongs to active member ${other.name}."
+                        }
+                    }
+                }
+
+                val updatedMember = rawMember.toMutableMap()
+                updatedMember["active"] = true
+                updatedMember["restoredAt"] = FieldValue.serverTimestamp()
+                updatedMember["restoredBy"] = actorUid
+                val updatedMembers = group.members.toMutableMap()
+                updatedMembers[memberId] = updatedMember
+                val updatedUids = if (member.uid.isNotBlank()) (group.memberUids + member.uid).distinct() else group.memberUids
+                val updatedActiveIds = updatedMembers.filterValues { (it["active"] as? Boolean) != false }.keys.toList()
+                val updatedLeftMap = if (member.uid.isNotBlank()) {
+                    group.leftMemberByUid.toMutableMap().apply { remove(member.uid) }
+                } else group.leftMemberByUid
+                val identityIndex = buildMemberIdentityIndex(updatedMembers)
+
+                val payload = mutableMapOf<String, Any>(
+                    "members" to updatedMembers,
+                    "memberUids" to updatedUids,
+                    "activeMemberIds" to updatedActiveIds,
+                    "memberEmails" to identityIndex.keys.sorted(),
+                    "memberIdentityByEmail" to identityIndex,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+                if (updatedLeftMap != group.leftMemberByUid) {
+                    payload["leftMemberByUid"] = updatedLeftMap
+                }
+                tx.update(groupRef, payload)
+            }.await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
             handleFirestoreError(e, OperationType.UPDATE, groupRef.path)
             Result.failure(e)
         }
@@ -910,7 +1101,7 @@ class PanguRepository(
                 }
                 val balance = group.parsedMemberBalances()[memberId] ?: 0L
                 require(balance == 0L) {
-                    "Cannot remove \${member.name}: settle their outstanding balance first (\${PaiseFormatter.formatInr(balance)})."
+                    "Cannot remove ${member.name}: settle their outstanding balance first (${PaiseFormatter.formatInr(balance)})."
                 }
 
                 val updatedMember = rawMember.toMutableMap()
@@ -921,14 +1112,29 @@ class PanguRepository(
                 val updatedMembers = group.members.toMutableMap()
                 updatedMembers[memberId] = updatedMember
                 val remainingMemberUids = group.memberUids.filterNot { it == member.uid }
-                tx.update(groupRef, mapOf(
+                val updatedLeftMap = group.leftMemberByUid.toMutableMap()
+                if (member.uid.isNotBlank()) {
+                    if (member.uid == uid) {
+                        // Record self-left member so they can rejoin via the group invite link.
+                        updatedLeftMap[member.uid] = memberId
+                    } else {
+                        // Ensure members removed by someone else cannot silently self-rejoin.
+                        updatedLeftMap.remove(member.uid)
+                    }
+                }
+                val identityIndex = buildMemberIdentityIndex(updatedMembers)
+                val payload = mutableMapOf<String, Any>(
                     "members" to updatedMembers,
                     "memberUids" to remainingMemberUids,
                     "activeMemberIds" to updatedMembers.filterValues { (it["active"] as? Boolean) != false }.keys.toList(),
-                    "memberEmails" to buildMemberIdentityIndex(updatedMembers).keys.sorted(),
-                    "memberIdentityByEmail" to buildMemberIdentityIndex(updatedMembers),
+                    "memberEmails" to identityIndex.keys.sorted(),
+                    "memberIdentityByEmail" to identityIndex,
                     "updatedAt" to FieldValue.serverTimestamp()
-                ))
+                )
+                if (updatedLeftMap != group.leftMemberByUid) {
+                    payload["leftMemberByUid"] = updatedLeftMap
+                }
+                tx.update(groupRef, payload)
             }.await()
             Result.success(Unit)
         } catch (e: CancellationException) {
@@ -2346,4 +2552,19 @@ class PanguRepository(
             throw e
         }
     }
+}
+
+internal fun resolveUserEmail(
+    primaryEmail: String?,
+    providerEmails: List<String?> = emptyList()
+): String {
+    val candidates = sequenceOf(primaryEmail) + providerEmails.asSequence()
+    return candidates
+        .mapNotNull { it?.trim() }
+        .firstOrNull { value ->
+            value.isNotBlank() &&
+                !value.equals("member@pangu.app", ignoreCase = true) &&
+                value.contains("@")
+        }
+        .orEmpty()
 }

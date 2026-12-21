@@ -35,7 +35,7 @@ class MainActivity : ComponentActivity() {
 
     private val authStateListener = FirebaseAuth.AuthStateListener { firebaseAuth ->
         if (firebaseAuth.currentUser != null) {
-            runCatching { PanguFcmTokenRegistrar.refresh(this) }
+            runCatching { PanguFcmTokenRegistrar.refresh(applicationContext) }
                 .onFailure { Log.w("MainActivity", "FCM token registration unavailable: ${it.message}") }
             if (Build.VERSION.SDK_INT >= 33 &&
                 checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED

@@ -221,10 +221,18 @@ exports.claimGroupInvite = onCall({ region: "asia-south1" }, async (request) => 
     }
 
     const emailMatches = activeEntries.filter(([, member]) => normalizeEmail(member.email) === email);
+    const selfLeftEntries = Object.entries(members).filter(
+      ([, member]) =>
+        member &&
+        member.active === false &&
+        member.removedBy === uid &&
+        (member.uid === uid || normalizeEmail(member.email) === email)
+    );
     let memberId;
     if (emailMatches.length > 1) {
       throw new HttpsError("failed-precondition", "More than one member uses this email. Ask the group to correct the duplicate.");
     }
+    const leftMemberByUid = { ...(group.leftMemberByUid || {}) };
     if (emailMatches.length === 1) {
       [memberId] = emailMatches[0];
       const existing = { ...members[memberId] };
@@ -235,6 +243,18 @@ exports.claimGroupInvite = onCall({ region: "asia-south1" }, async (request) => 
       // force a phone update during account linking; phone changes are verified
       // separately in profile/member maintenance flows.
       members[memberId] = { ...existing, uid, email, phone: existing.phone || "" };
+    } else if (selfLeftEntries.length >= 1) {
+      [memberId] = selfLeftEntries[0];
+      const existing = { ...members[memberId] };
+      members[memberId] = {
+        ...existing,
+        uid,
+        email: email || existing.email || "",
+        active: true,
+        restoredAt: FieldValue.serverTimestamp(),
+        restoredBy: uid,
+      };
+      delete leftMemberByUid[uid];
     } else {
       if (name.length < 1 || name.length > 60) {
         throw new HttpsError("invalid-argument", "Enter your name (up to 60 characters).");
@@ -281,6 +301,7 @@ exports.claimGroupInvite = onCall({ region: "asia-south1" }, async (request) => 
       activeMemberIds,
       memberEmails: Object.keys(identityIndex).sort(),
       memberIdentityByEmail: identityIndex,
+      leftMemberByUid,
       memberBalancesPaise: balances,
       updatedAt: FieldValue.serverTimestamp(),
     });

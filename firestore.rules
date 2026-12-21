@@ -59,14 +59,71 @@ service cloud.firestore {
              (request.auth.uid in groupData.memberUids || hasVerifiedGroupEmail(groupData));
     }
 
+    function isSelfLeftMember(groupData) {
+      return isSignedIn() &&
+             (!('archived' in groupData) || groupData.archived == false) &&
+             ('leftMemberByUid' in groupData) &&
+             groupData.leftMemberByUid is map &&
+             (request.auth.uid in groupData.leftMemberByUid);
+    }
+
+    function canRejoinSelfLeftMember() {
+      let before = existing();
+      let after = incoming();
+      let memberId = before.leftMemberByUid[request.auth.uid];
+      let beforeMember = before.members[memberId];
+      let afterMember = after.members[memberId];
+      let hasVerifiedEmail = ('email_verified' in request.auth.token) &&
+                             request.auth.token.email_verified == true &&
+                             ('email' in request.auth.token) &&
+                             request.auth.token.email is string;
+      return isSelfLeftMember(before) &&
+             !(request.auth.uid in before.memberUids) &&
+             (memberId in before.members) &&
+             beforeMember.uid == request.auth.uid &&
+             beforeMember.active == false &&
+             ('removedBy' in beforeMember) &&
+             beforeMember.removedBy == request.auth.uid &&
+             after.members.diff(before.members).affectedKeys().hasOnly([memberId]) &&
+             afterMember.active == true &&
+             afterMember.uid == request.auth.uid &&
+             afterMember.memberId == memberId &&
+             (afterMember.email == beforeMember.email ||
+              (hasVerifiedEmail && afterMember.email is string && afterMember.email.lower() == request.auth.token.email.lower())) &&
+             after.memberUids.size() == before.memberUids.size() + 1 &&
+             after.memberUids.hasAll(before.memberUids) &&
+             (request.auth.uid in after.memberUids) &&
+             after.activeMemberIds.size() == before.activeMemberIds.size() + 1 &&
+             after.activeMemberIds.hasAll(before.activeMemberIds) &&
+             (memberId in after.activeMemberIds) &&
+             after.leftMemberByUid is map &&
+             !(request.auth.uid in after.leftMemberByUid) &&
+             after.leftMemberByUid.diff(before.leftMemberByUid).affectedKeys().hasOnly([request.auth.uid]) &&
+             after.diff(before).affectedKeys().hasOnly([
+               'members', 'memberUids', 'activeMemberIds', 'memberEmails',
+               'memberIdentityByEmail', 'leftMemberByUid', 'updatedAt'
+             ]);
+    }
+
     function isPublicGroupJoin() {
       let before = existing();
       let after = incoming();
+      let diffKeys = after.diff(before).affectedKeys();
       let memberId = after.lastJoinedMemberId;
+      let hasVerifiedEmail = ('email_verified' in request.auth.token) &&
+                             request.auth.token.email_verified == true &&
+                             ('email' in request.auth.token) &&
+                             request.auth.token.email is string &&
+                             request.auth.token.email.size() >= 3 &&
+                             request.auth.token.email.size() <= 160;
+      let normalizedAuthEmail = hasVerifiedEmail ? request.auth.token.email.lower() : '';
       return isSignedIn() &&
+             diffKeys.hasAny(['lastJoinedMemberId']) &&
              !(request.auth.uid in before.memberUids) &&
              // Verified users with an existing manual-email match must use the identity-link path.
              !hasVerifiedGroupEmail(before) &&
+             // Self-left members must reactivate their original member record instead of duplicating.
+             !isSelfLeftMember(before) &&
              before.memberUids.size() < 50 &&
              before.activeMemberIds.size() < 50 &&
              before.members.size() < 50 &&
@@ -96,16 +153,43 @@ service cloud.firestore {
              after.members[memberId].name is string &&
              after.members[memberId].name.size() >= 1 &&
              after.members[memberId].name.size() <= 80 &&
-             after.members[memberId].email == '' &&
              after.members[memberId].phone == '' &&
              after.members[memberId].upiId == '' &&
              after.memberBalancesPaise.size() == before.memberBalancesPaise.size() + 1 &&
              after.memberBalancesPaise.diff(before.memberBalancesPaise).affectedKeys().hasOnly([memberId]) &&
              after.memberBalancesPaise[memberId] == 0 &&
-             after.diff(before).affectedKeys().hasOnly([
-               'members', 'memberUids', 'activeMemberIds', 'memberBalancesPaise',
-               'lastJoinedMemberId', 'updatedAt'
-             ]);
+             (
+               (
+                 after.members[memberId].email == '' &&
+                 diffKeys.hasOnly([
+                   'members', 'memberUids', 'activeMemberIds', 'memberBalancesPaise',
+                   'lastJoinedMemberId', 'updatedAt'
+                 ])
+               ) ||
+               (
+                 hasVerifiedEmail &&
+                 after.members[memberId].email is string &&
+                 after.members[memberId].email.lower() == normalizedAuthEmail &&
+                 after.memberEmails is list &&
+                 (normalizedAuthEmail in after.memberEmails) &&
+                 (
+                   (!('memberEmails' in before) && after.memberEmails.size() == 1) ||
+                   (('memberEmails' in before) && after.memberEmails.hasAll(before.memberEmails) && after.memberEmails.size() == before.memberEmails.size() + 1)
+                 ) &&
+                 after.memberIdentityByEmail is map &&
+                 (normalizedAuthEmail in after.memberIdentityByEmail) &&
+                 after.memberIdentityByEmail[normalizedAuthEmail].memberId == memberId &&
+                 after.memberIdentityByEmail[normalizedAuthEmail].uid == request.auth.uid &&
+                 (
+                   (!('memberIdentityByEmail' in before) && after.memberIdentityByEmail.size() == 1) ||
+                   (('memberIdentityByEmail' in before) && after.memberIdentityByEmail.size() == before.memberIdentityByEmail.size() + 1 && after.memberIdentityByEmail.diff(before.memberIdentityByEmail).affectedKeys().hasOnly([normalizedAuthEmail]))
+                 ) &&
+                 diffKeys.hasOnly([
+                   'members', 'memberUids', 'activeMemberIds', 'memberEmails', 'memberIdentityByEmail',
+                   'memberBalancesPaise', 'lastJoinedMemberId', 'updatedAt'
+                 ])
+               )
+             );
     }
 
     function canClaimManualMember() {
@@ -155,6 +239,7 @@ service cloud.firestore {
              (!('activeMemberIds' in data) || (data.activeMemberIds is list && data.activeMemberIds.size() <= 50)) &&
              (!('memberEmails' in data) || (data.memberEmails is list && data.memberEmails.size() <= 50)) &&
              (!('memberIdentityByEmail' in data) || data.memberIdentityByEmail is map) &&
+             (!('leftMemberByUid' in data) || data.leftMemberByUid is map) &&
              (!('archived' in data) || data.archived is bool) &&
              data.members is map &&
              data.members.size() >= 1 &&
@@ -328,7 +413,7 @@ service cloud.firestore {
 
     // 2. Collaborative Groups
     match /groups/{groupId} {
-      allow get: if isValidId(groupId) && (request.auth.uid in existing().memberUids || hasVerifiedGroupEmail(existing()));
+      allow get: if isValidId(groupId) && (request.auth.uid in existing().memberUids || hasVerifiedGroupEmail(existing()) || isSelfLeftMember(existing()));
       allow list: if isSignedIn() && (request.auth.uid in resource.data.memberUids || hasVerifiedGroupEmail(resource.data));
 
       allow create: if isSignedIn() &&
@@ -351,11 +436,9 @@ service cloud.firestore {
                        isValidId(groupId) &&
                        (!('archived' in existing()) || existing().archived == false) &&
                        (
-                         // Evaluate narrow public join before the expensive full-group validator.
-                         isPublicGroupJoin() ||
                          (
+                           (request.auth.uid in existing().memberUids) &&
                            isValidGroup(incoming()) &&
-                           (request.auth.uid in existing().memberUids || canClaimManualMember()) &&
                            incoming().createdBy == existing().createdBy &&
                            incoming().createdAt == existing().createdAt &&
                            incoming().currency == existing().currency && (
@@ -365,7 +448,7 @@ service cloud.firestore {
                              ]) ||
                              (
                                incoming().diff(existing()).affectedKeys().hasOnly([
-                                 'name', 'description', 'memberUids', 'activeMemberIds', 'memberEmails', 'memberIdentityByEmail', 'members',
+                                 'name', 'description', 'memberUids', 'activeMemberIds', 'memberEmails', 'memberIdentityByEmail', 'leftMemberByUid', 'members',
                                  'memberBalancesPaise', 'openingBalancesByCycle', 'updatedAt'
                                ]) &&
                                incoming().memberUids.size() >= 1 &&
@@ -384,6 +467,22 @@ service cloud.firestore {
                                incoming().archivedBy == request.auth.uid
                              )
                            )
+                         ) ||
+                         (
+                           isSelfLeftMember(existing()) &&
+                           canRejoinSelfLeftMember()
+                         ) ||
+                         (
+                           !(request.auth.uid in existing().memberUids) &&
+                           ('lastJoinedMemberId' in incoming()) &&
+                           isPublicGroupJoin()
+                         ) ||
+                         (
+                           canClaimManualMember() &&
+                           isValidGroup(incoming()) &&
+                           incoming().createdBy == existing().createdBy &&
+                           incoming().createdAt == existing().createdAt &&
+                           incoming().currency == existing().currency
                          )
                        );
 

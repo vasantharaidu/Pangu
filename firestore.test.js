@@ -822,3 +822,152 @@ test("Variable UPI settlements enforce PENDING_CONFIRMATION first and variance m
     })
   );
 });
+
+test("Public group-link join captures verified login email and blocks spoofed emails", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const charlieDb = testEnv.authenticatedContext(CHARLIE_UID, {
+    email: "Charlie@Example.com",
+    email_verified: true,
+  }).firestore();
+  const groupRef = aliceDb.collection("groups").doc("grp_public_join_email");
+  await assertSucceeds(groupRef.set(validGroupPayload()));
+
+  // Spoofed email rejected.
+  await assertFails(
+    charlieDb.collection("groups").doc("grp_public_join_email").update({
+      "members.mem_e0000001": {
+        memberId: "mem_e0000001",
+        name: "Charlie",
+        phone: "",
+        email: "spoof@example.com",
+        upiId: "",
+        uid: CHARLIE_UID,
+        active: true,
+      },
+      memberUids: [ALICE_UID, BOB_UID, CHARLIE_UID],
+      activeMemberIds: [ALICE_UID, BOB_UID, "mem_e0000001"],
+      memberEmails: ["spoof@example.com"],
+      memberIdentityByEmail: {
+        "spoof@example.com": { memberId: "mem_e0000001", uid: CHARLIE_UID },
+      },
+      "memberBalancesPaise.mem_e0000001": 0,
+      lastJoinedMemberId: "mem_e0000001",
+      updatedAt: pastDate(),
+    })
+  );
+
+  // Matching verified login email succeeds and populates the identity index.
+  await assertSucceeds(
+    charlieDb.collection("groups").doc("grp_public_join_email").update({
+      "members.mem_e0000001": {
+        memberId: "mem_e0000001",
+        name: "Charlie",
+        phone: "",
+        email: "Charlie@Example.com",
+        upiId: "",
+        uid: CHARLIE_UID,
+        active: true,
+      },
+      memberUids: [ALICE_UID, BOB_UID, CHARLIE_UID],
+      activeMemberIds: [ALICE_UID, BOB_UID, "mem_e0000001"],
+      memberEmails: ["charlie@example.com"],
+      memberIdentityByEmail: {
+        "charlie@example.com": { memberId: "mem_e0000001", uid: CHARLIE_UID },
+      },
+      "memberBalancesPaise.mem_e0000001": 0,
+      lastJoinedMemberId: "mem_e0000001",
+      updatedAt: pastDate(),
+    })
+  );
+});
+
+test("Self-left member can reactivate original record and cannot create a duplicate; kicked member cannot self-rejoin", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID, {
+    email: "bob@example.com",
+    email_verified: true,
+  }).firestore();
+  const groupRef = aliceDb.collection("groups").doc("grp_self_rejoin");
+  const group = validGroupPayload();
+  await assertSucceeds(groupRef.set(group));
+
+  // Bob leaves voluntarily (removedBy == BOB_UID), so leftMemberByUid records Bob.
+  await assertSucceeds(
+    bobDb.collection("groups").doc("grp_self_rejoin").update({
+      members: {
+        ...group.members,
+        [BOB_UID]: { ...group.members[BOB_UID], active: false, removedBy: BOB_UID, removalReason: "Left group" },
+      },
+      memberUids: [ALICE_UID],
+      activeMemberIds: [ALICE_UID],
+      memberEmails: [],
+      memberIdentityByEmail: {},
+      leftMemberByUid: { [BOB_UID]: BOB_UID },
+      updatedAt: pastDate(2000),
+    })
+  );
+
+  // Self-left Bob cannot join as a brand-new duplicate member.
+  await assertFails(
+    bobDb.collection("groups").doc("grp_self_rejoin").update({
+      "members.mem_b0000009": {
+        memberId: "mem_b0000009",
+        name: "Bob Dup",
+        phone: "",
+        email: "",
+        upiId: "",
+        uid: BOB_UID,
+        active: true,
+      },
+      memberUids: [ALICE_UID, BOB_UID],
+      activeMemberIds: [ALICE_UID, "mem_b0000009"],
+      "memberBalancesPaise.mem_b0000009": 0,
+      lastJoinedMemberId: "mem_b0000009",
+      updatedAt: pastDate(1500),
+    })
+  );
+
+  // Self-left Bob can read and reactivate his original member record.
+  await assertSucceeds(bobDb.collection("groups").doc("grp_self_rejoin").get());
+  await assertSucceeds(
+    bobDb.collection("groups").doc("grp_self_rejoin").update({
+      members: {
+        ...group.members,
+        [BOB_UID]: {
+          ...group.members[BOB_UID],
+          email: "bob@example.com",
+          active: true,
+          removedBy: BOB_UID,
+          removalReason: "Left group",
+          restoredBy: BOB_UID,
+        },
+      },
+      memberUids: [ALICE_UID, BOB_UID],
+      activeMemberIds: [ALICE_UID, BOB_UID],
+      memberEmails: ["bob@example.com"],
+      memberIdentityByEmail: {
+        "bob@example.com": { memberId: BOB_UID, uid: BOB_UID },
+      },
+      leftMemberByUid: {},
+      updatedAt: pastDate(1000),
+    })
+  );
+
+  // Alice removes Bob (not self-leave): Bob cannot read or rejoin on his own.
+  await assertSucceeds(
+    aliceDb.collection("groups").doc("grp_self_rejoin").update({
+      members: {
+        ...group.members,
+        [BOB_UID]: { ...group.members[BOB_UID], active: false, removedBy: ALICE_UID, removalReason: "Removed" },
+      },
+      memberUids: [ALICE_UID],
+      activeMemberIds: [ALICE_UID],
+      memberEmails: [],
+      memberIdentityByEmail: {},
+      leftMemberByUid: {},
+      updatedAt: pastDate(500),
+    })
+  );
+  await assertFails(bobDb.collection("groups").doc("grp_self_rejoin").get());
+});
+

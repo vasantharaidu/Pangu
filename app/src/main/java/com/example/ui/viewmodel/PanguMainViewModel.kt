@@ -236,9 +236,13 @@ class PanguMainViewModel(
         val currentUser = Firebase.auth.currentUser
         if (currentUser != null) {
             viewModelScope.launch {
+                val resolvedEmail = com.example.data.resolveUserEmail(
+                    primaryEmail = currentUser.email,
+                    providerEmails = currentUser.providerData.map { it.email }
+                )
                 repository.ensureUserProfile(
                     displayName = currentUser.displayName ?: "Pangu Member",
-                    email = currentUser.email ?: "member@pangu.app"
+                    email = resolvedEmail
                 )
             }
         }
@@ -387,6 +391,12 @@ class PanguMainViewModel(
     fun removeMember(groupId: String, memberId: String, reason: String) {
         runMutation("Member removed from group") {
             repository.removeGroupMember(groupId, memberId, reason)
+        }
+    }
+
+    fun restoreMember(groupId: String, memberId: String) {
+        runMutation("Member restored to group") {
+            repository.restoreGroupMember(groupId, memberId)
         }
     }
 

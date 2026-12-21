@@ -16,6 +16,10 @@ class PanguDeepLinkTest {
             "abc_123-XYZ",
             PanguDeepLink.groupIdFrom("https://gen-lang-client-0094084672.web.app/join?groupId=abc_123-XYZ")
         )
+        assertEquals(
+            "abc_123-XYZ",
+            PanguDeepLink.groupIdFrom("https://gen-lang-client-0094084672.web.app/join/?groupId=abc_123-XYZ")
+        )
     }
 
     @Test
@@ -59,5 +63,21 @@ class PanguDeepLinkTest {
     fun rejectsMissingOrMalformedGroupIds() {
         assertNull(PanguDeepLink.groupIdFrom("pangu://join"))
         assertNull(PanguDeepLink.groupIdFrom("pangu://join?groupId=../private"))
+    }
+
+    @Test
+    fun parsesManualJoinInputFromMessageOrRawId() {
+        val fromMessage = PanguDeepLink.parseJoinInput(
+            "Join my Pangu group! https://gen-lang-client-0094084672.web.app/join?groupId=trip_2026&inviteToken=ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmno_123456."
+        )
+        assertEquals("trip_2026", fromMessage?.groupId)
+        assertEquals("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmno_123456", fromMessage?.inviteToken)
+
+        val fromRawId = PanguDeepLink.parseJoinInput("  velachery_flat-01  ")
+        assertEquals("velachery_flat-01", fromRawId?.groupId)
+        assertNull(fromRawId?.inviteToken)
+
+        assertNull(PanguDeepLink.parseJoinInput("https://example.com/not-pangu?groupId=abc"))
+        assertNull(PanguDeepLink.parseJoinInput("   "))
     }
 }

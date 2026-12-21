@@ -13,6 +13,7 @@ object PanguDeepLink {
 
     private val validGroupId = Regex("^[A-Za-z0-9_-]{1,128}$")
     private val validInviteToken = Regex("^[A-Za-z0-9_-]{40,50}$")
+    private val embeddedInviteLink = Regex("""(?:https://gen-lang-client-0094084672\.web\.app/join/?|pangu://join)\?[^\s]+""", RegexOption.IGNORE_CASE)
     private const val APP_LINK_HOST = "gen-lang-client-0094084672.web.app"
 
     fun inviteFrom(rawLink: String?): GroupInvite? {
@@ -22,7 +23,7 @@ object PanguDeepLink {
             uri.host.equals("join", ignoreCase = true)
         val isHttpsAppLink = uri.scheme.equals("https", ignoreCase = true) &&
             uri.host.equals(APP_LINK_HOST, ignoreCase = true) &&
-            uri.path == "/join"
+            (uri.path == "/join" || uri.path == "/join/")
         if (!isCustomLink && !isHttpsAppLink) return null
 
         val query = uri.rawQuery ?: return null
@@ -42,6 +43,21 @@ object PanguDeepLink {
             ?: return null
         val token = parameters["inviteToken"]?.trim()?.takeIf(validInviteToken::matches)
         return GroupInvite(groupId, token)
+    }
+
+    /**
+     * Parses manual user input from the in-app "Join Group" dialog: accepts a direct invite link,
+     * a pasted share message containing a Pangu invite link, or a raw group ID.
+     */
+    fun parseJoinInput(rawInput: String?): GroupInvite? {
+        val trimmed = rawInput?.trim().orEmpty()
+        if (trimmed.isEmpty()) return null
+        inviteFrom(trimmed)?.let { return it }
+        val embedded = embeddedInviteLink.find(trimmed)?.value?.trimEnd('.', ',', ';', ')', ']')
+        if (embedded != null) {
+            inviteFrom(embedded)?.let { return it }
+        }
+        return trimmed.takeIf(validGroupId::matches)?.let { GroupInvite(it, null) }
     }
 
     fun groupIdFrom(rawLink: String?): String? = inviteFrom(rawLink)?.groupId

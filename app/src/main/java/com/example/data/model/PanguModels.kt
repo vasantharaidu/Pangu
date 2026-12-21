@@ -78,6 +78,7 @@ data class PanguGroup(
     val activeMemberIds: List<String> = emptyList(),
     val memberEmails: List<String> = emptyList(),
     val memberIdentityByEmail: Map<String, Map<String, Any>> = emptyMap(),
+    val leftMemberByUid: Map<String, String> = emptyMap(),
     val archived: Boolean = false,
     val members: Map<String, Map<String, Any>> = emptyMap(),
     val activeCycleId: String = MonthlyRolloverManager.currentCycleId(),

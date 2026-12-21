@@ -24,6 +24,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowForward
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.GroupAdd
 import androidx.compose.material.icons.rounded.Groups
 import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.Search
@@ -32,6 +33,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -79,6 +81,7 @@ fun HomeTabScreen(
     pendingSettlementsState: UiState<List<Pair<PanguGroup, PanguSettlement>>>,
     onOpenGroup: (String) -> Unit,
     onCreateGroupClick: () -> Unit,
+    onJoinGroupClick: () -> Unit = {},
     onConfirmPendingSettlement: (groupId: String, settlementId: String) -> Unit
 ) {
     val layout = LocalPanguLayout.current
@@ -410,7 +413,10 @@ fun HomeTabScreen(
             is UiState.Success -> {
                 if (groups.isEmpty()) {
                     item {
-                        EmptyGroupsCard(onCreateGroupClick = onCreateGroupClick)
+                        EmptyGroupsCard(
+                            onCreateGroupClick = onCreateGroupClick,
+                            onJoinGroupClick = onJoinGroupClick
+                        )
                     }
                 } else {
                     items(groups, key = { it.id }) { group ->
@@ -431,7 +437,8 @@ fun GroupsTabScreen(
     currentUserId: String,
     groupsState: UiState<List<PanguGroup>>,
     onOpenGroup: (String) -> Unit,
-    onCreateGroupClick: () -> Unit
+    onCreateGroupClick: () -> Unit,
+    onJoinGroupClick: () -> Unit = {}
 ) {
     val layout = LocalPanguLayout.current
     var searchQuery by remember { mutableStateOf("") }
@@ -452,12 +459,11 @@ fun GroupsTabScreen(
         item {
             val isGlass = layout.isGlassStyle || LocalPanguTheme.current.isGlassTheme
             val headerContent: @Composable () -> Unit = {
-                Row(
+                Column(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    Column(modifier = Modifier.weight(1f)) {
+                    Column {
                         Text(
                             text = "Your groups",
                             style = MaterialTheme.typography.headlineSmall,
@@ -471,13 +477,31 @@ fun GroupsTabScreen(
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
-                    FilledTonalButton(
-                        onClick = onCreateGroupClick,
-                        modifier = Modifier.testTag("groups_create_button")
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text("Create")
+                        OutlinedButton(
+                            onClick = onJoinGroupClick,
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("groups_join_button")
+                        ) {
+                            Icon(Icons.Rounded.GroupAdd, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Join")
+                        }
+                        FilledTonalButton(
+                            onClick = onCreateGroupClick,
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("groups_create_button")
+                        ) {
+                            Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Create")
+                        }
                     }
                 }
             }
@@ -521,7 +545,10 @@ fun GroupsTabScreen(
             is UiState.Success -> {
                 if (filtered.isEmpty()) {
                     item {
-                        EmptyGroupsCard(onCreateGroupClick = onCreateGroupClick)
+                        EmptyGroupsCard(
+                            onCreateGroupClick = onCreateGroupClick,
+                            onJoinGroupClick = onJoinGroupClick
+                        )
                     }
                 } else {
                     items(filtered, key = { it.id }) { group ->
@@ -649,7 +676,10 @@ private fun GroupSummaryRowCard(
 }
 
 @Composable
-private fun EmptyGroupsCard(onCreateGroupClick: () -> Unit) {
+private fun EmptyGroupsCard(
+    onCreateGroupClick: () -> Unit,
+    onJoinGroupClick: () -> Unit = {}
+) {
     PanguCard(modifier = Modifier.fillMaxWidth()) {
         Column(
             modifier = Modifier
@@ -674,13 +704,26 @@ private fun EmptyGroupsCard(onCreateGroupClick: () -> Unit) {
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
-            Button(
-                onClick = onCreateGroupClick,
-                modifier = Modifier.testTag("empty_create_group_button")
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Icon(Icons.Rounded.Add, contentDescription = null)
-                Spacer(Modifier.width(6.dp))
-                Text("Create First Group")
+                OutlinedButton(
+                    onClick = onJoinGroupClick,
+                    modifier = Modifier.testTag("empty_join_group_button")
+                ) {
+                    Icon(Icons.Rounded.GroupAdd, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Join Group")
+                }
+                Button(
+                    onClick = onCreateGroupClick,
+                    modifier = Modifier.testTag("empty_create_group_button")
+                ) {
+                    Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Create Group")
+                }
             }
         }
     }

@@ -123,6 +123,7 @@ fun GroupDetailScreen(
     onAddMember: (name: String, phone: String, email: String, upiId: String) -> Unit,
     onUpdateMember: (memberId: String, name: String, phone: String, email: String, upiId: String) -> Unit,
     onRemoveMember: (memberId: String, reason: String) -> Unit,
+    onRestoreMember: (memberId: String) -> Unit = {},
     onDeleteGroup: () -> Unit,
     onSendMessage: (body: String) -> Unit,
     onSendSettlementReminder: () -> Unit,
@@ -357,6 +358,7 @@ fun GroupDetailScreen(
                     onAddMemberClick = { showAddMemberDialog = true },
                     onEditMemberClick = { editingMember = it },
                     onRemoveMemberClick = { removingMember = it },
+                    onRestoreMemberClick = { onRestoreMember(it.memberId) },
                     onCreateInvite = onCreateInvite
                 )
                 3 -> GroupChatTab(
@@ -711,13 +713,22 @@ fun GroupDetailScreen(
 
     val memberToRemove = removingMember
     if (memberToRemove != null) {
-        var removalReason by remember(memberToRemove.memberId) { mutableStateOf("") }
+        val isSelfLeave = memberToRemove.uid == currentUserId
+        var removalReason by remember(memberToRemove.memberId) {
+            mutableStateOf(if (isSelfLeave) "Left group" else "")
+        }
         AlertDialog(
             onDismissRequest = { removingMember = null },
-            title = { Text("Remove \${memberToRemove.name}?") },
+            title = { Text(if (isSelfLeave) "Leave group?" else "Remove ${memberToRemove.name}?") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text("This removes the member from future group activity. Their previous expenses, shares, settlements and reports will remain unchanged.")
+                    Text(
+                        if (isSelfLeave) {
+                            "Your past expenses, settlements, and reports stay intact. If you leave accidentally, you can rejoin using the group invite link or ask any active member to restore you."
+                        } else {
+                            "This removes the member from future group activity. Their previous expenses, shares, settlements, and reports stay unchanged, and any active member can restore them anytime."
+                        }
+                    )
                     OutlinedTextField(
                         value = removalReason,
                         onValueChange = { removalReason = it },
@@ -735,7 +746,7 @@ fun GroupDetailScreen(
                     },
                     enabled = removalReason.isNotBlank(),
                     colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)
-                ) { Text("Remove Member / Leave Group") }
+                ) { Text(if (isSelfLeave) "Leave Group" else "Remove Member") }
             },
             dismissButton = {
                 TextButton(onClick = { removingMember = null }) { Text("Cancel") }
@@ -1360,10 +1371,14 @@ private fun GroupMembersTab(
     onAddMemberClick: () -> Unit,
     onEditMemberClick: (GroupMember) -> Unit,
     onRemoveMemberClick: (GroupMember) -> Unit,
+    onRestoreMemberClick: (GroupMember) -> Unit,
     onCreateInvite: () -> Unit
 ) {
     val layout = LocalPanguLayout.current
     val context = LocalContext.current
+    val activeMembers = remember(members) { members.filter { it.active } }
+    val removedMembers = remember(members) { members.filterNot { it.active } }
+
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(16.dp),
@@ -1371,20 +1386,27 @@ private fun GroupMembersTab(
     ) {
         item {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text("Members (${members.count { it.active }} active)", style = MaterialTheme.typography.titleMedium)
+                Text("Members (${activeMembers.size} active)", style = MaterialTheme.typography.titleMedium)
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    FilledTonalButton(onClick = onAddMemberClick, modifier = Modifier.weight(1f)) {
+                    FilledTonalButton(
+                        onClick = onAddMemberClick,
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("add_member_button")
+                    ) {
                         Icon(Icons.Rounded.PersonAdd, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(6.dp))
                         Text("Add Member")
                     }
                     OutlinedButton(
                         onClick = onCreateInvite,
-                        modifier = Modifier.weight(1f)
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("invite_member_button")
                     ) {
                         Icon(Icons.Rounded.Share, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(6.dp))
@@ -1394,185 +1416,261 @@ private fun GroupMembersTab(
             }
         }
 
-        items(members, key = { it.memberId }) { member ->
-            val breakdown = detail.cycleSummary.breakdowns[member.memberId]
-            val closing = breakdown?.closingPaise ?: 0L
-            val opening = breakdown?.openingPaise ?: 0L
-            val paid = breakdown?.paidInMonthPaise ?: 0L
-            val share = breakdown?.shareInMonthPaise ?: 0L
-            val settledPaid = breakdown?.settlementsPaidPaise ?: 0L
-            val settledRecv = breakdown?.settlementsReceivedPaise ?: 0L
-            val adjustments = breakdown?.adjustmentsPaise ?: 0L
-            val debtForMember = detail.simplifiedDebts.firstOrNull { it.fromMemberId == member.memberId }
+        items(activeMembers, key = { it.memberId }) { member ->
+            GroupMemberCard(
+                detail = detail,
+                currentUserId = currentUserId,
+                member = member,
+                membersById = membersById,
+                context = context,
+                onSettleDebt = onSettleDebt,
+                onWhatsAppNudge = onWhatsAppNudge,
+                onEditMemberClick = onEditMemberClick,
+                onRemoveMemberClick = onRemoveMemberClick,
+                onRestoreMemberClick = onRestoreMemberClick
+            )
+        }
 
-            PanguCard(modifier = Modifier.fillMaxWidth()) {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(member.name, style = MaterialTheme.typography.titleMedium)
-                            Text(
-                                text = when {
-                                    !member.active -> "Removed • ID: ${member.memberId}"
-                                    member.uid.isBlank() -> "Manual member • awaiting verified email sign-in • ID: ${member.memberId}"
-                                    else -> "Account linked • ID: ${member.memberId}"
-                                },
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.primary
-                            )
-                            if (!member.active) {
-                                Text("Removed — historical records retained", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            }
-                            Text(
-                                text = buildString {
-                                    append(if (member.phone.isNotBlank()) PanguIntentHelper.formatDisplayIndianPhone(member.phone) else "No +91 phone")
-                                    append(" • ")
-                                    append(member.email.ifBlank { "No email" })
-                                    append("\n")
-                                    append(member.upiId.ifBlank { "No UPI ID" })
-                                },
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
+        if (removedMembers.isNotEmpty()) {
+            item {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 8.dp),
+                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                ) {
+                    Text(
+                        text = "Removed / Left Members (${removedMembers.size})",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = MaterialTheme.colorScheme.onBackground,
+                        modifier = Modifier.testTag("removed_members_header")
+                    )
+                    Text(
+                        text = "Restore anytime without losing ledger history.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+            items(removedMembers, key = { it.memberId }) { member ->
+                GroupMemberCard(
+                    detail = detail,
+                    currentUserId = currentUserId,
+                    member = member,
+                    membersById = membersById,
+                    context = context,
+                    onSettleDebt = onSettleDebt,
+                    onWhatsAppNudge = onWhatsAppNudge,
+                    onEditMemberClick = onEditMemberClick,
+                    onRemoveMemberClick = onRemoveMemberClick,
+                    onRestoreMemberClick = onRestoreMemberClick
+                )
+            }
+        }
+
+        item { Spacer(Modifier.height(72.dp)) }
+    }
+}
+
+@Composable
+private fun GroupMemberCard(
+    detail: GroupDetailState,
+    currentUserId: String,
+    member: GroupMember,
+    membersById: Map<String, GroupMember>,
+    context: android.content.Context,
+    onSettleDebt: (PairwiseDebt) -> Unit,
+    onWhatsAppNudge: (PairwiseDebt) -> Unit,
+    onEditMemberClick: (GroupMember) -> Unit,
+    onRemoveMemberClick: (GroupMember) -> Unit,
+    onRestoreMemberClick: (GroupMember) -> Unit
+) {
+    val breakdown = detail.cycleSummary.breakdowns[member.memberId]
+    val closing = breakdown?.closingPaise ?: 0L
+    val opening = breakdown?.openingPaise ?: 0L
+    val paid = breakdown?.paidInMonthPaise ?: 0L
+    val share = breakdown?.shareInMonthPaise ?: 0L
+    val settledPaid = breakdown?.settlementsPaidPaise ?: 0L
+    val settledRecv = breakdown?.settlementsReceivedPaise ?: 0L
+    val adjustments = breakdown?.adjustmentsPaise ?: 0L
+    val debtForMember = detail.simplifiedDebts.firstOrNull { it.fromMemberId == member.memberId }
+
+    PanguCard(modifier = Modifier.fillMaxWidth()) {
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(member.name, style = MaterialTheme.typography.titleMedium)
+                    Text(
+                        text = when {
+                            !member.active -> "Removed • ID: ${member.memberId}"
+                            member.uid.isBlank() -> "Manual member • awaiting verified email sign-in • ID: ${member.memberId}"
+                            else -> "Account linked • ID: ${member.memberId}"
+                        },
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                    if (!member.active) {
+                        Text("Removed — historical records retained", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    Text(
+                        text = buildString {
+                            append(if (member.phone.isNotBlank()) PanguIntentHelper.formatDisplayIndianPhone(member.phone) else "No +91 phone")
+                            append(" • ")
+                            append(member.email.ifBlank { "No email" })
+                            append("\n")
+                            append(member.upiId.ifBlank { "No UPI ID" })
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                PanguAmountText(
+                    text = PaiseFormatter.formatInr(closing, showPlusSign = true),
+                    style = MaterialTheme.typography.titleMedium,
+                    color = when {
+                        closing > 0L -> PanguCreditGreen
+                        closing < 0L -> PanguDeficitCoral
+                        else -> MaterialTheme.colorScheme.onSurfaceVariant
+                    },
+                    fontWeight = FontWeight.Bold
+                )
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text("Open: ${PaiseFormatter.formatInr(opening, true)}", style = MaterialTheme.typography.labelSmall)
+                Text("Paid: ${PaiseFormatter.formatInr(paid)}", style = MaterialTheme.typography.labelSmall)
+                Text("Share: ${PaiseFormatter.formatInr(share)}", style = MaterialTheme.typography.labelSmall)
+            }
+            if (settledPaid != 0L || settledRecv != 0L || adjustments != 0L) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text("S.Paid: ${PaiseFormatter.formatInr(settledPaid)}", style = MaterialTheme.typography.labelSmall)
+                    Text("S.Recv: ${PaiseFormatter.formatInr(settledRecv)}", style = MaterialTheme.typography.labelSmall)
+                    Text("Adj: ${PaiseFormatter.formatInr(adjustments, true)}", style = MaterialTheme.typography.labelSmall)
+                }
+            }
+
+            if (member.email.isNotBlank()) {
+                OutlinedButton(
+                    onClick = {
+                        val statement = buildString {
+                            appendLine("Pangu (பங்கு) member statement")
+                            appendLine("Group: ${detail.group.name}")
+                            appendLine("Cycle: ${MonthlyRolloverManager.formatCycleLabel(detail.viewingCycleId)} (${detail.viewingCycleId})")
+                            appendLine("Member: ${member.name}")
+                            appendLine()
+                            appendLine("Opening balance: ${PaiseFormatter.formatInr(opening, true)}")
+                            appendLine("Paid during cycle: ${PaiseFormatter.formatInr(paid)}")
+                            appendLine("Actual expense share: ${PaiseFormatter.formatInr(share)}")
+                            appendLine("Settlements paid: ${PaiseFormatter.formatInr(settledPaid)}")
+                            appendLine("Settlements received: ${PaiseFormatter.formatInr(settledRecv)}")
+                            appendLine("Adjustments / late entries: ${PaiseFormatter.formatInr(adjustments, true)}")
+                            appendLine("Closing balance: ${PaiseFormatter.formatInr(closing, true)}")
+                            appendLine()
+                            appendLine("Mobile: ${member.phone.ifBlank { "Not provided" }}")
+                            appendLine("UPI ID: ${member.upiId.ifBlank { "Not provided" }}")
+                            appendLine()
+                            append("This statement is generated from the Pangu group ledger. Please contact the group members if anything needs correction.")
                         }
-                        PanguAmountText(
-                            text = PaiseFormatter.formatInr(closing, showPlusSign = true),
-                            style = MaterialTheme.typography.titleMedium,
-                            color = when {
-                                closing > 0L -> PanguCreditGreen
-                                closing < 0L -> PanguDeficitCoral
-                                else -> MaterialTheme.colorScheme.onSurfaceVariant
-                            },
-                            fontWeight = FontWeight.Bold
+                        PanguIntentHelper.launchEmail(
+                            context = context,
+                            recipients = listOf(member.email),
+                            subject = "Pangu statement - ${detail.group.name} - ${detail.viewingCycleId}",
+                            body = statement
                         )
-                    }
+                    },
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Icon(Icons.AutoMirrored.Rounded.Send, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Email Member Statement")
+                }
+            }
 
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween
+            if (member.active) {
+                TextButton(
+                    onClick = { onEditMemberClick(member) },
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Icon(Icons.Rounded.Edit, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text(if (member.uid == currentUserId) "Edit My Details" else "Edit Member Details")
+                }
+            }
+
+            if (member.active) {
+                TextButton(
+                    onClick = { onRemoveMemberClick(member) },
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Icon(Icons.Rounded.DeleteOutline, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text(if (member.uid == currentUserId) "Leave Group" else "Remove Member")
+                }
+            } else {
+                FilledTonalButton(
+                    onClick = { onRestoreMemberClick(member) },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("restore_member_${member.memberId}")
+                ) {
+                    Icon(Icons.Rounded.PersonAdd, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Restore Member")
+                }
+            }
+
+            if (member.active && debtForMember != null) {
+                val receiverName = membersById[debtForMember.toMemberId]?.name ?: debtForMember.toMemberId
+                Button(
+                    onClick = { onSettleDebt(debtForMember) },
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text("Settle ${PaiseFormatter.formatInr(debtForMember.amountPaise)} with $receiverName")
+                }
+                val receiver = membersById[debtForMember.toMemberId]
+                if (!receiver?.upiId.isNullOrBlank()) {
+                    OutlinedButton(
+                        onClick = {
+                            val uri = PanguIntentHelper.buildUpiPayUri(
+                                upiId = receiver!!.upiId,
+                                payeeName = receiver.name,
+                                amountPaise = debtForMember.amountPaise,
+                                txnRef = "PANGU-${detail.group.id.take(8)}-${member.memberId.take(8)}",
+                                note = "${detail.group.name} settlement"
+                            )
+                            PanguIntentHelper.launchUpiPayment(context, uri)
+                        },
+                        modifier = Modifier.fillMaxWidth()
                     ) {
-                        Text("Open: ${PaiseFormatter.formatInr(opening, true)}", style = MaterialTheme.typography.labelSmall)
-                        Text("Paid: ${PaiseFormatter.formatInr(paid)}", style = MaterialTheme.typography.labelSmall)
-                        Text("Share: ${PaiseFormatter.formatInr(share)}", style = MaterialTheme.typography.labelSmall)
+                        Icon(Icons.Rounded.Payment, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Pay ${PaiseFormatter.formatInr(debtForMember.amountPaise)} via UPI")
                     }
-                    if (settledPaid != 0L || settledRecv != 0L || adjustments != 0L) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Text("S.Paid: ${PaiseFormatter.formatInr(settledPaid)}", style = MaterialTheme.typography.labelSmall)
-                            Text("S.Recv: ${PaiseFormatter.formatInr(settledRecv)}", style = MaterialTheme.typography.labelSmall)
-                            Text("Adj: ${PaiseFormatter.formatInr(adjustments, true)}", style = MaterialTheme.typography.labelSmall)
-                        }
-                    }
-
-                    if (member.email.isNotBlank()) {
-                        OutlinedButton(
-                            onClick = {
-                                val statement = buildString {
-                                    appendLine("Pangu (பங்கு) member statement")
-                                    appendLine("Group: ${detail.group.name}")
-                                    appendLine("Cycle: ${MonthlyRolloverManager.formatCycleLabel(detail.viewingCycleId)} (${detail.viewingCycleId})")
-                                    appendLine("Member: ${member.name}")
-                                    appendLine()
-                                    appendLine("Opening balance: ${PaiseFormatter.formatInr(opening, true)}")
-                                    appendLine("Paid during cycle: ${PaiseFormatter.formatInr(paid)}")
-                                    appendLine("Actual expense share: ${PaiseFormatter.formatInr(share)}")
-                                    appendLine("Settlements paid: ${PaiseFormatter.formatInr(settledPaid)}")
-                                    appendLine("Settlements received: ${PaiseFormatter.formatInr(settledRecv)}")
-                                    appendLine("Adjustments / late entries: ${PaiseFormatter.formatInr(adjustments, true)}")
-                                    appendLine("Closing balance: ${PaiseFormatter.formatInr(closing, true)}")
-                                    appendLine()
-                                    appendLine("Mobile: ${member.phone.ifBlank { "Not provided" }}")
-                                    appendLine("UPI ID: ${member.upiId.ifBlank { "Not provided" }}")
-                                    appendLine()
-                                    append("This statement is generated from the Pangu group ledger. Please contact the group members if anything needs correction.")
-                                }
-                                PanguIntentHelper.launchEmail(
-                                    context = context,
-                                    recipients = listOf(member.email),
-                                    subject = "Pangu statement - ${detail.group.name} - ${detail.viewingCycleId}",
-                                    body = statement
-                                )
-                            },
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Icon(Icons.AutoMirrored.Rounded.Send, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text("Email Member Statement")
-                        }
-                    }
-
-                    if (member.active) {
-                        TextButton(
-                            onClick = { onEditMemberClick(member) },
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Icon(Icons.Rounded.Edit, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text(if (member.uid == currentUserId) "Edit My Details" else "Edit Member Details")
-                        }
-                    }
-
-                    if (member.active) {
-                        TextButton(
-                            onClick = { onRemoveMemberClick(member) },
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Icon(Icons.Rounded.DeleteOutline, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text("Remove Member")
-                        }
-                    }
-
-                    if (member.active && debtForMember != null) {
-                        val receiverName = membersById[debtForMember.toMemberId]?.name ?: debtForMember.toMemberId
-                        Button(
-                            onClick = { onSettleDebt(debtForMember) },
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Text("Settle ${PaiseFormatter.formatInr(debtForMember.amountPaise)} with $receiverName")
-                        }
-                        val receiver = membersById[debtForMember.toMemberId]
-                        if (!receiver?.upiId.isNullOrBlank()) {
-                            OutlinedButton(
-                                onClick = {
-                                    val uri = PanguIntentHelper.buildUpiPayUri(
-                                        upiId = receiver!!.upiId,
-                                        payeeName = receiver.name,
-                                        amountPaise = debtForMember.amountPaise,
-                                        txnRef = "PANGU-${detail.group.id.take(8)}-${member.memberId.take(8)}",
-                                        note = "${detail.group.name} settlement"
-                                    )
-                                    PanguIntentHelper.launchUpiPayment(context, uri)
-                                },
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                Icon(Icons.Rounded.Payment, contentDescription = null, modifier = Modifier.size(16.dp))
-                                Spacer(Modifier.width(6.dp))
-                                Text("Pay ${PaiseFormatter.formatInr(debtForMember.amountPaise)} via UPI")
-                            }
-                        }
-                        FilledTonalButton(
-                            onClick = { onWhatsAppNudge(debtForMember) },
-                            colors = ButtonDefaults.filledTonalButtonColors(
-                                containerColor = PanguWhatsAppGreen.copy(alpha = 0.16f),
-                                contentColor = PanguWhatsAppGreen
-                            ),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Icon(Icons.AutoMirrored.Rounded.Send, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text("Nudge ${member.name} to pay $receiverName (${PaiseFormatter.formatInr(abs(debtForMember.amountPaise))})")
-                        }
-                    }
+                }
+                FilledTonalButton(
+                    onClick = { onWhatsAppNudge(debtForMember) },
+                    colors = ButtonDefaults.filledTonalButtonColors(
+                        containerColor = PanguWhatsAppGreen.copy(alpha = 0.16f),
+                        contentColor = PanguWhatsAppGreen
+                    ),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Icon(Icons.AutoMirrored.Rounded.Send, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Nudge ${member.name} to pay $receiverName (${PaiseFormatter.formatInr(abs(debtForMember.amountPaise))})")
                 }
             }
         }
-        item { Spacer(Modifier.height(72.dp)) }
     }
 }
 
