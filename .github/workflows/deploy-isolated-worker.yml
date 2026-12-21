@@ -1,0 +1,18 @@
+name: Deploy isolated Pangu invitation Worker
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  branch-guard:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Explain branch selection
+        run: |
+          echo "This default-branch entry enables the Run workflow button."
+          echo "Select feature/isolated-firebase-test in the branch dropdown."
+          echo "The actual deployment workflow is maintained on that isolated branch."
+          echo "No deployment is performed from this default-branch stub."
