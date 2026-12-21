@@ -156,7 +156,7 @@ Configure these as **Worker secrets**, never as Android BuildConfig values or Gi
 
 Use a dedicated service account and least-privilege custom IAM permissions. Do not use an owner/editor key. Never paste the private key into chat or commit it to the repository. Store it only through Cloudflare's secret input. Rotate and revoke the key if it is ever exposed.
 
-After deploying the Worker, copy its actual `workers.dev` HTTPS base URL into the ignored local `.env` file as `PANGU_REMINDER_WORKER_URL`. The Android app uses that same base URL for `/create-group-invite`, `/claim-group-invite`, and the configured reminder route. The setting is intentionally blank by default. Do not put a guessed Workers subdomain into the APK.
+After deploying the Worker, copy its actual `workers.dev` HTTPS base URL into the ignored local `.env` file as `PANGU_REMINDER_WORKER_URL`. The Android app uses that base URL for `/create-group-invite` and `/claim-group-invite`. The setting is intentionally blank by default; the existing Supabase reminder configuration is separate. Do not put a guessed Workers subdomain into the APK.
 
 ### Free-plan qualification
 
