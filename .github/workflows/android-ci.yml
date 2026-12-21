@@ -1,10 +1,10 @@
 name: Android CI (Pangu)
 
 on:
-  # Feature branches are validated together when a PR targets main.
-  # Use workflow_dispatch for an intentional pre-PR validation.
+  # Validate the main branch and active feature branches on every push.
+  # This also supports dependent PRs that target another feature branch.
   push:
-    branches: ["main"]
+    branches: ["main", "feature/**"]
   pull_request:
     branches: ["main"]
   workflow_dispatch:

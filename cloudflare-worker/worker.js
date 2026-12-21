@@ -1,8 +1,10 @@
+import { handleInviteRequest } from "./invites.js";
+
 /**
  * Pangu settlement push proof of concept.
  *
- * This endpoint is intentionally not deployed or wired into the Android app.
- * Required Worker bindings/secrets are documented in README.md.
+ * The Worker is source-controlled but is not deployed automatically by Cloudflare Pages.
+ * Secure invitation endpoints are opt-in until the Android Worker URL is configured.
  */
 
 const FIREBASE_ID_TOKEN_KEYS_URL =
@@ -49,6 +51,7 @@ function firestoreValue(value) {
   if ("stringValue" in value) return value.stringValue;
   if ("integerValue" in value) return Number(value.integerValue);
   if ("doubleValue" in value) return Number(value.doubleValue);
+  if ("timestampValue" in value) return value.timestampValue;
   if ("booleanValue" in value) return value.booleanValue;
   if ("nullValue" in value) return null;
   if ("mapValue" in value) return firestoreFields(value.mapValue.fields || {});
@@ -56,7 +59,7 @@ function firestoreValue(value) {
   return null;
 }
 
-function firestoreFields(fields = {}) {
+export function firestoreFields(fields = {}) {
   return Object.fromEntries(Object.entries(fields).map(([key, value]) => [key, firestoreValue(value)]));
 }
 
@@ -102,7 +105,7 @@ export function simplifyDebts(balances) {
   return debts;
 }
 
-async function verifyFirebaseIdToken(token, projectId) {
+export async function verifyFirebaseIdToken(token, projectId) {
   const parts = token.split(".");
   if (parts.length !== 3) throw new Error("Invalid Firebase ID token.");
   const header = decodeBase64UrlJson(parts[0]);
@@ -149,7 +152,7 @@ function pemToArrayBuffer(pem) {
   return base64UrlToBytes(base64.replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, ""));
 }
 
-async function createGoogleAccessToken(serviceAccount) {
+export async function createGoogleAccessToken(serviceAccount) {
   const owner = `${serviceAccount.client_email}:${serviceAccount.project_id}`;
   if (cachedGoogleAccessToken && googleAccessTokenOwner === owner &&
       googleAccessTokenExpiresAt > Date.now() + 60_000) {
@@ -307,6 +310,8 @@ function jsonResponse(body, status = 200) {
 
 export default {
   async fetch(request, env) {
+    const inviteResponse = await handleInviteRequest(request, env);
+    if (inviteResponse) return inviteResponse;
     if (new URL(request.url).pathname !== "/notify-group-message") {
       return jsonResponse({ error: "Not found." }, 404);
     }
