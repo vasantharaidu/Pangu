@@ -108,7 +108,7 @@ jobs:
         working-directory: cloudflare-worker
 
       - name: Run unit tests, lint, and build debug APK
-        run: ./gradlew :app:testDebugUnitTest :app:lintDebug :app:assembleDebug --stacktrace
+        run: ./gradlew :app:testDebugUnitTest :app:lintDebug :app:assembleDebug :app:assembleIsolatedTestDebug --stacktrace
 
       - name: Report debug APK signing certificate fingerprints
         run: |
@@ -120,4 +120,11 @@ jobs:
         with:
           name: pangu-debug-apk
           path: app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+
+      - name: Upload Isolated Test Debug APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: pangu-isolated-test-debug-apk
+          path: app/build/outputs/apk/isolatedTest/debug/app-isolatedTest-debug.apk
           if-no-files-found: error
