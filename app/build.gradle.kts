@@ -255,7 +255,7 @@ tasks
 // Its config is local-only at app/src/isolatedTest/google-services.json.
 tasks.matching { it.name == "processIsolatedTestGoogleServices" }.configureEach {
   doFirst {
-    val isolatedConfig = file("src/isolatedTest/google-services.json")
+    val isolatedConfig = project.file("src/isolatedTest/google-services.json")
     require(isolatedConfig.isFile) {
       "Missing app/src/isolatedTest/google-services.json. Register com.aistudio.pangu.kmxqvr.test in Firebase project pangu-isolated-test; refusing to build a test APK with production Firebase settings."
     }
