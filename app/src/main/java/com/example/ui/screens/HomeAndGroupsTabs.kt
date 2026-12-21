@@ -437,10 +437,12 @@ fun HomeTabScreen(
 fun GroupsTabScreen(
     currentUserId: String,
     groupsState: UiState<List<PanguGroup>>,
+    membershipsState: UiState<Map<String, GroupMembershipSnapshot>>,
     onOpenGroup: (String) -> Unit,
     onCreateGroupClick: () -> Unit
 ) {
     val layout = LocalPanguLayout.current
+    val membershipSnapshots = (membershipsState as? UiState.Success)?.data.orEmpty()
     var searchQuery by remember { mutableStateOf("") }
     val allGroups = (groupsState as? UiState.Success)?.data.orEmpty()
     val filtered = remember(allGroups, searchQuery) {
@@ -534,6 +536,7 @@ fun GroupsTabScreen(
                     items(filtered, key = { it.id }) { group ->
                         GroupSummaryRowCard(
                             group = group,
+                            membership = membershipSnapshots[group.id],
                             currentUserId = currentUserId,
                             onClick = { onOpenGroup(group.id) }
                         )
