@@ -123,3 +123,32 @@ jobs:
           FIREBASE_SERVICE_ACCOUNT_JSON: ${{ secrets.PANGU_TEST_FIREBASE_SERVICE_ACCOUNT_JSON }}
         run: printf '%s' "$FIREBASE_SERVICE_ACCOUNT_JSON" | wrangler secret put FIREBASE_SERVICE_ACCOUNT_JSON --config cloudflare-worker/wrangler.toml
 
+      - name: Smoke-test isolated Worker routes (no user data)
+        run: |
+          set -euo pipefail
+          BASE="https://pangu-api-test.vasantharaidu.workers.dev"
+          check_route() {
+            local path="$1" body status
+            body=$(mktemp)
+            status=$(curl -sS -o "$body" -w '%{http_code}' -X POST "$BASE$path" \
+              -H 'content-type: application/json' --data '{}')
+            if [ "$status" != "401" ]; then
+              echo "::error::Unexpected response from $path: HTTP $status"
+              cat "$body"
+              rm -f "$body"
+              exit 1
+            fi
+            python3 - "$path" "$body" <<'PY'
+          import json, sys
+          path, filename = sys.argv[1:]
+          data = json.load(open(filename))
+          if data.get("error") != "Authentication required.":
+              raise SystemExit(f"Unexpected unauthenticated response for {path}: {data}")
+          print(f"PASS {path}: Worker route active and authentication enforced (HTTP 401).")
+          PY
+            rm -f "$body"
+          }
+          check_route /create-group-invite
+          check_route /claim-group-invite
+          check_route /notify-group-message
+
