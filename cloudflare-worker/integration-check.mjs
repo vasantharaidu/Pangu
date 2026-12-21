@@ -80,12 +80,12 @@ try {
     }
   ), "Create temporary isolated Firebase custom-token identity");
   const auth = await signinResponse.json();
-  if (!auth.idToken || !auth.localId) {
+  if (!auth.idToken) {
     const safeError = auth.error ? { code: auth.error.code, message: auth.error.message } : null;
-    throw new Error("Firebase custom-token sign-in response missing identity fields; returned keys: " + Object.keys(auth).sort().join(", ") + (safeError ? "; Firebase error: " + JSON.stringify(safeError) : ""));
+    throw new Error("Firebase custom-token sign-in response missing ID token; returned keys: " + Object.keys(auth).sort().join(", ") + (safeError ? "; Firebase error: " + JSON.stringify(safeError) : ""));
   }
+  // Identity Toolkit's custom-token response omits localId; retain the UID embedded in our signed custom token.
   idToken = auth.idToken;
-  uid = auth.localId;
 
   accessToken = await googleAccessToken();
   groupPath = `${root}/groups/${groupId}`;
