@@ -35,7 +35,11 @@ async function verifyFirebaseUser(token, env) {
       body: JSON.stringify({ idToken: token }),
     }
   );
-  if (!response.ok) throw new Error("Firebase rejected the sign-in token.");
+  if (!response.ok) {
+    const error = new Error("Firebase rejected the sign-in token.");
+    error.status = 401;
+    throw error;
+  }
   const payload = await response.json();
   const user = payload.users?.[0];
   if (!user || typeof user.localId !== "string" || !user.localId) {
@@ -358,6 +362,7 @@ export async function handleInviteRequest(request, env) {
       ? await handleCreate(body, claims, env, accessToken)
       : await handleClaim(body, claims, env, accessToken);
   } catch (error) {
-    return json({ error: error instanceof Error ? error.message : "Invitation request failed." }, 500);
+    const status = Number.isInteger(error?.status) ? error.status : 500;
+    return json({ error: error instanceof Error ? error.message : "Invitation request failed." }, status);
   }
 }
