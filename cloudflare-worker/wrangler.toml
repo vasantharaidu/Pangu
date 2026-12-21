@@ -1,4 +1,4 @@
-name = "pangu-api"
+name = "pangu-api-test"
 main = "worker.js"
 compatibility_date = "2026-12-17"
 workers_dev = true
