@@ -417,7 +417,7 @@ service cloud.firestore {
         allow get, list: if false;
         allow create: if isSignedIn() &&
                          isValidId(groupId) &&
-                         inviteId.matches('^[A-Za-z0-9_-]{40,50}$') &&
+                         inviteId.matches('^([A-Za-z0-9_-]{43}|[a-fA-F0-9]{64})$') &&
                          isGroupMember(groupId) &&
                          request.resource.data.keys().hasAll([
                            'groupId', 'createdBy', 'createdAt', 'expiresAt', 'status', 'tokenVersion'
@@ -461,7 +461,7 @@ service cloud.firestore {
                          ]) &&
                          request.resource.data.memberId == memberId &&
                          request.resource.data.inviteId is string &&
-                         request.resource.data.inviteId.matches('^[A-Za-z0-9_-]{40,50}$') &&
+                         request.resource.data.inviteId.matches('^([A-Za-z0-9_-]{43}|[a-fA-F0-9]{64})$') &&
                          exists(/databases/$(database)/documents/groups/$(groupId)/invitations/$(request.resource.data.inviteId)) &&
                          get(/databases/$(database)/documents/groups/$(groupId)/invitations/$(request.resource.data.inviteId)).data.groupId == groupId &&
                          get(/databases/$(database)/documents/groups/$(groupId)/invitations/$(request.resource.data.inviteId)).data.status == 'ACTIVE' &&
