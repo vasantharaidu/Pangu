@@ -8,7 +8,6 @@
 import {
   createGoogleAccessToken,
   firestoreFields,
-  verifyFirebaseIdToken,
 } from "./worker.js";
 
 const INVITE_HOST = "https://pangu-72k.pages.dev";
@@ -24,6 +23,30 @@ function json(body, status = 200) {
       "cache-control": "no-store",
     },
   });
+}
+
+async function verifyFirebaseUser(token, env) {
+  if (!env.FIREBASE_WEB_API_KEY) throw new Error("Firebase Web API key is not configured.");
+  const response = await fetch(
+    `https://identitytoolkit.googleapis.com/v1/accounts:lookup?key=${encodeURIComponent(env.FIREBASE_WEB_API_KEY)}`,
+    {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ idToken: token }),
+    }
+  );
+  if (!response.ok) throw new Error("Firebase rejected the sign-in token.");
+  const payload = await response.json();
+  const user = payload.users?.[0];
+  if (!user || typeof user.localId !== "string" || !user.localId) {
+    throw new Error("Firebase did not return a valid signed-in user.");
+  }
+  return {
+    sub: user.localId,
+    email: user.email || "",
+    email_verified: user.emailVerified === true,
+    phone_number: user.phoneNumber || "",
+  };
 }
 
 function normalizeEmail(value) {
@@ -314,12 +337,12 @@ export async function handleInviteRequest(request, env) {
   if (!body || typeof body !== "object" || Array.isArray(body)) {
     return json({ error: "A JSON object is required." }, 400);
   }
-  if (!env.FIREBASE_PROJECT_ID || !env.FIRESTORE_DATABASE_ID || !env.FIREBASE_SERVICE_ACCOUNT_JSON) {
+  if (!env.FIREBASE_PROJECT_ID || !env.FIREBASE_WEB_API_KEY || !env.FIRESTORE_DATABASE_ID || !env.FIREBASE_SERVICE_ACCOUNT_JSON) {
     return json({ error: "Invitation service is not configured." }, 503);
   }
 
   try {
-    const claims = await verifyFirebaseIdToken(token, env.FIREBASE_PROJECT_ID);
+    const claims = await verifyFirebaseUser(token, env);
     const serviceAccount = JSON.parse(env.FIREBASE_SERVICE_ACCOUNT_JSON);
     if (serviceAccount.project_id !== env.FIREBASE_PROJECT_ID) {
       return json({ error: "Service account project does not match configuration." }, 500);
