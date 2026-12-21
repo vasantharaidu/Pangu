@@ -47,6 +47,9 @@ function groupHasUid(group, uid) {
 }
 
 function encodeFirestoreValue(value) {
+  if (value && typeof value === "object" && typeof value.__firestoreTimestamp === "string") {
+    return { timestampValue: value.__firestoreTimestamp };
+  }
   if (value === null || value === undefined) return { nullValue: "NULL_VALUE" };
   if (typeof value === "string") return { stringValue: value };
   if (typeof value === "boolean") return { booleanValue: value };
@@ -63,6 +66,8 @@ function encodeFirestoreValue(value) {
   }
   throw new Error("Unsupported Firestore value.");
 }
+
+function firestoreTimestamp(value) { return { __firestoreTimestamp: value }; }
 
 function encodeFirestoreFields(value) {
   return Object.fromEntries(
@@ -90,41 +95,10 @@ async function createInvitation(url, accessToken, fields) {
       authorization: `Bearer ${accessToken}`,
       "content-type": "application/json",
     },
-    body: JSON.stringify({ fields: encodeFirestoreFields(fields) }),
+    body: JSON.stringify({ fields }),
   });
   if (response.status === 409) throw new Error("Unable to create a unique invitation. Please try again.");
   if (!response.ok) throw new Error(`Unable to create invitation (${response.status}).`);
-}
-
-async function commitClaim(root, groupDoc, invitationDoc, groupUpdates, inviteUpdates) {
-  const writes = [];
-  if (groupUpdates) {
-    writes.push({
-      update: {
-        name: groupDoc.name,
-        fields: encodeFirestoreFields(groupUpdates),
-      },
-      updateMask: { fieldPaths: Object.keys(groupUpdates) },
-      currentDocument: { updateTime: groupDoc.updateTime },
-    });
-  }
-  writes.push({
-    update: {
-      name: invitationDoc.name,
-      fields: encodeFirestoreFields(inviteUpdates),
-    },
-    updateMask: { fieldPaths: Object.keys(inviteUpdates) },
-    currentDocument: { updateTime: invitationDoc.updateTime },
-  });
-  const response = await fetch(`${root}:commit`, {
-    method: "POST",
-    headers: {
-      authorization: `Bearer ${arguments[5] || ""}`,
-      "content-type": "application/json",
-    },
-    body: JSON.stringify({ writes }),
-  });
-  return response;
 }
 
 async function commitClaimWithToken(root, groupDoc, invitationDoc, groupUpdates, inviteUpdates, accessToken) {
@@ -173,10 +147,10 @@ async function handleCreate(body, claims, env, accessToken) {
   await createInvitation(invitationPath, accessToken, {
     groupId,
     createdBy: claims.sub,
-    createdAt: new Date(now).toISOString(),
-    expiresAt: new Date(now + INVITE_TTL_MS).toISOString(),
-    status: "ACTIVE",
-    tokenVersion: 1,
+    createdAt: { timestampValue: new Date(now).toISOString() },
+    expiresAt: { timestampValue: new Date(now + INVITE_TTL_MS).toISOString() },
+    status: { stringValue: "ACTIVE" },
+    tokenVersion: { integerValue: "1" },
   });
 
   const link = new URL("/join", INVITE_HOST);
@@ -295,7 +269,7 @@ async function handleClaim(body, claims, env, accessToken) {
       memberEmails: Object.keys(identityIndex).sort(),
       memberIdentityByEmail: identityIndex,
       memberBalancesPaise: balances,
-      updatedAt: new Date().toISOString(),
+      updatedAt: firestoreTimestamp(new Date().toISOString()),
     };
   }
 
@@ -303,7 +277,7 @@ async function handleClaim(body, claims, env, accessToken) {
     status: "CLAIMED",
     claimedBy: uid,
     claimedEmail: email,
-    claimedAt: new Date().toISOString(),
+    claimedAt: firestoreTimestamp(new Date().toISOString()),
   };
   if (memberId) inviteUpdates.claimedMemberId = memberId;
   const response = await commitClaimWithToken(
