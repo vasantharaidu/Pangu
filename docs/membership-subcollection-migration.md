@@ -459,3 +459,22 @@ A later candidate `firestore.rules` was reviewed against the migration design. I
 - The existing 18-test emulator suite, including the 1,000-expression regression case, passes.
 
 This review is documentation only. No candidate rules, Android join path, production data, Firebase deployment, PR merge, app release, or version change was made.
+
+
+## Latest branch recheck (2026-12-21, commit f66b94e)
+
+The current Android repository implementation was re-read at the invite call sites:
+
+- `createSecureGroupInvite(groupId)` currently returns only a URL containing `groupId`; it does not call `createGroupInvite` and does not mint or include a raw invite token.
+- `claimSecureGroupInvite(...)` calls the `claimGroupInvite` callable in `asia-south1`.
+- `claimInvitedGroup(groupId)` remains a separate legacy path. It attempts to read and update the embedded parent group roster, and after the manual-member lookup it falls through to the legacy join operation.
+- The backend has a separate `createGroupInvite` callable and a `claimGroupInvite` callable. The claim callable currently updates the embedded parent roster and identity indexes; it is not a membership-subcollection transaction.
+- Consequently, switching only the Firestore rules would break the existing Android invite flow. Switching only invite creation to tokenized links would still route claims through a callable that writes the legacy parent document.
+
+The branch currently contains no complete client-side atomic write of all three required records (membership document, per-group email index, and `users/{uid}/groups/{groupId}` discovery pointer). Do not enable schema-v2 groups until that transaction, its security rules, and Android group discovery are implemented and tested together.
+
+### Latest CI observation
+
+For head commit `f66b94e9bec9f32bae09a2fa8b8ac3606189a991`, workflow run `50801081148` was still in progress when checked. Dependency installation had completed and the Firestore emulator test step was running. No pass/fail result is claimed here.
+
+This recheck is documentation only. No Android source, Firestore rules, Firebase data, deployment, merge, APK, or app version was changed.
