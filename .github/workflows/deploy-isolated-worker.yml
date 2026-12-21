@@ -39,6 +39,14 @@ jobs:
         run: |
           set -euo pipefail
           for name in CF_API_TOKEN CF_ACCOUNT_ID FIREBASE_PROJECT_ID FIRESTORE_DATABASE_ID FIREBASE_WEB_API_KEY FIREBASE_SERVICE_ACCOUNT_JSON; do
+          if [ "$FIREBASE_PROJECT_ID" != "pangu-isolated-test" ]; then
+            echo "::error::Refusing deployment: Firebase project must be pangu-isolated-test."
+            exit 1
+          fi
+          if [ "$FIRESTORE_DATABASE_ID" = "" ]; then
+            echo "::error::Firestore database ID is required."
+            exit 1
+          fi
             if [ -z "${!name}" ]; then
               echo "::error::Missing required GitHub Actions secret for $name."
               exit 1
