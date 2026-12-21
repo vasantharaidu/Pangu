@@ -278,3 +278,65 @@ test("claims an invite with verified email and phone, preserving the ledger memb
     mock.restore();
   }
 });
+
+
+test("refreshes the verified email for an already-linked member without changing the Member ID", async () => {
+  const groupName = "projects/pangu-isolated-test/databases/pangu-test-db/documents/groups/group_test";
+  const groupDocument = firestoreDocument(groupName, {
+    archived: firestoreBoolean(false),
+    memberUids: firestoreArray(["uid-existing"]),
+    members: firestoreMap({
+      mem_existing: firestoreMap({
+        memberId: firestoreString("mem_existing"),
+        uid: firestoreString("uid-existing"),
+        email: firestoreString("old-address@example.test"),
+        name: firestoreString("Existing member"),
+        phone: firestoreString("+919876543210"),
+        active: firestoreBoolean(true),
+      }),
+    }),
+    memberBalancesPaise: firestoreMap({ mem_existing: { integerValue: "12500" } }),
+  });
+  const token = "B".repeat(43);
+  const hashBytes = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(token));
+  const hash = [...new Uint8Array(hashBytes)].map((byte) => byte.toString(16).padStart(2, "0")).join("");
+  const invitationPath = `${groupName}/invitations/${hash}`;
+  const invitationDocument = firestoreDocument(invitationPath, {
+    groupId: firestoreString("group_test"),
+    status: firestoreString("ACTIVE"),
+    expiresAt: { timestampValue: new Date(Date.now() + 60 * 60 * 1000).toISOString() },
+  }, "2026-12-21T18:02:00.000000Z");
+  const mock = await createMockFirebase({
+    localId: "uid-existing",
+    email: "verified.current@example.test",
+    emailVerified: true,
+    phoneNumber: "+919876543210",
+  }, { groupDocument, invitationDocument });
+  try {
+    const response = await invoke("/claim-group-invite", {
+      method: "POST",
+      headers: { authorization: "Bearer firebase-test-token", "content-type": "application/json" },
+      body: JSON.stringify({
+        groupId: "group_test", inviteToken: token,
+        name: "Ignored client name", phone: "+919876543210",
+      }),
+    }, mock.env);
+    assert.equal(response.status, 200);
+    const result = await response.json();
+    assert.equal(result.memberId, "mem_existing");
+    const commit = mock.requests.find((item) => item.method === "POST" && item.url.endsWith("/documents:commit"));
+    assert.ok(commit);
+    const writes = JSON.parse(commit.body).writes;
+    const groupWrite = writes.find((write) => write.update.name === groupName);
+    assert.ok(groupWrite);
+    const fields = groupWrite.update.fields;
+    const member = fields.members.mapValue.fields.mem_existing.mapValue.fields;
+    assert.equal(member.email.stringValue, "verified.current@example.test");
+    assert.equal(member.name.stringValue, "Existing member");
+    assert.equal(fields.memberEmails.arrayValue.values[0].stringValue, "verified.current@example.test");
+    assert.equal(fields.memberBalancesPaise.mapValue.fields.mem_existing.integerValue, "12500");
+    assert.equal(fields.memberUids.arrayValue.values[0].stringValue, "uid-existing");
+  } finally {
+    mock.restore();
+  }
+});
