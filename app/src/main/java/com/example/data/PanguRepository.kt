@@ -5,6 +5,7 @@ import android.util.Log
 import com.example.data.model.ActivityAuditLog
 import com.example.data.model.AuditActionType
 import com.example.data.model.GroupMember
+import com.example.data.model.GroupMembershipSnapshot
 import com.example.data.model.GroupMessage
 import com.example.data.model.PanguExpense
 import com.example.data.model.PanguGroup
@@ -365,6 +366,53 @@ class PanguRepository(
                 .onCompletion { PanguDiagnosticsTracker.onListenerClosed(listenerKey) }
         )
     }
+
+    /**
+     * Resolves the roster according to the group's explicit membership schema marker.
+     * Legacy groups continue reading their embedded roster. Migrated groups read the
+     * members subcollection. Financial balances deliberately remain sourced from the
+     * existing group ledger summary until a separately reviewed balance migration.
+     */
+    fun observeMemberships(groupId: String): Flow<GroupMembershipSnapshot> =
+        observeGroup(groupId).flatMapLatest { group ->
+            if (group == null) {
+                flowOf(
+                    GroupMembershipSnapshot(
+                        groupId = groupId,
+                        members = emptyList(),
+                        balancesPaise = emptyMap(),
+                        schemaVersion = 1,
+                        fromSubcollection = false
+                    )
+                )
+            } else if (group.membershipSchemaVersion < 2) {
+                flowOf(
+                    GroupMembershipSnapshot(
+                        groupId = groupId,
+                        members = group.parsedMembers(),
+                        balancesPaise = group.parsedMemberBalances(),
+                        schemaVersion = group.membershipSchemaVersion,
+                        fromSubcollection = false
+                    )
+                )
+            } else {
+                db.collection("groups").document(groupId).collection("members")
+                    .snapshots()
+                    .map { snapshot ->
+                        val resolvedMembers = snapshot.documents.mapNotNull { document ->
+                            val raw = document.data ?: return@mapNotNull null
+                            GroupMember.fromRawMap(document.id, raw).copy(memberId = document.id)
+                        }.sortedBy { it.name.lowercase() }
+                        GroupMembershipSnapshot(
+                            groupId = groupId,
+                            members = resolvedMembers,
+                            balancesPaise = group.parsedMemberBalances(),
+                            schemaVersion = group.membershipSchemaVersion,
+                            fromSubcollection = true
+                        )
+                    }
+            }
+        }
 
     fun observeExpenses(groupId: String, userId: String): Flow<List<PanguExpense>> = flow {
         val uid = requireUserId()

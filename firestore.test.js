@@ -18,6 +18,14 @@ const [emulatorHost, emulatorPortStr] = (
 ).split(":");
 const emulatorPort = parseInt(emulatorPortStr, 10);
 
+async function expectDenied(label, request) {
+  try {
+    await assertFails(request);
+  } catch (error) {
+    throw new Error(`Authorization check failed: ${label}; ${error.message}`);
+  }
+}
+
 function pastDate(msAgo = 5000) {
   return new Date(Date.now() - msAgo);
 }
@@ -867,4 +875,131 @@ test("Variable UPI settlements enforce PENDING_CONFIRMATION first and variance m
       createdAt: pastDate(500),
     })
   );
+});
+
+
+// Membership subcollection security foundation; legacy group documents remain unchanged.
+test("Verified users can create and edit only their own membership document", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const charlieDb = testEnv.authenticatedContext(CHARLIE_UID, {
+    email: "charlie@example.com",
+    email_verified: true,
+  }).firestore();
+  const unverifiedDb = testEnv.authenticatedContext("unverified_uid", {
+    email: "unverified@example.com",
+    email_verified: false,
+  }).firestore();
+
+  await assertSucceeds(
+    aliceDb.collection("groups").doc("grp_membership").set(validGroupPayload())
+  );
+
+  const inviteId = "a".repeat(64);
+  const invitationRef = aliceDb.collection("groups").doc("grp_membership")
+    .collection("invitations").doc(inviteId);
+  await assertSucceeds(invitationRef.set({
+    groupId: "grp_membership",
+    createdBy: ALICE_UID,
+    createdAt: serverTimestamp(),
+    expiresAt: new Date(Date.now() + 24 * 60 * 60 * 1000),
+    status: "ACTIVE",
+    tokenVersion: 1,
+  }));
+
+  const memberRef = charlieDb.collection("groups").doc("grp_membership")
+    .collection("members").doc("mem_c0000001");
+  // A verified email and a group ID alone are not enough to join.
+  await expectDenied("membership creation without invite token is denied", memberRef.set({
+    memberId: "mem_c0000001",
+    name: "Charlie",
+    email: "charlie@example.com",
+    phone: "9876543210",
+    upiId: "",
+    uid: CHARLIE_UID,
+    active: true,
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  }));
+  await assertSucceeds(memberRef.set({
+    memberId: "mem_c0000001",
+    name: "Charlie",
+    email: "charlie@example.com",
+    phone: "9876543210",
+    upiId: "",
+    uid: CHARLIE_UID,
+    active: true,
+    inviteId,
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  }));
+
+  // The joining user can read their own membership even before group roster migration.
+  await assertSucceeds(memberRef.get());
+  await assertSucceeds(memberRef.update({
+    phone: "9876500000",
+    updatedAt: serverTimestamp(),
+  }));
+
+  // Another user cannot read, edit, or create a membership for Charlie.
+  // Existing group members can read the roster; only the owner can mutate this document.
+  await assertSucceeds(aliceDb.collection("groups").doc("grp_membership")
+    .collection("members").doc("mem_c0000001").get());
+  await expectDenied("another member cannot edit Charlie membership", aliceDb.collection("groups").doc("grp_membership")
+    .collection("members").doc("mem_c0000001").update({ name: "Hijacked" }));
+  await expectDenied("another member cannot create membership for Charlie UID", aliceDb.collection("groups").doc("grp_membership")
+    .collection("members").doc("mem_d0000001").set({
+      memberId: "mem_d0000001",
+      name: "Charlie",
+      email: "charlie@example.com",
+      phone: "",
+      upiId: "",
+      uid: CHARLIE_UID,
+      active: true,
+      inviteId,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    }));
+
+  // Email, UID, active state and stable Member ID cannot be changed by self-service.
+  await expectDenied("owner cannot change email", memberRef.update({
+    email: "other@example.com",
+    updatedAt: serverTimestamp(),
+  }));
+  await expectDenied("owner cannot change active status", memberRef.update({
+    active: false,
+    updatedAt: serverTimestamp(),
+  }));
+  await expectDenied("owner cannot change UID", memberRef.update({
+    uid: ALICE_UID,
+    updatedAt: serverTimestamp(),
+  }));
+  await expectDenied("owner cannot delete membership", memberRef.delete());
+
+  // A caller cannot claim a different email or join without verified email.
+  await expectDenied("owner cannot claim a different email", charlieDb.collection("groups").doc("grp_membership")
+    .collection("members").doc("mem_c0000002").set({
+      memberId: "mem_c0000002",
+      name: "Charlie",
+      email: "someone-else@example.com",
+      phone: "",
+      upiId: "",
+      uid: CHARLIE_UID,
+      active: true,
+      inviteId,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    }));
+  await expectDenied("unverified user cannot join", unverifiedDb.collection("groups").doc("grp_membership")
+    .collection("members").doc("mem_u0000001").set({
+      memberId: "mem_u0000001",
+      name: "Unverified",
+      email: "unverified@example.com",
+      phone: "",
+      upiId: "",
+      uid: "unverified_uid",
+      active: true,
+      inviteId,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    }));
 });

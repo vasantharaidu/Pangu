@@ -8,6 +8,7 @@ import com.example.data.PanguRepository
 import com.example.data.PanguUserPreferences
 import com.example.data.model.ActivityAuditLog
 import com.example.data.model.GroupMember
+import com.example.data.model.GroupMembershipSnapshot
 import com.example.data.model.GroupMessage
 import com.example.data.model.PanguExpense
 import com.example.data.model.PanguGroup
@@ -49,6 +50,7 @@ sealed interface UiState<out T> {
 
 data class GroupDetailState(
     val group: PanguGroup,
+    val members: List<GroupMember>,
     val viewingCycleId: String,
     val availableCycles: List<String>,
     val expenses: List<PanguExpense>,
@@ -107,6 +109,18 @@ class PanguMainViewModel(
     val groupsState: StateFlow<UiState<List<PanguGroup>>> = repository.observeGroups(currentUserId)
         .toUiState("groups")
 
+    @OptIn(ExperimentalCoroutinesApi::class)
+    val groupMembershipsState: StateFlow<UiState<Map<String, GroupMembershipSnapshot>>> =
+        repository.observeGroups(currentUserId).flatMapLatest { groups ->
+            if (groups.isEmpty()) {
+                flowOf(emptyMap<String, GroupMembershipSnapshot>())
+            } else {
+                combine(*groups.map { repository.observeMemberships(it.id) }.toTypedArray()) { snapshots ->
+                    snapshots.associateBy { it.groupId }
+                }
+            }
+        }.toUiState("groupMemberships")
+
     val allAuditLogsState: StateFlow<UiState<List<Pair<PanguGroup, ActivityAuditLog>>>> =
         repository.observeAllAuditLogs(currentUserId)
             .toUiState("allAuditLogs")
@@ -123,6 +137,7 @@ class PanguMainViewModel(
             } else {
                 combine(
                     repository.observeGroup(groupId),
+                    repository.observeMemberships(groupId),
                     repository.observeExpenses(groupId, currentUserId),
                     repository.observeSettlements(groupId, currentUserId),
                     repository.observeAdjustments(groupId, currentUserId),
@@ -131,17 +146,18 @@ class PanguMainViewModel(
                     _selectedCycleOverride
                 ) { array ->
                     val group = array[0] as PanguGroup?
+                    val membershipSnapshot = array[1] as com.example.data.model.GroupMembershipSnapshot
                     @Suppress("UNCHECKED_CAST")
-                    val expenses = array[1] as List<PanguExpense>
+                    val expenses = array[2] as List<PanguExpense>
                     @Suppress("UNCHECKED_CAST")
-                    val settlements = array[2] as List<PanguSettlement>
+                    val settlements = array[3] as List<PanguSettlement>
                     @Suppress("UNCHECKED_CAST")
-                    val adjustments = array[3] as List<PanguLedgerAdjustment>
+                    val adjustments = array[4] as List<PanguLedgerAdjustment>
                     @Suppress("UNCHECKED_CAST")
-                    val messages = array[4] as List<GroupMessage>
+                    val messages = array[5] as List<GroupMessage>
                     @Suppress("UNCHECKED_CAST")
-                    val auditLogs = array[5] as List<ActivityAuditLog>
-                    val cycleOverride = array[6] as String?
+                    val auditLogs = array[6] as List<ActivityAuditLog>
+                    val cycleOverride = array[7] as String?
 
                     if (group == null) {
                         return@combine UiState.Success(null)
@@ -158,6 +174,8 @@ class PanguMainViewModel(
                     val viewingCycle = cycleOverride?.takeIf { it in availableCycles }
                         ?: group.activeCycleId
 
+                    val memberIds = membershipSnapshot.members.map { it.memberId }.toSet() +
+                        group.members.keys
                     val ledgerExpenses = expenses.map { it.toLedgerEntry() }
                     val ledgerSettlements = settlements.map { it.toLedgerEntry() }
                     val ledgerAdjustments = adjustments.map { it.toLedgerEntry() }
@@ -167,7 +185,7 @@ class PanguMainViewModel(
                     val openingForCycle = storedOpenings[viewingCycle].orEmpty()
                     val summary = MonthlyRolloverManager.computeCycleSummary(
                         cycleId = viewingCycle,
-                        memberIds = group.members.keys,
+                        memberIds = memberIds,
                         openingBalancesPaise = openingForCycle,
                         expenses = ledgerExpenses,
                         settlements = ledgerSettlements,
@@ -178,7 +196,7 @@ class PanguMainViewModel(
                             targetCycleId = viewingCycle,
                             closedCycles = group.closedCycles,
                             storedOpeningsByCycle = storedOpenings,
-                            memberIds = group.members.keys,
+                            memberIds = memberIds,
                             expenses = ledgerExpenses,
                             settlements = ledgerSettlements,
                             adjustments = ledgerAdjustments
@@ -201,6 +219,7 @@ class PanguMainViewModel(
                     val state: UiState<GroupDetailState?> = UiState.Success(
                         GroupDetailState(
                             group = group,
+                            members = membershipSnapshot.members,
                             viewingCycleId = viewingCycle,
                             availableCycles = availableCycles,
                             expenses = expenses,

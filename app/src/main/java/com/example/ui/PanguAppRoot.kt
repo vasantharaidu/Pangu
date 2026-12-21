@@ -268,6 +268,7 @@ private fun AuthenticatedPanguShell(
     val preferences by viewModel.preferences.collectAsStateWithLifecycle()
     val userProfile by viewModel.userProfile.collectAsStateWithLifecycle()
     val groupsState by viewModel.groupsState.collectAsStateWithLifecycle()
+    val groupMembershipsState by viewModel.groupMembershipsState.collectAsStateWithLifecycle()
     val allAuditLogsState by viewModel.allAuditLogsState.collectAsStateWithLifecycle()
     val pendingSettlementsState by viewModel.pendingSettlementsState.collectAsStateWithLifecycle()
     val selectedGroupId by viewModel.selectedGroupId.collectAsStateWithLifecycle()
@@ -532,6 +533,7 @@ private fun AuthenticatedPanguShell(
                         currentUserId = currentUserId,
                         userDisplayName = userProfile?.displayName?.ifBlank { userDisplayName } ?: userDisplayName,
                         groupsState = groupsState,
+                        membershipsState = groupMembershipsState,
                         pendingSettlementsState = pendingSettlementsState,
                         onOpenGroup = { viewModel.openGroup(it) },
                         onCreateGroupClick = { showCreateGroupDialog = true },
@@ -542,6 +544,7 @@ private fun AuthenticatedPanguShell(
                     1 -> GroupsTabScreen(
                         currentUserId = currentUserId,
                         groupsState = groupsState,
+                        membershipsState = groupMembershipsState,
                         onOpenGroup = { viewModel.openGroup(it) },
                         onCreateGroupClick = { showCreateGroupDialog = true }
                     )

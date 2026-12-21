@@ -55,6 +55,7 @@ import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.data.model.PanguGroup
 import com.example.data.model.PanguSettlement
+import com.example.data.model.GroupMembershipSnapshot
 import com.example.domain.accounting.MonthlyRolloverManager
 import com.example.domain.accounting.PaiseFormatter
 import com.example.ui.components.PanguCard
@@ -76,6 +77,7 @@ fun HomeTabScreen(
     currentUserId: String,
     userDisplayName: String,
     groupsState: UiState<List<PanguGroup>>,
+    membershipsState: UiState<Map<String, GroupMembershipSnapshot>>,
     pendingSettlementsState: UiState<List<Pair<PanguGroup, PanguSettlement>>>,
     onOpenGroup: (String) -> Unit,
     onCreateGroupClick: () -> Unit,
@@ -88,13 +90,17 @@ fun HomeTabScreen(
 
     val groups = (groupsState as? UiState.Success)?.data.orEmpty()
     val pendingList = (pendingSettlementsState as? UiState.Success)?.data.orEmpty()
+    val membershipSnapshots = (membershipsState as? UiState.Success)?.data.orEmpty()
 
     var totalOwedToYouPaise = 0L
     var totalYouOwePaise = 0L
     groups.forEach { g ->
-        val myMemberId = g.parsedMembers().firstOrNull { it.active && it.uid == currentUserId }?.memberId
+        val membership = membershipSnapshots[g.id]
+        val roster = membership?.members ?: g.parsedMembers()
+        val balances = membership?.balancesPaise ?: g.parsedMemberBalances()
+        val myMemberId = roster.firstOrNull { it.active && it.uid == currentUserId }?.memberId
             ?: currentUserId
-        val myBal = g.parsedMemberBalances()[myMemberId] ?: 0L
+        val myBal = balances[myMemberId] ?: 0L
         if (myBal > 0L) totalOwedToYouPaise += myBal else if (myBal < 0L) totalYouOwePaise += -myBal
     }
     val netPositionPaise = totalOwedToYouPaise - totalYouOwePaise
@@ -416,6 +422,7 @@ fun HomeTabScreen(
                     items(groups, key = { it.id }) { group ->
                         GroupSummaryRowCard(
                             group = group,
+                            membership = membershipSnapshots[group.id],
                             currentUserId = currentUserId,
                             onClick = { onOpenGroup(group.id) }
                         )
@@ -430,10 +437,12 @@ fun HomeTabScreen(
 fun GroupsTabScreen(
     currentUserId: String,
     groupsState: UiState<List<PanguGroup>>,
+    membershipsState: UiState<Map<String, GroupMembershipSnapshot>>,
     onOpenGroup: (String) -> Unit,
     onCreateGroupClick: () -> Unit
 ) {
     val layout = LocalPanguLayout.current
+    val membershipSnapshots = (membershipsState as? UiState.Success)?.data.orEmpty()
     var searchQuery by remember { mutableStateOf("") }
     val allGroups = (groupsState as? UiState.Success)?.data.orEmpty()
     val filtered = remember(allGroups, searchQuery) {
@@ -527,6 +536,7 @@ fun GroupsTabScreen(
                     items(filtered, key = { it.id }) { group ->
                         GroupSummaryRowCard(
                             group = group,
+                            membership = membershipSnapshots[group.id],
                             currentUserId = currentUserId,
                             onClick = { onOpenGroup(group.id) }
                         )
@@ -540,13 +550,16 @@ fun GroupsTabScreen(
 @Composable
 private fun GroupSummaryRowCard(
     group: PanguGroup,
+    membership: GroupMembershipSnapshot?,
     currentUserId: String,
     onClick: () -> Unit
 ) {
-    val myMemberId = group.parsedMembers().firstOrNull { it.active && it.uid == currentUserId }?.memberId
+    val roster = membership?.members ?: group.parsedMembers()
+    val balances = membership?.balancesPaise ?: group.parsedMemberBalances()
+    val myMemberId = roster.firstOrNull { it.active && it.uid == currentUserId }?.memberId
         ?: currentUserId
-    val myBalance = group.parsedMemberBalances()[myMemberId] ?: 0L
-    val memberCount = group.parsedMembers().count { it.active }
+    val myBalance = balances[myMemberId] ?: 0L
+    val memberCount = roster.count { it.active }
     val hasCarryForward = group.parsedOpeningBalances(group.activeCycleId).values.any { it != 0L }
     val isGlass = LocalPanguLayout.current.isGlassStyle || LocalPanguTheme.current.isGlassTheme
 

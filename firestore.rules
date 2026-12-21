@@ -88,6 +88,10 @@ service cloud.firestore {
       let memberId = after.get('lastJoinedMemberId', '');
       let member = after.get('members', {}).get(memberId, {});
       let identity = after.get('memberIdentityByEmail', {}).get(email, {});
+      let changedKeys = after.diff(before).affectedKeys();
+      let memberChanges = after.members.diff(before.members).affectedKeys();
+      let identityChanges = after.memberIdentityByEmail.diff(before.memberIdentityByEmail).affectedKeys();
+      let balanceChanges = after.memberBalancesPaise.diff(before.memberBalancesPaise).affectedKeys();
       return isSignedIn() &&
              request.auth.token.get('email_verified', false) == true &&
              email.size() >= 3 &&
@@ -99,7 +103,7 @@ service cloud.firestore {
              !(memberId in before.activeMemberIds) &&
              !(memberId in before.members) &&
              !(memberId in before.memberBalancesPaise) &&
-             after.diff(before).affectedKeys().hasOnly([
+             changedKeys.hasOnly([
                'members', 'memberUids', 'activeMemberIds', 'memberEmails',
                'memberIdentityByEmail', 'memberBalancesPaise', 'lastJoinedMemberId', 'updatedAt'
              ]) &&
@@ -118,14 +122,14 @@ service cloud.firestore {
              member.name.size() <= 80 &&
              member.phone == '' &&
              member.upiId == '' &&
-             after.members.diff(before.members).affectedKeys().hasOnly([memberId]) &&
+             memberChanges.hasOnly([memberId]) &&
              after.memberEmails.size() == before.memberEmails.size() + 1 &&
              after.memberEmails.hasAll(before.memberEmails) &&
              email in after.memberEmails &&
-             after.memberIdentityByEmail.diff(before.memberIdentityByEmail).affectedKeys().hasOnly([email]) &&
+             identityChanges.hasOnly([email]) &&
              identity.memberId == memberId &&
              identity.uid == request.auth.uid &&
-             after.memberBalancesPaise.diff(before.memberBalancesPaise).affectedKeys().hasOnly([memberId]) &&
+             balanceChanges.hasOnly([memberId]) &&
              after.memberBalancesPaise[memberId] == 0;
     }
 
@@ -410,6 +414,98 @@ service cloud.firestore {
 
       // Preserve subcollection history; the app archives a one-member group instead.
       allow delete: if false;
+
+      // Reusable invite capabilities. The opaque document ID is the secret
+      // token carried by the link; clients cannot enumerate or read invitations.
+      match /invitations/{inviteId} {
+        allow get, list: if false;
+        allow create: if isSignedIn() &&
+                         isValidId(groupId) &&
+                         inviteId.matches('^([A-Za-z0-9_-]{43}|[a-fA-F0-9]{64})$') &&
+                         isGroupMember(groupId) &&
+                         request.resource.data.keys().hasAll([
+                           'groupId', 'createdBy', 'createdAt', 'expiresAt', 'status', 'tokenVersion'
+                         ]) &&
+                         request.resource.data.keys().hasOnly([
+                           'groupId', 'createdBy', 'createdAt', 'expiresAt', 'status', 'tokenVersion'
+                         ]) &&
+                         request.resource.data.groupId == groupId &&
+                         request.resource.data.createdBy == request.auth.uid &&
+                         request.resource.data.createdAt == request.time &&
+                         request.resource.data.expiresAt is timestamp &&
+                         request.resource.data.expiresAt > request.time &&
+                         request.resource.data.status == 'ACTIVE' &&
+                         request.resource.data.tokenVersion == 1;
+        // Reusable until expiry. No client can alter or revoke a token.
+        allow update, delete: if false;
+      }
+
+      // Membership documents are additive during the legacy roster transition.
+      match /members/{memberId} {
+        allow get: if isValidId(groupId) &&
+                      (isGroupMember(groupId) ||
+                       (isSignedIn() && resource.data.uid == request.auth.uid));
+        allow list: if isValidId(groupId) && isGroupMember(groupId);
+
+        // A verified user must prove possession of an active, unexpired invite token.
+        allow create: if isValidId(groupId) &&
+                         isSignedIn() &&
+                         exists(/databases/$(database)/documents/groups/$(groupId)) &&
+                         (!('archived' in get(/databases/$(database)/documents/groups/$(groupId)).data) ||
+                           get(/databases/$(database)/documents/groups/$(groupId)).data.archived == false) &&
+                         request.auth.token.get('email_verified', false) == true &&
+                         request.auth.token.get('email', '').lower().size() >= 3 &&
+                         request.resource.data.keys().hasAll([
+                           'memberId', 'name', 'email', 'phone', 'upiId', 'uid',
+                           'active', 'inviteId', 'createdAt', 'updatedAt'
+                         ]) &&
+                         request.resource.data.keys().hasOnly([
+                           'memberId', 'name', 'email', 'phone', 'upiId', 'uid',
+                           'active', 'inviteId', 'createdAt', 'updatedAt'
+                         ]) &&
+                         request.resource.data.memberId == memberId &&
+                         request.resource.data.inviteId is string &&
+                         request.resource.data.inviteId.matches('^([A-Za-z0-9_-]{43}|[a-fA-F0-9]{64})$') &&
+                         exists(/databases/$(database)/documents/groups/$(groupId)/invitations/$(request.resource.data.inviteId)) &&
+                         get(/databases/$(database)/documents/groups/$(groupId)/invitations/$(request.resource.data.inviteId)).data.groupId == groupId &&
+                         get(/databases/$(database)/documents/groups/$(groupId)/invitations/$(request.resource.data.inviteId)).data.status == 'ACTIVE' &&
+                         get(/databases/$(database)/documents/groups/$(groupId)/invitations/$(request.resource.data.inviteId)).data.expiresAt > request.time &&
+                         memberId.matches('^mem_[a-fA-F0-9]{8}$') &&
+                         request.resource.data.uid == request.auth.uid &&
+                         request.resource.data.email is string &&
+                         request.resource.data.email.lower() == request.auth.token.email.lower() &&
+                         request.resource.data.name is string &&
+                         request.resource.data.name.size() >= 1 &&
+                         request.resource.data.name.size() <= 80 &&
+                         request.resource.data.phone is string &&
+                         request.resource.data.phone.size() <= 20 &&
+                         request.resource.data.upiId is string &&
+                         request.resource.data.upiId.size() <= 120 &&
+                         request.resource.data.active == true &&
+                         request.resource.data.createdAt == request.time &&
+                         request.resource.data.updatedAt == request.time;
+
+        // Identity, status, and member ID are immutable through self-service edits.
+        allow update: if isSignedIn() &&
+                         resource.data.uid == request.auth.uid &&
+                         request.resource.data.uid == resource.data.uid &&
+                         request.resource.data.memberId == resource.data.memberId &&
+                         request.resource.data.email == resource.data.email &&
+                         request.resource.data.active == resource.data.active &&
+                         request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+                           'name', 'phone', 'upiId', 'updatedAt'
+                         ]) &&
+                         request.resource.data.name is string &&
+                         request.resource.data.name.size() >= 1 &&
+                         request.resource.data.name.size() <= 80 &&
+                         request.resource.data.phone is string &&
+                         request.resource.data.phone.size() <= 20 &&
+                         request.resource.data.upiId is string &&
+                         request.resource.data.upiId.size() <= 120 &&
+                         request.resource.data.updatedAt == request.time;
+
+        allow delete: if false;
+      }
 
       // 2a. Expenses Subcollection (All active members can create & correct)
       match /expenses/{expenseId} {

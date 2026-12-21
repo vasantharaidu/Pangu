@@ -132,6 +132,7 @@ class PanguReportExporterTest {
         )
         val detail = com.example.ui.viewmodel.GroupDetailState(
             group = group,
+            members = group.parsedMembers(),
             viewingCycleId = "2026-12",
             availableCycles = listOf("2026-12", "2026-11"),
             expenses = listOf(regularExpense, lateExpense),
