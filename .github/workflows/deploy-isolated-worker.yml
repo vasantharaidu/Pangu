@@ -61,6 +61,37 @@ jobs:
           print("Isolated Firebase configuration validated; no secret values printed.")
           PY
 
+      - name: Install Firebase CLI
+        run: npm install --global firebase-tools@14
+
+      - name: Authenticate to isolated Firebase project
+        uses: google-github-actions/auth@v2
+        with:
+          credentials_json: ${{ secrets.PANGU_TEST_FIREBASE_SERVICE_ACCOUNT_JSON }}
+
+      - name: Deploy Firestore rules to isolated TEST database only
+        env:
+          FIREBASE_PROJECT_ID: ${{ secrets.PANGU_TEST_FIREBASE_PROJECT_ID }}
+          FIRESTORE_DATABASE_ID: ${{ secrets.PANGU_TEST_FIRESTORE_DATABASE_ID }}
+        run: |
+          set -euo pipefail
+          if [ "$FIREBASE_PROJECT_ID" != "pangu-isolated-test" ] || [ "$FIRESTORE_DATABASE_ID" != "(default)" ]; then
+            echo "::error::Refusing Firestore rules deployment: target must be pangu-isolated-test/(default)."
+            exit 1
+          fi
+          CONFIG="$RUNNER_TEMP/firebase-isolated-test.json"
+          cat > "$CONFIG" <<EOF
+          {
+            "firestore": [
+              {
+                "database": "(default)",
+                "rules": "$GITHUB_WORKSPACE/firestore.rules"
+              }
+            ]
+          }
+          EOF
+          firebase deploy --only firestore --project "$FIREBASE_PROJECT_ID" --config "$CONFIG" --non-interactive
+
       - name: Install pinned Wrangler CLI
         run: npm install --global wrangler@4
 
