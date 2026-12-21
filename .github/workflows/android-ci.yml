@@ -4,7 +4,7 @@ on:
   # Feature branches are validated together when a PR targets main.
   # Use workflow_dispatch for an intentional pre-PR validation.
   push:
-    branches: ["main"]
+    branches: ["main", "feature/**"]
   pull_request:
     branches: ["main"]
   workflow_dispatch:
