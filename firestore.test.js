@@ -955,6 +955,7 @@ test("Verified users can create and edit only their own membership document", as
       upiId: "",
       uid: CHARLIE_UID,
       active: true,
+      inviteId,
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
     }));
@@ -984,6 +985,7 @@ test("Verified users can create and edit only their own membership document", as
       upiId: "",
       uid: CHARLIE_UID,
       active: true,
+      inviteId,
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
     }));
@@ -996,6 +998,7 @@ test("Verified users can create and edit only their own membership document", as
       upiId: "",
       uid: "unverified_uid",
       active: true,
+      inviteId,
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
     }));
