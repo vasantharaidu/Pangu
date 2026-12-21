@@ -165,3 +165,93 @@ recipient source before dual-read implementation.
 - Permanent-link join emulator test: still failing at the expression budget.
 - No production rules deployment, data backfill, PR merge, or APK release
   has been performed.
+
+
+## Android dependency classification (repository and UI review)
+
+### Discovery and group access
+- `PanguRepository.observeGroups()` and `getGroupsOnce()` discover groups
+  using group-document `memberUids` and `memberEmails` array indexes.
+  A membership subcollection alone will not make a group discoverable through
+  these existing queries.
+- `observeGroup()` reads the group document and emits a `PanguGroup`.
+  The current model has no migration/schema marker and no resolved roster
+  abstraction.
+- `PanguGroup.parsedMembers()` and `parsedMemberBalances()` read only the
+  embedded maps.
+
+### Ledger and reporting
+- `PanguMainViewModel` passes `group.members.keys` into cycle summaries and
+  carry-forward calculations. It compares cached `memberBalancesPaise` with
+  ledger-derived closing balances.
+- `GroupDetailScreen` derives active members, member lookup maps, report
+  recipients, and report member names from `parsedMembers()`.
+- `HomeAndGroupsTabs` resolves the signed-in member ID and balance and shows
+  active member counts from the embedded roster.
+- Expense, settlement, adjustment, rollover, and report code uses stable
+  Member IDs. The migration must preserve those IDs and cannot substitute
+  Firebase UIDs for ledger member IDs.
+
+### Membership mutations
+- `claimInvitedGroup()` links a matching manual roster record or appends a
+  new record and updates several embedded indexes in the group document.
+- `backfillAndLinkVerifiedMember()` links verified accounts to existing
+  manual members and rebuilds the embedded identity indexes.
+- `addGroupMember()`, `updateGroupMember()`, `removeGroupMember()`,
+  and voluntary exit/archive logic all transact against the embedded map.
+- Removal computes balances from expense, settlement, and adjustment ledgers
+  and rejects pending settlement confirmations. This ledger guard must remain
+  authoritative after migration; a cached member-document balance is not a
+  replacement for it.
+
+### Reminder delivery
+- `OverdueReminderWorker` resolves the current user's Member ID, member
+  display names, and debt recipients from the embedded roster and cached
+  balance map. It must be updated together with any migrated group detail
+  and balance provider. Reminder recipient selection must not silently omit
+  members or notify a different identity.
+
+### Safe dual-read design proposal (not implemented)
+1. Add an explicit group schema marker, for example
+   `membershipSchemaVersion: 2`, only after that group's membership documents
+   have been verified. Absence of the marker means legacy embedded roster.
+2. Introduce a repository-level resolved-membership snapshot that returns
+   members keyed by the existing stable Member ID. For legacy groups it reads
+   the embedded map; for migrated groups it reads the members subcollection.
+   UI and ledger code should consume this snapshot instead of independently
+   calling `parsedMembers()`.
+3. Keep balances and all financial ledgers unchanged in the first migration
+   phase. Membership documents are the source of roster identity/status;
+   expense/settlement/adjustment ledgers remain the source of financial truth.
+   Do not move balance maps until a separately tested ledger design exists.
+4. Preserve group discovery with a deliberate strategy: either maintain a
+   minimal group-level UID/email discovery index as part of a secure atomic
+   membership operation, or add a collection-group membership query with
+   matching rules and indexes. Do not assume a subcollection create makes the
+   group appear in the current `memberUids` query.
+5. Update all consumers in one compatibility release before enabling writes
+   to migrated groups: Home/Groups, Group Detail, reports, member management,
+   cycle summary member IDs, reminders, and any notification workers.
+6. Make migration idempotent and verify each member document against the
+   embedded roster before setting the schema marker. Keep the embedded roster
+   as a rollback/read-compatibility copy during the transition.
+7. Only then replace public join with own-document creation/reactivation and
+   add rules for safe removal/exit. Keep pending settlement and ledger-derived
+   zero-balance checks in place.
+
+### Recommended implementation order
+- First add model/schema-marker and repository-level resolved-membership
+  types without changing behavior.
+- Add emulator tests for legacy fallback, migrated reads, duplicate IDs,
+  cross-group isolation, and incomplete migration behavior.
+- Add Android unit tests for stable Member ID preservation and cycle/report
+  parity across both roster representations.
+- Refactor read consumers to the repository abstraction while all groups
+  remain legacy.
+- Implement a dry-run-only migration validator, then an explicitly gated
+  backfill after separate approval.
+- Implement migrated membership mutations and permanent-link join only after
+  all read consumers and CI are green.
+
+No Android source, production rules, data, APK, version, or release was
+changed as part of this dependency review.
