@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { createSign, randomUUID } from "node:crypto";
 
 const projectId = process.env.FIREBASE_PROJECT_ID;
-const databaseId = process.env.FIRESTORE_DATABASE_ID;
+const databaseId = (process.env.FIRESTORE_DATABASE_ID || "").trim();
 const apiKey = process.env.FIREBASE_WEB_API_KEY;
 const serviceAccount = JSON.parse(process.env.FIREBASE_SERVICE_ACCOUNT_JSON || "{}");
 const workerUrl = process.env.WORKER_URL || "https://pangu-api-test.vasantharaidu.workers.dev";
@@ -10,6 +10,9 @@ const workerUrl = process.env.WORKER_URL || "https://pangu-api-test.vasantharaid
 assert.equal(projectId, "pangu-isolated-test", "Refusing to run outside the isolated Firebase project");
 assert.equal(serviceAccount.project_id, projectId, "Service account project mismatch");
 assert.ok(databaseId && apiKey && serviceAccount.client_email && serviceAccount.private_key);
+assert.ok(databaseId === "(default)" || /^[a-z][a-z0-9-]{2,61}[a-z0-9]$/.test(databaseId),
+  "Invalid isolated Firestore database ID; use (default) or a valid 4–63 character database ID.");
+console.log("Using isolated Firestore database ID: " + databaseId);
 
 const base64url = (value) => Buffer.from(value).toString("base64url");
 async function googleAccessToken() {
@@ -51,6 +54,7 @@ let uid = "";
 let accessToken = "";
 let invitePath = "";
 let groupPath = "";
+let groupCreated = false;
 
 try {
   // Use a Firebase custom token so the test does not depend on Email/Password being enabled.
@@ -108,6 +112,7 @@ try {
     headers: { authorization: "Bearer " + accessToken, "content-type": "application/json" },
     body: JSON.stringify(group),
   }), "Create temporary isolated Firestore group");
+  groupCreated = true;
 
   const createResponse = await fetch(workerUrl + "/create-group-invite", {
     method: "POST",
@@ -141,7 +146,7 @@ try {
     const response = await fetch(invitePath, { method: "DELETE", headers: { authorization: "Bearer " + accessToken } });
     if (!response.ok && response.status !== 404) console.error("WARN: temporary invitation cleanup returned HTTP " + response.status);
   }
-  if (accessToken && groupPath) {
+  if (accessToken && groupPath && groupCreated) {
     const response = await fetch(groupPath, { method: "DELETE", headers: { authorization: "Bearer " + accessToken } });
     if (!response.ok && response.status !== 404) console.error("WARN: temporary group cleanup returned HTTP " + response.status);
   }
