@@ -4,4 +4,4 @@ compatibility_date = "2026-12-17"
 workers_dev = true
 
 # Deploys to a workers.dev hostname. No Pages routes or production custom
-# domains are configured here. Add the three required secrets before testing.
+# domains are configured here. Add required variables and the service-account secret before testing.
