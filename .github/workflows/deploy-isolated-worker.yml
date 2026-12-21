@@ -159,4 +159,4 @@ jobs:
           FIREBASE_WEB_API_KEY: ${{ secrets.PANGU_TEST_FIREBASE_WEB_API_KEY }}
           FIREBASE_SERVICE_ACCOUNT_JSON: ${{ secrets.PANGU_TEST_FIREBASE_SERVICE_ACCOUNT_JSON }}
           WORKER_URL: https://pangu-api-test.vasantharaidu.workers.dev
-        run: node cloudflare-worker/integration-smoke-test.mjs
+        run: node cloudflare-worker/integration-check.mjs
