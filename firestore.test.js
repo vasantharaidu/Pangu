@@ -894,8 +894,32 @@ test("Verified users can create and edit only their own membership document", as
     aliceDb.collection("groups").doc("grp_membership").set(validGroupPayload())
   );
 
+  const inviteId = "a".repeat(43);
+  const invitationRef = aliceDb.collection("groups").doc("grp_membership")
+    .collection("invitations").doc(inviteId);
+  await assertSucceeds(invitationRef.set({
+    groupId: "grp_membership",
+    createdBy: ALICE_UID,
+    createdAt: serverTimestamp(),
+    expiresAt: new Date(Date.now() + 24 * 60 * 60 * 1000),
+    status: "ACTIVE",
+    tokenVersion: 1,
+  }));
+
   const memberRef = charlieDb.collection("groups").doc("grp_membership")
     .collection("members").doc("mem_c0000001");
+  // A verified email and a group ID alone are not enough to join.
+  await expectDenied("membership creation without invite token is denied", memberRef.set({
+    memberId: "mem_c0000001",
+    name: "Charlie",
+    email: "charlie@example.com",
+    phone: "9876543210",
+    upiId: "",
+    uid: CHARLIE_UID,
+    active: true,
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  }));
   await assertSucceeds(memberRef.set({
     memberId: "mem_c0000001",
     name: "Charlie",
@@ -904,6 +928,7 @@ test("Verified users can create and edit only their own membership document", as
     upiId: "",
     uid: CHARLIE_UID,
     active: true,
+    inviteId,
     createdAt: serverTimestamp(),
     updatedAt: serverTimestamp(),
   }));
