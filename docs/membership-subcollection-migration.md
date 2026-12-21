@@ -478,3 +478,9 @@ The branch currently contains no complete client-side atomic write of all three 
 For head commit `f66b94e9bec9f32bae09a2fa8b8ac3606189a991`, workflow run `50801081148` was still in progress when checked. Dependency installation had completed and the Firestore emulator test step was running. No pass/fail result is claimed here.
 
 This recheck is documentation only. No Android source, Firestore rules, Firebase data, deployment, merge, APK, or app version was changed.
+
+## Consumer migration checkpoint — 2026-12-21
+
+The schema-aware roster snapshot is now consumed by the home group summary cards for member counts and per-user balance lookup. The group-cycle email report now resolves member names from the same roster supplied by `GroupDetailState.members`. Both retain the legacy embedded-roster fallback only where the home overview has not yet received a snapshot. The overdue reminder worker and group detail screen already consume the resolved snapshot/member list.
+
+This is a read-side consistency improvement only. It does not activate schema version 2, create invitation tokens, write membership subcollection documents, migrate existing group data, or change Firestore authorization. The existing invite-join implementation still writes the embedded parent roster and the rules test suite remains the release gate.
