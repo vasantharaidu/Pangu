@@ -402,3 +402,32 @@ For schema-v2 groups, `observeGroups(uid)` must discover groups from `users/{uid
 - Add Android tests for group discovery, member-ID stability, and report/balance parity for legacy and migrated groups.
 - The existing `claimGroupInvite` callable must not be considered migrated until its roster write is removed or the app no longer calls it. Prefer the free client batch for ordinary membership creation; do not introduce a new paid function dependency.
 - This is a design proposal only. No Android join path, production data, rules deployment, function deployment, PR merge, release, or version change is authorized by this document.
+
+
+## Verified Android invite call-path audit (2026-12-21)
+
+The Android call-site inspection identifies an additional blocker that must be addressed before implementation:
+
+- The group detail UI calls `viewModel.createSecureGroupInvite(groupId)`.
+- In the current repository implementation, `createSecureGroupInvite()` only returns a URL containing `groupId`; it does not call the existing `createGroupInvite` callable and does not include an `inviteToken`.
+- Therefore, the shared link normally enters the legacy group-only deep-link path in `PanguAppRoot.kt`, which calls `claimInvitedGroup(groupId)` and updates the parent group document.
+- The token-based deep-link path calls `claimSecureGroupInvite()`, which invokes the `claimGroupInvite` callable. That callable also currently reads and rewrites the embedded `group.members` roster and related parent indexes. It is not a subcollection join implementation.
+- The backend already has a separate `createGroupInvite` callable that generates a random token, stores only its SHA-256 hash under `groups/{groupId}/invitations/{hash}`, and returns a link containing the raw token. However, the current Android share-link method does not invoke it.
+
+### Required safe cutover sequence
+
+1. Implement the new callable-free membership transaction/batch and rules for member + email-index + user-group pointer, with tested create-only uniqueness and reactivation semantics.
+2. Add migration-aware group discovery and roster reads before enabling schema version 2.
+3. Replace the legacy direct group-only join call and the old `claimGroupInvite` parent-roster writer with the new subcollection join operation. Keep old links supported only for schema-v1 groups, or show a clear migration-required message; never let a migrated group's join fall back to the large parent update.
+4. Change invite creation to actually call the existing `createGroupInvite` endpoint and share the returned token-bearing link. This endpoint is already deployed code only if separately deployed; this repository edit alone does not deploy it.
+5. Run emulator tests and Android CI for both legacy and migrated groups. Do not mark schema version 2 until a complete verified backfill and all consumers are ready.
+
+### Current verification snapshot
+
+- PR #65 remains draft/open and unmerged at `eff4cedd0069d3d6140b7634dd5f59f8a8377624`.
+- Latest Firestore Rules Tests run `50799054701` failed: the same legacy permanent-link update at `firestore.rules:371` exceeded the 1,000-expression evaluation limit. The other observed tests passed.
+- No completed Android CI run was found for this commit.
+- Cloudflare Pages preview reported a build failure. This is a preview build and does not establish a production deployment.
+- No production data, rules, functions, app release, or version were changed.
+
+This audit is evidence for implementation planning; it is not a claim that the invite flow has been fixed.
