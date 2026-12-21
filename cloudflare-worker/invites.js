@@ -214,6 +214,7 @@ async function handleClaim(body, claims, env, accessToken) {
 
   if (groupHasUid(group, uid)) {
     memberId = activeEntries.find(([, member]) => member.uid === uid)?.[0] || "";
+    if (!memberId) return json({ error: "Your account is listed in this group, but its member record could not be resolved. Ask a group member to review the roster." }, 409);
   } else {
     const emailMatches = activeEntries.filter(
       ([, member]) => normalizeEmail(member.email) === email
@@ -283,7 +284,7 @@ async function handleClaim(body, claims, env, accessToken) {
   const response = await commitClaimWithToken(
     root, groupDoc, invitationDoc, groupUpdates, inviteUpdates, accessToken
   );
-  if (response.status === 409 || response.status === 412) {
+  if (response.status === 400 || response.status === 409 || response.status === 412) {
     return json({ error: "The group changed while accepting this invitation. Please try again." }, 409);
   }
   if (!response.ok) {
