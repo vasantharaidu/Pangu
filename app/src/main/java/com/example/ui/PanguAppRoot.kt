@@ -544,6 +544,7 @@ private fun AuthenticatedPanguShell(
                     1 -> GroupsTabScreen(
                         currentUserId = currentUserId,
                         groupsState = groupsState,
+                        membershipsState = groupMembershipsState,
                         onOpenGroup = { viewModel.openGroup(it) },
                         onCreateGroupClick = { showCreateGroupDialog = true }
                     )
