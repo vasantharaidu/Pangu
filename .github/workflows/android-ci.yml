@@ -60,7 +60,7 @@ jobs:
 
           raw = (os.environ.get("GOOGLE_SERVICES_JSON") or os.environ.get("GOOGLE_SERVICES_JSON_BASE64") or "").strip()
           if not raw:
-              print("::warning::Neither GOOGLE_SERVICES_JSON nor GOOGLE_SERVICES_JSON_BASE64 secret is set; APK will build without Firebase config.")
+              print("Neither GOOGLE_SERVICES_JSON nor GOOGLE_SERVICES_JSON_BASE64 secret is set; production APK build may omit Firebase config.")
               sys.exit(0)
 
           if raw.startswith("{"):
@@ -108,7 +108,7 @@ jobs:
         working-directory: cloudflare-worker
 
       - name: Run isolated test unit tests, lint, and build test APK
-        run: ./gradlew :app:testIsolatedTestDebugUnitTest :app:lintIsolatedTestDebug :app:assembleIsolatedTestDebug --stacktrace
+        run: ./gradlew :app:testIsolatedTestDebugUnitTest :app:lintIsolatedTestDebug :app:assembleIsolatedTestDebug -PPANGU_TEST_API_WORKER_URL=https://pangu-api-test.vasantharaidu.workers.dev --stacktrace
 
       - name: Report isolated test APK signing certificate fingerprints
         run: |
