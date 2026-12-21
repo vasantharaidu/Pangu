@@ -150,7 +150,7 @@ fun GroupDetailScreen(
     var editingMember by remember { mutableStateOf<GroupMember?>(null) }
     var showDeleteGroupDialog by remember { mutableStateOf(false) }
 
-    val members = remember(detail.group.members) { detail.group.parsedMembers() }
+    val members = detail.members
     val activeMembers = remember(members) { members.filter { it.active } }
     val currentMemberId = activeMembers.firstOrNull { it.uid == currentUserId }?.memberId ?: currentUserId
     val membersById = remember(members) { members.associateBy { it.memberId } }
@@ -902,7 +902,7 @@ private fun GroupOverviewTab(
                         }
                     }
 
-                    val reportRecipients = detail.group.parsedMembers()
+                    val reportRecipients = detail.members
                         .filter { it.active && it.email.isNotBlank() }
                         .map { it.email.trim() }
                         .distinct()
