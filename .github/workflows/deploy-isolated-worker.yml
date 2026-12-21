@@ -61,11 +61,9 @@ jobs:
       - name: Install pinned Wrangler CLI
         run: npm install --global wrangler@4
 
-      - name: Set isolated Cloudflare account
-        env:
-          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-        run: wrangler whoami
+      # This account-scoped API token cannot enumerate all accounts via whoami.
+      # The subsequent Wrangler secret/deploy commands use the explicit account ID
+      # and validate the token against that account's Workers API directly.
 
       - name: Set Firebase API key as a Worker secret
         env:
