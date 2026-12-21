@@ -598,15 +598,39 @@ class PanguRepository(
      * joining is performed with a narrowly-scoped Firestore update, not Cloud Functions.
      */
     suspend fun createSecureGroupInvite(groupId: String): Result<String> {
-        if (auth.currentUser == null) {
-            return Result.failure(IllegalStateException("Sign in before sharing a group."))
-        }
+        val user = auth.currentUser
+            ?: return Result.failure(IllegalStateException("Sign in before sharing a group."))
         if (groupId.isBlank() || !groupId.matches(Regex("^[A-Za-z0-9_-]{1,128}$"))) {
             return Result.failure(IllegalArgumentException("Invalid group."))
         }
-        return Result.success(
-            "https://gen-lang-client-0094084672.web.app/join?groupId=$groupId"
-        )
+        return try {
+            user.getIdToken(true).await()
+            val response = FirebaseFunctions.getInstance("asia-south1")
+                .getHttpsCallable("createGroupInvite")
+                .call(mapOf("groupId" to groupId))
+                .await()
+            val payload = response.data as? Map<*, *>
+                ?: throw IllegalStateException("The invite service returned an invalid response.")
+            val inviteLink = payload["inviteLink"] as? String
+                ?: throw IllegalStateException("The invite service did not return a secure invitation link.")
+            val parsed = android.net.Uri.parse(inviteLink)
+            val token = parsed.getQueryParameter("inviteToken")
+            val returnedGroupId = parsed.getQueryParameter("groupId")
+            if (parsed.scheme != "https" ||
+                parsed.host != "pangu-72k.pages.dev" ||
+                parsed.path != "/join" ||
+                returnedGroupId != groupId ||
+                token.isNullOrBlank() ||
+                !token.matches(Regex("^[A-Za-z0-9_-]{40,50}$"))
+            ) {
+                throw IllegalStateException("The invite service returned an invalid or incomplete invitation link.")
+            }
+            Result.success(inviteLink)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
     }
 
     suspend fun claimSecureGroupInvite(
