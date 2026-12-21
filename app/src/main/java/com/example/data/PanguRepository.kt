@@ -598,8 +598,8 @@ class PanguRepository(
      * so observeGroups() cannot discover the group before the claim.
      */
     /**
-     * Permanent, reusable group link. The random Firestore document ID is the join key;
-     * joining is performed with a narrowly-scoped Firestore update, not Cloud Functions.
+     * Creates a seven-day, single-use invitation through the configured Cloudflare API Worker.
+     * The raw random token is returned to the inviter; Firestore stores only its SHA-256 hash.
      */
     private suspend fun callSecureInviteWorker(
         endpoint: String,
