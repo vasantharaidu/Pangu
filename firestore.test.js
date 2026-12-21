@@ -894,7 +894,7 @@ test("Verified users can create and edit only their own membership document", as
     aliceDb.collection("groups").doc("grp_membership").set(validGroupPayload())
   );
 
-  const inviteId = "a".repeat(43);
+  const inviteId = "a".repeat(64);
   const invitationRef = aliceDb.collection("groups").doc("grp_membership")
     .collection("invitations").doc(inviteId);
   await assertSucceeds(invitationRef.set({
