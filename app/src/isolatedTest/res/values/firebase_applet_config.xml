@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- The isolated TEST flavor uses the isolated Firebase project's default database. -->
+    <string name="firestore_database_id" translatable="false">(default)</string>
+</resources>
