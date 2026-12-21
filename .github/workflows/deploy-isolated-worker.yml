@@ -2,6 +2,9 @@ name: Deploy isolated Pangu invitation Worker
 
 on:
   workflow_dispatch:
+  push:
+    branches:
+      - feature/isolated-firebase-test
 
 permissions:
   contents: read
