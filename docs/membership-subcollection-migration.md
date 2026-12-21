@@ -294,3 +294,62 @@ changed as part of this dependency review.
 - No migrated group is enabled, no membership write has moved to the
   subcollection, and no production rules/data/deployment or app version has
   changed. Version 1.0.25 remains unchanged.
+
+
+## Follow-up call-path and CI verification (2026-12-21, latest review)
+
+### Actual invite call path
+
+The Android UI has two distinct paths:
+
+- Secure links containing `groupId` and `inviteToken` are handled in
+  `PanguAppRoot.kt` and call
+  `PanguMainViewModel.claimSecureGroupInvite()`, which invokes the Firebase
+  callable `claimGroupInvite` in `asia-south1`.
+- Legacy group-only links call `claimInvitedGroup(groupId)`, which performs
+  the legacy client-side roster update.
+
+The group detail invite action calls
+`createSecureGroupInvite(groupId)`, which invokes the
+`createGroupInvite` callable and creates a SHA-256-hashed invitation document.
+
+### Confirmed secure-function blocker
+
+Inspection of the complete `functions/index.js` implementation confirms
+that `claimGroupInvite` still reads `groups/{groupId}.members`, constructs
+a replacement embedded roster, and updates the parent group document fields
+`members`, `memberUids`, `activeMemberIds`, `memberEmails`,
+`memberIdentityByEmail`, and `memberBalancesPaise`.
+
+Therefore, the secure-token UI path is **not yet migrated** and does not avoid
+the large parent-document rules evaluation. The callable also currently
+reactivates an email-matched removed member by changing the embedded roster;
+that behavior must be reimplemented against the same stable
+`groups/{groupId}/members/{memberId}` record with verified identity checks.
+
+Do not treat the secure-token flow as the migration solution until the
+callable or a free client-side transaction writes the membership subcollection
+and the group-discovery/read model is updated coherently.
+
+### Current CI status
+
+- Android workflow run `50797908439` completed successfully: unit tests,
+  lint, debug APK build, signing fingerprint reporting, and artifact upload
+  all passed.
+- Firestore rules workflow still has the known public permanent-link join
+  expression-budget failure. The Android build passing does not validate the
+  invite security path.
+- Cloudflare Pages preview failure remains separate from Android compilation
+  and does not indicate a production deployment.
+- No production rules/functions deployment, data backfill, PR merge, release,
+  or version bump was performed. Version 1.0.25 / code 25 remains unchanged.
+
+### Required next implementation boundary
+
+Before changing the callable or Android join path, complete a single reviewed
+design for all of the following: membership subcollection writes; normalized
+per-group email uniqueness; same-Member-ID reactivation; membership-based
+group discovery; roster reads for every Android and notification consumer;
+and ledger-derived balance/pending-settlement guards for removal and exit.
+A partial change that only moves the callable write would make new members
+invisible to existing group queries or break ledger/report consumers.
