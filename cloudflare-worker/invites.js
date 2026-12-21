@@ -103,7 +103,8 @@ function encodeFirestoreFields(value) {
 }
 
 function firestoreRoot(env) {
-  return `https://firestore.googleapis.com/v1/projects/${env.FIREBASE_PROJECT_ID}/databases/${encodeURIComponent(env.FIRESTORE_DATABASE_ID)}/documents`;
+  const databaseId = String(env.FIRESTORE_DATABASE_ID || "").trim();
+  return `https://firestore.googleapis.com/v1/projects/${env.FIREBASE_PROJECT_ID}/databases/${encodeURIComponent(databaseId)}/documents`;
 }
 
 async function getDocument(url, accessToken) {
