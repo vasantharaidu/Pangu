@@ -152,3 +152,11 @@ jobs:
           check_route /claim-group-invite
           check_route /notify-group-message
 
+      - name: Authenticated invitation integration test (isolated Firebase only)
+        env:
+          FIREBASE_PROJECT_ID: ${{ secrets.PANGU_TEST_FIREBASE_PROJECT_ID }}
+          FIRESTORE_DATABASE_ID: ${{ secrets.PANGU_TEST_FIRESTORE_DATABASE_ID }}
+          FIREBASE_WEB_API_KEY: ${{ secrets.PANGU_TEST_FIREBASE_WEB_API_KEY }}
+          FIREBASE_SERVICE_ACCOUNT_JSON: ${{ secrets.PANGU_TEST_FIREBASE_SERVICE_ACCOUNT_JSON }}
+          WORKER_URL: https://pangu-api-test.vasantharaidu.workers.dev
+        run: node cloudflare-worker/integration-smoke-test.mjs
