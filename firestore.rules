@@ -417,14 +417,33 @@ service cloud.firestore {
         allow get, list: if false;
         allow create: if isSignedIn() &&
                          isValidId(groupId) &&
-                         inviteId.matches('^[A-Za-z0-9_-]{40,50}
+                         inviteId.matches('^[A-Za-z0-9_-]{40,50}$') &&
+                         isGroupMember(groupId) &&
+                         request.resource.data.keys().hasAll([
+                           'groupId', 'createdBy', 'createdAt', 'expiresAt', 'status', 'tokenVersion'
+                         ]) &&
+                         request.resource.data.keys().hasOnly([
+                           'groupId', 'createdBy', 'createdAt', 'expiresAt', 'status', 'tokenVersion'
+                         ]) &&
+                         request.resource.data.groupId == groupId &&
+                         request.resource.data.createdBy == request.auth.uid &&
+                         request.resource.data.createdAt == request.time &&
+                         request.resource.data.expiresAt is timestamp &&
+                         request.resource.data.expiresAt > request.time &&
+                         request.resource.data.status == 'ACTIVE' &&
+                         request.resource.data.tokenVersion == 1;
+        // Reusable until expiry. No client can alter or revoke a token.
+        allow update, delete: if false;
+      }
+
+      // Membership documents are additive during the legacy roster transition.
+      match /members/{memberId} {
         allow get: if isValidId(groupId) &&
                       (isGroupMember(groupId) ||
                        (isSignedIn() && resource.data.uid == request.auth.uid));
         allow list: if isValidId(groupId) && isGroupMember(groupId);
 
-        // A permanent group link is the join capability. The caller can create
-        // only their own membership document and must use their verified Auth email.
+        // A verified user must prove possession of an active, unexpired invite token.
         allow create: if isValidId(groupId) &&
                          isSignedIn() &&
                          exists(/databases/$(database)/documents/groups/$(groupId)) &&
@@ -442,7 +461,11 @@ service cloud.firestore {
                          ]) &&
                          request.resource.data.memberId == memberId &&
                          request.resource.data.inviteId is string &&
-                         inviteId.matches('^[A-Za-z0-9_-]{40,50}
+                         request.resource.data.inviteId.matches('^[A-Za-z0-9_-]{40,50}$') &&
+                         exists(/databases/$(database)/documents/groups/$(groupId)/invitations/$(request.resource.data.inviteId)) &&
+                         get(/databases/$(database)/documents/groups/$(groupId)/invitations/$(request.resource.data.inviteId)).data.groupId == groupId &&
+                         get(/databases/$(database)/documents/groups/$(groupId)/invitations/$(request.resource.data.inviteId)).data.status == 'ACTIVE' &&
+                         get(/databases/$(database)/documents/groups/$(groupId)/invitations/$(request.resource.data.inviteId)).data.expiresAt > request.time &&
                          memberId.matches('^mem_[a-fA-F0-9]{8}$') &&
                          request.resource.data.uid == request.auth.uid &&
                          request.resource.data.email is string &&
