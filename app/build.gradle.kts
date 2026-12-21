@@ -33,7 +33,10 @@ fun panguConfigValue(name: String, fallback: String = ""): String {
 fun buildConfigString(value: String): String =
   "\"" + value.replace("\\", "\\\\").replace("\"", "\\\"") + "\""
 
-val panguReminderWorkerUrl = panguConfigValue("PANGU_REMINDER_WORKER_URL")
+val panguApiWorkerUrl = panguConfigValue(
+  "PANGU_API_WORKER_URL",
+  panguConfigValue("PANGU_REMINDER_WORKER_URL")
+)
 val panguSupabaseUrl = panguConfigValue(
   "PANGU_SUPABASE_URL",
   "https://zeipzwpjvnkncbkijjdl.supabase.co"
@@ -57,7 +60,7 @@ android {
     versionCode = panguVersionCode
     versionName = panguVersionName
     manifestPlaceholders["appLabel"] = "Pangu $panguVersionName"
-    buildConfigField("String", "PANGU_REMINDER_WORKER_URL", buildConfigString(panguReminderWorkerUrl))
+    buildConfigField("String", "PANGU_API_WORKER_URL", buildConfigString(panguApiWorkerUrl))
     buildConfigField("String", "PANGU_SUPABASE_URL", buildConfigString(panguSupabaseUrl))
     buildConfigField("String", "PANGU_SUPABASE_PUBLISHABLE_KEY", buildConfigString(panguSupabasePublishableKey))
     buildConfigField("String", "PANGU_SUPABASE_REMINDERS_ENABLED", buildConfigString(panguSupabaseRemindersEnabled.toString()))
