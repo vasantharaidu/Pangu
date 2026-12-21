@@ -3,8 +3,8 @@ import { handleInviteRequest } from "./invites.js";
 /**
  * Pangu settlement push proof of concept.
  *
- * This endpoint is intentionally not deployed or wired into the Android app.
- * Required Worker bindings/secrets are documented in README.md.
+ * The Worker is source-controlled but is not deployed automatically by Cloudflare Pages.
+ * Secure invitation endpoints are opt-in until the Android Worker URL is configured.
  */
 
 const FIREBASE_ID_TOKEN_KEYS_URL =
