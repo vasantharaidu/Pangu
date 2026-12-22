@@ -103,7 +103,8 @@ function encodeFirestoreFields(value) {
 }
 
 function firestoreRoot(env) {
-  return `https://firestore.googleapis.com/v1/projects/${env.FIREBASE_PROJECT_ID}/databases/${encodeURIComponent(env.FIRESTORE_DATABASE_ID)}/documents`;
+  const databaseId = String(env.FIRESTORE_DATABASE_ID || "").trim();
+  return `https://firestore.googleapis.com/v1/projects/${env.FIREBASE_PROJECT_ID}/databases/${encodeURIComponent(databaseId)}/documents`;
 }
 
 async function getDocument(url, accessToken) {
@@ -111,7 +112,14 @@ async function getDocument(url, accessToken) {
     headers: { authorization: `Bearer ${accessToken}` },
   });
   if (response.status === 404) return null;
-  if (!response.ok) throw new Error(`Firestore read failed (${response.status}).`);
+  if (!response.ok) {
+    let detail = "";
+    try {
+      const payload = await response.json();
+      detail = typeof payload?.error?.message === "string" ? payload.error.message.slice(0, 240) : "";
+    } catch {}
+    throw new Error(`Firestore read failed (${response.status})${detail ? ": " + detail : "."}`);
+  }
   return response.json();
 }
 

@@ -60,7 +60,7 @@ jobs:
 
           raw = (os.environ.get("GOOGLE_SERVICES_JSON") or os.environ.get("GOOGLE_SERVICES_JSON_BASE64") or "").strip()
           if not raw:
-              print("::warning::Neither GOOGLE_SERVICES_JSON nor GOOGLE_SERVICES_JSON_BASE64 secret is set; APK will build without Firebase config.")
+              print("Neither GOOGLE_SERVICES_JSON nor GOOGLE_SERVICES_JSON_BASE64 secret is set; production APK build may omit Firebase config.")
               sys.exit(0)
 
           if raw.startswith("{"):
@@ -107,17 +107,17 @@ jobs:
         run: npm test
         working-directory: cloudflare-worker
 
-      - name: Run unit tests, lint, and build debug APK
-        run: ./gradlew :app:testDebugUnitTest :app:lintDebug :app:assembleDebug --stacktrace
+      - name: Run isolated test unit tests, lint, and build test APK
+        run: ./gradlew :app:testIsolatedTestDebugUnitTest :app:lintIsolatedTestDebug :app:assembleIsolatedTestDebug -PPANGU_TEST_API_WORKER_URL=https://pangu-api-test.vasantharaidu.workers.dev --stacktrace
 
-      - name: Report debug APK signing certificate fingerprints
+      - name: Report isolated test APK signing certificate fingerprints
         run: |
           APKSIGNER="$ANDROID_HOME/build-tools/36.0.0/apksigner"
-          "$APKSIGNER" verify --print-certs app/build/outputs/apk/debug/app-debug.apk | grep -E 'Signer #1 certificate SHA-1 digest|Signer #1 certificate SHA-256 digest|Signer #1 certificate DN'
+          "$APKSIGNER" verify --print-certs app/build/outputs/apk/isolatedTest/debug/app-isolatedTest-debug.apk | grep -E 'Signer #1 certificate SHA-1 digest|Signer #1 certificate SHA-256 digest|Signer #1 certificate DN'
 
-      - name: Upload Debug APK
+      - name: Upload Isolated Test Debug APK
         uses: actions/upload-artifact@v4
         with:
-          name: pangu-debug-apk
-          path: app/build/outputs/apk/debug/app-debug.apk
+          name: pangu-isolated-test-debug-apk
+          path: app/build/outputs/apk/isolatedTest/debug/app-isolatedTest-debug.apk
           if-no-files-found: error

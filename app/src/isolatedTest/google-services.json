@@ -1,0 +1,47 @@
+{
+  "project_info": {
+    "project_number": "495118744808",
+    "project_id": "pangu-isolated-test",
+    "storage_bucket": "pangu-isolated-test.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:495118744808:android:06a2cff7f283362babdd5d",
+        "android_client_info": {
+          "package_name": "com.aistudio.pangu.kmxqvr.test"
+        }
+      },
+      "oauth_client": [
+        {
+          "client_id": "495118744808-pdhmutku6sk0g98ih9nvhhh0g2colrbg.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "com.aistudio.pangu.kmxqvr.test",
+            "certificate_hash": "eeaef441a95604924d991376251140884e636246"
+          }
+        },
+        {
+          "client_id": "495118744808-5v4fqa7no42lnj2oiqkklvjukco6js60.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
+      "api_key": [
+        {
+          "current_key": "AIzaSyDrrmtjaiaPiWrCwABNOcNg8SJQWYWt2UU"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": [
+            {
+              "client_id": "495118744808-5v4fqa7no42lnj2oiqkklvjukco6js60.apps.googleusercontent.com",
+              "client_type": 3
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}
