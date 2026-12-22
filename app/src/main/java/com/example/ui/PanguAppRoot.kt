@@ -501,7 +501,8 @@ private fun AuthenticatedPanguShell(
                                 viewModel.createSecureGroupInvite(detail.group.id) { inviteLink ->
                                     inviteDialogState = Triple(detail.group.id, detail.group.name, inviteLink)
                                 }
-                            }
+                            },
+                            onSyncGroup = { viewModel.syncCurrentGroup(detail.group.id) }
                         )
                     }
                 }

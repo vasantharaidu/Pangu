@@ -99,6 +99,12 @@ export function renderGroupDetailScreen({ state, actions }) {
   )];
   const reportDetail = { group, cycleId, summary, names, cycleExpenses, cycleSettlements, cycleAdjustments, auditLogs };
 
+  const nonZeroEntries = (obj) => Object.entries(obj || {})
+    .filter(([, v]) => Math.round(Number(v) || 0) !== 0)
+    .sort(([a], [b]) => a.localeCompare(b));
+  const hasBalanceMismatch = isActiveCycle &&
+    JSON.stringify(nonZeroEntries(balances)) !== JSON.stringify(nonZeroEntries(summary.closingBalancesPaise));
+
   let simplifiedDebts = [];
   try { simplifiedDebts = simplifyDebts(balances); } catch { simplifiedDebts = []; }
 
@@ -155,9 +161,9 @@ export function renderGroupDetailScreen({ state, actions }) {
 
   let body;
   if (detailTab === "overview") {
-    body = renderOverviewTab({ group, summary, simplifiedDebts, members, names, isActiveCycle, currentMemberId, reportDetail, recipientEmails });
+    body = renderOverviewTab({ group, summary, simplifiedDebts, members, names, isActiveCycle, currentMemberId, reportDetail, recipientEmails, hasBalanceMismatch });
   } else if (detailTab === "activity") {
-    body = renderActivityTab({ group, cycleExpenses, cycleSettlements, names, currentMemberId, isActiveCycle });
+    body = renderActivityTab({ group, cycleExpenses, cycleSettlements, cycleAdjustments, names, currentMemberId, isActiveCycle });
   } else if (detailTab === "members") {
     body = renderMembersTab({ group, activeMembers, inactiveMembers, summary, cycleId, user });
   } else if (detailTab === "chat") {
@@ -225,7 +231,7 @@ function renderReportExportCard(reportDetail, recipientEmails, { showCloseMonth 
   );
 }
 
-function renderOverviewTab({ group, summary, simplifiedDebts, members, names, isActiveCycle, currentMemberId, reportDetail, recipientEmails }) {
+function renderOverviewTab({ group, summary, simplifiedDebts, members, names, isActiveCycle, currentMemberId, reportDetail, recipientEmails, hasBalanceMismatch }) {
   const membersById = Object.fromEntries(members.map((m) => [m.memberId, m]));
 
   return h("div", { className: "col-lg" },
@@ -240,6 +246,8 @@ function renderOverviewTab({ group, summary, simplifiedDebts, members, names, is
         summary.totalPendingSettlementsPaise > 0 ? h("span", null, `· Pending: ${formatInr(summary.totalPendingSettlementsPaise)}`) : null
       )
     ),
+    hasBalanceMismatch ? h("div", { className: "inline-banner banner-amber" },
+      "Balance check: stored group summary differs from this cycle's double-entry ledger (Member tab). Compare both tabs before settling.") : null,
     h("div", { className: "grid-2" },
       h("button", {
         type: "button",
@@ -295,7 +303,7 @@ function renderOverviewTab({ group, summary, simplifiedDebts, members, names, is
   );
 }
 
-function renderActivityTab({ group, cycleExpenses, cycleSettlements, names, currentMemberId, isActiveCycle }) {
+function renderActivityTab({ group, cycleExpenses, cycleSettlements, cycleAdjustments = [], names, currentMemberId, isActiveCycle }) {
   return h("div", { className: "col-lg" },
     h("button", {
       type: "button",
@@ -378,7 +386,27 @@ function renderActivityTab({ group, cycleExpenses, cycleSettlements, names, curr
             }, "Delete")
           )
         ))
-    )
+    ),
+    cycleAdjustments.length > 0 ? h("div", { className: "col" },
+      h("h2", null, `Ledger Adjustments (${cycleAdjustments.length})`),
+      cycleAdjustments.map((adj) => {
+        const deltasText = Object.entries(adj.memberDeltasPaise || {})
+          .filter(([, v]) => Math.round(Number(v) || 0) !== 0)
+          .sort(([a], [b]) => (names[a] || a).localeCompare(names[b] || b))
+          .map(([mId, v]) => `${names[mId] || mId}: ${formatInr(v, true)}`)
+          .join(" · ");
+        const badgeCls = adj.type === "EXPENSE_REVERSAL" ? "badge-deficit" : "badge-amber";
+        return h("div", { className: "card col" },
+          h("div", { className: "row-between" },
+            h("span", { className: `badge ${badgeCls}` }, String(adj.type || "ADJUSTMENT").replaceAll("_", " ")),
+            h("span", { className: "amount" }, formatInr(adj.amountPaise, true))
+          ),
+          adj.reason ? h("div", { className: "small muted" }, adj.reason) : null,
+          h("div", { className: "small muted" },
+            `From ${formatCycleLabel(adj.originalCycleId || adj.cycleId)}${deltasText ? ` · ${deltasText}` : ""}`)
+        );
+      })
+    ) : null
   );
 }
 

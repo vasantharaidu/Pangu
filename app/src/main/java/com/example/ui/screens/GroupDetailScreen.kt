@@ -33,6 +33,7 @@ import androidx.compose.material.icons.rounded.PersonAdd
 import androidx.compose.material.icons.rounded.ReceiptLong
 import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.Share
+import androidx.compose.material.icons.rounded.Sync
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -127,7 +128,8 @@ fun GroupDetailScreen(
     onDeleteGroup: () -> Unit,
     onSendMessage: (body: String) -> Unit,
     onSendSettlementReminder: () -> Unit,
-    onCreateInvite: () -> Unit
+    onCreateInvite: () -> Unit,
+    onSyncGroup: () -> Unit = {}
 ) {
     BackHandler(onBack = onBack)
 
@@ -209,6 +211,12 @@ fun GroupDetailScreen(
                     }
                 },
                 actions = {
+                    IconButton(
+                        onClick = onSyncGroup,
+                        modifier = Modifier.testTag("group_topbar_sync_button")
+                    ) {
+                        Icon(Icons.Rounded.Sync, contentDescription = "Sync balances from server")
+                    }
                     IconButton(
                         onClick = onCreateInvite,
                         modifier = Modifier.testTag("group_topbar_invite_button")
@@ -1223,6 +1231,56 @@ private fun GroupOverviewTab(
                                 modifier = Modifier.size(18.dp)
                             )
                         }
+                    }
+                }
+            }
+        }
+        if (detail.cycleAdjustments.isNotEmpty()) {
+            item {
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    text = "Ledger Adjustments (${detail.cycleAdjustments.size})",
+                    style = MaterialTheme.typography.titleMedium
+                )
+            }
+            items(detail.cycleAdjustments, key = { it.id }) { adj ->
+                val deltasText = adj.parsedMemberDeltasPaise().entries
+                    .filter { it.value != 0L }
+                    .sortedBy { (membersById[it.key]?.name ?: it.key).lowercase() }
+                    .joinToString(" • ") { (mId, delta) ->
+                        "${membersById[mId]?.name ?: mId}: ${PaiseFormatter.formatInr(delta, showPlusSign = true)}"
+                    }
+                PanguCard(modifier = Modifier.fillMaxWidth()) {
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = adj.type.replace('_', ' '),
+                                style = MaterialTheme.typography.labelLarge,
+                                color = if (adj.type == "EXPENSE_REVERSAL") PanguDeficitCoral else PanguWarningAmber,
+                                fontWeight = FontWeight.Bold
+                            )
+                            PanguAmountText(
+                                text = PaiseFormatter.formatInr(adj.amountPaise, showPlusSign = true),
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                        if (adj.reason.isNotBlank()) {
+                            Text(
+                                text = adj.reason,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Text(
+                            text = "From ${MonthlyRolloverManager.formatCycleLabel(adj.originalCycleId.ifBlank { adj.cycleId })} • $deltasText",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
                     }
                 }
             }

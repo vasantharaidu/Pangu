@@ -27,6 +27,7 @@ import com.google.firebase.firestore.FieldPath
 import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.FirebaseFirestoreException
+import com.google.firebase.firestore.Source
 import com.google.firebase.firestore.snapshots
 import com.google.firebase.functions.FirebaseFunctions
 import java.util.concurrent.ConcurrentHashMap
@@ -331,6 +332,29 @@ class PanguRepository(
                 }
                 .onCompletion { PanguDiagnosticsTracker.onListenerClosed(listenerKey) }
         )
+    }
+
+    /**
+     * Forces a fresh fetch from Cloud Firestore servers (bypassing offline disk cache)
+     * so persistent local cache and active snapshot listeners immediately match Web/other devices.
+     */
+    suspend fun syncGroupFromServer(groupId: String): Result<Unit> {
+        val groupRef = db.collection("groups").document(groupId)
+        return try {
+            requireUserId()
+            groupRef.get(Source.SERVER).await()
+            groupRef.collection("expenses").get(Source.SERVER).await()
+            groupRef.collection("settlements").get(Source.SERVER).await()
+            groupRef.collection("adjustments").get(Source.SERVER).await()
+            groupRef.collection("messages").get(Source.SERVER).await()
+            groupRef.collection("audit_logs").get(Source.SERVER).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.w("PanguRepository", "Server sync skipped/failed for group $groupId: ${e.message}")
+            Result.failure(e)
+        }
     }
 
     fun observeExpenses(groupId: String, userId: String): Flow<List<PanguExpense>> = flow {
@@ -1657,9 +1681,9 @@ class PanguRepository(
             val actorName = currentActorName()
             val cleanReason = reason.trim().ifBlank { "Removed expense entry" }.take(300)
             val auditRef = groupRef.collection("audit_logs").document()
-            val reversalAdjustmentRef = groupRef.collection("adjustments").document()
+            val reversalAdjustmentRef = groupRef.collection("adjustments").document("rev_del_$expenseId")
             val adjustmentMessageRef = groupRef.collection("messages").document()
-            val alreadyReversed = groupRef.collection("adjustments")
+            val legacyAlreadyReversed = groupRef.collection("adjustments")
                 .whereEqualTo("sourceExpenseId", expenseId)
                 .get()
                 .await()
@@ -1672,6 +1696,7 @@ class PanguRepository(
                         ?: throw IllegalStateException("Group not found")
                     val existingExpense = tx.get(expenseRef).toObject(PanguExpense::class.java)
                         ?: throw IllegalStateException("Expense not found")
+                    val reversalSnap = tx.get(reversalAdjustmentRef)
                 if (existingExpense.deleted) return@runTransaction
                 val isFromClosedCycle = existingExpense.cycleId in group.closedCycles
                 require(
@@ -1679,7 +1704,7 @@ class PanguRepository(
                         isFromClosedCycle ||
                         existingExpense.isLateEntry
                 ) { "Expense is not part of an open or settled accounting cycle." }
-                require(!(isFromClosedCycle && alreadyReversed)) {
+                require(!(reversalSnap.exists() || (isFromClosedCycle && legacyAlreadyReversed))) {
                     "This closed-month expense has already been reversed in the active cycle."
                 }
                 val needsLateAdjustment = existingExpense.isLateEntry || isFromClosedCycle
@@ -2254,11 +2279,17 @@ class PanguRepository(
             val auditRef = groupRef.collection("audit_logs").document()
             val msgRef = groupRef.collection("messages").document()
 
-            val freshExpenses = groupRef.collection("expenses").get().await()
+            val freshExpenses = runCatching {
+                groupRef.collection("expenses").get(Source.SERVER).await()
+            }.getOrElse { groupRef.collection("expenses").get().await() }
                 .toObjects(PanguExpense::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
-            val freshSettlements = groupRef.collection("settlements").get().await()
+            val freshSettlements = runCatching {
+                groupRef.collection("settlements").get(Source.SERVER).await()
+            }.getOrElse { groupRef.collection("settlements").get().await() }
                 .toObjects(PanguSettlement::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
-            val freshAdjustments = groupRef.collection("adjustments").get().await()
+            val freshAdjustments = runCatching {
+                groupRef.collection("adjustments").get(Source.SERVER).await()
+            }.getOrElse { groupRef.collection("adjustments").get().await() }
                 .toObjects(PanguLedgerAdjustment::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
 
             val ledgerExpenses = freshExpenses.map { it.toLedgerEntry() }

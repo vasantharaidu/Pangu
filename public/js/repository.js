@@ -941,23 +941,24 @@ export async function deleteExpense(groupId, expenseId, reason = "Removed expens
   const expRef = doc(db, "groups", groupId, "expenses", expenseId);
   const auditRef = doc(collection(db, "groups", groupId, "audit_logs"));
   const msgRef = doc(collection(db, "groups", groupId, "messages"));
-  const revAdjRef = doc(collection(db, "groups", groupId, "adjustments"));
+  const revAdjRef = doc(db, "groups", groupId, "adjustments", `rev_del_${expenseId}`);
   const actor = actorName(user);
 
   const adjSnap = await getDocs(
     query(collection(db, "groups", groupId, "adjustments"), where("sourceExpenseId", "==", expenseId))
   );
-  const alreadyReversed = adjSnap.docs.some((d) => d.data().type === "EXPENSE_REVERSAL");
+  const legacyAlreadyReversed = adjSnap.docs.some((d) => d.data().type === "EXPENSE_REVERSAL");
 
   await runTransaction(db, async (tx) => {
     const groupSnap = await tx.get(groupRef);
     const expSnap = await tx.get(expRef);
+    const revSnap = await tx.get(revAdjRef);
     if (!groupSnap.exists() || !expSnap.exists()) throw new Error("Expense not found.");
     const group = groupSnap.data();
     const existing = expSnap.data();
     if (existing.deleted) return;
     const isClosed = (group.closedCycles || []).includes(existing.cycleId);
-    if (isClosed && alreadyReversed) throw new Error("This closed-month expense was already reversed.");
+    if (revSnap.exists() || (isClosed && legacyAlreadyReversed)) throw new Error("This closed-month expense was already reversed.");
     const needsLateAdj = Boolean(existing.isLateEntry || isClosed);
     const postedCycleId = needsLateAdj ? group.activeCycleId : existing.cycleId;
     const originalCycleId = existing.originalCycleId || existing.cycleId;

@@ -283,6 +283,22 @@ class PanguMainViewModel(
     fun openGroup(groupId: String) {
         _selectedCycleOverride.value = null
         _selectedGroupId.value = groupId
+        viewModelScope.launch {
+            repository.syncGroupFromServer(groupId)
+        }
+    }
+
+    fun syncCurrentGroup(groupId: String) {
+        viewModelScope.launch {
+            _isBusy.value = true
+            val result = repository.syncGroupFromServer(groupId)
+            _isBusy.value = false
+            result.onSuccess {
+                emitMessage("Synced latest balances from server")
+            }.onFailure { err ->
+                emitMessage("Could not sync right now: ${err.message ?: "Offline"}")
+            }
+        }
     }
 
     fun closeGroupDetail() {
