@@ -5,49 +5,78 @@
       "rules": "firestore.rules"
     }
   ],
-  "hosting": {
-    "public": "public",
-    "ignore": [
-      "firebase.json",
-      "**/.*",
-      "**/node_modules/**"
-    ],
-    "headers": [
-      {
-        "source": "/sw.js",
-        "headers": [
-          { "key": "Cache-Control", "value": "no-cache, no-store, must-revalidate" }
-        ]
-      },
-      {
-        "source": "/manifest.webmanifest",
-        "headers": [
-          { "key": "Content-Type", "value": "application/manifest+json; charset=utf-8" },
-          { "key": "Cache-Control", "value": "no-cache" }
-        ]
-      },
-      {
-        "source": "/.well-known/assetlinks.json",
-        "headers": [
-          { "key": "Content-Type", "value": "application/json; charset=utf-8" }
-        ]
-      }
-    ],
-    "rewrites": [
-      {
-        "source": "/join",
-        "destination": "/index.html"
-      },
-      {
-        "source": "/join/**",
-        "destination": "/index.html"
-      },
-      {
-        "source": "**",
-        "destination": "/index.html"
-      }
-    ]
-  },
+  "hosting": [
+    {
+      "site": "gen-lang-client-0094084672",
+      "public": "public",
+      "ignore": [
+        "firebase.json",
+        "**/.*",
+        "**/node_modules/**"
+      ],
+      "headers": [
+        {
+          "source": "/sw.js",
+          "headers": [
+            { "key": "Cache-Control", "value": "no-cache, no-store, must-revalidate" }
+          ]
+        },
+        {
+          "source": "/manifest.webmanifest",
+          "headers": [
+            { "key": "Content-Type", "value": "application/manifest+json; charset=utf-8" },
+            { "key": "Cache-Control", "value": "no-cache" }
+          ]
+        },
+        {
+          "source": "/.well-known/assetlinks.json",
+          "headers": [
+            { "key": "Content-Type", "value": "application/json; charset=utf-8" }
+          ]
+        }
+      ],
+      "rewrites": [
+        { "source": "/join", "destination": "/index.html" },
+        { "source": "/join/**", "destination": "/index.html" },
+        { "source": "**", "destination": "/index.html" }
+      ]
+    },
+    {
+      "site": "pangu",
+      "public": "public",
+      "ignore": [
+        "firebase.json",
+        "**/.*",
+        "**/node_modules/**"
+      ],
+      "headers": [
+        {
+          "source": "/sw.js",
+          "headers": [
+            { "key": "Cache-Control", "value": "no-cache, no-store, must-revalidate" }
+          ]
+        },
+        {
+          "source": "/manifest.webmanifest",
+          "headers": [
+            { "key": "Content-Type", "value": "application/manifest+json; charset=utf-8" },
+            { "key": "Cache-Control", "value": "no-cache" }
+          ]
+        },
+        {
+          "source": "/.well-known/assetlinks.json",
+          "headers": [
+            { "key": "Content-Type", "value": "application/json; charset=utf-8" }
+          ]
+        }
+      ],
+      "rewrites": [
+        { "source": "/join", "destination": "/index.html" },
+        { "source": "/join/**", "destination": "/index.html" },
+        { "source": "**", "destination": "/index.html" }
+      ]
+    }
+  ],
   "emulators": {
     "firestore": {
       "host": "127.0.0.1",

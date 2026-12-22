@@ -498,6 +498,16 @@ function renderProfileTab() {
     h("div", { className: "card col" },
       h("h2", null, "Share Pangu App"),
       h("span", { className: "body-sm muted" }, "Share free links for iPhone & Web (PWA) and Android APK."),
+      h("a", {
+        href: PANGU_WEB_URL,
+        target: "_blank",
+        rel: "noopener noreferrer",
+        className: "kpi-box col",
+        style: { textDecoration: "none", gap: "2px" }
+      },
+        h("span", { className: "small text-primary", style: { fontWeight: "700" } }, "iPhone & Web PWA Link (Free)"),
+        h("span", { className: "small", style: { color: "var(--fg)", wordBreak: "break-all" } }, PANGU_WEB_URL)
+      ),
       h("div", { className: "grid-2" },
         h("button", {
           type: "button",
@@ -517,14 +527,24 @@ function renderProfileTab() {
           className: "btn btn-whatsapp btn-sm"
         }, "WhatsApp")
       ),
-      h("button", {
-        type: "button",
-        className: "btn btn-outline btn-sm btn-full",
-        onClick: async () => {
-          const ok = await copyToClipboard(buildAppShareMessage(PANGU_WEB_URL, PANGU_RELEASE_URL));
-          showToast(ok ? "App links copied!" : "Could not copy links.", ok ? "success" : "error");
-        }
-      }, "Copy App Links")
+      h("div", { className: "grid-2" },
+        h("button", {
+          type: "button",
+          className: "btn btn-outline btn-sm",
+          onClick: async () => {
+            const ok = await copyToClipboard(PANGU_WEB_URL);
+            showToast(ok ? "iOS / Web link copied!" : "Could not copy link.", ok ? "success" : "error");
+          }
+        }, "Copy iOS Link"),
+        h("button", {
+          type: "button",
+          className: "btn btn-outline btn-sm",
+          onClick: async () => {
+            const ok = await copyToClipboard(buildAppShareMessage(PANGU_WEB_URL, PANGU_RELEASE_URL));
+            showToast(ok ? "All app links copied!" : "Could not copy links.", ok ? "success" : "error");
+          }
+        }, "Copy All Links")
+      )
     ),
     h("div", { className: "card col" },
       h("h2", null, "App Version & Install"),

@@ -13,8 +13,8 @@ object PanguDeepLink {
 
     private val validGroupId = Regex("^[A-Za-z0-9_-]{1,128}$")
     private val validInviteToken = Regex("^[A-Za-z0-9_-]{40,50}$")
-    private val embeddedInviteLink = Regex("""(?:https://gen-lang-client-0094084672\.web\.app/join/?|pangu://join)\?[^\s]+""", RegexOption.IGNORE_CASE)
-    private const val APP_LINK_HOST = "gen-lang-client-0094084672.web.app"
+    private val embeddedInviteLink = Regex("""(?:https://(?:gen-lang-client-0094084672|pangu)\.web\.app/join/?|pangu://join)\?[^\s]+""", RegexOption.IGNORE_CASE)
+    private val APP_LINK_HOSTS = setOf("gen-lang-client-0094084672.web.app", "pangu.web.app")
 
     fun inviteFrom(rawLink: String?): GroupInvite? {
         if (rawLink.isNullOrBlank()) return null
@@ -22,7 +22,7 @@ object PanguDeepLink {
         val isCustomLink = uri.scheme.equals("pangu", ignoreCase = true) &&
             uri.host.equals("join", ignoreCase = true)
         val isHttpsAppLink = uri.scheme.equals("https", ignoreCase = true) &&
-            uri.host.equals(APP_LINK_HOST, ignoreCase = true) &&
+            APP_LINK_HOSTS.any { it.equals(uri.host, ignoreCase = true) } &&
             (uri.path == "/join" || uri.path == "/join/")
         if (!isCustomLink && !isHttpsAppLink) return null
 

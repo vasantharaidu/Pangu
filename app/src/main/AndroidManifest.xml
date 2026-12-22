@@ -67,6 +67,10 @@
                     android:scheme="https"
                     android:host="gen-lang-client-0094084672.web.app"
                     android:path="/join" />
+                <data
+                    android:scheme="https"
+                    android:host="pangu.web.app"
+                    android:path="/join" />
             </intent-filter>
         </activity>
 
