@@ -13,6 +13,7 @@ const APP_SHELL = [
   "/js/modals.js",
   "/js/views-group.js",
   "/js/tea-gang-data.js",
+  "/js/csv-importer.js",
   "/js/app.js",
   "/icons/icon-180.png",
   "/icons/icon-192.png",

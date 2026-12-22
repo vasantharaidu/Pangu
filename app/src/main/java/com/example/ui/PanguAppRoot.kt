@@ -636,6 +636,7 @@ private fun AuthenticatedPanguShell(
                         onOpenPlayStore = onOpenPlayStore,
                         teaGangImportProgress = teaGangImportProgress,
                         onImportTeaGang = { viewModel.importTeaGangTestData() },
+                        onImportCsv = { csvText, fallback -> viewModel.importCsvTemplate(csvText, fallback) },
                         onSignOut = {
                             signOutPangu(credentialManager, scope)
                         }

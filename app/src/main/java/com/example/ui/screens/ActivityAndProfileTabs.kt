@@ -250,6 +250,7 @@ fun ProfileTabScreen(
     onOpenPlayStore: () -> Unit = {},
     teaGangImportProgress: Pair<Int, Int>? = null,
     onImportTeaGang: () -> Unit = {},
+    onImportCsv: (csvText: String, fallbackName: String) -> Unit = { _, _ -> },
     onSignOut: () -> Unit
 ) {
     val context = LocalContext.current
@@ -875,9 +876,46 @@ fun ProfileTabScreen(
             }
         }
 
-        // Test & Compare: Tea Gang ExpenseCount PDF Import
+        // Test & Compare + Reusable CSV Template Import/Export
         item {
             val importInteraction = remember { MutableInteractionSource() }
+            var pendingCsvContent by remember { mutableStateOf<String?>(null) }
+            val saveCsvLauncher = rememberLauncherForActivityResult(
+                contract = ActivityResultContracts.CreateDocument("text/csv")
+            ) { uri ->
+                val content = pendingCsvContent
+                pendingCsvContent = null
+                if (uri != null && content != null) {
+                    runCatching {
+                        context.contentResolver.openOutputStream(uri)?.use { out ->
+                            out.write("\uFEFF".toByteArray(Charsets.UTF_8))
+                            out.write(content.toByteArray(Charsets.UTF_8))
+                        }
+                    }.onSuccess {
+                        Toast.makeText(context, "CSV template saved!", Toast.LENGTH_SHORT).show()
+                    }.onFailure {
+                        Toast.makeText(context, "Could not save CSV template.", Toast.LENGTH_SHORT).show()
+                    }
+                }
+            }
+            val openCsvLauncher = rememberLauncherForActivityResult(
+                contract = ActivityResultContracts.OpenDocument()
+            ) { uri ->
+                if (uri != null) {
+                    runCatching {
+                        context.contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }
+                    }.onSuccess { text ->
+                        if (!text.isNullOrBlank()) {
+                            onImportCsv(text, "Imported Group")
+                        } else {
+                            Toast.makeText(context, "Selected CSV file is empty.", Toast.LENGTH_SHORT).show()
+                        }
+                    }.onFailure {
+                        Toast.makeText(context, "Could not read CSV file.", Toast.LENGTH_SHORT).show()
+                    }
+                }
+            }
+
             PanguCard(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -893,18 +931,18 @@ fun ProfileTabScreen(
                         Spacer(Modifier.width(8.dp))
                         Column {
                             Text(
-                                text = "Test & Compare: Tea Gang (40 txns)",
+                                text = "CSV Template & Bulk Import",
                                 style = MaterialTheme.typography.titleMedium
                             )
                             Text(
-                                text = "ExpenseCount PDF · Dec 2026 · 7 members · ₹3,025.00",
+                                text = "Fill group, members (email + phone) & expenses (EQUAL or EXACT)",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
                     }
                     Text(
-                        text = "Creates a real group in your account with all 40 extracted transactions. Paid totals match the PDF exactly; splits default to Equal because the PDF omits custom per-person amounts.",
+                        text = "Download a template to edit in Excel or Google Sheets, fill real emails/phones and custom EXACT splits (e.g. Name:50.00;Name:70.00), then import it as a synced group.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -920,7 +958,44 @@ fun ProfileTabScreen(
                             color = MaterialTheme.colorScheme.primary
                         )
                     } else {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            OutlinedButton(
+                                onClick = {
+                                    pendingCsvContent = com.example.data.PanguCsvTemplateImporter.buildBlankTemplateCsv()
+                                    saveCsvLauncher.launch("pangu_import_template.csv")
+                                },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("download_blank_csv_button")
+                            ) {
+                                Text("Blank CSV")
+                            }
+                            OutlinedButton(
+                                onClick = {
+                                    pendingCsvContent = com.example.data.PanguCsvTemplateImporter.buildTeaGangTemplateCsv()
+                                    saveCsvLauncher.launch("tea_gang_template.csv")
+                                },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("download_tea_gang_csv_button")
+                            ) {
+                                Text("Tea Gang CSV")
+                            }
+                        }
                         Button(
+                            onClick = {
+                                openCsvLauncher.launch(arrayOf("text/csv", "text/comma-separated-values", "application/csv", "text/plain"))
+                            },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("import_csv_template_button")
+                        ) {
+                            Text("Import Filled CSV")
+                        }
+                        OutlinedButton(
                             onClick = onImportTeaGang,
                             interactionSource = importInteraction,
                             modifier = Modifier
@@ -930,7 +1005,7 @@ fun ProfileTabScreen(
                         ) {
                             Icon(Icons.Rounded.Dataset, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(Modifier.width(8.dp))
-                            Text("Load Tea Gang Test Data")
+                            Text("Quick Load Tea Gang (40 txns)")
                         }
                     }
                 }

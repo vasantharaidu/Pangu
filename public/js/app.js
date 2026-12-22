@@ -37,6 +37,13 @@ import {
 import { openCreateGroupModal, openJoinGroupModal } from "./modals.js";
 import { renderGroupDetailScreen } from "./views-group.js";
 import { importTeaGangTestData } from "./tea-gang-data.js";
+import {
+  buildBlankTemplateCsv,
+  buildTeaGangTemplateCsv,
+  triggerCsvDownload,
+  parseAndValidateCsv,
+  importParsedCsvToFirestore
+} from "./csv-importer.js";
 
 const appRoot = document.getElementById("app");
 
@@ -635,9 +642,9 @@ function renderProfileTab() {
       )
     ),
     h("div", { className: "card col" },
-      h("h2", null, "Test & Compare: Tea Gang (40 txns)"),
-      h("span", { className: "small muted" }, "ExpenseCount PDF · Dec 2026 · 7 members · ₹3,025.00"),
-      h("span", { className: "body-sm muted" }, "Creates a real group in your account with all 40 extracted transactions. Paid totals match the PDF exactly; splits default to Equal because the PDF omits custom per-person amounts."),
+      h("h2", null, "CSV Template & Bulk Import"),
+      h("span", { className: "small muted" }, "Fill group, members (email + phone) & expenses (EQUAL or EXACT)"),
+      h("span", { className: "body-sm muted" }, "Download a template to edit in Excel or Google Sheets, fill real emails/phones and custom EXACT splits (e.g. Name:50.00;Name:70.00), then upload it as a synced group."),
       state.teaGangImportProgress
         ? h("div", { className: "col", style: { gap: "6px" } },
             h("div", { className: "bar-track" },
@@ -650,31 +657,85 @@ function renderProfileTab() {
               `Importing ${state.teaGangImportProgress.done} / ${state.teaGangImportProgress.total} transactions…`
             )
           )
-        : h("button", {
-            type: "button",
-            className: "btn btn-primary btn-full",
-            onClick: async () => {
-              if (state.teaGangImportProgress) return;
-              state.teaGangImportProgress = { done: 0, total: 40 };
-              render();
-              try {
-                const groupId = await importTeaGangTestData((done, total) => {
-                  state.teaGangImportProgress = { done, total };
-                  render();
-                });
-                state.teaGangImportProgress = null;
-                state.selectedGroupId = groupId;
-                state.detailTab = "overview";
-                state.viewingCycleId = "2026-12";
-                showToast("Imported Tea Gang (40 txns · ₹3,025.00)!", "success", 4500);
-                render();
-              } catch (err) {
-                state.teaGangImportProgress = null;
-                showToast(err?.message || "Import failed.", "error", 4500);
-                render();
+        : h("div", { className: "col", style: { gap: "8px" } },
+            h("div", { className: "grid-2" },
+              h("button", {
+                type: "button",
+                className: "btn btn-outline btn-sm",
+                onClick: () => {
+                  triggerCsvDownload("pangu_import_template.csv", buildBlankTemplateCsv());
+                  showToast("Blank CSV template downloaded!", "success");
+                }
+              }, "Blank CSV"),
+              h("button", {
+                type: "button",
+                className: "btn btn-outline btn-sm",
+                onClick: () => {
+                  triggerCsvDownload("tea_gang_template.csv", buildTeaGangTemplateCsv());
+                  showToast("Tea Gang CSV template downloaded!", "success");
+                }
+              }, "Tea Gang CSV")
+            ),
+            h("button", {
+              type: "button",
+              className: "btn btn-primary btn-full",
+              onClick: () => {
+                const input = document.createElement("input");
+                input.type = "file";
+                input.accept = ".csv,text/csv";
+                input.onchange = async () => {
+                  const file = input.files?.[0];
+                  if (!file) return;
+                  try {
+                    const text = await file.text();
+                    const parsed = parseAndValidateCsv(text, file.name.replace(/\.csv$/i, ""));
+                    state.teaGangImportProgress = { done: 0, total: parsed.expenses.length };
+                    render();
+                    const groupId = await importParsedCsvToFirestore(parsed, (done, total) => {
+                      state.teaGangImportProgress = { done, total };
+                      render();
+                    });
+                    state.teaGangImportProgress = null;
+                    state.selectedGroupId = groupId;
+                    state.detailTab = "overview";
+                    state.viewingCycleId = parsed.cycleId;
+                    showToast(`Imported '${parsed.groupName}' (${parsed.expenses.length} txns · ₹${(parsed.totalPaise / 100).toFixed(2)})!`, "success", 4500);
+                    render();
+                  } catch (err) {
+                    state.teaGangImportProgress = null;
+                    showToast(err?.message || "CSV import failed.", "error", 5500);
+                    render();
+                  }
+                };
+                input.click();
               }
-            }
-          }, "Load Tea Gang Test Data")
+            }, "Import Filled CSV"),
+            h("button", {
+              type: "button",
+              className: "btn btn-tonal btn-full",
+              onClick: async () => {
+                if (state.teaGangImportProgress) return;
+                state.teaGangImportProgress = { done: 0, total: 40 };
+                render();
+                try {
+                  const groupId = await importTeaGangTestData((done, total) => {
+                    state.teaGangImportProgress = { done, total };
+                    render();
+                  });
+                  state.teaGangImportProgress = null;
+                  state.selectedGroupId = groupId;
+                  state.detailTab = "overview";
+                  state.viewingCycleId = "2026-12";
+                  showToast("Imported Tea Gang (40 txns · ₹3,025.00)!", "success", 4500);
+                  render();
+                } catch (err) {
+                  state.teaGangImportProgress = null;
+                  showToast(err?.message || "Import failed.", "error", 4500);
+                  render();
+                }
+              }
+            }, "Quick Load Tea Gang (40 txns)")
+          )
     ),
     h("button", {
       type: "button",

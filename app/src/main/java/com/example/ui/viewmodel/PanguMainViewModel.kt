@@ -611,6 +611,28 @@ class PanguMainViewModel(
         }
     }
 
+    fun importCsvTemplate(csvText: String, fallbackGroupName: String = "Imported Group") {
+        if (_teaGangImportProgress.value != null) return
+        val parsedResult = com.example.data.PanguCsvTemplateImporter.parseAndValidate(csvText, fallbackGroupName)
+        val parsed = parsedResult.getOrElse { err ->
+            emitMessage(err.message ?: "Invalid CSV template")
+            return
+        }
+        viewModelScope.launch {
+            _teaGangImportProgress.value = 0 to parsed.expenses.size
+            val result = com.example.data.PanguCsvTemplateImporter.importIntoFirestore(repository, parsed) { done, total ->
+                _teaGangImportProgress.value = done to total
+            }
+            _teaGangImportProgress.value = null
+            result.onSuccess { groupId ->
+                emitMessage("Imported '${parsed.groupName}' (${parsed.expenses.size} txns · ₹${"%.2f".format(java.util.Locale.US, parsed.totalPaise / 100.0)})")
+                openGroup(groupId)
+            }.onFailure { err ->
+                emitMessage(err.message ?: "Failed to import CSV template")
+            }
+        }
+    }
+
     fun updateTheme(theme: PanguColorTheme) {
         viewModelScope.launch {
             preferencesRepository.setTheme(theme)
