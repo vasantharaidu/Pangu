@@ -554,10 +554,12 @@ private fun AuthenticatedPanguShell(
                     .fillMaxSize()
                     .padding(innerPadding)
             ) {
+                val resolvedDisplayName = userProfile?.displayName?.ifBlank { userDisplayName } ?: userDisplayName
+                val openProfileTab = { activeTabIndex = 3 }
                 when (activeTabIndex) {
                     0 -> HomeTabScreen(
                         currentUserId = currentUserId,
-                        userDisplayName = userProfile?.displayName?.ifBlank { userDisplayName } ?: userDisplayName,
+                        userDisplayName = resolvedDisplayName,
                         groupsState = groupsState,
                         pendingSettlementsState = pendingSettlementsState,
                         onOpenGroup = { viewModel.openGroup(it) },
@@ -565,17 +567,22 @@ private fun AuthenticatedPanguShell(
                         onJoinGroupClick = { showJoinGroupDialog = true },
                         onConfirmPendingSettlement = { gId, sId ->
                             viewModel.confirmSettlement(gId, sId)
-                        }
+                        },
+                        onOpenProfile = openProfileTab
                     )
                     1 -> GroupsTabScreen(
                         currentUserId = currentUserId,
                         groupsState = groupsState,
                         onOpenGroup = { viewModel.openGroup(it) },
                         onCreateGroupClick = { showCreateGroupDialog = true },
-                        onJoinGroupClick = { showJoinGroupDialog = true }
+                        onJoinGroupClick = { showJoinGroupDialog = true },
+                        userDisplayName = resolvedDisplayName,
+                        onOpenProfile = openProfileTab
                     )
                     2 -> ActivityTabScreen(
-                        auditLogsState = allAuditLogsState
+                        auditLogsState = allAuditLogsState,
+                        userDisplayName = resolvedDisplayName,
+                        onOpenProfile = openProfileTab
                     )
                     3 -> ProfileTabScreen(
                         userProfile = userProfile,

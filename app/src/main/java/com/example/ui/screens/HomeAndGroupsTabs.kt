@@ -32,6 +32,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -52,7 +53,10 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.data.model.PanguGroup
@@ -82,7 +86,8 @@ fun HomeTabScreen(
     onOpenGroup: (String) -> Unit,
     onCreateGroupClick: () -> Unit,
     onJoinGroupClick: () -> Unit = {},
-    onConfirmPendingSettlement: (groupId: String, settlementId: String) -> Unit
+    onConfirmPendingSettlement: (groupId: String, settlementId: String) -> Unit,
+    onOpenProfile: () -> Unit = {}
 ) {
     val layout = LocalPanguLayout.current
     val theme = LocalPanguTheme.current
@@ -114,7 +119,10 @@ fun HomeTabScreen(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.weight(1f)
+                ) {
                     Image(
                         painter = painterResource(id = R.drawable.img_pangu_tamil_logo_1797183135101),
                         contentDescription = "Pangu Tamil logo",
@@ -133,31 +141,40 @@ fun HomeTabScreen(
                         Text(
                             text = "Vanakkam, $userDisplayName",
                             style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
                 }
-                if (isGlass) {
-                    LiquidGlassPill {
-                        Text(
-                            text = MonthlyRolloverManager.formatCycleLabel(currentCycle),
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.primary,
-                            fontWeight = FontWeight.SemiBold
-                        )
-                    }
-                } else {
-                    Surface(
-                        shape = RoundedCornerShape(50),
-                        color = MaterialTheme.colorScheme.primaryContainer
-                    ) {
-                        Text(
-                            text = MonthlyRolloverManager.formatCycleLabel(currentCycle),
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onPrimaryContainer,
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
-                        )
-                    }
+                Spacer(Modifier.width(8.dp))
+                ProfileCornerButton(
+                    displayName = userDisplayName,
+                    onClick = onOpenProfile,
+                    modifier = Modifier.testTag("home_profile_corner_button")
+                )
+            }
+            Spacer(Modifier.height(8.dp))
+            if (isGlass) {
+                LiquidGlassPill {
+                    Text(
+                        text = MonthlyRolloverManager.formatCycleLabel(currentCycle),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.primary,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
+            } else {
+                Surface(
+                    shape = RoundedCornerShape(50),
+                    color = MaterialTheme.colorScheme.primaryContainer
+                ) {
+                    Text(
+                        text = MonthlyRolloverManager.formatCycleLabel(currentCycle),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onPrimaryContainer,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                    )
                 }
             }
         }
@@ -438,7 +455,9 @@ fun GroupsTabScreen(
     groupsState: UiState<List<PanguGroup>>,
     onOpenGroup: (String) -> Unit,
     onCreateGroupClick: () -> Unit,
-    onJoinGroupClick: () -> Unit = {}
+    onJoinGroupClick: () -> Unit = {},
+    userDisplayName: String = "Member",
+    onOpenProfile: () -> Unit = {}
 ) {
     val layout = LocalPanguLayout.current
     var searchQuery by remember { mutableStateOf("") }
@@ -463,18 +482,30 @@ fun GroupsTabScreen(
                     modifier = Modifier.fillMaxWidth(),
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    Column {
-                        Text(
-                            text = "Your groups",
-                            style = MaterialTheme.typography.headlineSmall,
-                            color = MaterialTheme.colorScheme.onBackground,
-                            fontWeight = FontWeight.Bold
-                        )
-                        Spacer(Modifier.height(3.dp))
-                        Text(
-                            text = "${allGroups.size} collaborative INR ledgers",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Your groups",
+                                style = MaterialTheme.typography.headlineSmall,
+                                color = MaterialTheme.colorScheme.onBackground,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Spacer(Modifier.height(3.dp))
+                            Text(
+                                text = "${allGroups.size} collaborative INR ledgers",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Spacer(Modifier.width(8.dp))
+                        ProfileCornerButton(
+                            displayName = userDisplayName,
+                            onClick = onOpenProfile,
+                            modifier = Modifier.testTag("groups_profile_corner_button")
                         )
                     }
                     Row(
@@ -724,6 +755,43 @@ private fun EmptyGroupsCard(
                     Spacer(Modifier.width(6.dp))
                     Text("Create Group")
                 }
+            }
+        }
+    }
+}
+
+@Composable
+internal fun ProfileCornerButton(
+    displayName: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val initials = remember(displayName) {
+        displayName.trim()
+            .split(Regex("\\s+"))
+            .filter { it.isNotBlank() }
+            .take(2)
+            .mapNotNull { it.firstOrNull()?.uppercaseChar()?.toString() }
+            .joinToString("")
+            .ifBlank { "P" }
+    }
+    IconButton(
+        onClick = onClick,
+        modifier = modifier.semantics { contentDescription = "Open Profile" }
+    ) {
+        Surface(
+            modifier = Modifier.size(38.dp),
+            shape = CircleShape,
+            color = MaterialTheme.colorScheme.primaryContainer,
+            border = BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary)
+        ) {
+            Box(contentAlignment = Alignment.Center) {
+                Text(
+                    text = initials,
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.onPrimaryContainer,
+                    fontWeight = FontWeight.Bold
+                )
             }
         }
     }

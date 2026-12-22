@@ -89,7 +89,9 @@ import com.example.worker.OverdueReminderWorker
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun ActivityTabScreen(
-    auditLogsState: UiState<List<Pair<PanguGroup, ActivityAuditLog>>>
+    auditLogsState: UiState<List<Pair<PanguGroup, ActivityAuditLog>>>,
+    userDisplayName: String = "Member",
+    onOpenProfile: () -> Unit = {}
 ) {
     val layout = LocalPanguLayout.current
     var activeFilter by remember { mutableStateOf("ALL") }
@@ -122,16 +124,28 @@ fun ActivityTabScreen(
         verticalArrangement = Arrangement.spacedBy(layout.itemSpacing)
     ) {
         item {
-            Column {
-                Text(
-                    text = "Audit Activity",
-                    style = MaterialTheme.typography.headlineLarge,
-                    color = MaterialTheme.colorScheme.onBackground
-                )
-                Text(
-                    text = "Immutable ledger trail — tap any card for Before → After diff",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Audit Activity",
+                        style = MaterialTheme.typography.headlineLarge,
+                        color = MaterialTheme.colorScheme.onBackground
+                    )
+                    Text(
+                        text = "Immutable ledger trail — tap any card for Before → After diff",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                Spacer(Modifier.width(8.dp))
+                ProfileCornerButton(
+                    displayName = userDisplayName,
+                    onClick = onOpenProfile,
+                    modifier = Modifier.testTag("activity_profile_corner_button")
                 )
             }
         }

@@ -466,6 +466,36 @@ h3, .h3 { margin: 0; font-size: 15px; font-weight: 700; }
   font-size: 14px;
   flex-shrink: 0;
 }
+.profile-corner-btn {
+  min-width: 48px;
+  min-height: 48px;
+  padding: 4px;
+  border: none;
+  background: transparent;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 50%;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: transform 0.14s ease, opacity 0.14s ease;
+}
+.profile-corner-btn:active { transform: scale(0.94); opacity: 0.85; }
+.profile-corner-avatar {
+  width: 38px;
+  height: 38px;
+  border-radius: 50%;
+  background: var(--primary-soft);
+  color: var(--primary-soft-fg);
+  border: 1.5px solid var(--primary);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-weight: 800;
+  font-size: 13px;
+  letter-spacing: 0.02em;
+  box-shadow: var(--shadow);
+}
 
 /* Chat bubbles */
 .chat-bubble {

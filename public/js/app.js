@@ -270,16 +270,35 @@ function renderGroupCard(group) {
   );
 }
 
+function renderProfileCornerButton() {
+  const displayName = state.profile?.displayName || state.user?.displayName || "Pangu";
+  return h("button", {
+    type: "button",
+    className: "profile-corner-btn",
+    "aria-label": "Open Profile",
+    title: displayName,
+    onClick: () => {
+      state.activeTab = "profile";
+      state.selectedGroupId = null;
+      window.history.replaceState({}, "", "/#profile");
+      render();
+    }
+  }, h("span", { className: "profile-corner-avatar" }, initials(displayName)));
+}
+
 function renderHomeTab() {
   const { owed, owe, net, pendingItems } = computeUserNetBalance();
   return h("div", { className: "col-lg" },
     renderInstallBanner(),
     h("div", { className: "row-between" },
-      h("div", { className: "col", style: { gap: "2px" } },
+      h("div", { className: "col", style: { gap: "2px", minWidth: "0", flex: "1" } },
         h("span", { className: "small muted" }, "Welcome back"),
-        h("h1", null, state.profile?.displayName || state.user.displayName || "Pangu Member")
+        h("h1", { style: { overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" } }, state.profile?.displayName || state.user.displayName || "Pangu Member")
       ),
-      h("span", { className: "badge" }, `v${PANGU_WEB_VERSION}`)
+      h("div", { className: "row", style: { gap: "6px" } },
+        h("span", { className: "badge" }, `v${PANGU_WEB_VERSION}`),
+        renderProfileCornerButton()
+      )
     ),
     h("div", { className: "card card-primary col" },
       h("span", { className: "small", style: { opacity: "0.9", fontWeight: "700" } }, "NET BALANCE ACROSS GROUPS"),
@@ -345,7 +364,8 @@ function renderGroupsTab() {
       h("h1", null, "Groups"),
       h("div", { className: "row", style: { gap: "6px" } },
         h("button", { type: "button", className: "btn btn-tonal btn-sm", onClick: () => openJoinGroupModal({ onJoined: (id) => { state.selectedGroupId = id; render(); } }) }, "Join"),
-        h("button", { type: "button", className: "btn btn-primary btn-sm", onClick: () => openCreateGroupModal({ userProfile: state.profile, onCreated: (id) => { state.selectedGroupId = id; render(); } }) }, "+ Create")
+        h("button", { type: "button", className: "btn btn-primary btn-sm", onClick: () => openCreateGroupModal({ userProfile: state.profile, onCreated: (id) => { state.selectedGroupId = id; render(); } }) }, "+ Create"),
+        renderProfileCornerButton()
       )
     ),
     search,
@@ -368,9 +388,12 @@ function renderActivityTab() {
   });
 
   return h("div", { className: "col-lg" },
-    h("div", { className: "col", style: { gap: "2px" } },
-      h("h1", null, "Audit Activity"),
-      h("span", { className: "small muted" }, "Immutable Before → After ledger trail across all groups")
+    h("div", { className: "row-between" },
+      h("div", { className: "col", style: { gap: "2px", minWidth: "0", flex: "1" } },
+        h("h1", null, "Audit Activity"),
+        h("span", { className: "small muted" }, "Immutable Before → After ledger trail across all groups")
+      ),
+      renderProfileCornerButton()
     ),
     h("div", { className: "scroll-x" },
       [
