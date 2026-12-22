@@ -254,28 +254,29 @@ class PanguRepository(
                     // Linking is a separate, best-effort operation: never let a denied
                     // roster claim prevent Home, Groups, or Activity from loading.
                     val currentUser = auth.currentUser
-                    val verifiedEmail = currentUser?.takeIf { it.isEmailVerified }
-                        ?.let(::resolveAuthEmail)
+                    val authEmail = currentUser?.let(::resolveAuthEmail)
                         ?.let(::normalizeMemberEmail)
                         .orEmpty()
-                    if (verifiedEmail.isNotBlank()) {
+                    val isVerified = currentUser?.isEmailVerified == true
+                    if (authEmail.isNotBlank()) {
                         groups.forEach { group ->
                             val members = group.parsedMembers()
-                            val hasMatchingManualMember = members.any { member ->
+                            val hasMatchingManualMember = isVerified && members.any { member ->
                                 member.active && member.uid.isBlank() &&
-                                    normalizeMemberEmail(member.email) == verifiedEmail
+                                    normalizeMemberEmail(member.email) == authEmail
                             }
                             val ownMemberMissingEmail = members.any { member ->
-                                member.active && member.uid == uid && member.email.isBlank()
+                                member.active && member.uid == uid &&
+                                    isMissingOrPlaceholderEmail(member.email)
                             }
                             if (hasMatchingManualMember || ownMemberMissingEmail) {
-                                val key = "${group.id}:$uid:$verifiedEmail"
+                                val key = "${group.id}:$uid:$authEmail:$isVerified"
                                 if (attemptedBackfills.add(key)) {
                                     runCatching {
-                                        backfillAndLinkVerifiedMember(group.id, uid, verifiedEmail)
+                                        backfillAndLinkVerifiedMember(group.id, uid, authEmail)
                                     }.onFailure { error ->
                                         attemptedBackfills.remove(key)
-                                        Log.w("PanguRepository", "Verified member link deferred for group ${group.id}: ${error.message}")
+                                        Log.w("PanguRepository", "Member email backfill deferred for group ${group.id}: ${error.message}")
                                     }
                                 }
                             }
@@ -595,6 +596,11 @@ class PanguRepository(
 
     private fun normalizeMemberEmail(value: String): String = value.trim().lowercase()
 
+    private fun isMissingOrPlaceholderEmail(value: String): Boolean {
+        val clean = normalizeMemberEmail(value)
+        return clean.isBlank() || clean == "member@pangu.app"
+    }
+
     private fun buildMemberIdentityIndex(members: Map<String, Map<String, Any>>): Map<String, Map<String, Any>> =
         buildMap {
             members.forEach { (memberId, raw) ->
@@ -698,13 +704,14 @@ class PanguRepository(
                         ?: return@runTransaction false
                     val updatedMembers = group.members.toMutableMap()
 
-                    // Already an active member — backfill email if missing and return success.
+                    // Already an active member — backfill email if missing/placeholder and return success.
                     if (uid in group.memberUids) {
                         val ownMember = group.parsedMembers().firstOrNull { it.active && it.uid == uid }
-                        if (ownMember != null && ownMember.email.isBlank() && exactAuthEmail.isNotBlank()) {
+                        val ownEmailToWrite = authEmail.take(160)
+                        if (ownMember != null && isMissingOrPlaceholderEmail(ownMember.email) && ownEmailToWrite.isNotBlank()) {
                             val rawOwn = updatedMembers[ownMember.memberId]?.toMutableMap()
                             if (rawOwn != null) {
-                                rawOwn["email"] = exactAuthEmail
+                                rawOwn["email"] = ownEmailToWrite
                                 updatedMembers[ownMember.memberId] = rawOwn
                                 val identityIndex = buildMemberIdentityIndex(updatedMembers)
                                 tx.update(groupRef, mapOf(
@@ -731,7 +738,7 @@ class PanguRepository(
                             rawLeft["active"] = true
                             rawLeft["restoredAt"] = FieldValue.serverTimestamp()
                             rawLeft["restoredBy"] = uid
-                            if (leftMember.email.isBlank() && exactAuthEmail.isNotBlank()) {
+                            if (isMissingOrPlaceholderEmail(leftMember.email) && exactAuthEmail.isNotBlank()) {
                                 rawLeft["email"] = exactAuthEmail
                             }
                             updatedMembers[selfLeftMemberId] = rawLeft
@@ -838,11 +845,13 @@ class PanguRepository(
             val hasManualEmailCollision = group.parsedMembers().any {
                 it.active && it.uid.isBlank() && normalizeMemberEmail(it.email) == cleanEmail
             }
-            if (ownMember != null && ownMember.email.isBlank() && !hasManualEmailCollision) {
+            var ownEmailBackfilled = false
+            if (ownMember != null && isMissingOrPlaceholderEmail(ownMember.email) && !hasManualEmailCollision) {
                 val ownRaw = updatedMembers[ownMember.memberId]?.toMutableMap()
                 if (ownRaw != null) {
                     ownRaw["email"] = cleanEmail
                     updatedMembers[ownMember.memberId] = ownRaw
+                    ownEmailBackfilled = true
                 }
             }
             val target = group.parsedMembers().singleOrNull {
@@ -862,7 +871,8 @@ class PanguRepository(
             val identityIndex = buildMemberIdentityIndex(updatedMembers)
             val memberEmails = identityIndex.keys.sorted()
             val memberUids = if (linked) (group.memberUids + uid).distinct() else group.memberUids
-            if (group.memberEmails != memberEmails ||
+            if (ownEmailBackfilled ||
+                group.memberEmails != memberEmails ||
                 group.memberIdentityByEmail != identityIndex ||
                 (linked && memberUids != group.memberUids)
             ) {

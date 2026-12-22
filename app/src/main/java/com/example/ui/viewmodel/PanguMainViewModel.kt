@@ -40,6 +40,7 @@ import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.tasks.await
 
 sealed interface UiState<out T> {
     data object Loading : UiState<Nothing>
@@ -236,12 +237,14 @@ class PanguMainViewModel(
         val currentUser = Firebase.auth.currentUser
         if (currentUser != null) {
             viewModelScope.launch {
+                runCatching { currentUser.reload().await() }
+                val freshUser = Firebase.auth.currentUser ?: currentUser
                 val resolvedEmail = com.example.data.resolveUserEmail(
-                    primaryEmail = currentUser.email,
-                    providerEmails = currentUser.providerData.map { it.email }
+                    primaryEmail = freshUser.email,
+                    providerEmails = freshUser.providerData.map { it.email }
                 )
                 repository.ensureUserProfile(
-                    displayName = currentUser.displayName ?: "Pangu Member",
+                    displayName = freshUser.displayName ?: "Pangu Member",
                     email = resolvedEmail
                 )
             }

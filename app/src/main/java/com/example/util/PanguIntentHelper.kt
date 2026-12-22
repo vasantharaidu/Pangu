@@ -185,23 +185,26 @@ object PanguIntentHelper {
         ) return false
 
         val message = buildGroupInviteMessage(groupName, inviteLink)
+        val launchContext = unwrapActivity(context) ?: context
+        val needsNewTask = newTask || launchContext !is android.app.Activity
         val intent = Intent(Intent.ACTION_SEND).apply {
             type = "text/plain"
             putExtra(Intent.EXTRA_SUBJECT, "Pangu group invite - $groupName")
             putExtra(Intent.EXTRA_TEXT, message)
-            if (newTask) addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            if (needsNewTask) addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
         return try {
-            context.startActivity(Intent.createChooser(intent, "Invite with").apply {
-                if (newTask) addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            })
+            val chooser = Intent.createChooser(intent, "Invite with").apply {
+                if (needsNewTask) addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            launchContext.startActivity(chooser)
             true
         } catch (_: Exception) {
             false
         }
     }
 
-    /** Shares a group HTTPS invitation directly via WhatsApp, falling back to the share sheet. */
+    /** Shares a group HTTPS invitation directly via WhatsApp / WhatsApp Business, falling back to the share sheet. */
     fun launchGroupInviteWhatsApp(
         context: Context,
         groupName: String,
@@ -209,16 +212,38 @@ object PanguIntentHelper {
         newTask: Boolean = false
     ): Boolean {
         val message = buildGroupInviteMessage(groupName, inviteLink)
+        val launchContext = unwrapActivity(context) ?: context
+        val needsNewTask = newTask || launchContext !is android.app.Activity
+        for (pkg in listOf("com.whatsapp", "com.whatsapp.w4b")) {
+            val directIntent = Intent(Intent.ACTION_SEND).apply {
+                type = "text/plain"
+                setPackage(pkg)
+                putExtra(Intent.EXTRA_TEXT, message)
+                if (needsNewTask) addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            try {
+                launchContext.startActivity(directIntent)
+                return true
+            } catch (_: Exception) {
+                // Try next WhatsApp package or share sheet fallback.
+            }
+        }
         val encoded = URLEncoder.encode(message, StandardCharsets.UTF_8.name())
         val waIntent = Intent(Intent.ACTION_VIEW, Uri.parse("https://wa.me/?text=$encoded")).apply {
-            if (newTask) addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            if (needsNewTask) addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
-        try {
-            context.startActivity(waIntent)
-            return true
+        return try {
+            launchContext.startActivity(waIntent)
+            true
         } catch (_: Exception) {
-            return launchGroupInviteLink(context, groupName, inviteLink, newTask)
+            launchGroupInviteLink(launchContext, groupName, inviteLink, needsNewTask)
         }
+    }
+
+    private tailrec fun unwrapActivity(context: Context): android.app.Activity? = when (context) {
+        is android.app.Activity -> context
+        is android.content.ContextWrapper -> unwrapActivity(context.baseContext)
+        else -> null
     }
 
     /**
