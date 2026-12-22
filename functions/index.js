@@ -91,7 +91,7 @@ const { onCall, HttpsError } = require("firebase-functions/v2/https");
 const crypto = require("node:crypto");
 const { FieldValue, Timestamp } = require("firebase-admin/firestore");
 
-const INVITE_HOST = "https://gen-lang-client-0094084672.web.app";
+const INVITE_HOST = "https://pangu-72k.pages.dev";
 const INVITE_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 
 function requireAuthenticatedMember(request) {
