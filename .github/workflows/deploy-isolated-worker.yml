@@ -75,6 +75,7 @@ jobs:
           FIRESTORE_DATABASE_ID: ${{ secrets.PANGU_TEST_FIRESTORE_DATABASE_ID }}
         run: |
           set -euo pipefail
+          FIRESTORE_DATABASE_ID="$(printf '%s' "$FIRESTORE_DATABASE_ID" | tr -d '[:space:]')"
           if [ "$FIREBASE_PROJECT_ID" != "pangu-isolated-test" ] || [ "$FIRESTORE_DATABASE_ID" != "(default)" ]; then
             echo "::error::Refusing Firestore rules deployment: target must be pangu-isolated-test/(default)."
             exit 1
