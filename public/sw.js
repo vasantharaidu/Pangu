@@ -1,4 +1,4 @@
-const CACHE_NAME = "pangu-pwa-v1.0.35";
+const CACHE_NAME = "pangu-pwa-v1.0.36";
 const APP_SHELL = [
   "/",
   "/index.html",
@@ -12,7 +12,6 @@ const APP_SHELL = [
   "/js/charts.js",
   "/js/modals.js",
   "/js/views-group.js",
-  "/js/tea-gang-data.js",
   "/js/csv-importer.js",
   "/js/app.js",
   "/icons/icon-180.png",

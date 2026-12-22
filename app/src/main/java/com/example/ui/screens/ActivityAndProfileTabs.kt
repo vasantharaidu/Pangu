@@ -248,8 +248,7 @@ fun ProfileTabScreen(
     onStartPlayUpdate: () -> Unit = {},
     onCompletePlayUpdate: () -> Unit = {},
     onOpenPlayStore: () -> Unit = {},
-    teaGangImportProgress: Pair<Int, Int>? = null,
-    onImportTeaGang: () -> Unit = {},
+    csvImportProgress: Pair<Int, Int>? = null,
     onImportCsv: (csvText: String, fallbackName: String) -> Unit = { _, _ -> },
     onSignOut: () -> Unit
 ) {
@@ -876,9 +875,8 @@ fun ProfileTabScreen(
             }
         }
 
-        // Test & Compare + Reusable CSV Template Import/Export
+        // Reusable CSV Template Import/Export
         item {
-            val importInteraction = remember { MutableInteractionSource() }
             var pendingCsvContent by remember { mutableStateOf<String?>(null) }
             val saveCsvLauncher = rememberLauncherForActivityResult(
                 contract = ActivityResultContracts.CreateDocument("text/csv")
@@ -919,7 +917,7 @@ fun ProfileTabScreen(
             PanguCard(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .testTag("tea_gang_import_card")
+                    .testTag("csv_import_card")
             ) {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -946,8 +944,8 @@ fun ProfileTabScreen(
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
-                    if (teaGangImportProgress != null) {
-                        val (done, total) = teaGangImportProgress
+                    if (csvImportProgress != null) {
+                        val (done, total) = csvImportProgress
                         LinearProgressIndicator(
                             progress = { if (total > 0) done.toFloat() / total.toFloat() else 0f },
                             modifier = Modifier.fillMaxWidth()
@@ -973,39 +971,16 @@ fun ProfileTabScreen(
                             ) {
                                 Text("Blank CSV")
                             }
-                            OutlinedButton(
+                            Button(
                                 onClick = {
-                                    pendingCsvContent = com.example.data.PanguCsvTemplateImporter.buildTeaGangTemplateCsv()
-                                    saveCsvLauncher.launch("tea_gang_template.csv")
+                                    openCsvLauncher.launch(arrayOf("text/csv", "text/comma-separated-values", "application/csv", "text/plain"))
                                 },
                                 modifier = Modifier
                                     .weight(1f)
-                                    .testTag("download_tea_gang_csv_button")
+                                    .testTag("import_csv_template_button")
                             ) {
-                                Text("Tea Gang CSV")
+                                Text("Import CSV")
                             }
-                        }
-                        Button(
-                            onClick = {
-                                openCsvLauncher.launch(arrayOf("text/csv", "text/comma-separated-values", "application/csv", "text/plain"))
-                            },
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("import_csv_template_button")
-                        ) {
-                            Text("Import Filled CSV")
-                        }
-                        OutlinedButton(
-                            onClick = onImportTeaGang,
-                            interactionSource = importInteraction,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .panguPressScale(importInteraction)
-                                .testTag("import_tea_gang_button")
-                        ) {
-                            Icon(Icons.Rounded.Dataset, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(Modifier.width(8.dp))
-                            Text("Quick Load Tea Gang (40 txns)")
                         }
                     }
                 }

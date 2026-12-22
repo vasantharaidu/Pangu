@@ -591,39 +591,22 @@ class PanguMainViewModel(
         }
     }
 
-    private val _teaGangImportProgress = MutableStateFlow<Pair<Int, Int>?>(null)
-    val teaGangImportProgress: StateFlow<Pair<Int, Int>?> = _teaGangImportProgress.asStateFlow()
-
-    fun importTeaGangTestData() {
-        if (_teaGangImportProgress.value != null) return
-        viewModelScope.launch {
-            _teaGangImportProgress.value = 0 to com.example.data.TeaGangTestData.TRANSACTIONS.size
-            val result = com.example.data.TeaGangTestData.importIntoFirestore(repository) { done, total ->
-                _teaGangImportProgress.value = done to total
-            }
-            _teaGangImportProgress.value = null
-            result.onSuccess { groupId ->
-                emitMessage("Imported Tea Gang (40 txns · ₹3,025.00)")
-                openGroup(groupId)
-            }.onFailure { err ->
-                emitMessage(err.message ?: "Failed to import Tea Gang test data")
-            }
-        }
-    }
+    private val _csvImportProgress = MutableStateFlow<Pair<Int, Int>?>(null)
+    val csvImportProgress: StateFlow<Pair<Int, Int>?> = _csvImportProgress.asStateFlow()
 
     fun importCsvTemplate(csvText: String, fallbackGroupName: String = "Imported Group") {
-        if (_teaGangImportProgress.value != null) return
+        if (_csvImportProgress.value != null) return
         val parsedResult = com.example.data.PanguCsvTemplateImporter.parseAndValidate(csvText, fallbackGroupName)
         val parsed = parsedResult.getOrElse { err ->
             emitMessage(err.message ?: "Invalid CSV template")
             return
         }
         viewModelScope.launch {
-            _teaGangImportProgress.value = 0 to parsed.expenses.size
+            _csvImportProgress.value = 0 to parsed.expenses.size
             val result = com.example.data.PanguCsvTemplateImporter.importIntoFirestore(repository, parsed) { done, total ->
-                _teaGangImportProgress.value = done to total
+                _csvImportProgress.value = done to total
             }
-            _teaGangImportProgress.value = null
+            _csvImportProgress.value = null
             result.onSuccess { groupId ->
                 emitMessage("Imported '${parsed.groupName}' (${parsed.expenses.size} txns · ₹${"%.2f".format(java.util.Locale.US, parsed.totalPaise / 100.0)})")
                 openGroup(groupId)

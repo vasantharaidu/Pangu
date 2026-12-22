@@ -282,7 +282,7 @@ private fun AuthenticatedPanguShell(
     )
 
     val preferences by viewModel.preferences.collectAsStateWithLifecycle()
-    val teaGangImportProgress by viewModel.teaGangImportProgress.collectAsStateWithLifecycle()
+    val csvImportProgress by viewModel.csvImportProgress.collectAsStateWithLifecycle()
     val userProfile by viewModel.userProfile.collectAsStateWithLifecycle()
     val groupsState by viewModel.groupsState.collectAsStateWithLifecycle()
     val allAuditLogsState by viewModel.allAuditLogsState.collectAsStateWithLifecycle()
@@ -634,8 +634,7 @@ private fun AuthenticatedPanguShell(
                         onStartPlayUpdate = onStartPlayUpdate,
                         onCompletePlayUpdate = onCompletePlayUpdate,
                         onOpenPlayStore = onOpenPlayStore,
-                        teaGangImportProgress = teaGangImportProgress,
-                        onImportTeaGang = { viewModel.importTeaGangTestData() },
+                        csvImportProgress = csvImportProgress,
                         onImportCsv = { csvText, fallback -> viewModel.importCsvTemplate(csvText, fallback) },
                         onSignOut = {
                             signOutPangu(credentialManager, scope)

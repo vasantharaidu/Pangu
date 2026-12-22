@@ -57,26 +57,14 @@ object PanguCsvTemplateImporter {
         appendLine("EXPENSE,My Group,Snacks,Food & Dining,2026-12-07,Divya Nair,200.00,EXACT,\"Asha Kumar:50.00;Ravi Menon:70.00;Divya Nair:80.00\",Custom per-person amounts must match total")
     }
 
-    fun buildTeaGangTemplateCsv(): String = buildString {
-        appendLine(HEADER)
-        TeaGangTestData.buildMembers().forEach { m ->
-            appendLine(
-                listOf("MEMBER", "Tea Gang", m.name, m.email, m.phone, m.upiId, "", "", "", "")
-                    .joinToString(",") { csvEscape(it) }
-            )
-        }
-        TeaGangTestData.TRANSACTIONS.forEach { tx ->
-            val dateIso = "2026-12-${tx.dayOfMonth.toString().padStart(2, '0')}"
-            val amount = "%.2f".format(java.util.Locale.US, tx.amountPaise / 100.0)
-            val participantsField = if (tx.participants.size == TeaGangTestData.PARTICIPANTS.size) {
-                "ALL"
-            } else {
-                tx.participants.joinToString(";")
+    private fun equalSplitsPaise(amountPaise: Long, participantIds: List<String>): Map<String, Long> {
+        val count = participantIds.size.toLong()
+        val base = amountPaise / count
+        val remainder = (amountPaise % count).toInt()
+        return linkedMapOf<String, Long>().apply {
+            participantIds.forEachIndexed { idx, id ->
+                put(id, base + if (idx < remainder) 1L else 0L)
             }
-            appendLine(
-                listOf("EXPENSE", "Tea Gang", tx.title, "Food & Dining", dateIso, tx.paidBy, amount, "EQUAL", participantsField, "")
-                    .joinToString(",") { csvEscape(it) }
-            )
         }
     }
 
@@ -299,7 +287,7 @@ object PanguCsvTemplateImporter {
                     if (participants.isEmpty()) {
                         return Result.failure(IllegalArgumentException("Row $lineNo ($title): No participants resolved for EQUAL split."))
                     }
-                    TeaGangTestData.equalSplitsPaise(amountPaise, participants.map { it.memberId })
+                    equalSplitsPaise(amountPaise, participants.map { it.memberId })
                 }
                 "EXACT" -> {
                     val pairs = sharesRaw.split(";").map { it.trim() }.filter { it.isNotEmpty() }

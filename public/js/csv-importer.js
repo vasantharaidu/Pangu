@@ -1,5 +1,4 @@
 import { createGroup, createExpense, getGroupById, parsedMembers } from "./repository.js";
-import { TEA_GANG_PARTICIPANTS, TEA_GANG_TRANSACTIONS } from "./tea-gang-data.js";
 
 /**
  * Unified CSV template generator, RFC-4180 parser, validator, and Firestore importer.
@@ -26,29 +25,6 @@ export function buildBlankTemplateCsv() {
     'EXPENSE,My Group,Coffee,Food & Dining,2026-12-06,Ravi Menon,150.00,EQUAL,"Asha Kumar;Ravi Menon",Split between two members',
     'EXPENSE,My Group,Snacks,Food & Dining,2026-12-07,Divya Nair,200.00,EXACT,"Asha Kumar:50.00;Ravi Menon:70.00;Divya Nair:80.00",Custom per-person amounts must match total'
   ].join("\n") + "\n";
-}
-
-export function buildTeaGangTemplateCsv() {
-  const lines = [CSV_TEMPLATE_HEADER];
-  TEA_GANG_PARTICIPANTS.forEach((name, idx) => {
-    const slug = name.toLowerCase().replace(/[^a-z0-9]+/g, ".").replace(/^\.+|\.+$/g, "");
-    lines.push(
-      ["MEMBER", "Tea Gang", name, `${slug}@teagang.example`, `900000000${idx + 1}`, "", "", "", "", ""]
-        .map(csvEscape).join(",")
-    );
-  });
-  TEA_GANG_TRANSACTIONS.forEach((tx) => {
-    const dateIso = `2026-12-${String(tx.day).padStart(2, "0")}`;
-    const amount = (tx.amountPaise / 100).toFixed(2);
-    const participants = tx.participants.length === TEA_GANG_PARTICIPANTS.length
-      ? "ALL"
-      : tx.participants.join(";");
-    lines.push(
-      ["EXPENSE", "Tea Gang", tx.title, "Food & Dining", dateIso, tx.paidBy, amount, "EQUAL", participants, ""]
-        .map(csvEscape).join(",")
-    );
-  });
-  return lines.join("\n") + "\n";
 }
 
 export function triggerCsvDownload(filename, content) {
