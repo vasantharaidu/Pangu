@@ -65,7 +65,8 @@ data class GroupDetailState(
     val autoRolloverPending: Boolean,
     val hasCarryForwardDrift: Boolean = false,
     val expectedOpeningBalancesPaise: Map<String, Long> = emptyMap(),
-    val hasBalanceMismatch: Boolean = false
+    val hasBalanceMismatch: Boolean = false,
+    val orphanedLateAdjustments: List<Pair<PanguExpense, PanguLedgerAdjustment>> = emptyList()
 )
 
 class PanguMainViewModel(
@@ -199,6 +200,20 @@ class PanguMainViewModel(
                         closedCycles = group.closedCycles
                     )
 
+                    val deletedExpensesById = expenses.filter { it.deleted }.associateBy { it.id }
+                    val reversalsBySource = adjustments
+                        .filter { it.cycleId == viewingCycle && it.type == "EXPENSE_REVERSAL" && it.sourceExpenseId.isNotBlank() }
+                        .groupBy { it.sourceExpenseId }
+                    val orphanedLateAdjustments = adjustments
+                        .filter { adj ->
+                            adj.cycleId == viewingCycle &&
+                                adj.type == "LATE_EXPENSE" &&
+                                adj.sourceExpenseId.isNotBlank() &&
+                                adj.sourceExpenseId in deletedExpensesById &&
+                                reversalsBySource[adj.sourceExpenseId].isNullOrEmpty()
+                        }
+                        .mapNotNull { adj -> deletedExpensesById[adj.sourceExpenseId]?.let { it to adj } }
+
                     val state: UiState<GroupDetailState?> = UiState.Success(
                         GroupDetailState(
                             group = group,
@@ -217,7 +232,8 @@ class PanguMainViewModel(
                             autoRolloverPending = needsAutoRollover,
                             hasCarryForwardDrift = hasCarryForwardDrift,
                             expectedOpeningBalancesPaise = expectedOpening,
-                            hasBalanceMismatch = hasBalanceMismatch
+                            hasBalanceMismatch = hasBalanceMismatch,
+                            orphanedLateAdjustments = orphanedLateAdjustments
                         )
                     )
                     state
@@ -476,6 +492,16 @@ class PanguMainViewModel(
     fun deleteExpense(groupId: String, expenseId: String, reason: String) {
         runMutation("Expense removed & logged") {
             repository.deleteExpense(groupId, expenseId, reason)
+        }
+    }
+
+    fun reconcileOrphanedLateExpense(groupId: String, expenseId: String, title: String) {
+        runMutation("Reversed \"$title\" & synced balances") {
+            repository.reconcileOrphanedLateExpenseReversal(
+                groupId = groupId,
+                expenseId = expenseId,
+                reason = "Posted missing reversal for deleted late expense \"$title\""
+            )
         }
     }
 

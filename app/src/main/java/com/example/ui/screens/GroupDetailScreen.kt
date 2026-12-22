@@ -129,7 +129,8 @@ fun GroupDetailScreen(
     onSendMessage: (body: String) -> Unit,
     onSendSettlementReminder: () -> Unit,
     onCreateInvite: () -> Unit,
-    onSyncGroup: () -> Unit = {}
+    onSyncGroup: () -> Unit = {},
+    onReconcileOrphanedLateExpense: (expenseId: String, title: String) -> Unit = { _, _ -> }
 ) {
     BackHandler(onBack = onBack)
 
@@ -359,7 +360,8 @@ fun GroupDetailScreen(
                     onOpenCloseMonth = { showCloseMonthDialog = true },
                     onEditExpense = { editingExpense = it },
                     onDeleteExpense = { deletingExpense = it },
-                    onSendSettlementReminder = onSendSettlementReminder
+                    onSendSettlementReminder = onSendSettlementReminder,
+                    onReconcileOrphanedLateExpense = onReconcileOrphanedLateExpense
                 )
                 1 -> GroupActivityTab(detail = detail)
                 2 -> GroupMembersTab(
@@ -782,7 +784,8 @@ private fun GroupOverviewTab(
     onOpenCloseMonth: () -> Unit,
     onEditExpense: (PanguExpense) -> Unit,
     onDeleteExpense: (PanguExpense) -> Unit,
-    onSendSettlementReminder: () -> Unit
+    onSendSettlementReminder: () -> Unit,
+    onReconcileOrphanedLateExpense: (expenseId: String, title: String) -> Unit
 ) {
     val layout = LocalPanguLayout.current
     val context = LocalContext.current
@@ -800,6 +803,37 @@ private fun GroupOverviewTab(
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(layout.itemSpacing)
     ) {
+        if (detail.orphanedLateAdjustments.isNotEmpty() && isViewingActiveCycle) {
+            items(detail.orphanedLateAdjustments, key = { (_, adj) -> "orphan_${adj.id}" }) { (expense, adj) ->
+                PanguCard(
+                    containerColor = PanguWarningAmber.copy(alpha = 0.14f),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(
+                            text = "Unreversed deleted late expense: ${expense.title} (${PaiseFormatter.formatInr(kotlin.math.abs(adj.amountPaise))})",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = PanguWarningAmber
+                        )
+                        Text(
+                            text = "This late entry was deleted earlier without reversing its carry-forward adjustment, so it is still included in Simplified Settlements. Tap below to reverse it once and resync balances.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Button(
+                            onClick = { onReconcileOrphanedLateExpense(expense.id, expense.title) },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("reconcile_orphaned_late_expense_button")
+                        ) {
+                            Text("Reverse Adjustment & Fix Balances")
+                        }
+                    }
+                }
+            }
+        }
+
         if (outstandingDebts.isNotEmpty()) {
             item {
                 OutlinedButton(

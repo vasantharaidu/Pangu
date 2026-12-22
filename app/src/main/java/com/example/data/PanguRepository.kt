@@ -1451,31 +1451,35 @@ class PanguRepository(
             val replacementAdjustmentRef = groupRef.collection("adjustments").document()
             val adjustmentMessageRef = groupRef.collection("messages").document()
             val expenseMessageRef = groupRef.collection("messages").document()
-            val existingReversal = groupRef.collection("adjustments")
+            val existingExpenseAdjustments = groupRef.collection("adjustments")
                 .whereEqualTo("sourceExpenseId", expenseId)
                 .get()
                 .await()
                 .toObjects(PanguLedgerAdjustment::class.java)
-                .any { it.type == "EXPENSE_REVERSAL" }
+            val existingReversal = existingExpenseAdjustments.any { it.type == "EXPENSE_REVERSAL" }
+            val hasLateExpenseAdjustment = existingExpenseAdjustments.any { it.type == "LATE_EXPENSE" }
 
             trackWrite("TX_CORRECT_EXPENSE", expenseRef.path, cleanTitle) {
                 db.runTransaction { tx ->
                     val group = tx.get(groupRef).toObject(PanguGroup::class.java)
                         ?: throw IllegalStateException("Group not found")
-                    val existingExpense = tx.get(expenseRef).toObject(PanguExpense::class.java)
+                    val expenseSnap = tx.get(expenseRef)
+                    val existingExpense = expenseSnap.toObject(PanguExpense::class.java)
                         ?: throw IllegalStateException("Expense not found")
                 require(!existingExpense.deleted) { "Cannot correct a deleted expense." }
                 val isFromClosedCycle = existingExpense.cycleId in group.closedCycles
+                val originalCycleId = existingExpense.originalCycleId.ifBlank { existingExpense.cycleId }
+                val rawIsLateEntry = expenseSnap.getBoolean("isLateEntry") == true || existingExpense.isLateEntry
+                val isCrossCycleLate = originalCycleId.isNotBlank() && originalCycleId != existingExpense.cycleId
+                val needsLateAdjustment = rawIsLateEntry || isFromClosedCycle || isCrossCycleLate || hasLateExpenseAdjustment
                 require(
                     existingExpense.cycleId == group.activeCycleId ||
                         isFromClosedCycle ||
-                        existingExpense.isLateEntry
+                        needsLateAdjustment
                 ) { "Expense is not part of an open or settled accounting cycle." }
                 require(!(isFromClosedCycle && existingReversal)) {
                     "This closed-month expense already has a reversal adjustment in the active cycle. Edit the replacement late-entry expense instead."
                 }
-                val needsLateAdjustment = existingExpense.isLateEntry || isFromClosedCycle
-                val originalCycleId = existingExpense.originalCycleId.ifBlank { existingExpense.cycleId }
                 val postedCycleId = if (needsLateAdjustment) group.activeCycleId else existingExpense.cycleId
                 val expenseDateMillis = existingExpense.expenseDateMillis
                     ?: existingExpense.createdAt?.toDate()?.time
@@ -1683,32 +1687,36 @@ class PanguRepository(
             val auditRef = groupRef.collection("audit_logs").document()
             val reversalAdjustmentRef = groupRef.collection("adjustments").document("rev_del_$expenseId")
             val adjustmentMessageRef = groupRef.collection("messages").document()
-            val legacyAlreadyReversed = groupRef.collection("adjustments")
+            val existingExpenseAdjustments = groupRef.collection("adjustments")
                 .whereEqualTo("sourceExpenseId", expenseId)
                 .get()
                 .await()
                 .toObjects(PanguLedgerAdjustment::class.java)
-                .any { it.type == "EXPENSE_REVERSAL" }
+            val legacyAlreadyReversed = existingExpenseAdjustments.any { it.type == "EXPENSE_REVERSAL" }
+            val hasLateExpenseAdjustment = existingExpenseAdjustments.any { it.type == "LATE_EXPENSE" }
 
             trackWrite("TX_DELETE_EXPENSE", expenseRef.path, cleanReason) {
                 db.runTransaction { tx ->
                     val group = tx.get(groupRef).toObject(PanguGroup::class.java)
                         ?: throw IllegalStateException("Group not found")
-                    val existingExpense = tx.get(expenseRef).toObject(PanguExpense::class.java)
+                    val expenseSnap = tx.get(expenseRef)
+                    val existingExpense = expenseSnap.toObject(PanguExpense::class.java)
                         ?: throw IllegalStateException("Expense not found")
                     val reversalSnap = tx.get(reversalAdjustmentRef)
                 if (existingExpense.deleted) return@runTransaction
                 val isFromClosedCycle = existingExpense.cycleId in group.closedCycles
+                val originalCycleId = existingExpense.originalCycleId.ifBlank { existingExpense.cycleId }
+                val rawIsLateEntry = expenseSnap.getBoolean("isLateEntry") == true || existingExpense.isLateEntry
+                val isCrossCycleLate = originalCycleId.isNotBlank() && originalCycleId != existingExpense.cycleId
+                val needsLateAdjustment = rawIsLateEntry || isFromClosedCycle || isCrossCycleLate || hasLateExpenseAdjustment
                 require(
                     existingExpense.cycleId == group.activeCycleId ||
                         isFromClosedCycle ||
-                        existingExpense.isLateEntry
+                        needsLateAdjustment
                 ) { "Expense is not part of an open or settled accounting cycle." }
                 require(!(reversalSnap.exists() || (isFromClosedCycle && legacyAlreadyReversed))) {
                     "This closed-month expense has already been reversed in the active cycle."
                 }
-                val needsLateAdjustment = existingExpense.isLateEntry || isFromClosedCycle
-                val originalCycleId = existingExpense.originalCycleId.ifBlank { existingExpense.cycleId }
                 val postedCycleId = if (needsLateAdjustment) group.activeCycleId else existingExpense.cycleId
 
                 val memberNames = group.memberNamesMap()
@@ -1821,6 +1829,142 @@ class PanguRepository(
                         memberUids = group.memberUids
                     )
                 )
+                }.await()
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, expenseRef.path)
+            Result.failure(e)
+        }
+    }
+
+    /**
+     * Repairs a previously deleted late-entry expense whose LATE_EXPENSE adjustment was never reversed
+     * (due to the legacy isLateEntry deserialization bug). Posts an idempotent EXPENSE_REVERSAL and
+     * resyncs `memberBalancesPaise` to the exact recomputed active-cycle closing balance.
+     */
+    suspend fun reconcileOrphanedLateExpenseReversal(
+        groupId: String,
+        expenseId: String,
+        reason: String = "Reconcile missing reversal for deleted late expense"
+    ): Result<Unit> {
+        val groupRef = db.collection("groups").document(groupId)
+        val expenseRef = groupRef.collection("expenses").document(expenseId)
+        return try {
+            val uid = requireUserId()
+            val actorName = currentActorName()
+            val cleanReason = reason.trim().ifBlank { "Reconcile missing reversal for deleted late expense" }.take(300)
+            val reversalAdjustmentRef = groupRef.collection("adjustments").document("rev_del_$expenseId")
+            val auditRef = groupRef.collection("audit_logs").document()
+            val msgRef = groupRef.collection("messages").document()
+
+            val freshExpenses = runCatching {
+                groupRef.collection("expenses").get(Source.SERVER).await()
+            }.getOrElse { groupRef.collection("expenses").get().await() }
+                .toObjects(PanguExpense::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+            val freshSettlements = runCatching {
+                groupRef.collection("settlements").get(Source.SERVER).await()
+            }.getOrElse { groupRef.collection("settlements").get().await() }
+                .toObjects(PanguSettlement::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+            val freshAdjustments = runCatching {
+                groupRef.collection("adjustments").get(Source.SERVER).await()
+            }.getOrElse { groupRef.collection("adjustments").get().await() }
+                .toObjects(PanguLedgerAdjustment::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+
+            val lateAdjustments = freshAdjustments.filter {
+                it.sourceExpenseId == expenseId && it.type == "LATE_EXPENSE"
+            }
+            val alreadyReversed = freshAdjustments.any {
+                it.sourceExpenseId == expenseId && it.type == "EXPENSE_REVERSAL"
+            }
+            require(lateAdjustments.isNotEmpty()) { "No late-expense adjustment found for this expense." }
+            if (alreadyReversed) return Result.success(Unit)
+            val lateAdj = lateAdjustments.first()
+            val reversedDeltas = lateAdj.parsedMemberDeltasPaise().mapValues { -it.value }
+            check(reversedDeltas.values.sum() == 0L) { "Reversal adjustment violates zero-sum invariant." }
+
+            trackWrite("TX_RECONCILE_LATE_REVERSAL", reversalAdjustmentRef.path, cleanReason) {
+                db.runTransaction { tx ->
+                    val group = tx.get(groupRef).toObject(PanguGroup::class.java)
+                        ?: throw IllegalStateException("Group not found")
+                    val expense = tx.get(expenseRef).toObject(PanguExpense::class.java)
+                        ?: throw IllegalStateException("Expense not found")
+                    val reversalSnap = tx.get(reversalAdjustmentRef)
+                    require(expense.deleted) { "Only deleted late-entry expenses can be reconciled here." }
+                    if (reversalSnap.exists()) return@runTransaction
+
+                    val idempotencyKey = "late-expense-reconcile-delete:$expenseId"
+                    val syntheticReversal = com.example.domain.accounting.LedgerAdjustmentEntry(
+                        id = reversalAdjustmentRef.id,
+                        cycleId = lateAdj.cycleId,
+                        originalCycleId = lateAdj.originalCycleId,
+                        type = "EXPENSE_REVERSAL",
+                        memberDeltasPaise = reversedDeltas,
+                        idempotencyKey = idempotencyKey
+                    )
+                    val activeSummary = MonthlyRolloverManager.computeCycleSummary(
+                        cycleId = group.activeCycleId,
+                        memberIds = group.members.keys,
+                        openingBalancesPaise = group.parsedOpeningBalances(group.activeCycleId),
+                        expenses = freshExpenses.map { it.toLedgerEntry() },
+                        settlements = freshSettlements.map { it.toLedgerEntry() },
+                        adjustments = freshAdjustments.map { it.toLedgerEntry() } + syntheticReversal
+                    )
+                    tx.set(reversalAdjustmentRef, mapOf(
+                        "groupId" to groupId,
+                        "cycleId" to lateAdj.cycleId,
+                        "originalCycleId" to lateAdj.originalCycleId,
+                        "type" to "EXPENSE_REVERSAL",
+                        "sourceExpenseId" to expenseId,
+                        "amountPaise" to -kotlin.math.abs(lateAdj.amountPaise),
+                        "memberDeltasPaise" to reversedDeltas,
+                        "idempotencyKey" to idempotencyKey,
+                        "reason" to "Reverse previously deleted late expense \"${expense.title}\" from ${MonthlyRolloverManager.formatCycleLabel(lateAdj.originalCycleId)}",
+                        "createdBy" to uid,
+                        "memberUids" to group.memberUids,
+                        "createdAt" to FieldValue.serverTimestamp()
+                    ))
+                    tx.update(groupRef, mapOf(
+                        "memberBalancesPaise" to activeSummary.closingBalancesPaise,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    ))
+                    tx.set(auditRef, buildAuditPayload(
+                        groupId = groupId,
+                        cycleId = lateAdj.cycleId,
+                        actionType = AuditActionType.EXPENSE_DELETED,
+                        targetId = expenseId,
+                        targetLabel = "Reconciled reversal: ${expense.title}",
+                        actorId = uid,
+                        actorName = actorName,
+                        reason = cleanReason,
+                        beforeState = mapOf(
+                            "sourceExpenseId" to expenseId,
+                            "unreversedLateAdjustmentPaise" to lateAdj.amountPaise.toString()
+                        ),
+                        afterState = mapOf(
+                            "reversalAdjustmentId" to reversalAdjustmentRef.id,
+                            "reversalAmountPaise" to (-kotlin.math.abs(lateAdj.amountPaise)).toString(),
+                            "memberDeltasPaise" to reversedDeltas.entries.joinToString { "${it.key}:${it.value}" }
+                        ),
+                        memberUids = group.memberUids
+                    ))
+                    tx.set(msgRef, mapOf(
+                        "groupId" to groupId,
+                        "cycleId" to lateAdj.cycleId,
+                        "type" to "LATE_EXPENSE_ADJUSTMENT",
+                        "senderId" to uid,
+                        "senderName" to actorName,
+                        "body" to "Reconciled missing reversal for deleted late expense \"${expense.title}\" (${PaiseFormatter.formatInr(kotlin.math.abs(lateAdj.amountPaise))}). Balances are now synced.",
+                        "metadata" to mapOf(
+                            "expenseId" to expenseId,
+                            "reversalAdjustmentId" to reversalAdjustmentRef.id,
+                            "originalCycleId" to lateAdj.originalCycleId
+                        ),
+                        "memberUids" to group.memberUids,
+                        "createdAt" to FieldValue.serverTimestamp()
+                    ))
                 }.await()
             }
             Result.success(Unit)

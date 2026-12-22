@@ -502,7 +502,10 @@ private fun AuthenticatedPanguShell(
                                     inviteDialogState = Triple(detail.group.id, detail.group.name, inviteLink)
                                 }
                             },
-                            onSyncGroup = { viewModel.syncCurrentGroup(detail.group.id) }
+                            onSyncGroup = { viewModel.syncCurrentGroup(detail.group.id) },
+                            onReconcileOrphanedLateExpense = { expenseId, title ->
+                                viewModel.reconcileOrphanedLateExpense(detail.group.id, expenseId, title)
+                            }
                         )
                     }
                 }

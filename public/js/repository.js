@@ -840,6 +840,7 @@ export async function correctExpense(groupId, expenseId, { title, category, amou
     query(collection(db, "groups", groupId, "adjustments"), where("sourceExpenseId", "==", expenseId))
   );
   const hasReversal = adjSnap.docs.some((d) => d.data().type === "EXPENSE_REVERSAL");
+  const hasLateAdj = adjSnap.docs.some((d) => d.data().type === "LATE_EXPENSE");
 
   await runTransaction(db, async (tx) => {
     const groupSnap = await tx.get(groupRef);
@@ -852,9 +853,10 @@ export async function correctExpense(groupId, expenseId, { title, category, amou
     if (isClosed && hasReversal) {
       throw new Error("This closed-month expense already has a reversal adjustment. Edit the replacement entry instead.");
     }
-    const needsLateAdj = Boolean(existing.isLateEntry || isClosed);
-    const postedCycleId = needsLateAdj ? group.activeCycleId : existing.cycleId;
     const originalCycleId = existing.originalCycleId || existing.cycleId;
+    const isCrossCycle = Boolean(originalCycleId && originalCycleId !== existing.cycleId);
+    const needsLateAdj = Boolean(existing.isLateEntry || isClosed || isCrossCycle || hasLateAdj);
+    const postedCycleId = needsLateAdj ? group.activeCycleId : existing.cycleId;
     const names = memberNamesMap(group);
     const balances = { ...parsedBalances(group) };
 
@@ -948,6 +950,7 @@ export async function deleteExpense(groupId, expenseId, reason = "Removed expens
     query(collection(db, "groups", groupId, "adjustments"), where("sourceExpenseId", "==", expenseId))
   );
   const legacyAlreadyReversed = adjSnap.docs.some((d) => d.data().type === "EXPENSE_REVERSAL");
+  const hasLateAdj = adjSnap.docs.some((d) => d.data().type === "LATE_EXPENSE");
 
   await runTransaction(db, async (tx) => {
     const groupSnap = await tx.get(groupRef);
@@ -959,9 +962,10 @@ export async function deleteExpense(groupId, expenseId, reason = "Removed expens
     if (existing.deleted) return;
     const isClosed = (group.closedCycles || []).includes(existing.cycleId);
     if (revSnap.exists() || (isClosed && legacyAlreadyReversed)) throw new Error("This closed-month expense was already reversed.");
-    const needsLateAdj = Boolean(existing.isLateEntry || isClosed);
-    const postedCycleId = needsLateAdj ? group.activeCycleId : existing.cycleId;
     const originalCycleId = existing.originalCycleId || existing.cycleId;
+    const isCrossCycle = Boolean(originalCycleId && originalCycleId !== existing.cycleId);
+    const needsLateAdj = Boolean(existing.isLateEntry || isClosed || isCrossCycle || hasLateAdj);
+    const postedCycleId = needsLateAdj ? group.activeCycleId : existing.cycleId;
     const names = memberNamesMap(group);
     const balances = { ...parsedBalances(group) };
 
@@ -1006,6 +1010,114 @@ export async function deleteExpense(groupId, expenseId, reason = "Removed expens
       body: `Expense "${existing.title}" (${formatInr(existing.amountPaise)}) was ${isClosed ? "reversed" : "removed"}.`,
       metadata: { expenseId, action: "DELETED" },
       memberUids: group.memberUids, createdAt: serverTimestamp()
+    });
+  });
+}
+
+export async function reconcileOrphanedLateExpenseReversal(groupId, expenseId, reason = "Reconcile missing reversal for deleted late expense") {
+  const user = auth.currentUser;
+  if (!user) throw new Error("Not signed in.");
+  const cleanReason = String(reason || "Reconcile missing reversal for deleted late expense").trim().slice(0, 300);
+  const groupRef = doc(db, "groups", groupId);
+  const expRef = doc(db, "groups", groupId, "expenses", expenseId);
+  const revAdjRef = doc(db, "groups", groupId, "adjustments", `rev_del_${expenseId}`);
+  const auditRef = doc(collection(db, "groups", groupId, "audit_logs"));
+  const msgRef = doc(collection(db, "groups", groupId, "messages"));
+  const actor = actorName(user);
+
+  const [expAllSnap, stlAllSnap, adjAllSnap] = await Promise.all([
+    getDocs(collection(db, "groups", groupId, "expenses")),
+    getDocs(collection(db, "groups", groupId, "settlements")),
+    getDocs(collection(db, "groups", groupId, "adjustments"))
+  ]);
+  const allExpenses = expAllSnap.docs.map((d) => ({ id: d.id, ...d.data() }));
+  const allSettlements = stlAllSnap.docs.map((d) => ({ id: d.id, ...d.data() }));
+  const allAdjustments = adjAllSnap.docs.map((d) => ({ id: d.id, ...d.data() }));
+
+  const lateAdj = allAdjustments.find((a) => a.sourceExpenseId === expenseId && a.type === "LATE_EXPENSE");
+  const alreadyReversed = allAdjustments.some((a) => a.sourceExpenseId === expenseId && a.type === "EXPENSE_REVERSAL");
+  if (!lateAdj) throw new Error("No late-expense adjustment found for this expense.");
+  if (alreadyReversed) return;
+
+  const revDeltas = {};
+  Object.entries(lateAdj.memberDeltasPaise || {}).forEach(([k, v]) => {
+    revDeltas[k] = -Math.round(Number(v) || 0);
+  });
+  if (Object.values(revDeltas).reduce((a, b) => a + b, 0) !== 0) {
+    throw new Error("Reversal adjustment violates zero-sum invariant.");
+  }
+
+  await runTransaction(db, async (tx) => {
+    const groupSnap = await tx.get(groupRef);
+    const expSnap = await tx.get(expRef);
+    const revSnap = await tx.get(revAdjRef);
+    if (!groupSnap.exists() || !expSnap.exists()) throw new Error("Expense not found.");
+    const group = groupSnap.data();
+    const expense = expSnap.data();
+    if (!expense.deleted) throw new Error("Only deleted late-entry expenses can be reconciled here.");
+    if (revSnap.exists()) return;
+
+    const idempotencyKey = `late-expense-reconcile-delete:${expenseId}`;
+    const syntheticRev = {
+      id: revAdjRef.id,
+      cycleId: lateAdj.cycleId,
+      originalCycleId: lateAdj.originalCycleId,
+      type: "EXPENSE_REVERSAL",
+      sourceExpenseId: expenseId,
+      memberDeltasPaise: revDeltas,
+      idempotencyKey
+    };
+    const activeSummary = computeCycleSummary({
+      cycleId: group.activeCycleId,
+      memberIds: Object.keys(group.members || {}),
+      openingBalancesPaise: group.openingBalancesByCycle?.[group.activeCycleId] || {},
+      expenses: allExpenses,
+      settlements: allSettlements,
+      adjustments: [...allAdjustments, syntheticRev]
+    });
+    const absAmount = Math.abs(Math.round(Number(lateAdj.amountPaise) || 0));
+
+    tx.set(revAdjRef, {
+      groupId,
+      cycleId: lateAdj.cycleId,
+      originalCycleId: lateAdj.originalCycleId,
+      type: "EXPENSE_REVERSAL",
+      sourceExpenseId: expenseId,
+      amountPaise: -absAmount,
+      memberDeltasPaise: revDeltas,
+      idempotencyKey,
+      reason: `Reverse previously deleted late expense "${expense.title}" from ${formatCycleLabel(lateAdj.originalCycleId)}`.slice(0, 300),
+      createdBy: user.uid,
+      memberUids: group.memberUids,
+      createdAt: serverTimestamp()
+    });
+    tx.update(groupRef, {
+      memberBalancesPaise: activeSummary.closingBalancesPaise,
+      updatedAt: serverTimestamp()
+    });
+    tx.set(auditRef, buildAuditPayload({
+      groupId,
+      cycleId: lateAdj.cycleId,
+      actionType: "EXPENSE_DELETED",
+      targetId: expenseId,
+      targetLabel: `Reconciled reversal: ${expense.title}`,
+      actorId: user.uid,
+      actorNameStr: actor,
+      reason: cleanReason,
+      beforeState: { sourceExpenseId: expenseId, unreversedLateAdjustmentPaise: String(absAmount) },
+      afterState: { reversalAdjustmentId: revAdjRef.id, reversalAmountPaise: String(-absAmount) },
+      memberUids: group.memberUids
+    }));
+    tx.set(msgRef, {
+      groupId,
+      cycleId: lateAdj.cycleId,
+      type: "LATE_EXPENSE_ADJUSTMENT",
+      senderId: user.uid,
+      senderName: actor,
+      body: `Reconciled missing reversal for deleted late expense "${expense.title}" (${formatInr(absAmount)}). Balances are now synced.`,
+      metadata: { expenseId, reversalAdjustmentId: revAdjRef.id, originalCycleId: lateAdj.originalCycleId },
+      memberUids: group.memberUids,
+      createdAt: serverTimestamp()
     });
   });
 }

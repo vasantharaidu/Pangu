@@ -9,6 +9,7 @@ import com.example.domain.accounting.SettlementVarianceType
 import com.google.firebase.Timestamp
 import com.google.firebase.firestore.DocumentId
 import com.google.firebase.firestore.IgnoreExtraProperties
+import com.google.firebase.firestore.PropertyName
 import com.google.firebase.firestore.ServerTimestamp
 
 @Keep
@@ -114,7 +115,9 @@ data class PanguExpense(
     val cycleId: String = "",
     val originalCycleId: String = "",
     val expenseDateMillis: Long? = null,
-    val isLateEntry: Boolean = false,
+    @get:PropertyName("isLateEntry")
+    @set:PropertyName("isLateEntry")
+    var isLateEntry: Boolean = false,
     val title: String = "",
     val category: String = "Groceries",
     val amountPaise: Long = 0L,
@@ -139,7 +142,8 @@ data class PanguExpense(
         paidByMemberId = paidByMemberId,
         splitsPaise = parsedSplitsPaise(),
         deleted = deleted,
-        isLateEntry = isLateEntry
+        isLateEntry = isLateEntry ||
+            (originalCycleId.isNotBlank() && cycleId.isNotBlank() && originalCycleId != cycleId)
     )
 }
 

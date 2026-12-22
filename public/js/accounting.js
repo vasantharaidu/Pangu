@@ -274,7 +274,9 @@ export function computeCycleSummary({
     idSet.add(exp.paidByMemberId);
     const splits = exp.splitsPaise || {};
     Object.keys(splits).forEach((m) => idSet.add(m));
-    if (!exp.isLateEntry) {
+    const isEffectivelyLate = Boolean(exp.isLateEntry) ||
+      Boolean(exp.originalCycleId && exp.cycleId && exp.originalCycleId !== exp.cycleId);
+    if (!isEffectivelyLate) {
       regularSpendPaise += amount;
       paidMap[exp.paidByMemberId] = (paidMap[exp.paidByMemberId] || 0) + amount;
       Object.entries(splits).forEach(([m, share]) => {

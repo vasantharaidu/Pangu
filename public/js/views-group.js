@@ -24,6 +24,7 @@ import {
   memberNamesMap,
   parsedBalances,
   deleteExpense,
+  reconcileOrphanedLateExpenseReversal,
   cancelPendingSettlement,
   restoreGroupMember,
   removeGroupMember,
@@ -105,8 +106,18 @@ export function renderGroupDetailScreen({ state, actions }) {
   const hasBalanceMismatch = isActiveCycle &&
     JSON.stringify(nonZeroEntries(balances)) !== JSON.stringify(nonZeroEntries(summary.closingBalancesPaise));
 
+  const deletedExpensesById = Object.fromEntries(expenses.filter((e) => e.deleted).map((e) => [e.id, e]));
+  const reversedSourceIds = new Set(
+    cycleAdjustments
+      .filter((a) => a.type === "EXPENSE_REVERSAL" && a.sourceExpenseId)
+      .map((a) => a.sourceExpenseId)
+  );
+  const orphanedLateAdjustments = cycleAdjustments
+    .filter((a) => a.type === "LATE_EXPENSE" && a.sourceExpenseId && deletedExpensesById[a.sourceExpenseId] && !reversedSourceIds.has(a.sourceExpenseId))
+    .map((a) => ({ expense: deletedExpensesById[a.sourceExpenseId], adj: a }));
+
   let simplifiedDebts = [];
-  try { simplifiedDebts = simplifyDebts(balances); } catch { simplifiedDebts = []; }
+  try { simplifiedDebts = simplifyDebts(summary.closingBalancesPaise); } catch { simplifiedDebts = []; }
 
   const header = h("div", { className: "row-between" },
     h("div", { className: "row", style: { minWidth: "0", flex: "1" } },
@@ -161,7 +172,7 @@ export function renderGroupDetailScreen({ state, actions }) {
 
   let body;
   if (detailTab === "overview") {
-    body = renderOverviewTab({ group, summary, simplifiedDebts, members, names, isActiveCycle, currentMemberId, reportDetail, recipientEmails, hasBalanceMismatch });
+    body = renderOverviewTab({ group, summary, simplifiedDebts, members, names, isActiveCycle, currentMemberId, reportDetail, recipientEmails, hasBalanceMismatch, orphanedLateAdjustments });
   } else if (detailTab === "activity") {
     body = renderActivityTab({ group, cycleExpenses, cycleSettlements, cycleAdjustments, names, currentMemberId, isActiveCycle });
   } else if (detailTab === "members") {
@@ -231,7 +242,7 @@ function renderReportExportCard(reportDetail, recipientEmails, { showCloseMonth 
   );
 }
 
-function renderOverviewTab({ group, summary, simplifiedDebts, members, names, isActiveCycle, currentMemberId, reportDetail, recipientEmails, hasBalanceMismatch }) {
+function renderOverviewTab({ group, summary, simplifiedDebts, members, names, isActiveCycle, currentMemberId, reportDetail, recipientEmails, hasBalanceMismatch, orphanedLateAdjustments = [] }) {
   const membersById = Object.fromEntries(members.map((m) => [m.memberId, m]));
 
   return h("div", { className: "col-lg" },
@@ -246,6 +257,30 @@ function renderOverviewTab({ group, summary, simplifiedDebts, members, names, is
         summary.totalPendingSettlementsPaise > 0 ? h("span", null, `· Pending: ${formatInr(summary.totalPendingSettlementsPaise)}`) : null
       )
     ),
+    ...(isActiveCycle ? orphanedLateAdjustments.map(({ expense, adj }) =>
+      h("div", { className: "card col", style: { borderColor: "var(--warning, #d97706)", background: "rgba(217, 119, 6, 0.08)" } },
+        h("strong", { style: { color: "var(--warning, #b45309)" } },
+          `Unreversed deleted late expense: ${expense.title} (${formatInr(Math.abs(Number(adj.amountPaise) || 0))})`
+        ),
+        h("span", { className: "small muted" },
+          "This late entry was deleted earlier without reversing its carry-forward adjustment, so it is still included in Simplified Settlements. Click below to post the reversal once and resync balances."
+        ),
+        h("button", {
+          type: "button",
+          className: "btn btn-primary btn-sm",
+          onClick: async (ev) => {
+            ev.currentTarget.disabled = true;
+            try {
+              await reconcileOrphanedLateExpenseReversal(group.id, expense.id);
+              showToast(`Reversed "${expense.title}" & synced balances.`, "success");
+            } catch (err) {
+              ev.currentTarget.disabled = false;
+              showToast(err?.message || "Unable to reverse adjustment.", "error");
+            }
+          }
+        }, "Reverse Adjustment & Fix Balances")
+      )
+    ) : []),
     hasBalanceMismatch ? h("div", { className: "inline-banner banner-amber" },
       "Balance check: stored group summary differs from this cycle's double-entry ledger (Member tab). Compare both tabs before settling.") : null,
     h("div", { className: "grid-2" },
