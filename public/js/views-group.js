@@ -61,7 +61,12 @@ export function renderGroupDetailScreen({ state, actions }) {
   const currentMember = activeMembers.find((m) => m.uid === user.uid);
   const currentMemberId = currentMember?.memberId || user.uid;
   const balances = parsedBalances(group);
-  const isSoleActive = activeMembers.length === 1 && activeMembers[0].uid === user.uid;
+  const isSoloCreator =
+    group.createdBy === user.uid &&
+    Array.isArray(group.memberUids) &&
+    group.memberUids.length === 1 &&
+    group.memberUids.includes(user.uid);
+  const isSoleActive = isSoloCreator || (activeMembers.length === 1 && activeMembers[0].uid === user.uid);
 
   const availableCycles = [...new Set([
     group.activeCycleId,
@@ -136,7 +141,9 @@ export function renderGroupDetailScreen({ state, actions }) {
         "aria-label": "Delete group",
         onClick: () => openReasonModal({
           title: "Delete Group",
-          subtitle: `Archives "${group.name}" (all balances must be ₹0.00).`,
+          subtitle: isSoloCreator
+            ? `Archives "${group.name}" and removes it from your group list (no other signed-in users joined).`
+            : `Archives "${group.name}" (all balances must be ₹0.00).`,
           label: "Note (optional)",
           placeholder: "Optional confirmation note",
           requireReason: false,

@@ -670,6 +670,33 @@ export async function archiveGroup(groupId) {
   const user = auth.currentUser;
   if (!user) throw new Error("Not signed in.");
   const groupRef = doc(db, "groups", groupId);
+  const groupSnap = await getDoc(groupRef);
+  if (!groupSnap.exists()) throw new Error("Group not found.");
+  const existingGroup = groupSnap.data();
+  const isSoloCreator =
+    existingGroup.createdBy === user.uid &&
+    Array.isArray(existingGroup.memberUids) &&
+    existingGroup.memberUids.length === 1 &&
+    existingGroup.memberUids.includes(user.uid);
+
+  if (isSoloCreator) {
+    await runTransaction(db, async (tx) => {
+      const snap = await tx.get(groupRef);
+      if (!snap.exists()) throw new Error("Group not found.");
+      const g = snap.data();
+      if (g.createdBy !== user.uid || !Array.isArray(g.memberUids) || g.memberUids.length !== 1 || !g.memberUids.includes(user.uid)) {
+        throw new Error("Only the sole signed-in creator can remove this group.");
+      }
+      tx.update(groupRef, {
+        archived: true,
+        archivedAt: serverTimestamp(),
+        archivedBy: user.uid,
+        updatedAt: serverTimestamp()
+      });
+    });
+    return;
+  }
+
   const pending = await getDocs(
     query(collection(db, "groups", groupId, "settlements"), where("status", "==", "PENDING_CONFIRMATION"))
   );

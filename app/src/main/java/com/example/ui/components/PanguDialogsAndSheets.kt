@@ -23,8 +23,10 @@ import androidx.compose.material.icons.automirrored.rounded.Send
 import androidx.compose.material.icons.rounded.AccountBalanceWallet
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Payment
+import androidx.compose.material.icons.rounded.QrCodeScanner
 import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -77,6 +79,7 @@ import java.util.Calendar
 import java.util.Locale
 import com.example.ui.theme.PanguWhatsAppGreen
 import com.example.util.PanguIntentHelper
+import com.example.util.ParsedUpiPayment
 import java.util.UUID
 
 /**
@@ -454,6 +457,8 @@ fun ExpenseEditorSheet(
     var splitType by remember { mutableStateOf(existingExpense?.splitType ?: "EQUAL") }
     var notes by remember { mutableStateOf(existingExpense?.notes.orEmpty()) }
     var reason by remember { mutableStateOf("") }
+    var showUpiScanner by remember { mutableStateOf(false) }
+    var scannedUpi by remember { mutableStateOf<ParsedUpiPayment?>(null) }
     val context = LocalContext.current
     var expenseDateMillis by remember(existingExpense, initialExpenseDateMillis) {
         mutableStateOf(
@@ -539,11 +544,136 @@ fun ExpenseEditorSheet(
                 .padding(horizontal = 20.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            Text(
-                text = if (isCorrection) "Correct Expense (Audited)" else "Add Group Expense",
-                style = MaterialTheme.typography.headlineMedium,
-                color = MaterialTheme.colorScheme.onSurface
-            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text(
+                    text = if (isCorrection) "Correct Expense (Audited)" else "Add Group Expense",
+                    style = MaterialTheme.typography.headlineMedium,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.weight(1f)
+                )
+                if (!isCorrection) {
+                    OutlinedButton(
+                        onClick = { showUpiScanner = true },
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier
+                            .height(48.dp)
+                            .testTag("scan_upi_expense_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.QrCodeScanner,
+                            contentDescription = "Scan UPI QR",
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text(if (scannedUpi != null) "Rescan" else "Scan UPI")
+                    }
+                }
+            }
+
+            val currentScanned = scannedUpi
+            if (currentScanned != null) {
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = PanguCreditGreenContainer,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("scanned_upi_summary_card")
+                ) {
+                    Column(
+                        modifier = Modifier.padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.CheckCircle,
+                                    contentDescription = "UPI scanned",
+                                    tint = PanguCreditGreen,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                                Spacer(Modifier.width(8.dp))
+                                Column {
+                                    Text(
+                                        text = currentScanned.payeeName.ifBlank { "UPI Payee" },
+                                        style = MaterialTheme.typography.titleSmall,
+                                        color = PanguCreditGreen,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                    Text(
+                                        text = currentScanned.upiId,
+                                        style = MaterialTheme.typography.bodySmall.copy(
+                                            fontFamily = JetBrainsMonoFamily
+                                        ),
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                }
+                            }
+                            androidx.compose.material3.IconButton(
+                                onClick = { scannedUpi = null },
+                                modifier = Modifier.testTag("clear_scanned_upi_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Close,
+                                    contentDescription = "Clear scanned UPI",
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+
+                        val statusText = when {
+                            !currentScanned.isInr -> "Currency ${currentScanned.currency} detected — verify INR amount below."
+                            currentScanned.amountPaise != null ->
+                                "Amount captured: ${PaiseFormatter.formatInr(currentScanned.amountPaise)}. Review split below."
+                            else ->
+                                "No fixed amount in QR — enter the Amount Paid below to split with members."
+                        }
+                        PanguAmountText(
+                            text = statusText,
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 2
+                        )
+
+                        if (totalPaise != null && totalPaise > 0L) {
+                            OutlinedButton(
+                                onClick = {
+                                    val safeRef = currentScanned.transactionRef.ifBlank {
+                                        "PGU${System.currentTimeMillis().toString().takeLast(8)}"
+                                    }
+                                    val safeUri = PanguIntentHelper.buildUpiPayUri(
+                                        upiId = currentScanned.upiId,
+                                        payeeName = currentScanned.payeeName.ifBlank { currentScanned.upiId },
+                                        amountPaise = totalPaise,
+                                        txnRef = safeRef,
+                                        note = title.ifBlank { currentScanned.transactionNote.ifBlank { "Pangu expense" } }
+                                    )
+                                    PanguIntentHelper.launchUpiPayment(context, safeUri)
+                                },
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(48.dp)
+                                    .testTag("pay_scanned_upi_button")
+                            ) {
+                                Icon(Icons.Rounded.Payment, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("Pay ${PaiseFormatter.formatInr(totalPaise)} via UPI App")
+                            }
+                        }
+                    }
+                }
+            }
 
             OutlinedTextField(
                 value = title,
@@ -743,6 +873,31 @@ fun ExpenseEditorSheet(
                 computedSplits != null &&
                 (!isCorrection || reason.isNotBlank())
 
+            if (computedSplits != null && totalPaise != null && totalPaise > 0L) {
+                val shareSummary = if (splitType == "EQUAL") {
+                    val sampleShare = computedSplits.values.firstOrNull() ?: 0L
+                    "Split equally: ${computedSplits.size} members • ~${PaiseFormatter.formatInr(sampleShare)} each"
+                } else {
+                    computedSplits.entries.joinToString(" • ") { (id, paise) ->
+                        val name = members.firstOrNull { it.memberId == id }?.name ?: id
+                        "$name: ${PaiseFormatter.formatInr(paise)}"
+                    }
+                }
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    PanguAmountText(
+                        text = shareSummary,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onPrimaryContainer,
+                        maxLines = 3,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                    )
+                }
+            }
+
             Button(
                 onClick = {
                     val paise = totalPaise ?: return@Button
@@ -761,6 +916,30 @@ fun ExpenseEditorSheet(
 
             Spacer(Modifier.height(12.dp))
         }
+    }
+
+    if (showUpiScanner) {
+        UpiQrScannerSheet(
+            onDismiss = { showUpiScanner = false },
+            onUpiScanned = { parsed ->
+                showUpiScanner = false
+                scannedUpi = parsed
+                if (parsed.amountPaise != null && parsed.amountPaise > 0L) {
+                    amountInput = PaiseFormatter.toEditableRupees(parsed.amountPaise)
+                }
+                if (title.isBlank()) {
+                    title = parsed.suggestedTitle()
+                }
+                val suggestedCat = parsed.suggestedCategory(fallback = category)
+                if (suggestedCat in EXPENSE_CATEGORIES) {
+                    category = suggestedCat
+                }
+                val upiNote = parsed.suggestedNotes()
+                if (upiNote.isNotBlank() && !notes.contains(parsed.upiId, ignoreCase = true)) {
+                    notes = if (notes.isBlank()) upiNote else "$notes • $upiNote".take(280)
+                }
+            }
+        )
     }
 }
 

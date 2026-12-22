@@ -15,6 +15,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -25,6 +26,7 @@ import com.example.auth.findActivity
 enum class PanguLayoutPreset(
     val displayName: String,
     val description: String,
+    val fontLabel: String,
     val cardCornerRadius: Dp,
     val cardPadding: Dp,
     val itemSpacing: Dp,
@@ -34,7 +36,8 @@ enum class PanguLayoutPreset(
 ) {
     PILL_MODERN(
         displayName = "ColorOS-inspired Glass",
-        description = "Pangu glass styling with luminous layers, soft depth & floating navigation",
+        description = "Luminous layers, soft depth & floating navigation",
+        fontLabel = "Space Grotesk + Plus Jakarta",
         cardCornerRadius = 26.dp,
         cardPadding = 16.dp,
         itemSpacing = 12.dp,
@@ -45,6 +48,7 @@ enum class PanguLayoutPreset(
     CLASSIC_LEDGER(
         displayName = "Classic Ledger",
         description = "Balanced cards & crisp section rhythm",
+        fontLabel = "Plus Jakarta + JetBrains Mono",
         cardCornerRadius = 18.dp,
         cardPadding = 16.dp,
         itemSpacing = 12.dp,
@@ -54,6 +58,7 @@ enum class PanguLayoutPreset(
     COMPACT_FINTECH(
         displayName = "Compact Fintech",
         description = "High-density scannable ledger rows",
+        fontLabel = "Space Grotesk + JetBrains Mono",
         cardCornerRadius = 12.dp,
         cardPadding = 12.dp,
         itemSpacing = 8.dp,
@@ -62,22 +67,91 @@ enum class PanguLayoutPreset(
     ),
     EDITORIAL_CARDS(
         displayName = "Editorial Cards",
-        description = "Generous whitespace & bold metric blocks",
+        description = "Magazine whitespace & bold serif headings",
+        fontLabel = "Playfair Display + Lora",
         cardCornerRadius = 24.dp,
         cardPadding = 20.dp,
         itemSpacing = 16.dp,
         cardElevation = 3.dp,
-        borderWidth = 0.5.dp
+        borderWidth = 0.6.dp
     ),
     SWISS_GRID(
         displayName = "Swiss Grid",
         description = "Sharp architectural borders, zero shadow",
+        fontLabel = "Space Grotesk + Roboto Mono",
         cardCornerRadius = 6.dp,
         cardPadding = 14.dp,
         itemSpacing = 10.dp,
         cardElevation = 0.dp,
+        borderWidth = 1.4.dp
+    ),
+    SERIF_LUXE(
+        displayName = "Serif Luxe",
+        description = "Refined serif figures & airy hairline cards",
+        fontLabel = "Playfair Display + Plus Jakarta",
+        cardCornerRadius = 20.dp,
+        cardPadding = 18.dp,
+        itemSpacing = 14.dp,
+        cardElevation = 2.dp,
+        borderWidth = 0.8.dp
+    ),
+    SOFT_BUBBLE(
+        displayName = "Soft Bubble",
+        description = "Ultra-rounded pill cards with friendly modern type",
+        fontLabel = "Outfit Geometric Sans",
+        cardCornerRadius = 30.dp,
+        cardPadding = 18.dp,
+        itemSpacing = 14.dp,
+        cardElevation = 7.dp,
+        borderWidth = 0.5.dp
+    ),
+    TERMINAL_MONO(
+        displayName = "Terminal Mono",
+        description = "Receipt-style monospace grid & razor alignment",
+        fontLabel = "JetBrains Mono + Roboto Mono",
+        cardCornerRadius = 8.dp,
+        cardPadding = 14.dp,
+        itemSpacing = 9.dp,
+        cardElevation = 0.dp,
         borderWidth = 1.25.dp
+    ),
+    WARM_JOURNAL(
+        displayName = "Warm Journal",
+        description = "Calm bookish notebook rhythm & soft borders",
+        fontLabel = "Lora Serif + Plus Jakarta",
+        cardCornerRadius = 16.dp,
+        cardPadding = 17.dp,
+        itemSpacing = 13.dp,
+        cardElevation = 2.dp,
+        borderWidth = 0.9.dp
     );
+
+    fun displayFontFamily(): FontFamily = when (this) {
+        PILL_MODERN, COMPACT_FINTECH, SWISS_GRID -> SpaceGroteskFamily
+        CLASSIC_LEDGER -> PlusJakartaSansFamily
+        EDITORIAL_CARDS, SERIF_LUXE -> PlayfairDisplayFamily
+        SOFT_BUBBLE -> OutfitFamily
+        TERMINAL_MONO -> JetBrainsMonoFamily
+        WARM_JOURNAL -> LoraFamily
+    }
+
+    fun bodyFontFamily(): FontFamily = when (this) {
+        EDITORIAL_CARDS -> LoraFamily
+        SOFT_BUBBLE -> OutfitFamily
+        TERMINAL_MONO -> RobotoMonoFamily
+        else -> PlusJakartaSansFamily
+    }
+
+    fun monoFontFamily(): FontFamily = when (this) {
+        SWISS_GRID, TERMINAL_MONO -> RobotoMonoFamily
+        else -> JetBrainsMonoFamily
+    }
+
+    fun toTypography() = panguTypographyFor(
+        displayFamily = displayFontFamily(),
+        bodyFamily = bodyFontFamily(),
+        monoFamily = monoFontFamily()
+    )
 
     companion object {
         fun fromNameOrDefault(name: String?): PanguLayoutPreset =
@@ -151,7 +225,7 @@ fun PanguTheme(
     ) {
         MaterialTheme(
             colorScheme = animatedScheme,
-            typography = PanguTypography,
+            typography = layoutPreset.toTypography(),
             shapes = shapes,
             content = content
         )

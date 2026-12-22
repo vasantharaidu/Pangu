@@ -472,6 +472,17 @@ service cloud.firestore {
                                  )
                                ) &&
                                incoming().archivedBy == request.auth.uid
+                             ) ||
+                             (
+                               incoming().diff(existing()).affectedKeys().hasOnly([
+                                 'archived', 'archivedAt', 'archivedBy', 'updatedAt'
+                               ]) &&
+                               incoming().archived == true &&
+                               incoming().archivedBy == request.auth.uid &&
+                               existing().createdBy == request.auth.uid &&
+                               existing().memberUids is list &&
+                               existing().memberUids.size() == 1 &&
+                               request.auth.uid in existing().memberUids
                              )
                            )
                          ) ||

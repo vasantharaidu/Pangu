@@ -492,20 +492,36 @@ function renderProfileTab() {
       )
     ),
     h("div", { className: "card col" },
-      h("h2", null, "5-Layout System"),
+      h("h2", null, `Layouts & Fonts (${PANGU_LAYOUTS.length} Styles)`),
       PANGU_LAYOUTS.map((l) => h("button", {
         type: "button",
-        className: `theme-swatch${state.layout === l.id ? " active" : ""}`,
-        style: { width: "100%" },
+        className: `theme-swatch layout-option${state.layout === l.id ? " active" : ""}`,
         onClick: async () => {
           applyThemeAndLayout(state.theme, l.id);
           render();
           try { await updateUserProfile(state.user.uid, { selectedLayout: l.id }); } catch {}
         }
       },
-        h("div", { className: "col", style: { gap: "2px" } },
-          h("strong", { className: "body-sm" }, l.name),
-          h("span", { className: "small muted" }, l.desc)
+        h("div", { className: "row-between" },
+          h("div", { className: "col", style: { gap: "2px" } },
+            h("strong", { className: "body-sm" }, l.name),
+            h("span", { className: "small muted" }, `${l.fontLabel} · ${l.desc}`)
+          ),
+          state.layout === l.id ? h("span", { className: "badge" }, "Active") : null
+        ),
+        h("div", {
+          className: "layout-sample-card",
+          style: {
+            borderRadius: l.radius,
+            borderWidth: l.borderW,
+            boxShadow: l.shadow
+          }
+        },
+          h("div", null,
+            h("div", { className: "layout-sample-title", style: { fontFamily: l.displayFont } }, "Weekend Trip"),
+            h("div", { className: "layout-sample-sub", style: { fontFamily: l.bodyFont } }, l.fontLabel)
+          ),
+          h("div", { className: "layout-sample-amt", style: { fontFamily: l.displayFont } }, "₹2,450.00")
         )
       ))
     ),

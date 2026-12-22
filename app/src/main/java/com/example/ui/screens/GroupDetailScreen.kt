@@ -224,7 +224,10 @@ fun GroupDetailScreen(
                     ) {
                         Icon(Icons.Rounded.Share, contentDescription = "Invite to group")
                     }
-                    if (activeMembers.size == 1 && activeMembers.single().uid == currentUserId) {
+                    val isSoloCreatorGroup = detail.group.createdBy == currentUserId &&
+                        detail.group.memberUids.size == 1 &&
+                        currentUserId in detail.group.memberUids
+                    if (isSoloCreatorGroup || (activeMembers.size == 1 && activeMembers.single().uid == currentUserId)) {
                         IconButton(onClick = { showDeleteGroupDialog = true }) {
                             Icon(Icons.Rounded.DeleteOutline, contentDescription = "Delete group")
                         }
@@ -392,7 +395,16 @@ fun GroupDetailScreen(
             onDismissRequest = { showDeleteGroupDialog = false },
             title = { Text("Delete group?") },
             text = {
-                Text("This is allowed only when one active member remains and all balances and pending settlements are cleared. The group will be archived; historical expenses and reports will be retained.")
+                val isSoloCreator = detail.group.createdBy == currentUserId &&
+                    detail.group.memberUids.size == 1 &&
+                    currentUserId in detail.group.memberUids
+                Text(
+                    if (isSoloCreator) {
+                        "No other signed-in users have joined this group yet. Deleting will archive it and hide it from your group list."
+                    } else {
+                        "This is allowed only when one active member remains and all balances and pending settlements are cleared. The group will be archived; historical expenses and reports will be retained."
+                    }
+                )
             },
             confirmButton = {
                 TextButton(onClick = {

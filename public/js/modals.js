@@ -21,6 +21,11 @@ import {
   buildUpiPayUrl
 } from "./dom.js";
 import {
+  parseUpiQrPayload,
+  suggestUpiCategory,
+  scanUpiFromImageFile
+} from "./upi-qr.js";
+import {
   createGroup,
   claimInvitedGroup,
   createExpense,
@@ -248,6 +253,17 @@ export function openExpenseModal({ group, existing = null, currentMemberId }) {
 
   const splitContainer = h("div", { className: "col" });
   const previewBanner = h("div", { className: "inline-banner banner-info" });
+  let scannedUpi = null;
+  let activeStream = null;
+  let scanTimer = null;
+
+  function stopCameraScan() {
+    if (scanTimer) { clearInterval(scanTimer); scanTimer = null; }
+    if (activeStream) {
+      activeStream.getTracks().forEach((t) => t.stop());
+      activeStream = null;
+    }
+  }
 
   function computeCurrentSplits() {
     const amt = parseRupeesToPaise(amountInput.value);
@@ -283,8 +299,13 @@ export function openExpenseModal({ group, existing = null, currentMemberId }) {
       previewBanner.textContent = res.error;
     } else {
       previewBanner.className = "inline-banner banner-credit";
-      previewBanner.textContent = `Balanced: ${Object.keys(res.splits).length} members · Total ${formatInr(res.amt)}`;
+      const ids = Object.keys(res.splits);
+      const eachText = splitType === "EQUAL" && ids.length > 0
+        ? ` · ~${formatInr(res.splits[ids[0]])} each`
+        : "";
+      previewBanner.textContent = `Balanced: ${ids.length} members · Total ${formatInr(res.amt)}${eachText}`;
     }
+    refreshPayUpiLink();
   }
 
   function renderSplitControls() {
@@ -377,11 +398,183 @@ export function openExpenseModal({ group, existing = null, currentMemberId }) {
     close();
   }));
 
+  const upiBanner = h("div", { className: "kpi-box hidden", style: { background: "var(--credit-bg, rgba(16,185,129,0.12))", borderColor: "var(--credit, #10b981)" } });
+  const upiBannerPayLink = h("a", { className: "btn btn-outline btn-sm hidden", target: "_blank", rel: "noopener noreferrer" }, "Pay via UPI");
+  const scannerPanel = h("div", { className: "kpi-box hidden col", style: { gap: "10px" } });
+  const scanVideo = h("video", { autoplay: true, playsinline: true, muted: true, className: "hidden", style: { width: "100%", maxHeight: "220px", borderRadius: "14px", objectFit: "cover", background: "#000" } });
+  const scanStatus = h("div", { className: "small muted hidden" });
+  const pasteInput = h("input", { className: "input", placeholder: "upi://pay?pa=shop@okaxis&pn=TeaShop&am=120" });
+  const fileInput = h("input", { type: "file", accept: "image/*", className: "hidden" });
+
+  function refreshPayUpiLink() {
+    if (!scannedUpi) {
+      upiBannerPayLink.classList.add("hidden");
+      return;
+    }
+    const amt = parseRupeesToPaise(amountInput.value);
+    if (amt && amt > 0) {
+      const ref = scannedUpi.transactionRef || `PGU${String(Date.now()).slice(-8)}`;
+      upiBannerPayLink.href = buildUpiPayUrl({
+        upiId: scannedUpi.upiId,
+        payeeName: scannedUpi.payeeName || scannedUpi.upiId,
+        amountPaise: amt,
+        txnRef: ref,
+        note: titleInput.value.trim() || scannedUpi.transactionNote || "Pangu expense"
+      });
+      upiBannerPayLink.textContent = `Pay ${formatInr(amt)} via UPI App`;
+      upiBannerPayLink.classList.remove("hidden");
+    } else {
+      upiBannerPayLink.classList.add("hidden");
+    }
+  }
+
+  function applyScannedUpi(parsed) {
+    stopCameraScan();
+    scanVideo.classList.add("hidden");
+    scannerPanel.classList.add("hidden");
+    scannedUpi = parsed;
+
+    if (parsed.amountPaise && parsed.amountPaise > 0) {
+      amountInput.value = toEditableRupees(parsed.amountPaise);
+    }
+    if (!titleInput.value.trim()) {
+      titleInput.value = parsed.suggestedTitle;
+    }
+    const suggestedCat = suggestUpiCategory(parsed, catSelect.value);
+    if (EXPENSE_CATEGORIES.includes(suggestedCat)) {
+      catSelect.value = suggestedCat;
+    }
+    if (parsed.suggestedNotes && !notesInput.value.toLowerCase().includes(parsed.upiId.toLowerCase())) {
+      notesInput.value = notesInput.value.trim()
+        ? `${notesInput.value.trim()} • ${parsed.suggestedNotes}`.slice(0, 280)
+        : parsed.suggestedNotes;
+    }
+
+    while (upiBanner.firstChild) upiBanner.removeChild(upiBanner.firstChild);
+    const statusLine = !parsed.isInr
+      ? `Currency ${parsed.currency} detected — verify INR amount below.`
+      : parsed.amountPaise
+        ? `Amount captured: ${formatInr(parsed.amountPaise)}. Review split below.`
+        : "No fixed amount in QR — enter the Amount Paid below to split with members.";
+    upiBanner.appendChild(h("div", { className: "row-between" },
+      h("div", null,
+        h("div", { className: "body-sm", style: { fontWeight: "700" } }, `UPI Captured: ${parsed.payeeName || "Payee"}`),
+        h("div", { className: "small amount muted" }, parsed.upiId)
+      ),
+      h("button", {
+        type: "button",
+        className: "btn btn-ghost btn-sm",
+        onClick: () => { scannedUpi = null; upiBanner.classList.add("hidden"); refreshPayUpiLink(); }
+      }, "Clear")
+    ));
+    upiBanner.appendChild(h("div", { className: "small", style: { marginTop: "6px" } }, statusLine));
+    upiBanner.appendChild(h("div", { style: { marginTop: "8px" } }, upiBannerPayLink));
+    upiBanner.classList.remove("hidden");
+    updatePreview();
+  }
+
+  async function startCameraScan() {
+    scanStatus.classList.add("hidden");
+    if (!navigator.mediaDevices?.getUserMedia || !("BarcodeDetector" in globalThis)) {
+      scanStatus.textContent = "Live camera QR scan isn't supported in this browser. Use QR Photo or paste the upi://pay link.";
+      scanStatus.classList.remove("hidden");
+      return;
+    }
+    try {
+      stopCameraScan();
+      activeStream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "environment" } });
+      scanVideo.srcObject = activeStream;
+      scanVideo.classList.remove("hidden");
+      const detector = new globalThis.BarcodeDetector({ formats: ["qr_code"] });
+      scanTimer = setInterval(async () => {
+        if (scanVideo.readyState < 2) return;
+        try {
+          const codes = await detector.detect(scanVideo);
+          for (const c of codes) {
+            const parsed = parseUpiQrPayload(c.rawValue);
+            if (parsed) {
+              applyScannedUpi(parsed);
+              showToast("UPI QR captured!", "success");
+              return;
+            }
+          }
+        } catch { /* ignore transient frame error */ }
+      }, 300);
+    } catch {
+      scanStatus.textContent = "Camera access denied or unavailable. Use QR Photo or paste the upi://pay link.";
+      scanStatus.classList.remove("hidden");
+    }
+  }
+
+  fileInput.addEventListener("change", async () => {
+    const file = fileInput.files?.[0];
+    if (!file) return;
+    scanStatus.classList.add("hidden");
+    try {
+      const parsed = await scanUpiFromImageFile(file);
+      applyScannedUpi(parsed);
+      showToast("UPI QR captured from photo!", "success");
+    } catch (err) {
+      scanStatus.textContent = err?.message || "Could not read QR from photo.";
+      scanStatus.classList.remove("hidden");
+    } finally {
+      fileInput.value = "";
+    }
+  });
+
+  const scanToggleBtn = !existing ? h("button", {
+    type: "button",
+    className: "btn btn-tonal btn-sm",
+    onClick: () => {
+      const willOpen = scannerPanel.classList.contains("hidden");
+      scannerPanel.classList.toggle("hidden", !willOpen);
+      if (!willOpen) stopCameraScan();
+    }
+  }, "Scan UPI QR") : null;
+
+  scannerPanel.appendChild(h("div", { className: "row-between" },
+    h("div", { className: "small", style: { fontWeight: "700" } }, "Scan or Paste UPI QR"),
+    h("button", { type: "button", className: "btn btn-ghost btn-sm", onClick: () => { stopCameraScan(); scanVideo.classList.add("hidden"); scannerPanel.classList.add("hidden"); } }, "Close")
+  ));
+  scannerPanel.appendChild(scanVideo);
+  scannerPanel.appendChild(h("div", { className: "row-wrap" },
+    h("button", { type: "button", className: "btn btn-primary btn-sm", onClick: startCameraScan }, "Live Camera"),
+    h("button", { type: "button", className: "btn btn-outline btn-sm", onClick: () => fileInput.click() }, "QR Photo"),
+    fileInput
+  ));
+  scannerPanel.appendChild(h("div", { className: "row" },
+    pasteInput,
+    h("button", {
+      type: "button",
+      className: "btn btn-outline btn-sm",
+      onClick: () => {
+        const parsed = parseUpiQrPayload(pasteInput.value);
+        if (!parsed) {
+          scanStatus.textContent = "Enter a valid upi://pay?... link or UPI ID (e.g., shop@okaxis).";
+          scanStatus.classList.remove("hidden");
+          return;
+        }
+        applyScannedUpi(parsed);
+        showToast("UPI details captured!", "success");
+      }
+    }, "Apply")
+  ));
+  scannerPanel.appendChild(scanStatus);
+
+  titleInput.addEventListener("input", refreshPayUpiLink);
+
   close = openModal({
     title: existing ? "Correct Expense" : "Add Expense",
     subtitle: `${group.name} · ${formatCycleLabel(group.activeCycleId)}`,
     wide: true,
+    onClose: () => stopCameraScan(),
     content: h("div", { className: "col-lg" },
+      scanToggleBtn ? h("div", { className: "row-between" },
+        h("span", { className: "small muted" }, "Scan merchant UPI QR to auto-fill amount & split"),
+        scanToggleBtn
+      ) : null,
+      !existing ? scannerPanel : null,
+      !existing ? upiBanner : null,
       h("div", { className: "field" }, h("label", null, "Title *"), titleInput),
       h("div", { className: "grid-2" },
         h("div", { className: "field" }, h("label", null, "Amount (₹) *"), amountInput),

@@ -440,7 +440,7 @@ fun ProfileTabScreen(
             }
         }
 
-        // 5-Layout System
+        // 9-Layout Font & Design System with live samples
         item {
             PanguCard(modifier = Modifier.fillMaxWidth()) {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -448,43 +448,98 @@ fun ProfileTabScreen(
                         Icon(Icons.Rounded.ViewQuilt, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
                         Spacer(Modifier.width(8.dp))
                         Text(
-                            text = "5-Layout System",
+                            text = "Layouts & Fonts (${PanguLayoutPreset.entries.size} Styles)",
                             style = MaterialTheme.typography.titleMedium
                         )
                     }
                     PanguLayoutPreset.entries.forEach { preset ->
                         val selected = preset == preferences.layoutPreset
+                        val optionInteraction = remember { MutableInteractionSource() }
                         Surface(
-                            shape = RoundedCornerShape(12.dp),
+                            shape = RoundedCornerShape(14.dp),
                             color = if (selected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f),
+                            border = if (selected) BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary) else null,
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clickable { onSelectLayout(preset) }
+                                .panguPressScale(optionInteraction, pressedScale = 0.97f)
+                                .clickable(
+                                    interactionSource = optionInteraction,
+                                    indication = androidx.compose.material3.ripple(bounded = true),
+                                    onClick = { onSelectLayout(preset) }
+                                )
                                 .testTag("layout_option_${preset.name}")
                         ) {
-                            Row(
+                            Column(
                                 modifier = Modifier.padding(12.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = preset.displayName,
-                                        style = MaterialTheme.typography.titleSmall,
-                                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
-                                    )
-                                    Text(
-                                        text = preset.description,
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = preset.displayName,
+                                            style = MaterialTheme.typography.titleSmall,
+                                            fontWeight = if (selected) FontWeight.Bold else FontWeight.SemiBold
+                                        )
+                                        Text(
+                                            text = "${preset.fontLabel} · ${preset.description}",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                    androidx.compose.animation.AnimatedVisibility(
+                                        visible = selected,
+                                        enter = scaleIn() + fadeIn(),
+                                        exit = scaleOut() + fadeOut()
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Check,
+                                            contentDescription = "Selected layout",
+                                            tint = MaterialTheme.colorScheme.primary
+                                        )
+                                    }
                                 }
-                                if (selected) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.Check,
-                                        contentDescription = "Selected layout",
-                                        tint = MaterialTheme.colorScheme.primary
-                                    )
+                                // Live mini sample preview rendered in this layout's actual font, radius & border
+                                Surface(
+                                    shape = RoundedCornerShape(preset.cardCornerRadius.coerceAtMost(22.dp)),
+                                    color = MaterialTheme.colorScheme.surface,
+                                    tonalElevation = preset.cardElevation,
+                                    shadowElevation = preset.cardElevation.coerceAtMost(4.dp),
+                                    border = BorderStroke(preset.borderWidth, MaterialTheme.colorScheme.outline.copy(alpha = 0.7f)),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.SpaceBetween
+                                    ) {
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = "Weekend Trip",
+                                                fontFamily = preset.displayFontFamily(),
+                                                fontWeight = FontWeight.Bold,
+                                                fontSize = MaterialTheme.typography.titleSmall.fontSize,
+                                                color = MaterialTheme.colorScheme.onSurface
+                                            )
+                                            Text(
+                                                text = preset.fontLabel,
+                                                fontFamily = preset.bodyFontFamily(),
+                                                fontSize = MaterialTheme.typography.labelSmall.fontSize,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                        Text(
+                                            text = "₹2,450.00",
+                                            fontFamily = preset.displayFontFamily(),
+                                            fontWeight = FontWeight.Bold,
+                                            fontSize = MaterialTheme.typography.titleSmall.fontSize,
+                                            style = MaterialTheme.typography.titleSmall.copy(fontFeatureSettings = "tnum"),
+                                            color = MaterialTheme.colorScheme.primary
+                                        )
+                                    }
                                 }
                             }
                         }

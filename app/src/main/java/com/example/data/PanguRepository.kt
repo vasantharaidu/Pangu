@@ -1188,6 +1188,29 @@ class PanguRepository(
             val uid = requireUserId()
             val pending = groupRef.collection("settlements")
                 .whereEqualTo("status", "PENDING_CONFIRMATION").get().await()
+            val snapshotGroup = groupRef.get().await().toObject(PanguGroup::class.java)
+                ?: throw IllegalStateException("Group not found.")
+            val isSoloCreatorGroup = snapshotGroup.createdBy == uid &&
+                snapshotGroup.memberUids.size == 1 &&
+                uid in snapshotGroup.memberUids
+
+            if (isSoloCreatorGroup) {
+                db.runTransaction { tx ->
+                    val group = tx.get(groupRef).toObject(PanguGroup::class.java)
+                        ?: throw IllegalStateException("Group not found.")
+                    require(group.createdBy == uid && group.memberUids.size == 1 && uid in group.memberUids) {
+                        "Only the sole signed-in creator can remove this group."
+                    }
+                    tx.update(groupRef, mapOf(
+                        "archived" to true,
+                        "archivedAt" to FieldValue.serverTimestamp(),
+                        "archivedBy" to uid,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    ))
+                }.await()
+                return Result.success(Unit)
+            }
+
             require(pending.isEmpty) { "Resolve pending settlements before deleting this group." }
 
             // Backfill activeMemberIds for groups created by older app versions.

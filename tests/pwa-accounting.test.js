@@ -11,6 +11,7 @@ import {
   buildCarryForwardSummaryBody,
   nextCycleId
 } from "../public/js/accounting.js";
+import { parseUpiQrPayload, suggestUpiCategory } from "../public/js/upi-qr.js";
 
 test("formats INR with Indian numbering grouping", () => {
   assert.equal(formatInr(12345678), "₹1,23,456.78");
@@ -69,4 +70,24 @@ test("monthly rollover summary preserves double-entry zero-sum invariant", () =>
   assert.deepEqual(summary.carryForwardBalancesPaise, { a: 2000, b: -2000 });
   const text = buildCarryForwardSummaryBody(summary, { a: "Alice", b: "Bob" });
   assert.match(text, /Zero-Sum Verified/);
+});
+
+test("parses NPCI upi://pay QR links, standalone VPAs, and rejects invalid URIs", () => {
+  const full = parseUpiQrPayload("upi://pay?pa=teashop@okaxis&pn=Mazzi%20Tea+Shop&am=145.50&cu=INR&tn=Evening+tea&tr=TXN99");
+  assert.equal(full.upiId, "teashop@okaxis");
+  assert.equal(full.payeeName, "Mazzi Tea Shop");
+  assert.equal(full.amountPaise, 14550);
+  assert.equal(full.suggestedTitle, "Evening tea");
+  assert.equal(suggestUpiCategory(full), "Food & Dining");
+  assert.equal(full.isInr, true);
+
+  const staticQr = parseUpiQrPayload("UPI://PAY?pa=nilgiris@hdfcbank&pn=Nilgiris%20Supermarket");
+  assert.equal(staticQr.amountPaise, null);
+  assert.equal(suggestUpiCategory(staticQr), "Groceries");
+
+  const vpa = parseUpiQrPayload("Ravi@okicici");
+  assert.equal(vpa.upiId, "ravi@okicici");
+
+  assert.equal(parseUpiQrPayload("https://evil.example/?pa=a@b&am=100"), null);
+  assert.equal(parseUpiQrPayload("upi://collect?pa=shop@okaxis&am=50"), null);
 });

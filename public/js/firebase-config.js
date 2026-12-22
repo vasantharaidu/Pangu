@@ -52,9 +52,13 @@ export const PANGU_THEMES = [
 ];
 
 export const PANGU_LAYOUTS = [
-  { id: "PILL_MODERN", name: "ColorOS-inspired Glass", desc: "Luminous translucent layers, soft depth & floating dock" },
-  { id: "CLASSIC_LEDGER", name: "Classic Ledger", desc: "Balanced cards & crisp section rhythm" },
-  { id: "COMPACT_FINTECH", name: "Compact Fintech", desc: "High-density scannable ledger rows" },
-  { id: "EDITORIAL_CARDS", name: "Editorial Cards", desc: "Generous whitespace & bold metric blocks" },
-  { id: "SWISS_GRID", name: "Swiss Grid", desc: "Sharp architectural borders, zero shadow" }
+  { id: "PILL_MODERN", name: "ColorOS-inspired Glass", desc: "Luminous layers, soft depth & floating dock", fontLabel: "Space Grotesk + Plus Jakarta", displayFont: "'Space Grotesk', system-ui, sans-serif", bodyFont: "'Plus Jakarta Sans', system-ui, sans-serif", radius: "26px", borderW: "1.2px", shadow: "0 8px 20px rgba(15,23,42,0.08)" },
+  { id: "CLASSIC_LEDGER", name: "Classic Ledger", desc: "Balanced cards & crisp section rhythm", fontLabel: "Plus Jakarta + JetBrains Mono", displayFont: "'Plus Jakarta Sans', system-ui, sans-serif", bodyFont: "'Plus Jakarta Sans', system-ui, sans-serif", radius: "18px", borderW: "1px", shadow: "0 2px 10px rgba(15,23,42,0.05)" },
+  { id: "COMPACT_FINTECH", name: "Compact Fintech", desc: "High-density scannable ledger rows", fontLabel: "Space Grotesk + JetBrains Mono", displayFont: "'Space Grotesk', system-ui, sans-serif", bodyFont: "'Plus Jakarta Sans', system-ui, sans-serif", radius: "12px", borderW: "1px", shadow: "none" },
+  { id: "EDITORIAL_CARDS", name: "Editorial Cards", desc: "Magazine whitespace & bold serif headings", fontLabel: "Playfair Display + Lora", displayFont: "'Playfair Display', Georgia, serif", bodyFont: "'Lora', Georgia, serif", radius: "24px", borderW: "0.6px", shadow: "0 6px 18px rgba(15,23,42,0.06)" },
+  { id: "SWISS_GRID", name: "Swiss Grid", desc: "Sharp architectural borders, zero shadow", fontLabel: "Space Grotesk + Roboto Mono", displayFont: "'Space Grotesk', system-ui, sans-serif", bodyFont: "'Plus Jakarta Sans', system-ui, sans-serif", radius: "6px", borderW: "1.4px", shadow: "none" },
+  { id: "SERIF_LUXE", name: "Serif Luxe", desc: "Refined serif figures & airy hairline cards", fontLabel: "Playfair Display + Plus Jakarta", displayFont: "'Playfair Display', Georgia, serif", bodyFont: "'Plus Jakarta Sans', system-ui, sans-serif", radius: "20px", borderW: "0.8px", shadow: "0 4px 14px rgba(15,23,42,0.05)" },
+  { id: "SOFT_BUBBLE", name: "Soft Bubble", desc: "Ultra-rounded pill cards with friendly modern type", fontLabel: "Outfit Geometric Sans", displayFont: "'Outfit', system-ui, sans-serif", bodyFont: "'Outfit', system-ui, sans-serif", radius: "30px", borderW: "0.5px", shadow: "0 10px 26px rgba(15,23,42,0.10)" },
+  { id: "TERMINAL_MONO", name: "Terminal Mono", desc: "Receipt-style monospace grid & razor alignment", fontLabel: "JetBrains Mono + Roboto Mono", displayFont: "'JetBrains Mono', monospace", bodyFont: "'Roboto Mono', monospace", radius: "8px", borderW: "1.25px", shadow: "none" },
+  { id: "WARM_JOURNAL", name: "Warm Journal", desc: "Calm bookish notebook rhythm & soft borders", fontLabel: "Lora Serif + Plus Jakarta", displayFont: "'Lora', Georgia, serif", bodyFont: "'Plus Jakarta Sans', system-ui, sans-serif", radius: "16px", borderW: "0.9px", shadow: "0 4px 12px rgba(15,23,42,0.05)" }
 ];
