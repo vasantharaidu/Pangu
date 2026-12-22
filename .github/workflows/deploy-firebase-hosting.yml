@@ -1,7 +1,17 @@
 name: Deploy Pangu Invite Hosting
 
 on:
+  push:
+    branches:
+      - main
+    paths:
+      - "public/**"
+      - "firebase.json"
   workflow_dispatch:
+
+concurrency:
+  group: deploy-pangu-hosting
+  cancel-in-progress: true
 
 permissions:
   contents: read

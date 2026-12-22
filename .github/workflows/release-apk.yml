@@ -1,8 +1,17 @@
 name: Publish Pangu APK Release
 
 on:
-  # Publishing a public APK is always a deliberate, manually approved action.
+  # Automatically publishes when version.properties is bumped on main, or manually via workflow_dispatch.
+  push:
+    branches:
+      - main
+    paths:
+      - version.properties
   workflow_dispatch:
+
+concurrency:
+  group: publish-pangu-apk
+  cancel-in-progress: false
 
 permissions:
   contents: write

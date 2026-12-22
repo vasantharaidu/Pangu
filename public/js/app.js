@@ -606,8 +606,23 @@ window.addEventListener("beforeinstallprompt", (ev) => {
 
 if ("serviceWorker" in navigator) {
   window.addEventListener("load", () => {
+    const hadController = Boolean(navigator.serviceWorker.controller);
+    let refreshing = false;
+    navigator.serviceWorker.addEventListener("controllerchange", () => {
+      if (!hadController || refreshing) return;
+      refreshing = true;
+      window.location.reload();
+    });
     navigator.serviceWorker.register("/sw.js")
-      .then(() => { state.swRegistered = true; })
+      .then((reg) => {
+        state.swRegistered = true;
+        reg.update().catch(() => {});
+        document.addEventListener("visibilitychange", () => {
+          if (document.visibilityState === "visible") {
+            reg.update().catch(() => {});
+          }
+        });
+      })
       .catch((err) => console.warn("SW register failed:", err));
   });
 }
