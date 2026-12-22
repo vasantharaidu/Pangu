@@ -1,13 +1,13 @@
 /**
  * Pure zero-dependency client-side financial report exporter for Pangu PWA.
  * Mirrors Android's PanguReportExporter.kt:
- *  - Real multi-sheet OpenXML .xlsx workbook (9 sheets, INR number format, frozen panes, autoFilter)
+ *  - Real multi-sheet OpenXML .xlsx workbook (10 sheets, INR number format, frozen panes, autoFilter)
  *  - Real multi-page binary PDF 1.4 report (A4, header banner, KPI cards, tables, page numbers)
  *  - Formula-safe UTF-8 BOM CSV
  *  - Native iOS/Android Web Share (Excel + PDF attachments) with mailto fallback
  */
 
-import { formatInr, formatIndianGrouping } from "./accounting.js";
+import { formatInr, formatIndianGrouping, simplifyDebts } from "./accounting.js";
 
 // --- Small binary utilities (CRC-32 + uncompressed ZIP writer) ---
 
@@ -215,15 +215,35 @@ function parsedDeltas(adjustment) {
   return out;
 }
 
-function lateExpenseMemberDeltas(cycleAdjustments = []) {
+function lateExpenseMemberDeltas(cycleAdjustments = [], cycleId = "") {
   const totals = {};
   for (const adj of cycleAdjustments) {
-    if (String(adj?.type || "").toUpperCase() !== "LATE_EXPENSE") continue;
+    const origCycle = String(adj?.originalCycleId || "").trim();
+    const hasSource = Boolean(String(adj?.sourceExpenseId || "").trim());
+    if (!origCycle || !hasSource) continue;
+    if (cycleId && origCycle === cycleId) continue;
     for (const [mid, delta] of Object.entries(parsedDeltas(adj))) {
       totals[mid] = (totals[mid] || 0) + delta;
     }
   }
   return totals;
+}
+
+function computeSuggestedTransfers(summary) {
+  try {
+    return simplifyDebts(summary?.closingBalancesPaise || {});
+  } catch {
+    return [];
+  }
+}
+
+function memberUpiMap(group) {
+  const map = {};
+  Object.entries(group?.members || {}).forEach(([id, raw]) => {
+    const key = raw?.memberId || id;
+    map[key] = String(raw?.upiId || "").trim();
+  });
+  return map;
 }
 
 function columnName(index1) {
@@ -237,7 +257,7 @@ function columnName(index1) {
   return res;
 }
 
-// --- Excel (.xlsx) generator — exact 9-sheet match to Android PanguReportExporter ---
+// --- Excel (.xlsx) generator — exact 10-sheet match to Android PanguReportExporter ---
 
 function buildWorksheetXml(sheet) {
   const rows = sheet.rows;
@@ -304,9 +324,19 @@ export function buildXlsxBytes({ group, cycleId, summary, names, cycleExpenses, 
   const regularTotal = postedTotal - lateTotal;
   const confirmedSettled = summary.totalConfirmedSettlementsPaise || 0;
   const pendingSettled = summary.totalPendingSettlementsPaise || 0;
-  const lateDeltas = lateExpenseMemberDeltas(cycleAdjustments);
+  const lateDeltas = lateExpenseMemberDeltas(cycleAdjustments, cycleId);
   const breakdowns = Object.values(summary.breakdowns || {});
   const cycleAudit = auditLogs.filter((a) => a.cycleId === cycleId);
+  const suggestedTransfers = computeSuggestedTransfers(summary);
+  const upiByMember = memberUpiMap(group);
+  const whoPaysWhomRows = suggestedTransfers.length === 0
+    ? [[t("All settled"), t(""), money(0), t("")]]
+    : suggestedTransfers.map((tr) => [
+      t(who(tr.fromMemberId)),
+      t(who(tr.toMemberId)),
+      money(tr.amountPaise),
+      t(upiByMember[tr.toMemberId] || "")
+    ]);
 
   const balanceRows = breakdowns.map((b) => {
     const lateImpact = lateDeltas[b.memberId] || 0;
@@ -336,6 +366,10 @@ export function buildXlsxBytes({ group, cycleId, summary, names, cycleExpenses, 
     title("MEMBER BALANCES"),
     head("Member", "Opening", "Paid", "Current-month share", "Settlements paid", "Settlements received", "Late expense impact", "Other adjustments", "Owed", "Receivable", "Closing"),
     ...balanceRows,
+    [],
+    title("WHO PAYS WHOM (SUGGESTED SETTLEMENTS)"),
+    head("From (payer)", "To (receiver)", "Amount", "UPI ID"),
+    ...whoPaysWhomRows,
     [],
     title("EXPENSE LEDGER — ONE ROW PER MEMBER SHARE"),
     head("Expense date", "Expense", "Category", "Paid by", "Expense total", "Split method", "Member", "Member share", "Member balance impact", "Original month", "Posted month", "Late entry")
@@ -424,7 +458,11 @@ export function buildXlsxBytes({ group, cycleId, summary, names, cycleExpenses, 
         [],
         title("MEMBER CLOSING BALANCES"),
         head("Member", "Opening", "Paid", "Actual share", "Settlements paid", "Settlements received", "Late expense impact", "Other adjustments", "Owed", "Receivable", "Closing"),
-        ...balanceRows
+        ...balanceRows,
+        [],
+        title("WHO PAYS WHOM (SUGGESTED SETTLEMENTS)"),
+        head("From (payer)", "To (receiver)", "Amount", "UPI ID"),
+        ...whoPaysWhomRows
       ]
     },
     {
@@ -456,7 +494,8 @@ export function buildXlsxBytes({ group, cycleId, summary, names, cycleExpenses, 
           .map((b) => [t(who(b.memberId)), money(b.openingPaise), money(b.closingPaise)]),
         [],
         [t("Opening zero-sum check"), money(openingZeroSum)],
-        [t("Closing zero-sum check"), money(closingZeroSum)]
+        [t("Closing zero-sum check"), money(closingZeroSum)],
+        [t("Note"), t("Closed periods are immutable; late expenses carry into the active open month per original member share.")]
       ]
     },
     {
@@ -506,6 +545,17 @@ export function buildXlsxBytes({ group, cycleId, summary, names, cycleExpenses, 
           t(Object.entries(l.beforeState || {}).map(([k, v]) => `${k}=${v}`).join("; ")),
           t(Object.entries(l.afterState || {}).map(([k, v]) => `${k}=${v}`).join("; "))
         ])
+      ]
+    },
+    {
+      name: "Who Pays Whom",
+      rows: [
+        title("WHO PAYS WHOM (SUGGESTED SETTLEMENTS)"),
+        [t("Group"), t(group.name), t("Cycle"), t(cycleId)],
+        [t("Note"), t("Minimum transfers to clear closing balances. Closed periods are immutable; late expenses carry into the active open month per original member share.")],
+        [],
+        head("From (payer)", "To (receiver)", "Amount", "UPI ID"),
+        ...whoPaysWhomRows
       ]
     }
   ];
@@ -702,9 +752,11 @@ export function buildPdfBytes({ group, cycleId, summary, names, cycleExpenses, c
   const regularTotal = postedTotal - lateTotal;
   const confirmedSettled = summary.totalConfirmedSettlementsPaise || 0;
   const pendingSettled = summary.totalPendingSettlementsPaise || 0;
-  const lateDeltas = lateExpenseMemberDeltas(cycleAdjustments);
+  const lateDeltas = lateExpenseMemberDeltas(cycleAdjustments, cycleId);
   const breakdowns = Object.values(summary.breakdowns || {});
   const cycleAudit = auditLogs.filter((a) => a.cycleId === cycleId);
+  const suggestedTransfers = computeSuggestedTransfers(summary);
+  const upiByMember = memberUpiMap(group);
 
   beginPage();
 
@@ -746,6 +798,23 @@ export function buildPdfBytes({ group, cycleId, summary, names, cycleExpenses, c
   );
   note("Formula: Closing = Opening + Paid - Share + Settlements Paid - Settlements Received + Late Impact + Other Adjustments.");
 
+  section("Who Pays Whom (Suggested Settlements)");
+  if (suggestedTransfers.length === 0) {
+    note("All member balances are settled for this cycle.");
+  } else {
+    drawTable(
+      ["From (Payer)", "To (Receiver)", "Amount", "UPI ID"],
+      suggestedTransfers.map((tr) => [
+        who(tr.fromMemberId),
+        who(tr.toMemberId),
+        formatPdfRs(tr.amountPaise),
+        upiByMember[tr.toMemberId] || "-"
+      ]),
+      [1.3, 1.3, 0.95, 1.65]
+    );
+    note(`Minimum transfers to clear closing balances for ${cycleId}. Amounts reflect verified double-entry closing balances.`);
+  }
+
   section("Category Summary");
   const catMap = new Map();
   for (const e of activeExpenses) {
@@ -783,6 +852,36 @@ export function buildPdfBytes({ group, cycleId, summary, names, cycleExpenses, c
     );
   }
 
+  const lateExpenses = activeExpenses.filter((e) => e.isLateEntry);
+  section("Late Expenses Carried from Previous Months");
+  if (lateExpenses.length === 0) {
+    note("No late expenses carried into this cycle.");
+  } else {
+    const lateRows = [];
+    for (const exp of lateExpenses) {
+      const expDate = formatDate(exp.expenseDateMillis || exp.createdAt);
+      const shares = Object.entries(parsedSplits(exp)).sort((a, b) => who(a[0]).localeCompare(who(b[0])));
+      for (const [mid, sharePaise] of shares) {
+        const impact = (mid === exp.paidByMemberId ? (Number(exp.amountPaise) || 0) : 0) - sharePaise;
+        lateRows.push([
+          expDate,
+          exp.title || "",
+          exp.originalCycleId || exp.cycleId || "",
+          exp.cycleId || "",
+          who(exp.paidByMemberId),
+          who(mid),
+          formatPdfRs(sharePaise),
+          formatPdfRs(impact, true)
+        ]);
+      }
+    }
+    drawTable(
+      ["Date", "Expense", "Orig.", "Posted", "Paid By", "Member", "Share", "Impact"],
+      lateRows,
+      [0.85, 1.4, 0.72, 0.72, 0.95, 0.95, 0.8, 0.95]
+    );
+  }
+
   section(`Settlements (${cycleSettlements.length})`);
   if (cycleSettlements.length === 0) note("No settlements recorded for this cycle.");
   else {
@@ -801,14 +900,34 @@ export function buildPdfBytes({ group, cycleId, summary, names, cycleExpenses, c
     );
   }
 
+  section("Monthly Carry-Forward");
+  drawTable(
+    ["Member", "From Previous Month", "To Next Month"],
+    [...breakdowns]
+      .sort((a, b) => who(a.memberId).localeCompare(who(b.memberId)))
+      .map((b) => [who(b.memberId), formatPdfRs(b.openingPaise, true), formatPdfRs(b.closingPaise, true)]),
+    [1.4, 1.1, 1.1]
+  );
+  note(`Opening balances are carried from ${previousCycleId(cycleId)}. Closing balances carry into ${nextCycleId(cycleId)}. Closed periods are immutable; late expenses dated in a closed month carry into the active open month per original member share via adjustments.`);
+
   if (cycleAdjustments.length > 0) {
     section(`Carry-Forward & Adjustments (${cycleAdjustments.length})`);
     drawTable(
-      ["Type", "Orig.", "Posted", "Amount", "Reason"],
-      cycleAdjustments.map((a) => [
-        a.type || "", a.originalCycleId || "", a.cycleId || "", formatPdfRs(a.amountPaise), a.reason || ""
-      ]),
-      [1.0, 0.65, 0.65, 0.85, 1.9]
+      ["Type", "Orig. -> Posted", "Amount", "Member Deltas", "Reason"],
+      cycleAdjustments.map((a) => {
+        const deltasText = Object.entries(parsedDeltas(a))
+          .sort((x, y) => who(x[0]).localeCompare(who(y[0])))
+          .map(([mid, d]) => `${who(mid)} ${formatPdfRs(d, true)}`)
+          .join("; ") || "-";
+        return [
+          a.type || "",
+          `${a.originalCycleId || ""} -> ${a.cycleId || ""}`,
+          formatPdfRs(a.amountPaise, true),
+          deltasText,
+          a.reason || "-"
+        ];
+      }),
+      [0.9, 0.95, 0.78, 1.65, 1.45]
     );
   }
 
@@ -895,6 +1014,16 @@ export function buildCsvText({ group, cycleId, summary, names, cycleExpenses, cy
       toPlainRupees(b.adjustmentsPaise),
       toPlainRupees(b.closingPaise)
     ]),
+    [],
+    ["WHO PAYS WHOM (SUGGESTED SETTLEMENTS)"],
+    ["From (Payer)", "To (Receiver)", "Amount (INR)", "UPI ID"],
+    ...(() => {
+      const transfers = computeSuggestedTransfers(summary);
+      const upis = memberUpiMap(group);
+      return transfers.length === 0
+        ? [["All settled", "", "0.00", ""]]
+        : transfers.map((tr) => [who(tr.fromMemberId), who(tr.toMemberId), toPlainRupees(tr.amountPaise), upis[tr.toMemberId] || ""]);
+    })(),
     [],
     ["EXPENSES"],
     ["Date", "Title", "Category", "Paid By", "Amount (INR)", "Split Type", "Late Entry", "Notes"],

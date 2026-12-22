@@ -527,18 +527,8 @@ service cloud.firestore {
                          isValidExpense(incoming(), groupId) &&
                          isGroupMember(groupId) &&
                          incoming().groupId == existing().groupId &&
-                         (
-                           (
-                             existing().cycleId == get(/databases/$(database)/documents/groups/$(groupId)).data.activeCycleId &&
-                             incoming().cycleId == existing().cycleId
-                           ) ||
-                           (
-                             existing().cycleId in get(/databases/$(database)/documents/groups/$(groupId)).data.closedCycles &&
-                             incoming().cycleId == get(/databases/$(database)/documents/groups/$(groupId)).data.activeCycleId &&
-                             incoming().originalCycleId == existing().cycleId &&
-                             incoming().isLateEntry == true
-                           )
-                         ) &&
+                         existing().cycleId == get(/databases/$(database)/documents/groups/$(groupId)).data.activeCycleId &&
+                         incoming().cycleId == existing().cycleId &&
                          incoming().createdBy == existing().createdBy &&
                          incoming().createdAt == existing().createdAt &&
                          incoming().updatedBy == request.auth.uid &&

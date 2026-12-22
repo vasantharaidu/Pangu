@@ -14,6 +14,8 @@ import com.example.data.model.PanguLedgerAdjustment
 import com.example.data.model.PanguSettlement
 import com.example.domain.accounting.MonthlyRolloverManager
 import com.example.domain.accounting.PaiseFormatter
+import com.example.domain.accounting.PairwiseDebt
+import com.example.domain.accounting.SettlementEngine
 import com.example.ui.viewmodel.GroupDetailState
 import java.math.BigDecimal
 import java.text.SimpleDateFormat
@@ -245,6 +247,28 @@ object PanguReportExporter {
         )
         note("Formula: Closing = Opening + Paid − Share + Settlements Paid − Settlements Received + Late Impact + Other Adjustments.")
 
+        val suggestedTransfers = simplifiedSettlements(detail)
+        val membersById = detail.group.parsedMembers().associateBy { it.memberId }
+        section("Who pays whom (suggested settlements)")
+        if (suggestedTransfers.isEmpty()) {
+            note("All member balances are settled for this cycle.")
+        } else {
+            table(
+                listOf("From (payer)", "To (receiver)", "Amount", "UPI ID"),
+                suggestedTransfers.map { transfer ->
+                    val receiverUpi = membersById[transfer.toMemberId]?.upiId.orEmpty().ifBlank { "—" }
+                    listOf(
+                        names[transfer.fromMemberId] ?: transfer.fromMemberId,
+                        names[transfer.toMemberId] ?: transfer.toMemberId,
+                        PaiseFormatter.formatInr(transfer.amountPaise),
+                        receiverUpi
+                    )
+                },
+                listOf(1.3f, 1.3f, 0.95f, 1.65f)
+            )
+            note("Minimum transfers to clear closing balances for ${detail.viewingCycleId}. Amounts reflect verified double-entry closing balances.")
+        }
+
         section("Category summary")
         val categories = activeExpenses.groupBy { it.category }.toSortedMap()
         if (categories.isEmpty()) note("No category expenses for this cycle.")
@@ -351,21 +375,28 @@ object PanguReportExporter {
             },
             listOf(1.4f, 1.1f, 1.1f)
         )
-        note("Opening balances are carried from " + MonthlyRolloverManager.previousCycleId(detail.viewingCycleId) + ". Closing balances carry into " + MonthlyRolloverManager.nextCycleId(detail.viewingCycleId) + ".")
+        note("Opening balances are carried from " + MonthlyRolloverManager.previousCycleId(detail.viewingCycleId) + ". Closing balances carry into " + MonthlyRolloverManager.nextCycleId(detail.viewingCycleId) + ". Closed periods are immutable; late expenses dated in a closed month carry into the active open month per original member share via adjustments.")
 
         section("Carry-forward and corrections")
         if (detail.cycleAdjustments.isEmpty()) note("No adjustments recorded for this cycle.")
         else table(
-            listOf("Type", "Original → posted", "Amount", "Reason"),
+            listOf("Type", "Original → posted", "Amount", "Member deltas", "Reason"),
             detail.cycleAdjustments.map { adjustment ->
+                val deltasText = adjustment.parsedMemberDeltasPaise().entries
+                    .sortedBy { names[it.key] ?: it.key }
+                    .joinToString("; ") { (id, delta) ->
+                        "${names[id] ?: id} ${PaiseFormatter.formatInr(delta, showPlusSign = true)}"
+                    }
+                    .ifBlank { "—" }
                 listOf(
                     adjustment.type,
                     "${adjustment.originalCycleId} → ${adjustment.cycleId}",
                     PaiseFormatter.formatInr(adjustment.amountPaise, showPlusSign = true),
+                    deltasText,
                     adjustment.reason.ifBlank { "—" }
                 )
             },
-            listOf(1f, 1.25f, 0.9f, 2f)
+            listOf(0.9f, 0.95f, 0.78f, 1.65f, 1.5f)
         )
 
         val audit = detail.auditLogs.filter { it.cycleId == detail.viewingCycleId }
@@ -414,6 +445,10 @@ object PanguReportExporter {
             .groupBy({ it.key }, { it.value })
             .mapValues { (_, deltas) -> deltas.sum() }
 
+    internal fun simplifiedSettlements(detail: GroupDetailState): List<PairwiseDebt> =
+        runCatching { SettlementEngine.simplifyDebts(detail.cycleSummary.closingBalancesPaise) }
+            .getOrDefault(emptyList())
+
     internal fun buildCsv(detail: GroupDetailState): String =
         buildRows(detail).joinToString("\n") { row -> row.joinToString(",") { csvEscape(it) } }
 
@@ -459,6 +494,23 @@ object PanguReportExporter {
                     kotlin.math.abs(row.closingPaise).toString(),
                     row.closingPaise.toString()
                 ))
+            }
+            add(emptyList())
+            add(listOf("WHO PAYS WHOM (SUGGESTED SETTLEMENTS)"))
+            add(listOf("From (Payer)", "To (Receiver)", "Amount (Paise)", "UPI ID"))
+            val suggestedTransfers = simplifiedSettlements(detail)
+            val membersById = detail.group.parsedMembers().associateBy { it.memberId }
+            if (suggestedTransfers.isEmpty()) {
+                add(listOf("All settled", "", "0", ""))
+            } else {
+                suggestedTransfers.forEach { transfer ->
+                    add(listOf(
+                        names[transfer.fromMemberId] ?: transfer.fromMemberId,
+                        names[transfer.toMemberId] ?: transfer.toMemberId,
+                        transfer.amountPaise.toString(),
+                        membersById[transfer.toMemberId]?.upiId.orEmpty()
+                    ))
+                }
             }
             add(emptyList())
             add(listOf("MONTHLY CARRY-FORWARD"))
@@ -534,6 +586,20 @@ object PanguReportExporter {
                 money(if (b.closingPaise < 0) -b.closingPaise else 0L),
                 money(if (b.closingPaise > 0) b.closingPaise else 0L), money(b.closingPaise))
         }
+        val suggestedTransfers = simplifiedSettlements(detail)
+        val membersById = detail.group.parsedMembers().associateBy { it.memberId }
+        val whoPaysWhomRows = if (suggestedTransfers.isEmpty()) {
+            listOf(listOf(t("All settled"), t(""), money(0L), t("")))
+        } else {
+            suggestedTransfers.map { transfer ->
+                listOf(
+                    t(who(transfer.fromMemberId)),
+                    t(who(transfer.toMemberId)),
+                    money(transfer.amountPaise),
+                    t(membersById[transfer.toMemberId]?.upiId.orEmpty())
+                )
+            }
+        }
         val ledgerRows = buildList {
             add(title("PANGU FINANCIAL LEDGER"))
             add(listOf(t("Group"), t(detail.group.name), t("Cycle"), t(detail.viewingCycleId)))
@@ -548,6 +614,10 @@ object PanguReportExporter {
             add(title("MEMBER BALANCES"))
             add(head("Member", "Opening", "Paid", "Current-month share", "Settlements paid", "Settlements received", "Late expense impact", "Other adjustments", "Owed", "Receivable", "Closing"))
             addAll(balances)
+            add(emptyList())
+            add(title("WHO PAYS WHOM (SUGGESTED SETTLEMENTS)"))
+            add(head("From (payer)", "To (receiver)", "Amount", "UPI ID"))
+            addAll(whoPaysWhomRows)
             add(emptyList())
             add(title("EXPENSE LEDGER — ONE ROW PER MEMBER SHARE"))
             add(head("Expense date", "Expense", "Category", "Paid by", "Expense total", "Split method", "Member", "Member share", "Member balance impact", "Original month", "Posted month", "Late entry"))
@@ -618,6 +688,9 @@ object PanguReportExporter {
                 add(emptyList()); add(title("MEMBER CLOSING BALANCES"))
                 add(head("Member", "Opening", "Paid", "Actual share", "Settlements paid", "Settlements received", "Late expense impact", "Other adjustments", "Owed", "Receivable", "Closing"))
                 addAll(balances)
+                add(emptyList()); add(title("WHO PAYS WHOM (SUGGESTED SETTLEMENTS)"))
+                add(head("From (payer)", "To (receiver)", "Amount", "UPI ID"))
+                addAll(whoPaysWhomRows)
             }),
             XSheet("Member Balances", listOf(title("MONTHLY MEMBER BALANCES"),
                 head("Member", "Opening", "Paid", "Actual share", "Settlements paid", "Settlements received", "Late expense impact", "Other adjustments", "Owed", "Receivable", "Closing")) + balances),
@@ -640,6 +713,7 @@ object PanguReportExporter {
                 add(emptyList())
                 add(listOf(t("Opening zero-sum check"), money(detail.cycleSummary.openingZeroSumPaise)))
                 add(listOf(t("Closing zero-sum check"), money(detail.cycleSummary.closingZeroSumPaise)))
+                add(listOf(t("Note"), t("Closed periods are immutable; late expenses carry into the active open month per original member share.")))
             }),
             XSheet("Expenses", buildList {
                 add(title("EXPENSE TRANSACTIONS"))
@@ -668,6 +742,14 @@ object PanguReportExporter {
                     t(x.timestamp?.toDate()?.let(::formatDateTime).orEmpty()), t(x.actionType), t(x.actorName), t(x.targetLabel), t(x.reason),
                     t(x.beforeState.entries.joinToString("; ") { it.key + "=" + it.value }),
                     t(x.afterState.entries.joinToString("; ") { it.key + "=" + it.value }))) }
+            }),
+            XSheet("Who Pays Whom", buildList {
+                add(title("WHO PAYS WHOM (SUGGESTED SETTLEMENTS)"))
+                add(listOf(t("Group"), t(detail.group.name), t("Cycle"), t(detail.viewingCycleId)))
+                add(listOf(t("Note"), t("Minimum transfers to clear closing balances. Closed periods are immutable; late expenses carry into the active open month per original member share.")))
+                add(emptyList())
+                add(head("From (payer)", "To (receiver)", "Amount", "UPI ID"))
+                addAll(whoPaysWhomRows)
             })
         )
         val out = java.io.ByteArrayOutputStream()

@@ -147,13 +147,23 @@ class PanguReportExporterTest {
             autoRolloverPending = false
         )
 
-        val csv = PanguReportExporter.buildCsv(detail)
+        val groupWithUpi = group.copy(
+            members = mapOf(
+                "m1" to mapOf("name" to "Ananya", "active" to true, "upiId" to "ananya@upi"),
+                "m2" to mapOf("name" to "Karthik", "active" to true, "upiId" to "karthik@upi")
+            )
+        )
+        val detailWithUpi = detail.copy(group = groupWithUpi)
+
+        val csv = PanguReportExporter.buildCsv(detailWithUpi)
         assertTrue(csv.contains("\"Confirmed settlements (Paise)\",\"7550\""))
         assertTrue(csv.contains("\"Pending settlements excluded (Paise)\",\"5000\""))
         assertTrue(csv.contains("\"Late Expense Impact (Paise)\""))
         assertTrue(csv.contains("Ananya=-2500; Karthik=2500"))
+        assertTrue(csv.contains("\"WHO PAYS WHOM (SUGGESTED SETTLEMENTS)\""))
+        assertTrue(csv.contains("\"Karthik\",\"Ananya\",\"9952\",\"ananya@upi\""))
 
-        val xlsxBytes = PanguReportExporter.buildXlsx(detail)
+        val xlsxBytes = PanguReportExporter.buildXlsx(detailWithUpi)
         val sheets = mutableMapOf<String, String>()
         ZipInputStream(ByteArrayInputStream(xlsxBytes)).use { zip ->
             while (true) {
@@ -164,6 +174,8 @@ class PanguReportExporterTest {
         val ledgerXml = sheets["xl/worksheets/sheet1.xml"].orEmpty()
         val summaryXml = sheets["xl/worksheets/sheet2.xml"].orEmpty()
         val adjustmentsXml = sheets["xl/worksheets/sheet8.xml"].orEmpty()
+        val whoPaysWhomXml = sheets["xl/worksheets/sheet10.xml"].orEmpty()
+        val workbookXml = sheets["xl/workbook.xml"].orEmpty()
 
         // Exact BigDecimal value and confirmed-only settlement total (75.50, NOT 155.50!)
         assertTrue(ledgerXml.contains("<v>75.50</v>"))
@@ -175,5 +187,11 @@ class PanguReportExporterTest {
         // Numeric balance impact cell on Expense Ledger (not inlineStr text)
         assertTrue(ledgerXml.contains("<v>100.02</v>"))
         assertTrue(ledgerXml.contains("<v>-100.02</v>"))
+        // Who Pays Whom in Ledger, Summary, and dedicated sheet 10
+        assertTrue(workbookXml.contains("name=\"Who Pays Whom\""))
+        assertTrue(ledgerXml.contains("WHO PAYS WHOM (SUGGESTED SETTLEMENTS)"))
+        assertTrue(summaryXml.contains("WHO PAYS WHOM (SUGGESTED SETTLEMENTS)"))
+        assertTrue(whoPaysWhomXml.contains("<v>99.52</v>"))
+        assertTrue(whoPaysWhomXml.contains("ananya@upi"))
     }
 }

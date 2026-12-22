@@ -777,8 +777,9 @@ test("Variable UPI settlements enforce PENDING_CONFIRMATION first and variance m
     updatedBy: ALICE_UID,
     updatedAt: pastDate(400),
   }));
-  // The same correction is allowed only when it is moved to the open cycle and marked late.
-  await assertSucceeds(closedExpenseRef.update({
+  // Closed-period expenses are strictly immutable and cannot be moved or altered in place;
+  // late corrections/entries must be appended as new docs + adjustments in the active cycle.
+  await assertFails(closedExpenseRef.update({
     cycleId: "2027-01",
     originalCycleId: "2026-12",
     expenseDateMillis: new Date("2026-12-05T12:00:00Z").getTime(),
