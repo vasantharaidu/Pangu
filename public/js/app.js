@@ -552,6 +552,27 @@ function renderProfileTab() {
       renderInstallBanner(),
       h("a", { href: PANGU_RELEASE_URL, target: "_blank", rel: "noopener noreferrer", className: "btn btn-outline btn-sm btn-full" }, "Android APK Releases")
     ),
+    h("div", { className: "card col" },
+      h("h2", null, "Credits"),
+      h("div", { className: "row-between" },
+        h("span", { className: "small muted" }, "Creator"),
+        h("strong", { className: "body-sm" }, "Vasantharaidu")
+      ),
+      h("div", { className: "row-between" },
+        h("span", { className: "small muted" }, "Name Courtesy"),
+        h("strong", { className: "body-sm" }, "Karthikeyan Ramamurthy")
+      ),
+      h("div", { className: "row-between" },
+        h("span", { className: "small muted" }, "Testing Courtesy"),
+        h("strong", { className: "body-sm" }, "Kishore Kumar")
+      ),
+      h("div", { className: "col", style: { gap: "4px", marginTop: "4px" } },
+        h("span", { className: "small muted" }, "Inspirations"),
+        h("span", { className: "body-sm", style: { fontWeight: "600" } },
+          "Narayana Sunder J · Nagarajan Vairaperumal · Sai Kapil · Peer Mohamed"
+        )
+      )
+    ),
     h("button", {
       type: "button",
       className: "btn btn-danger btn-full",
