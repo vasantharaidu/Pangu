@@ -513,9 +513,9 @@ class PanguRepository(
                 flowOf(emptyList())
             } else {
                 val perGroupFlows = groups.map { group ->
-                    observeGroupAuditLogs(group.id, userId).map { logs ->
-                        logs.map { log -> group to log }
-                    }
+                    observeGroupAuditLogs(group.id, userId)
+                        .map { logs -> logs.map { log -> group to log } }
+                        .catch { emit(emptyList()) }
                 }
                 combine(perGroupFlows) { arrays ->
                     arrays.flatMap { it }
@@ -534,11 +534,13 @@ class PanguRepository(
                 flowOf(emptyList())
             } else {
                 val perGroupFlows = groups.map { group ->
-                    observeSettlements(group.id, userId).map { settlements ->
-                        settlements
-                            .filter { it.parsedStatus() == SettlementStatus.PENDING_CONFIRMATION }
-                            .map { group to it }
-                    }
+                    observeSettlements(group.id, userId)
+                        .map { settlements ->
+                            settlements
+                                .filter { it.parsedStatus() == SettlementStatus.PENDING_CONFIRMATION }
+                                .map { group to it }
+                        }
+                        .catch { emit(emptyList()) }
                 }
                 combine(perGroupFlows) { arrays ->
                     arrays.flatMap { it }

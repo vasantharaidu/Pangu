@@ -48,6 +48,7 @@ service cloud.firestore {
       return isSignedIn() &&
              ('email_verified' in request.auth.token) && request.auth.token.email_verified == true &&
              ('email' in request.auth.token) &&
+             request.auth.token.email is string &&
              ('memberEmails' in groupData) &&
              request.auth.token.email.lower() in groupData.memberEmails;
     }
@@ -56,7 +57,11 @@ service cloud.firestore {
       let groupData = get(/databases/$(database)/documents/groups/$(groupId)).data;
       return isSignedIn() &&
              (!('archived' in groupData) || groupData.archived == false) &&
-             (request.auth.uid in groupData.memberUids || hasVerifiedGroupEmail(groupData));
+             (
+               ('memberUids' in groupData && groupData.memberUids is list && request.auth.uid in groupData.memberUids) ||
+               ('createdBy' in groupData && groupData.createdBy == request.auth.uid) ||
+               hasVerifiedGroupEmail(groupData)
+             );
     }
 
     function isSelfLeftMember(groupData) {
@@ -413,8 +418,15 @@ service cloud.firestore {
 
     // 2. Collaborative Groups
     match /groups/{groupId} {
-      allow get: if isValidId(groupId) && (request.auth.uid in existing().memberUids || hasVerifiedGroupEmail(existing()) || isSelfLeftMember(existing()));
-      allow list: if isSignedIn() && (request.auth.uid in resource.data.memberUids || hasVerifiedGroupEmail(resource.data));
+      allow get: if isSignedIn() && isValidId(groupId) && (
+        ('memberUids' in existing() && existing().memberUids is list && request.auth.uid in existing().memberUids) ||
+        ('createdBy' in existing() && existing().createdBy == request.auth.uid) ||
+        hasVerifiedGroupEmail(existing()) ||
+        isSelfLeftMember(existing())
+      );
+      allow list: if isSignedIn() && request.auth.uid in resource.data.memberUids;
+      allow list: if isSignedIn() && resource.data.createdBy == request.auth.uid;
+      allow list: if hasVerifiedGroupEmail(resource.data);
 
       allow create: if isSignedIn() &&
                        isValidId(groupId) &&
