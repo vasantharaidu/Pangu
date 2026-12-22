@@ -178,7 +178,7 @@ object PanguIntentHelper {
     ): Boolean {
         val parsed = runCatching { Uri.parse(inviteLink) }.getOrNull() ?: return false
         val validPath = parsed.path == "/join" || parsed.path == "/join/"
-        val validHost = parsed.host == "gen-lang-client-0094084672.web.app" || parsed.host == "pangu.web.app"
+        val validHost = parsed.host == "gen-lang-client-0094084672.web.app" || parsed.host == "ourpangu.web.app"
         if (parsed.scheme != "https" ||
             !validHost ||
             !validPath ||
@@ -241,7 +241,7 @@ object PanguIntentHelper {
         }
     }
 
-    const val APP_WEB_URL = "https://pangu.web.app"
+    const val APP_WEB_URL = "https://ourpangu.web.app"
     const val APP_RELEASES_URL = "https://github.com/vasantharaidu/Pangu/releases/latest"
 
     /** Builds a shareable plain-text message with free Web/iPhone PWA and Android APK links. */

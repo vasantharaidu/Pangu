@@ -42,7 +42,7 @@
       ]
     },
     {
-      "site": "pangu",
+      "site": "ourpangu",
       "public": "public",
       "ignore": [
         "firebase.json",

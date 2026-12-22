@@ -1,7 +1,7 @@
 // Public client-side Firebase configuration (same project & Firestore database as the Pangu Android app).
 // Access control is enforced strictly by Cloud Firestore Security Rules and Firebase Authentication.
-export const PANGU_WEB_VERSION = "1.0.30";
-export const PANGU_WEB_URL = "https://pangu.web.app";
+export const PANGU_WEB_VERSION = "1.0.31";
+export const PANGU_WEB_URL = "https://ourpangu.web.app";
 export const PANGU_RELEASE_URL = "https://github.com/vasantharaidu/Pangu/releases/latest";
 
 export const FIREBASE_CONFIG = {

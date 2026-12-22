@@ -50,9 +50,9 @@ jobs:
       - name: Deploy Firebase Hosting only
         run: |
           firebase deploy --only hosting:gen-lang-client-0094084672 --project gen-lang-client-0094084672 --non-interactive
-          HAS_PANGU=$(firebase hosting:sites:list --project gen-lang-client-0094084672 --json --non-interactive 2>/dev/null | python3 -c "import json,sys; d=json.load(sys.stdin); sites=[s.get('name','').split('/')[-1] for s in d.get('result',{}).get('sites',[])]; print('yes' if 'pangu' in sites else 'no')" 2>/dev/null || echo "no")
-          if [ "$HAS_PANGU" = "yes" ]; then
-            firebase deploy --only hosting:pangu --project gen-lang-client-0094084672 --non-interactive
+          HAS_OURPANGU=$(firebase hosting:sites:list --project gen-lang-client-0094084672 --json --non-interactive 2>/dev/null | python3 -c "import json,sys; d=json.load(sys.stdin); sites=[s.get('name','').split('/')[-1] for s in d.get('result',{}).get('sites',[])]; print('yes' if 'ourpangu' in sites else 'no')" 2>/dev/null || echo "no")
+          if [ "$HAS_OURPANGU" = "yes" ]; then
+            firebase deploy --only hosting:ourpangu --project gen-lang-client-0094084672 --non-interactive
           else
-            echo "::warning::Hosting site 'pangu' is not created in project gen-lang-client-0094084672 yet. Add it under Firebase Console -> Build -> Hosting -> Add another site, then re-run this workflow to publish https://pangu.web.app."
+            echo "::warning::Hosting site 'ourpangu' was not found in project gen-lang-client-0094084672."
           fi

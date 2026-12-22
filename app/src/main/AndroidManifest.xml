@@ -69,7 +69,7 @@
                     android:path="/join" />
                 <data
                     android:scheme="https"
-                    android:host="pangu.web.app"
+                    android:host="ourpangu.web.app"
                     android:path="/join" />
             </intent-filter>
         </activity>
