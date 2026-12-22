@@ -971,3 +971,61 @@ test("Self-left member can reactivate original record and cannot create a duplic
   await assertFails(bobDb.collection("groups").doc("grp_self_rejoin").get());
 });
 
+test("Sole remaining invited member (mem_... ID) can archive the group while non-members cannot", async () => {
+  const charlieDb = testEnv.authenticatedContext(CHARLIE_UID).firestore();
+  const outsiderDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const memberId = "mem_8d339629";
+
+  await testEnv.withSecurityRulesDisabled(async (context) => {
+    await context.firestore().collection("groups").doc("grp_archive_invited").set({
+      ...validGroupPayload(),
+      createdBy: ALICE_UID,
+      memberUids: [CHARLIE_UID],
+      activeMemberIds: [memberId],
+      memberEmails: ["charlie@example.com"],
+      memberIdentityByEmail: {
+        "charlie@example.com": { memberId, uid: CHARLIE_UID },
+      },
+      members: {
+        [ALICE_UID]: {
+          memberId: ALICE_UID,
+          name: "Alice",
+          phone: "",
+          email: "alice@example.com",
+          upiId: "",
+          uid: ALICE_UID,
+          active: false,
+          removedBy: ALICE_UID,
+        },
+        [memberId]: {
+          memberId,
+          name: "Charlie",
+          phone: "",
+          email: "charlie@example.com",
+          upiId: "",
+          uid: CHARLIE_UID,
+          active: true,
+        },
+      },
+      memberBalancesPaise: { [ALICE_UID]: 0, [memberId]: 0 },
+    });
+  });
+
+  await assertFails(
+    outsiderDb.collection("groups").doc("grp_archive_invited").update({
+      archived: true,
+      archivedAt: pastDate(500),
+      archivedBy: ALICE_UID,
+      updatedAt: pastDate(500),
+    })
+  );
+
+  await assertSucceeds(
+    charlieDb.collection("groups").doc("grp_archive_invited").update({
+      archived: true,
+      archivedAt: pastDate(500),
+      archivedBy: CHARLIE_UID,
+      updatedAt: pastDate(500),
+    })
+  );
+});

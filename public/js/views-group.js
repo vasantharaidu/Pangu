@@ -1,0 +1,496 @@
+import {
+  formatInr,
+  formatCycleLabel,
+  computeCycleSummary,
+  simplifyDebts,
+  compareCycles
+} from "./accounting.js";
+import {
+  h,
+  showToast,
+  buildWhatsAppUrl,
+  buildMemberStatementText,
+  downloadCsv,
+  formatTimestamp,
+  initials
+} from "./dom.js";
+import {
+  parsedMembers,
+  memberNamesMap,
+  parsedBalances,
+  deleteExpense,
+  cancelPendingSettlement,
+  restoreGroupMember,
+  removeGroupMember,
+  archiveGroup,
+  sendChatMessage,
+  sendSettlementReminderMessage
+} from "./repository.js";
+import { renderCategoryDonut, renderMemberSpendBars } from "./charts.js";
+import {
+  openInviteGroupModal,
+  openExpenseModal,
+  openReasonModal,
+  openSettlementModal,
+  openConfirmSettlementModal,
+  openCorrectSettlementModal,
+  openMemberModal,
+  openCloseMonthModal
+} from "./modals.js";
+
+const TABS = [
+  { id: "overview", label: "Overview" },
+  { id: "activity", label: "Activity" },
+  { id: "members", label: "Member" },
+  { id: "chat", label: "Chat" },
+  { id: "chart", label: "Chart" }
+];
+
+export function renderGroupDetailScreen({ state, actions }) {
+  const { group, expenses, settlements, adjustments, messages, user, detailTab, viewingCycleId } = state;
+  const members = parsedMembers(group);
+  const activeMembers = members.filter((m) => m.active);
+  const inactiveMembers = members.filter((m) => !m.active);
+  const names = memberNamesMap(group);
+  const currentMember = activeMembers.find((m) => m.uid === user.uid);
+  const currentMemberId = currentMember?.memberId || user.uid;
+  const balances = parsedBalances(group);
+  const isSoleActive = activeMembers.length === 1 && activeMembers[0].uid === user.uid;
+
+  const availableCycles = [...new Set([
+    group.activeCycleId,
+    ...(group.closedCycles || []),
+    ...expenses.map((e) => e.cycleId).filter(Boolean),
+    ...settlements.map((s) => s.cycleId).filter(Boolean)
+  ])].sort((a, b) => compareCycles(b, a));
+
+  const cycleId = availableCycles.includes(viewingCycleId) ? viewingCycleId : group.activeCycleId;
+  const isActiveCycle = cycleId === group.activeCycleId;
+
+  const summary = computeCycleSummary({
+    cycleId,
+    memberIds: members.map((m) => m.memberId),
+    openingBalancesPaise: group.openingBalancesByCycle?.[cycleId] || {},
+    expenses,
+    settlements,
+    adjustments
+  });
+
+  const cycleExpenses = expenses
+    .filter((e) => !e.deleted && e.cycleId === cycleId)
+    .sort((a, b) => (b.createdAt?.toMillis?.() || 0) - (a.createdAt?.toMillis?.() || 0));
+  const cycleSettlements = settlements
+    .filter((s) => s.cycleId === cycleId)
+    .sort((a, b) => (b.createdAt?.toMillis?.() || 0) - (a.createdAt?.toMillis?.() || 0));
+  const cycleMessages = messages
+    .filter((m) => !m.cycleId || m.cycleId === cycleId || m.type === "CARRY_FORWARD")
+    .sort((a, b) => (a.createdAt?.toMillis?.() || 0) - (b.createdAt?.toMillis?.() || 0));
+
+  let simplifiedDebts = [];
+  try { simplifiedDebts = simplifyDebts(balances); } catch { simplifiedDebts = []; }
+
+  const header = h("div", { className: "row-between" },
+    h("div", { className: "row", style: { minWidth: "0", flex: "1" } },
+      h("button", { type: "button", className: "icon-btn", "aria-label": "Back to groups", onClick: actions.onBack }, "←"),
+      h("div", { className: "col", style: { gap: "2px", minWidth: "0" } },
+        h("h1", { style: { fontSize: "20px", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" } }, group.name),
+        h("span", { className: "badge", style: { width: "fit-content" } }, `${formatCycleLabel(cycleId)} · ${cycleId}`)
+      )
+    ),
+    h("div", { className: "row", style: { gap: "2px" } },
+      h("button", { type: "button", className: "icon-btn", "aria-label": "Invite members", onClick: () => openInviteGroupModal(group) }, "↗"),
+      isSoleActive ? h("button", {
+        type: "button",
+        className: "icon-btn",
+        style: { color: "var(--deficit)" },
+        "aria-label": "Delete group",
+        onClick: () => openReasonModal({
+          title: "Delete Group",
+          subtitle: `Archives "${group.name}" (all balances must be ₹0.00).`,
+          label: "Note (optional)",
+          placeholder: "Optional confirmation note",
+          requireReason: false,
+          confirmText: "Delete Group",
+          danger: true,
+          onConfirm: async () => {
+            await archiveGroup(group.id);
+            showToast("Group deleted.", "success");
+            actions.onBack();
+          }
+        })
+      }, "🗑") : null
+    )
+  );
+
+  const tabBar = h("div", { className: "tab-bar", role: "tablist" },
+    TABS.map((t) => h("button", {
+      type: "button",
+      role: "tab",
+      "aria-selected": detailTab === t.id,
+      className: `tab-btn${detailTab === t.id ? " active" : ""}`,
+      onClick: () => actions.onTab(t.id)
+    }, t.label))
+  );
+
+  const cycleRow = availableCycles.length > 1 ? h("div", { className: "scroll-x" },
+    availableCycles.map((c) => h("button", {
+      type: "button",
+      className: `chip${c === cycleId ? " active" : ""}`,
+      onClick: () => actions.onCycle(c)
+    }, `${formatCycleLabel(c)}${c === group.activeCycleId ? " · Active" : " · Closed"}`))
+  ) : null;
+
+  let body;
+  if (detailTab === "overview") {
+    body = renderOverviewTab({ group, summary, cycleExpenses, simplifiedDebts, members, names, isActiveCycle, currentMemberId });
+  } else if (detailTab === "activity") {
+    body = renderActivityTab({ group, cycleExpenses, cycleSettlements, names, currentMemberId, isActiveCycle });
+  } else if (detailTab === "members") {
+    body = renderMembersTab({ group, activeMembers, inactiveMembers, summary, cycleId, user });
+  } else if (detailTab === "chat") {
+    body = renderChatTab({ group, cycleMessages, user });
+  } else {
+    body = renderChartTab({ cycleExpenses, members, summary });
+  }
+
+  return h("div", { className: "col-lg" }, header, tabBar, cycleRow, body);
+}
+
+function renderOverviewTab({ group, summary, cycleExpenses, simplifiedDebts, members, names, isActiveCycle, currentMemberId }) {
+  const membersById = Object.fromEntries(members.map((m) => [m.memberId, m]));
+
+  const exportCsv = () => {
+    const rows = [["Date", "Title", "Category", "Paid By", "Amount (INR)", "Split Type", "Notes"]];
+    cycleExpenses.forEach((e) => {
+      rows.push([
+        new Date(e.expenseDateMillis || Date.now()).toISOString().slice(0, 10),
+        e.title, e.category, names[e.paidByMemberId] || e.paidByMemberId,
+        (e.amountPaise / 100).toFixed(2), e.splitType, e.notes || ""
+      ]);
+    });
+    downloadCsv(`Pangu_${group.name.replace(/\W+/g, "_")}_${summary.cycleId}.csv`, rows);
+    showToast("CSV report exported!", "success");
+  };
+
+  return h("div", { className: "col-lg" },
+    h("div", { className: "card card-primary col" },
+      h("div", { className: "row-between" },
+        h("span", { className: "small", style: { opacity: "0.9", fontWeight: "700" } }, `TOTAL SPEND · ${formatCycleLabel(summary.cycleId).toUpperCase()}`),
+        h("span", { className: "badge", style: { background: "rgba(255,255,255,0.2)", color: "#fff" } }, "Σ = ₹0.00 Verified")
+      ),
+      h("div", { className: "amount-lg" }, formatInr(summary.totalSpendPaise)),
+      h("div", { className: "row-wrap small", style: { opacity: "0.92" } },
+        h("span", null, `Confirmed Settlements: ${formatInr(summary.totalConfirmedSettlementsPaise)}`),
+        summary.totalPendingSettlementsPaise > 0 ? h("span", null, `· Pending: ${formatInr(summary.totalPendingSettlementsPaise)}`) : null
+      )
+    ),
+    h("div", { className: "grid-2" },
+      h("button", {
+        type: "button",
+        className: "btn btn-primary",
+        onClick: () => openExpenseModal({ group, currentMemberId })
+      }, "+ Add Expense"),
+      h("button", {
+        type: "button",
+        className: "btn btn-tonal",
+        onClick: () => openInviteGroupModal(group)
+      }, "Invite Friends")
+    ),
+    h("div", { className: "card col-lg" },
+      h("div", { className: "row-between" },
+        h("h2", null, "Simplified Settlements"),
+        h("span", { className: "badge" }, `${simplifiedDebts.length} transfer${simplifiedDebts.length === 1 ? "" : "s"}`)
+      ),
+      simplifiedDebts.length === 0
+        ? h("div", { className: "inline-banner banner-credit" }, "All members are settled (₹0.00)! 🎉")
+        : simplifiedDebts.map((debt) => {
+          const from = membersById[debt.fromMemberId] || { memberId: debt.fromMemberId, name: names[debt.fromMemberId] || debt.fromMemberId };
+          const to = membersById[debt.toMemberId] || { memberId: debt.toMemberId, name: names[debt.toMemberId] || debt.toMemberId };
+          const reminderText = `Hi ${from.name}, friendly Pangu reminder: please settle ${formatInr(debt.amountPaise)} to ${to.name} for "${group.name}".${to.upiId ? `\nUPI ID: ${to.upiId}` : ""}`;
+          return h("div", { className: "kpi-box col" },
+            h("div", { className: "row-between" },
+              h("div", { className: "col", style: { gap: "2px" } },
+                h("strong", null, `${from.name} → ${to.name}`),
+                h("span", { className: "small muted" }, to.upiId ? `UPI: ${to.upiId}` : "No UPI ID saved")
+              ),
+              h("span", { className: "amount text-primary" }, formatInr(debt.amountPaise))
+            ),
+            h("div", { className: "grid-2" },
+              h("button", {
+                type: "button",
+                className: "btn btn-primary btn-sm",
+                onClick: () => openSettlementModal({ group, fromMember: from, toMember: to, expectedAmountPaise: debt.amountPaise })
+              }, "Settle / UPI"),
+              h("a", {
+                href: buildWhatsAppUrl(from.phone || "", reminderText),
+                target: "_blank",
+                rel: "noopener noreferrer",
+                className: "btn btn-whatsapp btn-sm"
+              }, "WhatsApp")
+            )
+          );
+        })
+    ),
+    h("div", { className: "card col" },
+      h("h3", null, "Cycle Controls"),
+      h("div", { className: "grid-2" },
+        isActiveCycle ? h("button", {
+          type: "button",
+          className: "btn btn-outline btn-sm",
+          onClick: () => openCloseMonthModal({ group, summary, memberNames: names })
+        }, "Close Month") : null,
+        h("button", { type: "button", className: "btn btn-outline btn-sm", onClick: exportCsv }, "Export CSV")
+      )
+    )
+  );
+}
+
+function renderActivityTab({ group, cycleExpenses, cycleSettlements, names, currentMemberId, isActiveCycle }) {
+  return h("div", { className: "col-lg" },
+    h("button", {
+      type: "button",
+      className: "btn btn-primary btn-full",
+      onClick: () => openExpenseModal({ group, currentMemberId })
+    }, "+ Add Expense"),
+    cycleSettlements.length > 0 ? h("div", { className: "col" },
+      h("h2", null, `Settlements (${cycleSettlements.length})`),
+      cycleSettlements.map((s) => {
+        const fromName = names[s.fromMemberId] || s.fromMemberId;
+        const toName = names[s.toMemberId] || s.toMemberId;
+        const statusCls = s.status === "CONFIRMED" ? "badge-credit" : s.status === "PENDING_CONFIRMATION" ? "badge-amber" : "badge-deficit";
+        return h("div", { className: "card col" },
+          h("div", { className: "row-between" },
+            h("div", { className: "col", style: { gap: "2px" } },
+              h("strong", null, `${fromName} → ${toName}`),
+              h("span", { className: "small muted" }, `${s.paymentMethod} · Ref ${s.upiTxnId}`)
+            ),
+            h("span", { className: "amount" }, formatInr(s.actualPaidPaise))
+          ),
+          h("div", { className: "row-wrap" },
+            h("span", { className: `badge ${statusCls}` }, s.status.replace("_", " ")),
+            s.varianceType !== "EXACT" ? h("span", { className: "badge badge-excess" }, s.varianceType) : null
+          ),
+          s.note ? h("div", { className: "small muted" }, s.note) : null,
+          s.status === "PENDING_CONFIRMATION" && isActiveCycle ? h("div", { className: "grid-2" },
+            h("button", {
+              type: "button",
+              className: "btn btn-primary btn-sm",
+              onClick: () => openConfirmSettlementModal({ group, settlement: s, fromName, toName })
+            }, "Confirm"),
+            h("button", {
+              type: "button",
+              className: "btn btn-danger btn-sm",
+              onClick: () => openReasonModal({
+                title: "Cancel Settlement",
+                confirmText: "Cancel Payment",
+                danger: true,
+                onConfirm: async (reason) => { await cancelPendingSettlement(group.id, s.id, reason); showToast("Settlement cancelled.", "success"); }
+              })
+            }, "Cancel")
+          ) : s.status === "CONFIRMED" ? h("button", {
+            type: "button",
+            className: "btn btn-outline btn-sm",
+            onClick: () => openCorrectSettlementModal({ group, settlement: s })
+          }, "Correct Amount (Adjustment)") : null
+        );
+      })
+    ) : null,
+    h("div", { className: "col" },
+      h("h2", null, `Expenses (${cycleExpenses.length})`),
+      cycleExpenses.length === 0
+        ? h("div", { className: "card empty-state body-sm" }, "No expenses in this cycle yet. Tap + Add Expense to start.")
+        : cycleExpenses.map((e) => h("div", { className: "card col" },
+          h("div", { className: "row-between" },
+            h("div", { className: "col", style: { gap: "2px", minWidth: "0" } },
+              h("strong", null, e.title),
+              h("span", { className: "small muted" }, `${e.category} · Paid by ${names[e.paidByMemberId] || e.paidByMemberId} · ${e.splitType}`)
+            ),
+            h("span", { className: "amount" }, formatInr(e.amountPaise))
+          ),
+          e.isLateEntry ? h("span", { className: "badge badge-amber", style: { width: "fit-content" } }, `Late entry from ${formatCycleLabel(e.originalCycleId)}`) : null,
+          e.notes ? h("div", { className: "small muted" }, e.notes) : null,
+          h("div", { className: "grid-2" },
+            h("button", {
+              type: "button",
+              className: "btn btn-tonal btn-sm",
+              onClick: () => openExpenseModal({ group, existing: e, currentMemberId })
+            }, "Edit"),
+            h("button", {
+              type: "button",
+              className: "btn btn-danger btn-sm",
+              onClick: () => openReasonModal({
+                title: "Delete Expense",
+                subtitle: `${e.title} (${formatInr(e.amountPaise)})`,
+                confirmText: "Delete",
+                danger: true,
+                onConfirm: async (reason) => { await deleteExpense(group.id, e.id, reason); showToast("Expense removed & audited.", "success"); }
+              })
+            }, "Delete")
+          )
+        ))
+    )
+  );
+}
+
+function renderMembersTab({ group, activeMembers, inactiveMembers, summary, cycleId, user }) {
+  const renderMemberCard = (m, isInactive) => {
+    const b = summary.breakdowns[m.memberId] || {
+      openingPaise: 0, paidInMonthPaise: 0, shareInMonthPaise: 0,
+      settlementsPaidPaise: 0, settlementsReceivedPaise: 0, adjustmentsPaise: 0, closingPaise: 0
+    };
+    const isMe = m.uid && m.uid === user.uid;
+    const statusText = isInactive ? "Removed" : (m.uid ? "Account linked" : "Manual member");
+    const mailBody = buildMemberStatementText({ group, member: m, breakdown: b, cycleLabel: formatCycleLabel(cycleId) });
+    const mailto = `mailto:${encodeURIComponent(m.email || "")}?subject=${encodeURIComponent(`Pangu Statement — ${group.name} (${cycleId})`)}&body=${encodeURIComponent(mailBody)}`;
+
+    return h("div", { className: "card col" },
+      h("div", { className: "row-between" },
+        h("div", { className: "row", style: { minWidth: "0" } },
+          h("div", { className: "avatar" }, initials(m.name)),
+          h("div", { className: "col", style: { gap: "1px", minWidth: "0" } },
+            h("strong", null, m.name),
+            h("span", { className: "small text-primary" }, `${statusText} · ID: ${m.memberId}`),
+            h("span", { className: "small muted" }, `${m.phone || "No +91 phone"} · ${m.email || "No email"}`),
+            h("span", { className: "small muted" }, m.upiId || "No UPI ID")
+          )
+        ),
+        h("span", { className: `amount ${b.closingPaise > 0 ? "text-credit" : b.closingPaise < 0 ? "text-deficit" : ""}` }, formatInr(b.closingPaise))
+      ),
+      h("div", { className: "member-stats" },
+        h("div", null, h("span", null, "Open: "), formatInr(b.openingPaise)),
+        h("div", null, h("span", null, "Paid: "), formatInr(b.paidInMonthPaise)),
+        h("div", null, h("span", null, "Share: "), formatInr(b.shareInMonthPaise)),
+        h("div", null, h("span", null, "S.Paid: "), formatInr(b.settlementsPaidPaise)),
+        h("div", null, h("span", null, "S.Recv: "), formatInr(b.settlementsReceivedPaise)),
+        h("div", null, h("span", null, "Adj: "), formatInr(b.adjustmentsPaise))
+      ),
+      h("a", { href: mailto, className: "btn btn-outline btn-sm btn-full" }, "Email Member Statement"),
+      !isInactive ? h("div", { className: "grid-2" },
+        h("button", {
+          type: "button",
+          className: "btn btn-ghost btn-sm",
+          onClick: () => openMemberModal({ group, member: m })
+        }, isMe ? "Edit My Details" : "Edit Details"),
+        h("button", {
+          type: "button",
+          className: "btn btn-danger btn-sm",
+          onClick: () => openReasonModal({
+            title: isMe ? "Leave Group" : "Remove Member",
+            subtitle: `${m.name} keeps full historical ledger records.`,
+            confirmText: isMe ? "Leave Group" : "Remove",
+            danger: true,
+            onConfirm: async (reason) => { await removeGroupMember(group.id, m.memberId, reason); showToast(isMe ? "You left the group." : "Member removed.", "success"); }
+          })
+        }, isMe ? "Leave Group" : "Remove")
+      ) : h("button", {
+        type: "button",
+        className: "btn btn-tonal btn-sm btn-full",
+        onClick: async () => {
+          try { await restoreGroupMember(group.id, m.memberId); showToast(`${m.name} restored!`, "success"); }
+          catch (err) { showToast(err?.message || "Could not restore member.", "error"); }
+        }
+      }, "+ Restore Member")
+    );
+  };
+
+  return h("div", { className: "col-lg" },
+    h("div", { className: "row-between" },
+      h("h2", null, `Members (${activeMembers.length} active)`),
+      h("div", { className: "row", style: { gap: "6px" } },
+        h("button", { type: "button", className: "btn btn-tonal btn-sm", onClick: () => openMemberModal({ group }) }, "+ Add"),
+        h("button", { type: "button", className: "btn btn-outline btn-sm", onClick: () => openInviteGroupModal(group) }, "Invite")
+      )
+    ),
+    activeMembers.map((m) => renderMemberCard(m, false)),
+    inactiveMembers.length > 0 ? h("div", { className: "col" },
+      h("h2", { style: { marginTop: "6px" } }, `Removed / Left Members (${inactiveMembers.length})`),
+      h("p", { className: "small muted", style: { margin: "0" } }, "Restore anytime without losing ledger history."),
+      inactiveMembers.map((m) => renderMemberCard(m, true))
+    ) : null
+  );
+}
+
+function renderChatTab({ group, cycleMessages, user }) {
+  const input = h("input", { className: "input grow", placeholder: "Message your group…", maxlength: 1500 });
+  const sendBtn = h("button", {
+    type: "button",
+    className: "btn btn-primary btn-sm",
+    onClick: async () => {
+      const text = input.value.trim();
+      if (!text) return;
+      sendBtn.disabled = true;
+      try {
+        await sendChatMessage(group, text);
+        input.value = "";
+      } catch (err) {
+        showToast(err?.message || "Failed to send message.", "error");
+      } finally {
+        sendBtn.disabled = false;
+      }
+    }
+  }, "Send");
+
+  input.addEventListener("keydown", (ev) => {
+    if (ev.key === "Enter") { ev.preventDefault(); sendBtn.click(); }
+  });
+
+  const remindBtn = h("button", {
+    type: "button",
+    className: "btn btn-tonal btn-sm",
+    onClick: async () => {
+      try {
+        const count = await sendSettlementReminderMessage(group);
+        showToast(`Posted reminder for ${count} unsettled member(s)!`, "success");
+      } catch (err) {
+        showToast(err?.message || "Could not send reminder.", "error");
+      }
+    }
+  }, "Post Settlement Reminder");
+
+  return h("div", { className: "col-lg" },
+    h("div", { className: "row-between" },
+      h("h2", null, "Group Chat & Updates"),
+      remindBtn
+    ),
+    h("div", { className: "card col", style: { minHeight: "280px" } },
+      cycleMessages.length === 0
+        ? h("div", { className: "empty-state body-sm" }, "No messages yet. Expenses, settlements, and rollovers appear here automatically.")
+        : cycleMessages.map((msg) => {
+          const isSystem = msg.type !== "TEXT";
+          const isMine = !isSystem && msg.senderId === user.uid;
+          return h("div", { className: `chat-bubble${isSystem ? " system" : isMine ? " mine" : ""}` },
+            h("div", { className: "chat-meta" }, `${msg.senderName || "System"} · ${formatTimestamp(msg.createdAt)}`),
+            h("div", { className: "chat-body" }, msg.body)
+          );
+        })
+    ),
+    h("div", { className: "row" }, input, sendBtn)
+  );
+}
+
+function renderChartTab({ cycleExpenses, members, summary }) {
+  return h("div", { className: "col-lg" },
+    h("div", { className: "card col" },
+      h("h2", null, "Spend by Category"),
+      renderCategoryDonut(cycleExpenses)
+    ),
+    h("div", { className: "card col" },
+      h("h2", null, "Member Paid vs Share"),
+      renderMemberSpendBars(members, summary.breakdowns)
+    ),
+    h("div", { className: "card grid-3" },
+      h("div", { className: "kpi-box" },
+        h("div", { className: "kpi-label" }, "Regular"),
+        h("div", { className: "kpi-value" }, formatInr(summary.regularSpendPaise))
+      ),
+      h("div", { className: "kpi-box" },
+        h("div", { className: "kpi-label" }, "Late"),
+        h("div", { className: "kpi-value" }, formatInr(summary.lateSpendPaise))
+      ),
+      h("div", { className: "kpi-box" },
+        h("div", { className: "kpi-label" }, "Settled"),
+        h("div", { className: "kpi-value" }, formatInr(summary.totalConfirmedSettlementsPaise))
+      )
+    )
+  );
+}

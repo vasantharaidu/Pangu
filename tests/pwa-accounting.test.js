@@ -1,0 +1,72 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {
+  formatInr,
+  parseRupeesToPaise,
+  splitEqually,
+  splitByPercentages,
+  computeSettlementVariance,
+  simplifyDebts,
+  computeCycleSummary,
+  buildCarryForwardSummaryBody,
+  nextCycleId
+} from "../public/js/accounting.js";
+
+test("formats INR with Indian numbering grouping", () => {
+  assert.equal(formatInr(12345678), "₹1,23,456.78");
+  assert.equal(formatInr(-50000), "-₹500.00");
+  assert.equal(formatInr(250, true), "+₹2.50");
+  assert.equal(formatInr(0), "₹0.00");
+});
+
+test("parses decimal rupees to exact integer paise without float drift", () => {
+  assert.equal(parseRupeesToPaise("₹1,250.50"), 125050);
+  assert.equal(parseRupeesToPaise("19.99"), 1999);
+  assert.equal(parseRupeesToPaise("100.005"), 10001);
+  assert.equal(parseRupeesToPaise("-10"), null);
+  assert.equal(parseRupeesToPaise("abc"), null);
+});
+
+test("equal split preserves zero-sum with deterministic 1-paise remainder", () => {
+  const splits = splitEqually(10000, ["c", "a", "b"]);
+  assert.deepEqual(splits, { a: 3334, b: 3333, c: 3333 });
+  assert.equal(Object.values(splits).reduce((a, b) => a + b, 0), 10000);
+});
+
+test("percentage split uses exact BigInt largest-remainder allocation", () => {
+  const splits = splitByPercentages(1000, { a: "33.33", b: "33.33", c: "33.34" });
+  assert.equal(Object.values(splits).reduce((a, b) => a + b, 0), 1000);
+  assert.throws(() => splitByPercentages(1000, { a: "50", b: "40" }));
+});
+
+test("settlement variance detects exact, deficit, and excess", () => {
+  assert.equal(computeSettlementVariance(50000, 50000).varianceType, "EXACT");
+  assert.equal(computeSettlementVariance(50000, 40000).varianceType, "DEFICIT");
+  assert.equal(computeSettlementVariance(50000, 60000).varianceType, "EXCESS");
+});
+
+test("debt simplification minimizes transfers and satisfies zero-sum", () => {
+  const transfers = simplifyDebts({ alice: 15000, bob: -10000, carol: -5000 });
+  assert.equal(transfers.length, 2);
+  assert.deepEqual(transfers[0], { fromMemberId: "bob", toMemberId: "alice", amountPaise: 10000 });
+  assert.deepEqual(transfers[1], { fromMemberId: "carol", toMemberId: "alice", amountPaise: 5000 });
+});
+
+test("monthly rollover summary preserves double-entry zero-sum invariant", () => {
+  const summary = computeCycleSummary({
+    cycleId: "2026-12",
+    memberIds: ["a", "b"],
+    openingBalancesPaise: { a: 0, b: 0 },
+    expenses: [
+      { id: "e1", cycleId: "2026-12", amountPaise: 10000, paidByMemberId: "a", splitsPaise: { a: 5000, b: 5000 }, deleted: false }
+    ],
+    settlements: [
+      { id: "s1", cycleId: "2026-12", fromMemberId: "b", toMemberId: "a", expectedAmountPaise: 5000, actualPaidPaise: 3000, status: "CONFIRMED", upiTxnId: "UTR1" }
+    ]
+  });
+  assert.equal(nextCycleId("2026-12"), "2027-01");
+  assert.equal(summary.closingZeroSumPaise, 0);
+  assert.deepEqual(summary.carryForwardBalancesPaise, { a: 2000, b: -2000 });
+  const text = buildCarryForwardSummaryBody(summary, { a: "Alice", b: "Bob" });
+  assert.match(text, /Zero-Sum Verified/);
+});

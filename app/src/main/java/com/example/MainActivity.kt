@@ -62,37 +62,71 @@ class MainActivity : ComponentActivity() {
         pendingGroupId.value = PanguDeepLink.groupIdFrom(intent?.dataString)
         pendingInviteToken.value = PanguDeepLink.inviteTokenFrom(intent?.dataString)
 
-        playUpdateController = runCatching {
-            PanguPlayUpdateController(this, playUpdateLauncher).also {
-                it.checkForUpdate(userInitiated = false)
-            }
-        }.onFailure { err ->
-            Log.w("MainActivity", "Play In-App Update controller unavailable: ${err.message}")
-        }.getOrNull()
+        val installedFromPlay = PanguGitHubUpdateController.isInstalledFromGooglePlay(this)
 
-        githubUpdateController = runCatching {
-            PanguGitHubUpdateController(this).also { it.checkForUpdate() }
-        }.onFailure { err ->
-            Log.w("MainActivity", "GitHub APK updater unavailable: ${err.message}")
-        }.getOrNull()
+        if (installedFromPlay) {
+            playUpdateController = runCatching {
+                PanguPlayUpdateController(this, playUpdateLauncher).also {
+                    it.checkForUpdate(userInitiated = false)
+                }
+            }.onFailure { err ->
+                Log.w("MainActivity", "Play In-App Update controller unavailable: ${err.message}")
+            }.getOrNull()
+        } else {
+            githubUpdateController = runCatching {
+                PanguGitHubUpdateController(this).also { it.checkForUpdate(userInitiated = false) }
+            }.onFailure { err ->
+                Log.w("MainActivity", "GitHub APK updater unavailable: ${err.message}")
+            }.getOrNull()
+        }
 
         setContent {
-            val stateFlow = playUpdateController?.uiState ?: fallbackUpdateState
+            val useGitHubUpdates = !installedFromPlay && githubUpdateController != null
+            val stateFlow = if (useGitHubUpdates) {
+                githubUpdateController?.uiState ?: fallbackUpdateState
+            } else {
+                playUpdateController?.uiState ?: fallbackUpdateState
+            }
             val requestedGroupId by pendingGroupId.collectAsStateWithLifecycle()
             val requestedInviteToken by pendingInviteToken.collectAsStateWithLifecycle()
             val playUpdateState by stateFlow.collectAsStateWithLifecycle()
             PanguAppRoot(
                 playUpdateState = playUpdateState,
+                isGitHubUpdateChannel = useGitHubUpdates,
                 pendingGroupId = requestedGroupId,
                 pendingInviteToken = requestedInviteToken,
                 onGroupLinkHandled = {
                     pendingGroupId.value = null
                     pendingInviteToken.value = null
                 },
-                onCheckPlayUpdate = { playUpdateController?.checkForUpdate(userInitiated = true) },
-                onStartPlayUpdate = { playUpdateController?.startAvailableUpdate() },
-                onCompletePlayUpdate = { playUpdateController?.completeDownloadedUpdate() },
-                onOpenPlayStore = { playUpdateController?.openPlayStoreListing(this) }
+                onCheckPlayUpdate = {
+                    if (useGitHubUpdates) {
+                        githubUpdateController?.checkForUpdate(userInitiated = true)
+                    } else {
+                        playUpdateController?.checkForUpdate(userInitiated = true)
+                    }
+                },
+                onStartPlayUpdate = {
+                    if (useGitHubUpdates) {
+                        githubUpdateController?.startAvailableUpdate()
+                    } else {
+                        playUpdateController?.startAvailableUpdate()
+                    }
+                },
+                onCompletePlayUpdate = {
+                    if (useGitHubUpdates) {
+                        githubUpdateController?.completeDownloadedUpdate()
+                    } else {
+                        playUpdateController?.completeDownloadedUpdate()
+                    }
+                },
+                onOpenPlayStore = {
+                    if (useGitHubUpdates) {
+                        githubUpdateController?.openReleasesPage(this)
+                    } else {
+                        playUpdateController?.openPlayStoreListing(this)
+                    }
+                }
             )
         }
     }

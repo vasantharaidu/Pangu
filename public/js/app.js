@@ -1,0 +1,601 @@
+import {
+  PANGU_THEMES,
+  PANGU_LAYOUTS,
+  PANGU_WEB_VERSION,
+  PANGU_RELEASE_URL
+} from "./firebase-config.js";
+import { formatInr, formatCycleLabel } from "./accounting.js";
+import {
+  h,
+  clear,
+  showToast,
+  parseJoinInput,
+  isIosSafari,
+  isStandalonePwa,
+  formatTimestamp,
+  initials
+} from "./dom.js";
+import {
+  subscribeAuth,
+  signInWithGoogle,
+  signOutPangu,
+  ensureUserProfile,
+  observeUserProfile,
+  updateUserProfile,
+  observeGroups,
+  observeSubcollection,
+  parsedMembers,
+  parsedBalances,
+  claimInvitedGroup
+} from "./repository.js";
+import { openCreateGroupModal, openJoinGroupModal } from "./modals.js";
+import { renderGroupDetailScreen } from "./views-group.js";
+
+const appRoot = document.getElementById("app");
+
+const state = {
+  authReady: false,
+  user: null,
+  profile: null,
+  groups: [],
+  activeTab: "home", // home | groups | activity | profile
+  selectedGroupId: null,
+  detailTab: "overview",
+  viewingCycleId: null,
+  auditFilter: "ALL",
+  groupSearch: "",
+  theme: localStorage.getItem("pangu_theme") || "LIQUID_GLASS",
+  layout: localStorage.getItem("pangu_layout") || "PILL_MODERN",
+  expensesByGroup: {},
+  settlementsByGroup: {},
+  adjustmentsByGroup: {},
+  messagesByGroup: {},
+  auditsByGroup: {},
+  pendingJoinGroupId: null,
+  deferredInstallPrompt: null,
+  swRegistered: false
+};
+
+let unsubProfile = null;
+let unsubGroups = null;
+const groupSubs = new Map();
+
+function applyThemeAndLayout(themeId, layoutId) {
+  const theme = PANGU_THEMES.find((t) => t.id === themeId) || PANGU_THEMES[0];
+  const layout = PANGU_LAYOUTS.find((l) => l.id === layoutId) || PANGU_LAYOUTS[0];
+  state.theme = theme.id;
+  state.layout = layout.id;
+  document.body.dataset.theme = theme.id;
+  document.body.dataset.layout = layout.id;
+  localStorage.setItem("pangu_theme", theme.id);
+  localStorage.setItem("pangu_layout", layout.id);
+  document.getElementById("meta-theme-color")?.setAttribute("content", theme.primary);
+  document.getElementById("meta-apple-status-bar")?.setAttribute("content", theme.isDark ? "black-translucent" : "default");
+}
+
+function captureDeepLink() {
+  if (window.location.pathname.startsWith("/join") || window.location.search.includes("groupId=")) {
+    const parsed = parseJoinInput(window.location.href);
+    if (parsed?.groupId) {
+      state.pendingJoinGroupId = parsed.groupId;
+    }
+  }
+  const hash = window.location.hash.replace("#", "");
+  if (["home", "groups", "activity", "profile"].includes(hash)) {
+    state.activeTab = hash;
+  }
+}
+
+function cleanupUserSubscriptions() {
+  if (unsubProfile) { unsubProfile(); unsubProfile = null; }
+  if (unsubGroups) { unsubGroups(); unsubGroups = null; }
+  groupSubs.forEach((unsubs) => unsubs.forEach((fn) => fn()));
+  groupSubs.clear();
+  state.groups = [];
+  state.expensesByGroup = {};
+  state.settlementsByGroup = {};
+  state.adjustmentsByGroup = {};
+  state.messagesByGroup = {};
+  state.auditsByGroup = {};
+  state.selectedGroupId = null;
+}
+
+function syncGroupSubscriptions(groups) {
+  const activeIds = new Set(groups.map((g) => g.id));
+  for (const [gid, unsubs] of groupSubs.entries()) {
+    if (!activeIds.has(gid)) {
+      unsubs.forEach((fn) => fn());
+      groupSubs.delete(gid);
+      delete state.expensesByGroup[gid];
+      delete state.settlementsByGroup[gid];
+      delete state.adjustmentsByGroup[gid];
+      delete state.messagesByGroup[gid];
+      delete state.auditsByGroup[gid];
+    }
+  }
+  for (const g of groups) {
+    if (groupSubs.has(g.id)) continue;
+    const onErr = (err) => console.warn("Listener warning:", g.id, err?.message);
+    const unsubs = [
+      observeSubcollection(g.id, "expenses", (items) => { state.expensesByGroup[g.id] = items; render(); }, onErr),
+      observeSubcollection(g.id, "settlements", (items) => { state.settlementsByGroup[g.id] = items; render(); }, onErr),
+      observeSubcollection(g.id, "adjustments", (items) => { state.adjustmentsByGroup[g.id] = items; render(); }, onErr),
+      observeSubcollection(g.id, "messages", (items) => { state.messagesByGroup[g.id] = items; render(); }, onErr),
+      observeSubcollection(g.id, "audit_logs", (items) => { state.auditsByGroup[g.id] = items; render(); }, onErr)
+    ];
+    groupSubs.set(g.id, unsubs);
+  }
+}
+
+async function handlePendingJoinIfReady() {
+  const gid = state.pendingJoinGroupId;
+  if (!gid || !state.user) return;
+  state.pendingJoinGroupId = null;
+  try {
+    await claimInvitedGroup(gid);
+    showToast("Joined group successfully!", "success");
+    state.selectedGroupId = gid;
+    state.detailTab = "overview";
+    window.history.replaceState({}, "", "/");
+    render();
+  } catch (err) {
+    showToast(err?.message || "Could not join group.", "error", 4500);
+    openJoinGroupModal({ initialText: gid, onJoined: (joinedId) => { state.selectedGroupId = joinedId; render(); } });
+  }
+}
+
+function renderAuthScreen() {
+  const signInBtn = h("button", {
+    type: "button",
+    className: "btn btn-primary btn-full",
+    onClick: async () => {
+      signInBtn.disabled = true;
+      signInBtn.textContent = "Signing in…";
+      try {
+        await signInWithGoogle();
+      } catch (err) {
+        showToast(err?.message || "Google sign-in failed.", "error", 4500);
+        signInBtn.disabled = false;
+        signInBtn.textContent = "Continue with Google";
+      }
+    }
+  }, "Continue with Google");
+
+  const joinBanner = state.pendingJoinGroupId
+    ? h("div", { className: "inline-banner banner-info", style: { marginBottom: "14px" } },
+      "Sign in with Google to accept your Pangu group invitation.")
+    : null;
+
+  const iosHint = isIosSafari() && !isStandalonePwa()
+    ? h("p", { className: "small muted", style: { marginTop: "14px" } },
+      "iPhone tip: tap Share → Add to Home Screen to install Pangu free.")
+    : null;
+
+  return h("div", { className: "auth-screen" },
+    h("div", { className: "auth-card" },
+      h("img", { src: "/icons/icon-192.png", alt: "Pangu logo", className: "auth-logo" }),
+      h("h1", null, "Pangu · பங்கு"),
+      h("p", { className: "muted body-sm", style: { marginTop: "6px" } },
+        "Shared group expenses, exact INR paise ledger & carry-forward settlements."),
+      joinBanner,
+      h("div", { className: "auth-features" },
+        h("div", null, "✓ Same live groups & data as Android"),
+        h("div", null, "✓ Equal, Exact & Percentage splits"),
+        h("div", null, "✓ Variable UPI settlements & monthly rollover"),
+        h("div", null, "✓ Free on iOS, Android & Desktop Web")
+      ),
+      signInBtn,
+      state.pendingJoinGroupId ? h("a", {
+        href: `pangu://join?groupId=${encodeURIComponent(state.pendingJoinGroupId)}`,
+        className: "btn btn-outline btn-full",
+        style: { marginTop: "10px" }
+      }, "Open in Pangu Android App") : null,
+      h("a", {
+        href: PANGU_RELEASE_URL,
+        target: "_blank",
+        rel: "noopener noreferrer",
+        className: "btn btn-ghost btn-full btn-sm",
+        style: { marginTop: "8px" }
+      }, "Download Android APK"),
+      iosHint
+    )
+  );
+}
+
+function renderInstallBanner() {
+  if (isStandalonePwa()) return null;
+  if (state.deferredInstallPrompt) {
+    return h("div", { className: "install-banner" },
+      h("span", null, "Install Pangu on your home screen (free)"),
+      h("button", {
+        type: "button",
+        className: "btn btn-primary btn-sm",
+        onClick: async () => {
+          state.deferredInstallPrompt.prompt();
+          await state.deferredInstallPrompt.userChoice;
+          state.deferredInstallPrompt = null;
+          render();
+        }
+      }, "Install")
+    );
+  }
+  if (isIosSafari()) {
+    return h("div", { className: "install-banner" },
+      h("span", null, "Install free on iPhone: tap Safari Share → Add to Home Screen")
+    );
+  }
+  return null;
+}
+
+function computeUserNetBalance() {
+  let owed = 0;
+  let owe = 0;
+  const pendingItems = [];
+  for (const g of state.groups) {
+    const me = parsedMembers(g).find((m) => m.active && m.uid === state.user.uid);
+    const myBal = me ? (parsedBalances(g)[me.memberId] || 0) : 0;
+    if (myBal > 0) owed += myBal;
+    if (myBal < 0) owe += Math.abs(myBal);
+    (state.settlementsByGroup[g.id] || [])
+      .filter((s) => s.status === "PENDING_CONFIRMATION")
+      .forEach((s) => pendingItems.push({ group: g, settlement: s }));
+  }
+  return { owed, owe, net: owed - owe, pendingItems };
+}
+
+function renderGroupCard(group) {
+  const members = parsedMembers(group).filter((m) => m.active);
+  const me = members.find((m) => m.uid === state.user.uid);
+  const bal = me ? (parsedBalances(group)[me.memberId] || 0) : 0;
+  return h("div", {
+    className: "card card-interactive row-between",
+    onClick: () => { state.selectedGroupId = group.id; state.detailTab = "overview"; state.viewingCycleId = group.activeCycleId; render(); }
+  },
+    h("div", { className: "row", style: { minWidth: "0" } },
+      h("div", { className: "avatar" }, initials(group.name)),
+      h("div", { className: "col", style: { gap: "2px", minWidth: "0" } },
+        h("strong", { style: { overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" } }, group.name),
+        h("span", { className: "small muted" }, `${members.length} active · ${formatCycleLabel(group.activeCycleId)}`)
+      )
+    ),
+    h("div", { className: "col", style: { alignItems: "flex-end", gap: "2px" } },
+      h("span", { className: `amount ${bal > 0 ? "text-credit" : bal < 0 ? "text-deficit" : ""}` }, formatInr(bal, true)),
+      h("span", { className: "small muted" }, bal > 0 ? "To receive" : bal < 0 ? "To pay" : "Settled")
+    )
+  );
+}
+
+function renderHomeTab() {
+  const { owed, owe, net, pendingItems } = computeUserNetBalance();
+  return h("div", { className: "col-lg" },
+    renderInstallBanner(),
+    h("div", { className: "row-between" },
+      h("div", { className: "col", style: { gap: "2px" } },
+        h("span", { className: "small muted" }, "Welcome back"),
+        h("h1", null, state.profile?.displayName || state.user.displayName || "Pangu Member")
+      ),
+      h("span", { className: "badge" }, `v${PANGU_WEB_VERSION}`)
+    ),
+    h("div", { className: "card card-primary col" },
+      h("span", { className: "small", style: { opacity: "0.9", fontWeight: "700" } }, "NET BALANCE ACROSS GROUPS"),
+      h("div", { className: "amount-lg" }, formatInr(net, true)),
+      h("div", { className: "grid-2", style: { marginTop: "6px" } },
+        h("div", null, h("div", { className: "small", style: { opacity: "0.8" } }, "You're owed"), h("strong", { className: "amount" }, formatInr(owed))),
+        h("div", null, h("div", { className: "small", style: { opacity: "0.8" } }, "You owe"), h("strong", { className: "amount" }, formatInr(owe)))
+      )
+    ),
+    h("div", { className: "grid-2" },
+      h("button", {
+        type: "button",
+        className: "btn btn-primary",
+        onClick: () => openCreateGroupModal({ userProfile: state.profile, onCreated: (id) => { state.selectedGroupId = id; render(); } })
+      }, "+ Create Group"),
+      h("button", {
+        type: "button",
+        className: "btn btn-tonal",
+        onClick: () => openJoinGroupModal({ onJoined: (id) => { state.selectedGroupId = id; render(); } })
+      }, "Join Group")
+    ),
+    pendingItems.length > 0 ? h("div", { className: "card card-warn col" },
+      h("strong", null, `${pendingItems.length} settlement${pendingItems.length === 1 ? "" : "s"} awaiting confirmation`),
+      pendingItems.slice(0, 3).map(({ group, settlement }) => h("button", {
+        type: "button",
+        className: "btn btn-outline btn-sm btn-full",
+        onClick: () => { state.selectedGroupId = group.id; state.detailTab = "activity"; render(); }
+      }, `${group.name}: ${formatInr(settlement.actualPaidPaise)} (Review)`))
+    ) : null,
+    h("div", { className: "row-between" },
+      h("h2", null, `Active Groups (${state.groups.length})`),
+      h("button", { type: "button", className: "btn btn-ghost btn-sm", onClick: () => { state.activeTab = "groups"; render(); } }, "See all")
+    ),
+    state.groups.length === 0
+      ? h("div", { className: "card empty-state" }, "No groups yet. Create one or join with an invite link.")
+      : state.groups.slice(0, 5).map(renderGroupCard)
+  );
+}
+
+function renderGroupsTab() {
+  const search = h("input", {
+    className: "input",
+    placeholder: "Search groups…",
+    value: state.groupSearch,
+    onInput: () => { state.groupSearch = search.value; renderGroupsList(); }
+  });
+  const listWrap = h("div", { className: "col" });
+
+  function renderGroupsList() {
+    clear(listWrap);
+    const q = state.groupSearch.trim().toLowerCase();
+    const filtered = state.groups.filter((g) => !q || g.name.toLowerCase().includes(q));
+    if (filtered.length === 0) {
+      listWrap.appendChild(h("div", { className: "card empty-state" }, "No matching groups."));
+      return;
+    }
+    filtered.forEach((g) => listWrap.appendChild(renderGroupCard(g)));
+  }
+  renderGroupsList();
+
+  return h("div", { className: "col-lg" },
+    h("div", { className: "row-between" },
+      h("h1", null, "Groups"),
+      h("div", { className: "row", style: { gap: "6px" } },
+        h("button", { type: "button", className: "btn btn-tonal btn-sm", onClick: () => openJoinGroupModal({ onJoined: (id) => { state.selectedGroupId = id; render(); } }) }, "Join"),
+        h("button", { type: "button", className: "btn btn-primary btn-sm", onClick: () => openCreateGroupModal({ userProfile: state.profile, onCreated: (id) => { state.selectedGroupId = id; render(); } }) }, "+ Create")
+      )
+    ),
+    search,
+    listWrap
+  );
+}
+
+function renderActivityTab() {
+  const all = [];
+  for (const g of state.groups) {
+    (state.auditsByGroup[g.id] || []).forEach((log) => all.push({ group: g, log }));
+  }
+  all.sort((a, b) => (b.log.timestamp?.toMillis?.() || 0) - (a.log.timestamp?.toMillis?.() || 0));
+
+  const filtered = all.filter(({ log }) => {
+    if (state.auditFilter === "CORRECTIONS") return ["EXPENSE_CORRECTED", "EXPENSE_DELETED", "SETTLEMENT_UPDATED"].includes(log.actionType);
+    if (state.auditFilter === "SETTLEMENTS") return ["SETTLEMENT_INITIATED", "SETTLEMENT_CONFIRMED", "SETTLEMENT_UPDATED"].includes(log.actionType);
+    if (state.auditFilter === "ROLLOVERS") return log.actionType === "MONTHLY_ROLLOVER";
+    return true;
+  });
+
+  return h("div", { className: "col-lg" },
+    h("div", { className: "col", style: { gap: "2px" } },
+      h("h1", null, "Audit Activity"),
+      h("span", { className: "small muted" }, "Immutable Before → After ledger trail across all groups")
+    ),
+    h("div", { className: "scroll-x" },
+      [
+        ["ALL", `All (${all.length})`],
+        ["CORRECTIONS", "Corrections"],
+        ["SETTLEMENTS", "Settlements"],
+        ["ROLLOVERS", "Rollovers"]
+      ].map(([id, label]) => h("button", {
+        type: "button",
+        className: `chip${state.auditFilter === id ? " active" : ""}`,
+        onClick: () => { state.auditFilter = id; render(); }
+      }, label))
+    ),
+    filtered.length === 0
+      ? h("div", { className: "card empty-state body-sm" }, "No audit events match this filter yet.")
+      : filtered.slice(0, 80).map(({ group, log }) => h("div", { className: "card col" },
+        h("div", { className: "row-between" },
+          h("span", { className: "badge" }, log.actionType.replace(/_/g, " ")),
+          h("span", { className: "small muted" }, formatTimestamp(log.timestamp))
+        ),
+        h("strong", null, `${group.name} · ${log.targetLabel}`),
+        h("span", { className: "small muted" }, `By ${log.actorName}: ${log.reason}`),
+        (Object.keys(log.beforeState || {}).length || Object.keys(log.afterState || {}).length)
+          ? h("div", { className: "diff-box" },
+            Object.keys(log.beforeState || {}).length
+              ? h("div", null, h("strong", null, "Before: "), JSON.stringify(log.beforeState)) : null,
+            Object.keys(log.afterState || {}).length
+              ? h("div", null, h("strong", null, "After: "), JSON.stringify(log.afterState)) : null
+          ) : null
+      ))
+  );
+}
+
+function renderProfileTab() {
+  const nameInp = h("input", { className: "input", value: state.profile?.displayName || state.user.displayName || "" });
+  const phoneInp = h("input", { className: "input", value: state.profile?.phone || "", placeholder: "+91 98765 43210", inputmode: "tel" });
+  const upiInp = h("input", { className: "input", value: state.profile?.upiId || "", placeholder: "yourname@okaxis" });
+  const saveBtn = h("button", {
+    type: "button",
+    className: "btn btn-primary btn-full",
+    onClick: async () => {
+      saveBtn.disabled = true;
+      try {
+        await updateUserProfile(state.user.uid, { displayName: nameInp.value, phone: phoneInp.value, upiId: upiInp.value });
+        showToast("Profile & UPI ID saved!", "success");
+      } catch (err) {
+        showToast(err?.message || "Could not save profile.", "error");
+      } finally {
+        saveBtn.disabled = false;
+      }
+    }
+  }, "Save Profile & UPI ID");
+
+  return h("div", { className: "col-lg" },
+    h("h1", null, "Profile & Studio"),
+    h("div", { className: "card col" },
+      h("h2", null, "UPI & Contact Details"),
+      h("span", { className: "small muted" }, state.user.email || state.profile?.email || ""),
+      h("div", { className: "field" }, h("label", null, "Display Name"), nameInp),
+      h("div", { className: "field" }, h("label", null, "Indian Mobile (+91)"), phoneInp),
+      h("div", { className: "field" }, h("label", null, "Your UPI ID"), upiInp),
+      saveBtn
+    ),
+    h("div", { className: "card col" },
+      h("h2", null, "Pangu Themes (12 Palettes)"),
+      h("div", { className: "theme-grid" },
+        PANGU_THEMES.map((t) => h("button", {
+          type: "button",
+          className: `theme-swatch${state.theme === t.id ? " active" : ""}`,
+          onClick: async () => {
+            applyThemeAndLayout(t.id, state.layout);
+            render();
+            try { await updateUserProfile(state.user.uid, { selectedTheme: t.id }); } catch {}
+          }
+        },
+          h("span", { className: "swatch-dot", style: { background: t.primary } }),
+          h("div", { className: "col", style: { gap: "0" } },
+            h("strong", { className: "small" }, t.name),
+            h("span", { style: { fontSize: "10px", opacity: "0.75" } }, t.tamil)
+          )
+        ))
+      )
+    ),
+    h("div", { className: "card col" },
+      h("h2", null, "5-Layout System"),
+      PANGU_LAYOUTS.map((l) => h("button", {
+        type: "button",
+        className: `theme-swatch${state.layout === l.id ? " active" : ""}`,
+        style: { width: "100%" },
+        onClick: async () => {
+          applyThemeAndLayout(state.theme, l.id);
+          render();
+          try { await updateUserProfile(state.user.uid, { selectedLayout: l.id }); } catch {}
+        }
+      },
+        h("div", { className: "col", style: { gap: "2px" } },
+          h("strong", { className: "body-sm" }, l.name),
+          h("span", { className: "small muted" }, l.desc)
+        )
+      ))
+    ),
+    h("div", { className: "card col" },
+      h("h2", null, "App Version & Install"),
+      h("span", { className: "body-sm muted" }, `Pangu PWA v${PANGU_WEB_VERSION} · ${isStandalonePwa() ? "Installed on Home Screen" : "Running in browser"}`),
+      renderInstallBanner(),
+      h("a", { href: PANGU_RELEASE_URL, target: "_blank", rel: "noopener noreferrer", className: "btn btn-outline btn-sm btn-full" }, "Android APK Releases")
+    ),
+    h("button", {
+      type: "button",
+      className: "btn btn-danger btn-full",
+      onClick: async () => { await signOutPangu(); }
+    }, "Sign Out")
+  );
+}
+
+const NAV_ITEMS = [
+  { id: "home", label: "Home", icon: "⌂" },
+  { id: "groups", label: "Groups", icon: "◎" },
+  { id: "activity", label: "Activity", icon: "◷" },
+  { id: "profile", label: "Profile", icon: "☺" }
+];
+
+function render() {
+  clear(appRoot);
+  if (!state.authReady) {
+    appRoot.appendChild(h("div", { className: "boot-screen" },
+      h("img", { src: "/icons/icon-192.png", alt: "Pangu", className: "boot-logo" }),
+      h("div", { className: "boot-title" }, "Pangu · பங்கு"),
+      h("div", { className: "boot-sub" }, "Connecting to your shared ledger…")
+    ));
+    return;
+  }
+  if (!state.user) {
+    appRoot.appendChild(renderAuthScreen());
+    return;
+  }
+
+  const goTab = (id) => {
+    state.activeTab = id;
+    state.selectedGroupId = null;
+    window.history.replaceState({}, "", `/#${id}`);
+    render();
+  };
+
+  const selectedGroup = state.groups.find((g) => g.id === state.selectedGroupId) || null;
+  const content = selectedGroup
+    ? renderGroupDetailScreen({
+      state: {
+        group: selectedGroup,
+        expenses: state.expensesByGroup[selectedGroup.id] || [],
+        settlements: state.settlementsByGroup[selectedGroup.id] || [],
+        adjustments: state.adjustmentsByGroup[selectedGroup.id] || [],
+        messages: state.messagesByGroup[selectedGroup.id] || [],
+        user: state.user,
+        detailTab: state.detailTab,
+        viewingCycleId: state.viewingCycleId
+      },
+      actions: {
+        onBack: () => { state.selectedGroupId = null; render(); },
+        onTab: (t) => { state.detailTab = t; render(); },
+        onCycle: (c) => { state.viewingCycleId = c; render(); }
+      }
+    })
+    : state.activeTab === "groups" ? renderGroupsTab()
+      : state.activeTab === "activity" ? renderActivityTab()
+        : state.activeTab === "profile" ? renderProfileTab()
+          : renderHomeTab();
+
+  const rail = h("nav", { className: "side-rail", "aria-label": "Main navigation" },
+    h("div", { className: "rail-brand" },
+      h("img", { src: "/icons/icon-192.png", alt: "Pangu" }),
+      h("span", null, "Pangu · பங்கு")
+    ),
+    NAV_ITEMS.map((item) => h("button", {
+      type: "button",
+      className: `rail-btn${!selectedGroup && state.activeTab === item.id ? " active" : ""}`,
+      onClick: () => goTab(item.id)
+    }, h("span", null, item.icon), h("span", null, item.label)))
+  );
+
+  const dock = h("nav", { className: "bottom-dock", "aria-label": "Bottom navigation" },
+    NAV_ITEMS.map((item) => h("button", {
+      type: "button",
+      className: `dock-btn${!selectedGroup && state.activeTab === item.id ? " active" : ""}`,
+      onClick: () => goTab(item.id)
+    }, h("span", { className: "dock-icon" }, item.icon), h("span", null, item.label)))
+  );
+
+  appRoot.appendChild(h("div", { className: "shell" }, rail, h("main", { className: "main-col" }, content), dock));
+}
+
+// --- Boot ---
+applyThemeAndLayout(state.theme, state.layout);
+captureDeepLink();
+
+window.addEventListener("beforeinstallprompt", (ev) => {
+  ev.preventDefault();
+  state.deferredInstallPrompt = ev;
+  render();
+});
+
+if ("serviceWorker" in navigator) {
+  window.addEventListener("load", () => {
+    navigator.serviceWorker.register("/sw.js")
+      .then(() => { state.swRegistered = true; })
+      .catch((err) => console.warn("SW register failed:", err));
+  });
+}
+
+subscribeAuth(async (user) => {
+  cleanupUserSubscriptions();
+  state.authReady = true;
+  state.user = user;
+  if (user) {
+    try { await ensureUserProfile(user); } catch (err) { console.warn("Profile init:", err?.message); }
+    unsubProfile = observeUserProfile(user.uid, (prof) => {
+      state.profile = prof;
+      if (prof?.selectedTheme || prof?.selectedLayout) {
+        applyThemeAndLayout(prof.selectedTheme || state.theme, prof.selectedLayout || state.layout);
+      }
+      render();
+    }, (err) => console.warn("Profile watch:", err?.message));
+    unsubGroups = observeGroups(user.uid, (groups) => {
+      state.groups = groups;
+      syncGroupSubscriptions(groups);
+      render();
+    }, (err) => {
+      showToast(err?.message || "Could not load groups.", "error", 4500);
+    });
+    await handlePendingJoinIfReady();
+  }
+  render();
+});

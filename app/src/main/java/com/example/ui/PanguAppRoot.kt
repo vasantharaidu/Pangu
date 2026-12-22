@@ -106,6 +106,7 @@ private val BOTTOM_TABS = listOf(
 @Composable
 fun PanguAppRoot(
     playUpdateState: PlayUpdateUiState = PlayUpdateUiState.Idle,
+    isGitHubUpdateChannel: Boolean = false,
     pendingGroupId: String? = null,
     pendingInviteToken: String? = null,
     onGroupLinkHandled: () -> Unit = {},
@@ -158,6 +159,7 @@ fun PanguAppRoot(
                                 providerEmails = user.providerData.map { it.email }
                             ),
                             playUpdateState = playUpdateState,
+                            isGitHubUpdateChannel = isGitHubUpdateChannel,
                             pendingGroupId = pendingGroupId,
                             pendingInviteToken = pendingInviteToken,
                             onGroupLinkHandled = onGroupLinkHandled,
@@ -241,6 +243,7 @@ private fun AuthenticatedPanguShell(
     userDisplayName: String,
     userEmail: String,
     playUpdateState: PlayUpdateUiState,
+    isGitHubUpdateChannel: Boolean,
     pendingGroupId: String?,
     pendingInviteToken: String?,
     onGroupLinkHandled: () -> Unit,
@@ -387,8 +390,12 @@ private fun AuthenticatedPanguShell(
     LaunchedEffect(playUpdateState) {
         if (playUpdateState is PlayUpdateUiState.DownloadedReadyToInstall) {
             val result = snackbarHostState.showSnackbar(
-                message = "Pangu update downloaded from Google Play",
-                actionLabel = "Restart",
+                message = if (isGitHubUpdateChannel) {
+                    "Pangu update downloaded and ready to install"
+                } else {
+                    "Pangu update downloaded from Google Play"
+                },
+                actionLabel = if (isGitHubUpdateChannel) "Install" else "Restart",
                 duration = SnackbarDuration.Indefinite
             )
             if (result == SnackbarResult.ActionPerformed) {
@@ -591,6 +598,7 @@ private fun AuthenticatedPanguShell(
                             showDiagnosticsScreen = true
                         },
                         playUpdateState = playUpdateState,
+                        isGitHubUpdateChannel = isGitHubUpdateChannel,
                         onCheckPlayUpdate = onCheckPlayUpdate,
                         onStartPlayUpdate = onStartPlayUpdate,
                         onCompletePlayUpdate = onCompletePlayUpdate,

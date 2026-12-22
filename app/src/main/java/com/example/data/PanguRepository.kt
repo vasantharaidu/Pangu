@@ -1062,7 +1062,7 @@ class PanguRepository(
                 require(existing.active) { "Removed members cannot be edited." }
                 // Every active group member has equal member-management permissions; no group admin role.
                 validateMemberContacts(group.members, email, phone, memberId)
-                val updated = existing.copy(name = cleanName, phone = phone.trim().take(20), email = email.trim().take(160), upiId = upiId.trim().take(120))
+                val updated = existing.copy(name = cleanName, phone = phone.trim().take(20), email = normalizeMemberEmail(email).take(160), upiId = upiId.trim().take(120))
                 val members = group.members.toMutableMap()
                 members[memberId] = updated.toMap()
                 val identityIndex = buildMemberIdentityIndex(members)
@@ -1122,6 +1122,9 @@ class PanguRepository(
                 val updatedMembers = group.members.toMutableMap()
                 updatedMembers[memberId] = updatedMember
                 val remainingMemberUids = group.memberUids.filterNot { it == member.uid }
+                require(remainingMemberUids.isNotEmpty()) {
+                    "Invite or link another signed-in member before leaving this group, so someone can still manage it."
+                }
                 val updatedLeftMap = group.leftMemberByUid.toMutableMap()
                 if (member.uid.isNotBlank()) {
                     if (member.uid == uid) {

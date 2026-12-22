@@ -1,0 +1,1310 @@
+import { initializeApp } from "https://www.gstatic.com/firebasejs/11.6.0/firebase-app.js";
+import {
+  getAuth,
+  GoogleAuthProvider,
+  signInWithPopup,
+  signInWithRedirect,
+  getRedirectResult,
+  signOut,
+  onAuthStateChanged
+} from "https://www.gstatic.com/firebasejs/11.6.0/firebase-auth.js";
+import {
+  getFirestore,
+  collection,
+  doc,
+  getDoc,
+  getDocs,
+  setDoc,
+  updateDoc,
+  query,
+  where,
+  onSnapshot,
+  runTransaction,
+  serverTimestamp,
+  arrayUnion,
+  FieldPath
+} from "https://www.gstatic.com/firebasejs/11.6.0/firebase-firestore.js";
+
+import { FIREBASE_CONFIG, FIRESTORE_DATABASE_ID } from "./firebase-config.js";
+import {
+  formatInr,
+  currentCycleId,
+  cycleIdFromEpochMillis,
+  compareCycles,
+  formatCycleLabel,
+  computeSettlementVariance,
+  computeCycleSummary,
+  buildCarryForwardSummaryBody,
+  expenseMemberDeltas,
+  simplifyDebts
+} from "./accounting.js";
+import { normalizeEmail, isMissingOrPlaceholderEmail, isValidGroupId } from "./dom.js";
+
+const app = initializeApp(FIREBASE_CONFIG);
+export const auth = getAuth(app);
+export const db = getFirestore(app, FIRESTORE_DATABASE_ID);
+
+const googleProvider = new GoogleAuthProvider();
+googleProvider.setCustomParameters({ prompt: "select_account" });
+
+function randomHex8() {
+  const bytes = new Uint8Array(4);
+  if (globalThis.crypto?.getRandomValues) {
+    globalThis.crypto.getRandomValues(bytes);
+  } else {
+    for (let i = 0; i < 4; i++) bytes[i] = Math.floor(Math.random() * 256);
+  }
+  return Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+function newMemberId() {
+  return `mem_${randomHex8()}`;
+}
+
+function resolveUserEmail(user) {
+  if (!user) return "";
+  const candidates = [
+    user.email,
+    ...(user.providerData || []).map((p) => p?.email)
+  ];
+  return candidates
+    .map((v) => String(v || "").trim())
+    .find((v) => v && v.toLowerCase() !== "member@pangu.app" && v.includes("@")) || "";
+}
+
+function actorName(user = auth.currentUser) {
+  return user?.displayName?.trim()
+    || resolveUserEmail(user).split("@")[0]
+    || "Member";
+}
+
+function normalizePhoneDigits(raw) {
+  const digits = String(raw || "").replace(/\D+/g, "");
+  return digits.length === 12 && digits.startsWith("91") ? digits.slice(2) : digits;
+}
+
+export function parsedMembers(group) {
+  const map = group?.members || {};
+  return Object.entries(map).map(([id, raw]) => ({
+    memberId: raw?.memberId || id,
+    name: raw?.name || "Member",
+    phone: raw?.phone || "",
+    email: raw?.email || "",
+    upiId: raw?.upiId || "",
+    uid: raw?.uid || "",
+    active: raw?.active !== false,
+    removedBy: raw?.removedBy || "",
+    removalReason: raw?.removalReason || ""
+  })).sort((a, b) => a.name.localeCompare(b.name));
+}
+
+export function memberNamesMap(group) {
+  const out = {};
+  parsedMembers(group).forEach((m) => { out[m.memberId] = m.name; });
+  return out;
+}
+
+export function parsedBalances(group) {
+  const out = {};
+  Object.entries(group?.memberBalancesPaise || {}).forEach(([k, v]) => {
+    out[k] = Math.round(Number(v) || 0);
+  });
+  return out;
+}
+
+function memberToMap(m) {
+  return {
+    memberId: m.memberId,
+    name: m.name,
+    phone: m.phone || "",
+    email: m.email || "",
+    upiId: m.upiId || "",
+    uid: m.uid || "",
+    active: m.active !== false
+  };
+}
+
+function buildMemberIdentityIndex(membersObj) {
+  const index = {};
+  Object.entries(membersObj || {}).forEach(([memberId, raw]) => {
+    if (raw?.active === false) return;
+    const email = normalizeEmail(raw?.email).slice(0, 160);
+    if (email) {
+      index[email] = { memberId, uid: raw?.uid || "" };
+    }
+  });
+  return index;
+}
+
+function validateMemberContacts(membersObj, email, phone, excludeId = null) {
+  const cleanEmail = normalizeEmail(email);
+  const cleanPhone = normalizePhoneDigits(phone);
+  if (!cleanEmail || !cleanPhone) throw new Error("Both email address and mobile number are required.");
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) throw new Error("Enter a valid email address.");
+  if (cleanPhone.length < 10 || cleanPhone.length > 13) throw new Error("Enter a valid mobile number.");
+  Object.entries(membersObj || {}).forEach(([id, raw]) => {
+    if (id === excludeId || raw?.active === false) return;
+    if (raw?.email && normalizeEmail(raw.email) === cleanEmail) {
+      throw new Error(`This email address already belongs to ${raw.name || "another member"}.`);
+    }
+    if (raw?.phone && normalizePhoneDigits(raw.phone) === cleanPhone) {
+      throw new Error(`This mobile number already belongs to ${raw.name || "another member"}.`);
+    }
+  });
+}
+
+function buildAuditPayload({ groupId, cycleId, actionType, targetId, targetLabel, actorId, actorNameStr, reason, beforeState, afterState, memberUids }) {
+  return {
+    groupId,
+    cycleId,
+    actionType,
+    targetId: String(targetId).slice(0, 128),
+    targetLabel: String(targetLabel).slice(0, 160),
+    actorId,
+    actorName: String(actorNameStr || "Member").slice(0, 80),
+    reason: String(reason || "").slice(0, 300),
+    beforeState: beforeState || {},
+    afterState: afterState || {},
+    memberUids,
+    timestamp: serverTimestamp()
+  };
+}
+
+// --- Auth ---
+
+export function subscribeAuth(callback) {
+  getRedirectResult(auth).catch(() => {});
+  return onAuthStateChanged(auth, callback);
+}
+
+export async function signInWithGoogle() {
+  try {
+    return await signInWithPopup(auth, googleProvider);
+  } catch (err) {
+    if (err?.code === "auth/popup-blocked" || err?.code === "auth/operation-not-supported-in-this-environment") {
+      return await signInWithRedirect(auth, googleProvider);
+    }
+    throw err;
+  }
+}
+
+export async function signOutPangu() {
+  await signOut(auth);
+}
+
+// --- User Profile ---
+
+export async function ensureUserProfile(user) {
+  if (!user) return;
+  const ref = doc(db, "users", user.uid);
+  const snap = await getDoc(ref);
+  const email = resolveUserEmail(user).slice(0, 160);
+  if (!snap.exists()) {
+    await setDoc(ref, {
+      userId: user.uid,
+      displayName: (user.displayName || "Pangu Member").slice(0, 80),
+      email: email || "member@pangu.app",
+      phone: "",
+      upiId: "",
+      notificationsEnabled: true,
+      quietStartHour: 22,
+      quietEndHour: 8,
+      selectedTheme: localStorage.getItem("pangu_theme") || "LIQUID_GLASS",
+      selectedLayout: localStorage.getItem("pangu_layout") || "PILL_MODERN",
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp()
+    });
+  } else if (email && snap.data()?.email !== email) {
+    await updateDoc(ref, { email, updatedAt: serverTimestamp() });
+  }
+}
+
+export function observeUserProfile(uid, onData, onError) {
+  return onSnapshot(
+    doc(db, "users", uid),
+    (snap) => onData(snap.exists() ? snap.data() : null),
+    onError
+  );
+}
+
+export async function updateUserProfile(uid, patch) {
+  const ref = doc(db, "users", uid);
+  const payload = { updatedAt: serverTimestamp() };
+  if (patch.displayName !== undefined) payload.displayName = String(patch.displayName).trim().slice(0, 80) || "Pangu Member";
+  if (patch.phone !== undefined) payload.phone = String(patch.phone).trim().slice(0, 20);
+  if (patch.upiId !== undefined) payload.upiId = String(patch.upiId).trim().slice(0, 120);
+  if (patch.selectedTheme !== undefined) payload.selectedTheme = String(patch.selectedTheme).slice(0, 40);
+  if (patch.selectedLayout !== undefined) payload.selectedLayout = String(patch.selectedLayout).slice(0, 40);
+  await updateDoc(ref, payload);
+}
+
+// --- Groups ---
+
+export function observeGroups(uid, onData, onError) {
+  const q = query(collection(db, "groups"), where("memberUids", "array-contains", uid));
+  return onSnapshot(q, (snap) => {
+    const groups = snap.docs
+      .map((d) => ({ id: d.id, ...d.data() }))
+      .filter((g) => !g.archived)
+      .sort((a, b) => (b.updatedAt?.toMillis?.() || b.createdAt?.toMillis?.() || 0) - (a.updatedAt?.toMillis?.() || a.createdAt?.toMillis?.() || 0));
+    onData(groups);
+  }, onError);
+}
+
+export function observeSubcollection(groupId, name, onData, onError) {
+  return onSnapshot(
+    collection(db, "groups", groupId, name),
+    (snap) => {
+      const items = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+      onData(items);
+    },
+    onError
+  );
+}
+
+export async function createGroup({ name, description = "", selfPhone = "", selfUpiId = "", additionalMembers = [] }) {
+  const user = auth.currentUser;
+  if (!user) throw new Error("Please sign in first.");
+  const cleanName = String(name || "").trim();
+  if (!cleanName || cleanName.length > 80) throw new Error("Group name must be 1–80 characters.");
+
+  const groupRef = doc(collection(db, "groups"));
+  const initialCycle = currentCycleId();
+  const membersMap = {};
+  const balancesMap = {};
+
+  membersMap[user.uid] = memberToMap({
+    memberId: user.uid,
+    name: actorName(user),
+    phone: String(selfPhone).trim().slice(0, 20),
+    upiId: String(selfUpiId).trim().slice(0, 120),
+    email: normalizeEmail(resolveUserEmail(user)).slice(0, 160),
+    uid: user.uid,
+    active: true
+  });
+  balancesMap[user.uid] = 0;
+
+  for (const m of additionalMembers) {
+    validateMemberContacts(membersMap, m.email, m.phone);
+    const id = newMemberId();
+    membersMap[id] = memberToMap({
+      memberId: id,
+      name: String(m.name || "Member").trim().slice(0, 80) || "Member",
+      phone: String(m.phone || "").trim().slice(0, 20),
+      email: normalizeEmail(m.email).slice(0, 160),
+      upiId: String(m.upiId || "").trim().slice(0, 120),
+      uid: "",
+      active: true
+    });
+    balancesMap[id] = 0;
+  }
+
+  const identityIndex = buildMemberIdentityIndex(membersMap);
+  await setDoc(groupRef, {
+    name: cleanName,
+    description: String(description).trim().slice(0, 240),
+    currency: "INR",
+    createdBy: user.uid,
+    memberUids: [user.uid],
+    activeMemberIds: Object.keys(membersMap),
+    memberEmails: Object.keys(identityIndex).sort(),
+    memberIdentityByEmail: identityIndex,
+    archived: false,
+    members: membersMap,
+    activeCycleId: initialCycle,
+    closedCycles: [],
+    processedTransactions: [],
+    openingBalancesByCycle: { [initialCycle]: {} },
+    memberBalancesPaise: balancesMap,
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp()
+  });
+  return groupRef.id;
+}
+
+export async function claimInvitedGroup(groupId) {
+  const user = auth.currentUser;
+  if (!user) throw new Error("Sign in with Google before joining a group.");
+  if (!isValidGroupId(groupId)) throw new Error("Invalid group ID or invite link.");
+
+  const uid = user.uid;
+  const authEmail = resolveUserEmail(user);
+  const exactAuthEmail = user.emailVerified ? authEmail.slice(0, 160) : "";
+  const email = normalizeEmail(exactAuthEmail);
+  const groupRef = doc(db, "groups", groupId);
+
+  let handled = false;
+  try {
+    handled = await runTransaction(db, async (tx) => {
+      const snap = await tx.get(groupRef);
+      if (!snap.exists()) return false;
+      const group = snap.data();
+      const updatedMembers = structuredClone(group.members || {});
+
+      if ((group.memberUids || []).includes(uid)) {
+        const own = parsedMembers(group).find((m) => m.active && m.uid === uid);
+        if (own && isMissingOrPlaceholderEmail(own.email) && authEmail) {
+          updatedMembers[own.memberId] = { ...updatedMembers[own.memberId], email: authEmail.slice(0, 160) };
+          const idx = buildMemberIdentityIndex(updatedMembers);
+          tx.update(groupRef, {
+            members: updatedMembers,
+            memberEmails: Object.keys(idx).sort(),
+            memberIdentityByEmail: idx,
+            updatedAt: serverTimestamp()
+          });
+        }
+        return true;
+      }
+
+      const selfLeftId = group.leftMemberByUid?.[uid];
+      if (selfLeftId && updatedMembers[selfLeftId]?.uid === uid && updatedMembers[selfLeftId]?.active === false && updatedMembers[selfLeftId]?.removedBy === uid) {
+        const rawLeft = { ...updatedMembers[selfLeftId], active: true, restoredAt: serverTimestamp(), restoredBy: uid };
+        if (isMissingOrPlaceholderEmail(rawLeft.email) && exactAuthEmail) rawLeft.email = exactAuthEmail;
+        updatedMembers[selfLeftId] = rawLeft;
+        const leftMap = { ...(group.leftMemberByUid || {}) };
+        delete leftMap[uid];
+        const idx = buildMemberIdentityIndex(updatedMembers);
+        tx.update(groupRef, {
+          members: updatedMembers,
+          memberUids: [...new Set([...(group.memberUids || []), uid])],
+          activeMemberIds: [...new Set([...(group.activeMemberIds || []), selfLeftId])],
+          memberEmails: Object.keys(idx).sort(),
+          memberIdentityByEmail: idx,
+          leftMemberByUid: leftMap,
+          updatedAt: serverTimestamp()
+        });
+        return true;
+      }
+
+      if (!email) return false;
+      const matches = parsedMembers(group).filter((m) => m.active && normalizeEmail(m.email) === email);
+      if (matches.length !== 1) return false;
+      const target = matches[0];
+      if (target.uid && target.uid !== uid) {
+        throw new Error("This email is already linked to another Pangu account.");
+      }
+      updatedMembers[target.memberId] = { ...updatedMembers[target.memberId], uid, email: exactAuthEmail };
+      const idx = buildMemberIdentityIndex(updatedMembers);
+      tx.update(groupRef, {
+        members: updatedMembers,
+        memberUids: [...new Set([...(group.memberUids || []), uid])],
+        memberEmails: Object.keys(idx).sort(),
+        memberIdentityByEmail: idx,
+        updatedAt: serverTimestamp()
+      });
+      return true;
+    });
+  } catch (err) {
+    if (err?.code !== "permission-denied") throw err;
+  }
+  if (handled) return true;
+
+  // Public-link join matching isPublicGroupJoin() in firestore.rules
+  const memberId = newMemberId();
+  const displayName = (user.displayName?.trim() || authEmail.split("@")[0] || "Pangu Member").slice(0, 80);
+  const newMember = memberToMap({
+    memberId,
+    name: displayName,
+    phone: "",
+    upiId: "",
+    email: exactAuthEmail,
+    uid,
+    active: true
+  });
+
+  if (exactAuthEmail && email) {
+    await updateDoc(
+      groupRef,
+      new FieldPath("members", memberId), newMember,
+      new FieldPath("memberUids"), arrayUnion(uid),
+      new FieldPath("activeMemberIds"), arrayUnion(memberId),
+      new FieldPath("memberEmails"), arrayUnion(email),
+      new FieldPath("memberIdentityByEmail", email), { memberId, uid },
+      new FieldPath("memberBalancesPaise", memberId), 0,
+      new FieldPath("lastJoinedMemberId"), memberId,
+      new FieldPath("updatedAt"), serverTimestamp()
+    );
+  } else {
+    await updateDoc(
+      groupRef,
+      new FieldPath("members", memberId), newMember,
+      new FieldPath("memberUids"), arrayUnion(uid),
+      new FieldPath("activeMemberIds"), arrayUnion(memberId),
+      new FieldPath("memberBalancesPaise", memberId), 0,
+      new FieldPath("lastJoinedMemberId"), memberId,
+      new FieldPath("updatedAt"), serverTimestamp()
+    );
+  }
+  return true;
+}
+
+// --- Members ---
+
+export async function addGroupMember(groupId, { name, phone, email, upiId = "" }) {
+  const user = auth.currentUser;
+  if (!user) throw new Error("Not signed in.");
+  const cleanName = String(name || "").trim().slice(0, 60);
+  if (!cleanName) throw new Error("Member name is required.");
+  const cleanEmail = normalizeEmail(email).slice(0, 160);
+  const cleanPhoneDigits = normalizePhoneDigits(phone);
+  const groupRef = doc(db, "groups", groupId);
+
+  await runTransaction(db, async (tx) => {
+    const snap = await tx.get(groupRef);
+    if (!snap.exists()) throw new Error("Group not found.");
+    const group = snap.data();
+    const membersObj = structuredClone(group.members || {});
+    validateMemberContacts(membersObj, email, phone);
+
+    const inactiveMatch = parsedMembers(group).find((m) =>
+      !m.active && (
+        (m.email && normalizeEmail(m.email) === cleanEmail) ||
+        (m.phone && normalizePhoneDigits(m.phone) === cleanPhoneDigits)
+      )
+    );
+
+    const balances = { ...parsedBalances(group) };
+    const memberUids = new Set(group.memberUids || []);
+    const activeIds = new Set(parsedMembers(group).filter((m) => m.active).map((m) => m.memberId));
+    const leftMap = { ...(group.leftMemberByUid || {}) };
+
+    if (inactiveMatch) {
+      membersObj[inactiveMatch.memberId] = {
+        ...membersObj[inactiveMatch.memberId],
+        memberId: inactiveMatch.memberId,
+        name: cleanName,
+        phone: String(phone).trim().slice(0, 20),
+        email: cleanEmail,
+        upiId: String(upiId).trim().slice(0, 120),
+        active: true,
+        restoredAt: serverTimestamp(),
+        restoredBy: user.uid
+      };
+      activeIds.add(inactiveMatch.memberId);
+      if (inactiveMatch.uid) {
+        memberUids.add(inactiveMatch.uid);
+        delete leftMap[inactiveMatch.uid];
+      }
+      if (balances[inactiveMatch.memberId] === undefined) balances[inactiveMatch.memberId] = 0;
+    } else {
+      const id = newMemberId();
+      membersObj[id] = memberToMap({
+        memberId: id,
+        name: cleanName,
+        phone: String(phone).trim().slice(0, 20),
+        email: cleanEmail,
+        upiId: String(upiId).trim().slice(0, 120),
+        uid: "",
+        active: true
+      });
+      activeIds.add(id);
+      balances[id] = 0;
+    }
+
+    const idx = buildMemberIdentityIndex(membersObj);
+    const payload = {
+      members: membersObj,
+      memberUids: [...memberUids],
+      activeMemberIds: [...activeIds],
+      memberEmails: Object.keys(idx).sort(),
+      memberIdentityByEmail: idx,
+      memberBalancesPaise: balances,
+      updatedAt: serverTimestamp()
+    };
+    if (JSON.stringify(leftMap) !== JSON.stringify(group.leftMemberByUid || {})) {
+      payload.leftMemberByUid = leftMap;
+    }
+    tx.update(groupRef, payload);
+  });
+}
+
+export async function updateGroupMember(groupId, memberId, { name, phone, email, upiId = "" }) {
+  const cleanName = String(name || "").trim().slice(0, 60);
+  if (!cleanName) throw new Error("Member name is required.");
+  const groupRef = doc(db, "groups", groupId);
+
+  await runTransaction(db, async (tx) => {
+    const snap = await tx.get(groupRef);
+    if (!snap.exists()) throw new Error("Group not found.");
+    const group = snap.data();
+    const membersObj = structuredClone(group.members || {});
+    if (!membersObj[memberId]) throw new Error("Member not found.");
+    if (membersObj[memberId].active === false) throw new Error("Removed members cannot be edited.");
+    validateMemberContacts(membersObj, email, phone, memberId);
+    membersObj[memberId] = {
+      ...membersObj[memberId],
+      name: cleanName,
+      phone: String(phone).trim().slice(0, 20),
+      email: normalizeEmail(email).slice(0, 160),
+      upiId: String(upiId).trim().slice(0, 120)
+    };
+    const idx = buildMemberIdentityIndex(membersObj);
+    tx.update(groupRef, {
+      members: membersObj,
+      memberEmails: Object.keys(idx).sort(),
+      memberIdentityByEmail: idx,
+      updatedAt: serverTimestamp()
+    });
+  });
+}
+
+export async function restoreGroupMember(groupId, memberId) {
+  const user = auth.currentUser;
+  if (!user) throw new Error("Not signed in.");
+  const groupRef = doc(db, "groups", groupId);
+
+  await runTransaction(db, async (tx) => {
+    const snap = await tx.get(groupRef);
+    if (!snap.exists()) throw new Error("Group not found.");
+    const group = snap.data();
+    const membersObj = structuredClone(group.members || {});
+    const target = membersObj[memberId];
+    if (!target) throw new Error("Member not found.");
+    if (target.active !== false) throw new Error("Member is already active.");
+
+    const emailKey = normalizeEmail(target.email);
+    const phoneKey = normalizePhoneDigits(target.phone);
+    parsedMembers(group).forEach((other) => {
+      if (other.memberId !== memberId && other.active) {
+        if (emailKey && normalizeEmail(other.email) === emailKey) {
+          throw new Error(`Cannot restore: email already belongs to ${other.name}.`);
+        }
+        if (phoneKey && normalizePhoneDigits(other.phone) === phoneKey) {
+          throw new Error(`Cannot restore: mobile number already belongs to ${other.name}.`);
+        }
+      }
+    });
+
+    membersObj[memberId] = { ...target, active: true, restoredAt: serverTimestamp(), restoredBy: user.uid };
+    const memberUids = target.uid ? [...new Set([...(group.memberUids || []), target.uid])] : (group.memberUids || []);
+    const activeIds = Object.keys(membersObj).filter((k) => membersObj[k]?.active !== false);
+    const leftMap = { ...(group.leftMemberByUid || {}) };
+    if (target.uid) delete leftMap[target.uid];
+    const idx = buildMemberIdentityIndex(membersObj);
+    const payload = {
+      members: membersObj,
+      memberUids,
+      activeMemberIds: activeIds,
+      memberEmails: Object.keys(idx).sort(),
+      memberIdentityByEmail: idx,
+      updatedAt: serverTimestamp()
+    };
+    if (JSON.stringify(leftMap) !== JSON.stringify(group.leftMemberByUid || {})) {
+      payload.leftMemberByUid = leftMap;
+    }
+    tx.update(groupRef, payload);
+  });
+}
+
+export async function removeGroupMember(groupId, memberId, reason) {
+  const user = auth.currentUser;
+  if (!user) throw new Error("Not signed in.");
+  const cleanReason = String(reason || "").trim().slice(0, 240);
+  if (!cleanReason) throw new Error("Please enter a reason.");
+  const groupRef = doc(db, "groups", groupId);
+
+  const pendingSnap = await getDocs(
+    query(collection(db, "groups", groupId, "settlements"), where("status", "==", "PENDING_CONFIRMATION"))
+  );
+  const hasPending = pendingSnap.docs.some((d) => {
+    const data = d.data();
+    return data.fromMemberId === memberId || data.toMemberId === memberId;
+  });
+  if (hasPending) throw new Error("Cannot remove: a settlement is awaiting confirmation for this member.");
+
+  await runTransaction(db, async (tx) => {
+    const snap = await tx.get(groupRef);
+    if (!snap.exists()) throw new Error("Group not found.");
+    const group = snap.data();
+    const membersObj = structuredClone(group.members || {});
+    const target = membersObj[memberId];
+    if (!target || target.active === false) throw new Error("Member is not active.");
+    if (parsedMembers(group).filter((m) => m.active).length <= 1) {
+      throw new Error("The last active member cannot be removed. Delete the group instead.");
+    }
+    const bal = parsedBalances(group)[memberId] || 0;
+    if (bal !== 0) {
+      throw new Error(`Settle ${target.name}'s balance (${formatInr(bal)}) first.`);
+    }
+    const remainingUids = (group.memberUids || []).filter((u) => u !== target.uid);
+    if (remainingUids.length === 0) {
+      throw new Error("Invite or link another signed-in member before leaving this group, so someone can still manage it.");
+    }
+
+    membersObj[memberId] = {
+      ...target,
+      active: false,
+      removedAt: serverTimestamp(),
+      removedBy: user.uid,
+      removalReason: cleanReason
+    };
+    const leftMap = { ...(group.leftMemberByUid || {}) };
+    if (target.uid) {
+      if (target.uid === user.uid) leftMap[target.uid] = memberId;
+      else delete leftMap[target.uid];
+    }
+    const idx = buildMemberIdentityIndex(membersObj);
+    const activeIds = Object.keys(membersObj).filter((k) => membersObj[k]?.active !== false);
+    const payload = {
+      members: membersObj,
+      memberUids: remainingUids,
+      activeMemberIds: activeIds,
+      memberEmails: Object.keys(idx).sort(),
+      memberIdentityByEmail: idx,
+      updatedAt: serverTimestamp()
+    };
+    if (JSON.stringify(leftMap) !== JSON.stringify(group.leftMemberByUid || {})) {
+      payload.leftMemberByUid = leftMap;
+    }
+    tx.update(groupRef, payload);
+  });
+}
+
+export async function archiveGroup(groupId) {
+  const user = auth.currentUser;
+  if (!user) throw new Error("Not signed in.");
+  const groupRef = doc(db, "groups", groupId);
+  const pending = await getDocs(
+    query(collection(db, "groups", groupId, "settlements"), where("status", "==", "PENDING_CONFIRMATION"))
+  );
+  if (!pending.empty) throw new Error("Resolve pending settlements before deleting this group.");
+
+  // Sync activeMemberIds if needed for legacy groups
+  await runTransaction(db, async (tx) => {
+    const snap = await tx.get(groupRef);
+    if (!snap.exists()) throw new Error("Group not found.");
+    const group = snap.data();
+    const active = parsedMembers(group).filter((m) => m.active);
+    if (active.length !== 1 || active[0].uid !== user.uid) {
+      throw new Error("Only the sole remaining signed-in member can delete this group.");
+    }
+    const activeIds = active.map((m) => m.memberId);
+    if (JSON.stringify(group.activeMemberIds || []) !== JSON.stringify(activeIds)) {
+      tx.update(groupRef, { activeMemberIds: activeIds, updatedAt: serverTimestamp() });
+    }
+  });
+
+  await runTransaction(db, async (tx) => {
+    const snap = await tx.get(groupRef);
+    if (!snap.exists()) throw new Error("Group not found.");
+    const group = snap.data();
+    const active = parsedMembers(group).filter((m) => m.active);
+    if (active.length !== 1 || (group.activeMemberIds || []).length !== 1 || active[0].uid !== user.uid) {
+      throw new Error("Only the sole remaining signed-in member can delete this group.");
+    }
+    if (!Object.values(parsedBalances(group)).every((v) => v === 0)) {
+      throw new Error("Settle all outstanding balances before deleting this group.");
+    }
+    tx.update(groupRef, {
+      archived: true,
+      archivedAt: serverTimestamp(),
+      archivedBy: user.uid,
+      updatedAt: serverTimestamp()
+    });
+  });
+}
+
+// --- Expenses ---
+
+export async function createExpense(groupId, { title, category, amountPaise, paidByMemberId, splitType, splitsPaise, notes = "", expenseDateMillis }) {
+  const user = auth.currentUser;
+  if (!user) throw new Error("Not signed in.");
+  const cleanTitle = String(title || "").trim().slice(0, 120);
+  if (!cleanTitle) throw new Error("Expense title is required.");
+  const splitSum = Object.values(splitsPaise || {}).reduce((a, b) => a + b, 0);
+  if (amountPaise <= 0 || splitSum !== amountPaise) throw new Error("Split shares must equal total amount.");
+
+  const groupRef = doc(db, "groups", groupId);
+  const expRef = doc(collection(db, "groups", groupId, "expenses"));
+  const auditRef = doc(collection(db, "groups", groupId, "audit_logs"));
+  const msgRef = doc(collection(db, "groups", groupId, "messages"));
+  const adjRef = doc(collection(db, "groups", groupId, "adjustments"));
+  const dateMs = Number(expenseDateMillis) || Date.now();
+  const actor = actorName(user);
+
+  await runTransaction(db, async (tx) => {
+    const snap = await tx.get(groupRef);
+    if (!snap.exists()) throw new Error("Group not found.");
+    const group = snap.data();
+    const originalCycleId = cycleIdFromEpochMillis(dateMs);
+    if (compareCycles(originalCycleId, group.activeCycleId) > 0) {
+      throw new Error("Expense date cannot be in a future month.");
+    }
+    const isLateEntry = originalCycleId !== group.activeCycleId;
+    if (isLateEntry && !(group.closedCycles || []).includes(originalCycleId)) {
+      throw new Error("Close the original month before adding a late expense.");
+    }
+    const cycleId = group.activeCycleId;
+    const names = memberNamesMap(group);
+    const balances = { ...parsedBalances(group) };
+    const deltas = expenseMemberDeltas(amountPaise, paidByMemberId, splitsPaise);
+    Object.entries(deltas).forEach(([m, d]) => { balances[m] = (balances[m] || 0) + d; });
+    if (Object.values(balances).reduce((a, b) => a + b, 0) !== 0) {
+      throw new Error("Zero-sum invariant failed.");
+    }
+
+    tx.set(expRef, {
+      groupId,
+      cycleId,
+      originalCycleId,
+      expenseDateMillis: dateMs,
+      isLateEntry,
+      title: cleanTitle,
+      category: String(category || "Other").slice(0, 40),
+      amountPaise,
+      paidByMemberId,
+      splitType,
+      splitsPaise,
+      notes: String(notes || "").trim().slice(0, 300),
+      deleted: false,
+      createdBy: user.uid,
+      updatedBy: user.uid,
+      memberUids: group.memberUids,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp()
+    });
+
+    if (isLateEntry) {
+      tx.set(adjRef, {
+        groupId,
+        cycleId,
+        originalCycleId,
+        type: "LATE_EXPENSE",
+        sourceExpenseId: expRef.id,
+        amountPaise,
+        memberDeltasPaise: deltas,
+        idempotencyKey: `late-expense:${expRef.id}`,
+        reason: `Expense dated ${formatCycleLabel(originalCycleId)} entered after settlement`,
+        createdBy: user.uid,
+        memberUids: group.memberUids,
+        createdAt: serverTimestamp()
+      });
+    }
+
+    tx.update(groupRef, { memberBalancesPaise: balances, updatedAt: serverTimestamp() });
+    tx.set(auditRef, buildAuditPayload({
+      groupId,
+      cycleId,
+      actionType: "EXPENSE_CREATED",
+      targetId: expRef.id,
+      targetLabel: cleanTitle,
+      actorId: user.uid,
+      actorNameStr: actor,
+      reason: `Added expense in ${formatCycleLabel(cycleId)}`,
+      beforeState: {},
+      afterState: {
+        title: cleanTitle,
+        amount: formatInr(amountPaise),
+        category: String(category || "Other"),
+        paidBy: names[paidByMemberId] || paidByMemberId,
+        splitType
+      },
+      memberUids: group.memberUids
+    }));
+    tx.set(msgRef, {
+      groupId,
+      cycleId,
+      type: isLateEntry ? "LATE_EXPENSE_ADJUSTMENT" : "EXPENSE_UPDATE",
+      senderId: user.uid,
+      senderName: actor,
+      body: isLateEntry
+        ? `Late expense "${cleanTitle}" (${formatInr(amountPaise)}) from ${formatCycleLabel(originalCycleId)} was carried into ${formatCycleLabel(cycleId)}.`
+        : `Added "${cleanTitle}" (${formatInr(amountPaise)}) paid by ${names[paidByMemberId] || paidByMemberId}`,
+      metadata: { expenseId: expRef.id, amount: formatInr(amountPaise), isLateEntry },
+      memberUids: group.memberUids,
+      createdAt: serverTimestamp()
+    });
+  });
+}
+
+export async function correctExpense(groupId, expenseId, { title, category, amountPaise, paidByMemberId, splitType, splitsPaise, notes = "", reason }) {
+  const user = auth.currentUser;
+  if (!user) throw new Error("Not signed in.");
+  const cleanTitle = String(title || "").trim().slice(0, 120);
+  const cleanReason = String(reason || "").trim().slice(0, 300);
+  if (!cleanTitle || !cleanReason) throw new Error("Title and correction reason are required.");
+  if (Object.values(splitsPaise || {}).reduce((a, b) => a + b, 0) !== amountPaise) {
+    throw new Error("Split shares must equal total amount.");
+  }
+
+  const groupRef = doc(db, "groups", groupId);
+  const expRef = doc(db, "groups", groupId, "expenses", expenseId);
+  const auditRef = doc(collection(db, "groups", groupId, "audit_logs"));
+  const msgRef = doc(collection(db, "groups", groupId, "messages"));
+  const replacementRef = doc(collection(db, "groups", groupId, "expenses"));
+  const revAdjRef = doc(collection(db, "groups", groupId, "adjustments"));
+  const repAdjRef = doc(collection(db, "groups", groupId, "adjustments"));
+  const actor = actorName(user);
+
+  const adjSnap = await getDocs(
+    query(collection(db, "groups", groupId, "adjustments"), where("sourceExpenseId", "==", expenseId))
+  );
+  const hasReversal = adjSnap.docs.some((d) => d.data().type === "EXPENSE_REVERSAL");
+
+  await runTransaction(db, async (tx) => {
+    const groupSnap = await tx.get(groupRef);
+    const expSnap = await tx.get(expRef);
+    if (!groupSnap.exists() || !expSnap.exists()) throw new Error("Expense or group not found.");
+    const group = groupSnap.data();
+    const existing = expSnap.data();
+    if (existing.deleted) throw new Error("Cannot correct a deleted expense.");
+    const isClosed = (group.closedCycles || []).includes(existing.cycleId);
+    if (isClosed && hasReversal) {
+      throw new Error("This closed-month expense already has a reversal adjustment. Edit the replacement entry instead.");
+    }
+    const needsLateAdj = Boolean(existing.isLateEntry || isClosed);
+    const postedCycleId = needsLateAdj ? group.activeCycleId : existing.cycleId;
+    const originalCycleId = existing.originalCycleId || existing.cycleId;
+    const names = memberNamesMap(group);
+    const balances = { ...parsedBalances(group) };
+
+    if (postedCycleId === group.activeCycleId) {
+      balances[existing.paidByMemberId] = (balances[existing.paidByMemberId] || 0) - existing.amountPaise;
+      Object.entries(existing.splitsPaise || {}).forEach(([m, s]) => { balances[m] = (balances[m] || 0) + s; });
+      balances[paidByMemberId] = (balances[paidByMemberId] || 0) + amountPaise;
+      Object.entries(splitsPaise || {}).forEach(([m, s]) => { balances[m] = (balances[m] || 0) - s; });
+      if (Object.values(balances).reduce((a, b) => a + b, 0) !== 0) {
+        throw new Error("Zero-sum invariant failed after correction.");
+      }
+    }
+
+    const targetId = isClosed ? replacementRef.id : expenseId;
+    if (isClosed) {
+      tx.set(replacementRef, {
+        groupId, cycleId: postedCycleId, originalCycleId,
+        expenseDateMillis: existing.expenseDateMillis || Date.now(),
+        isLateEntry: true,
+        title: cleanTitle, category: String(category || "Other").slice(0, 40),
+        amountPaise, paidByMemberId, splitType, splitsPaise,
+        notes: String(notes || "").trim().slice(0, 300),
+        deleted: false, createdBy: user.uid, updatedBy: user.uid,
+        memberUids: group.memberUids,
+        createdAt: serverTimestamp(), updatedAt: serverTimestamp()
+      });
+    } else {
+      tx.update(expRef, {
+        cycleId: postedCycleId, originalCycleId,
+        expenseDateMillis: existing.expenseDateMillis || Date.now(),
+        isLateEntry: needsLateAdj,
+        title: cleanTitle, category: String(category || "Other").slice(0, 40),
+        amountPaise, paidByMemberId, splitType, splitsPaise,
+        notes: String(notes || "").trim().slice(0, 300),
+        updatedBy: user.uid, updatedAt: serverTimestamp()
+      });
+    }
+
+    if (needsLateAdj) {
+      const oldD = expenseMemberDeltas(existing.amountPaise, existing.paidByMemberId, existing.splitsPaise || {});
+      const revD = {};
+      Object.entries(oldD).forEach(([k, v]) => { revD[k] = -v; });
+      const newD = expenseMemberDeltas(amountPaise, paidByMemberId, splitsPaise);
+      tx.set(revAdjRef, {
+        groupId, cycleId: postedCycleId, originalCycleId, type: "EXPENSE_REVERSAL",
+        sourceExpenseId: expenseId, amountPaise: -existing.amountPaise,
+        memberDeltasPaise: revD, idempotencyKey: `late-expense-reversal:${expenseId}:${auditRef.id}`,
+        reason: `Reverse previous values: ${cleanReason}`, createdBy: user.uid,
+        memberUids: group.memberUids, createdAt: serverTimestamp()
+      });
+      tx.set(repAdjRef, {
+        groupId, cycleId: postedCycleId, originalCycleId, type: "LATE_EXPENSE",
+        sourceExpenseId: targetId, amountPaise,
+        memberDeltasPaise: newD, idempotencyKey: `late-expense-revision:${targetId}:${auditRef.id}`,
+        reason: `Replacement values: ${cleanReason}`, createdBy: user.uid,
+        memberUids: group.memberUids, createdAt: serverTimestamp()
+      });
+    }
+
+    tx.update(groupRef, { memberBalancesPaise: balances, updatedAt: serverTimestamp() });
+    tx.set(auditRef, buildAuditPayload({
+      groupId, cycleId: postedCycleId, actionType: "EXPENSE_CORRECTED",
+      targetId, targetLabel: cleanTitle, actorId: user.uid, actorNameStr: actor, reason: cleanReason,
+      beforeState: { title: existing.title, amount: formatInr(existing.amountPaise), paidBy: names[existing.paidByMemberId] || existing.paidByMemberId },
+      afterState: { title: cleanTitle, amount: formatInr(amountPaise), paidBy: names[paidByMemberId] || paidByMemberId },
+      memberUids: group.memberUids
+    }));
+    tx.set(msgRef, {
+      groupId, cycleId: postedCycleId,
+      type: needsLateAdj ? "LATE_EXPENSE_ADJUSTMENT" : "EXPENSE_UPDATE",
+      senderId: user.uid, senderName: actor,
+      body: `Expense "${cleanTitle}" corrected: ${formatInr(existing.amountPaise)} → ${formatInr(amountPaise)}.`,
+      metadata: { expenseId: targetId, action: "CORRECTED" },
+      memberUids: group.memberUids, createdAt: serverTimestamp()
+    });
+  });
+}
+
+export async function deleteExpense(groupId, expenseId, reason = "Removed expense entry") {
+  const user = auth.currentUser;
+  if (!user) throw new Error("Not signed in.");
+  const cleanReason = String(reason || "Removed expense entry").trim().slice(0, 300);
+  const groupRef = doc(db, "groups", groupId);
+  const expRef = doc(db, "groups", groupId, "expenses", expenseId);
+  const auditRef = doc(collection(db, "groups", groupId, "audit_logs"));
+  const msgRef = doc(collection(db, "groups", groupId, "messages"));
+  const revAdjRef = doc(collection(db, "groups", groupId, "adjustments"));
+  const actor = actorName(user);
+
+  const adjSnap = await getDocs(
+    query(collection(db, "groups", groupId, "adjustments"), where("sourceExpenseId", "==", expenseId))
+  );
+  const alreadyReversed = adjSnap.docs.some((d) => d.data().type === "EXPENSE_REVERSAL");
+
+  await runTransaction(db, async (tx) => {
+    const groupSnap = await tx.get(groupRef);
+    const expSnap = await tx.get(expRef);
+    if (!groupSnap.exists() || !expSnap.exists()) throw new Error("Expense not found.");
+    const group = groupSnap.data();
+    const existing = expSnap.data();
+    if (existing.deleted) return;
+    const isClosed = (group.closedCycles || []).includes(existing.cycleId);
+    if (isClosed && alreadyReversed) throw new Error("This closed-month expense was already reversed.");
+    const needsLateAdj = Boolean(existing.isLateEntry || isClosed);
+    const postedCycleId = needsLateAdj ? group.activeCycleId : existing.cycleId;
+    const originalCycleId = existing.originalCycleId || existing.cycleId;
+    const names = memberNamesMap(group);
+    const balances = { ...parsedBalances(group) };
+
+    if (postedCycleId === group.activeCycleId) {
+      balances[existing.paidByMemberId] = (balances[existing.paidByMemberId] || 0) - existing.amountPaise;
+      Object.entries(existing.splitsPaise || {}).forEach(([m, s]) => { balances[m] = (balances[m] || 0) + s; });
+      if (Object.values(balances).reduce((a, b) => a + b, 0) !== 0) throw new Error("Zero-sum invariant failed.");
+    }
+
+    if (needsLateAdj) {
+      const oldD = expenseMemberDeltas(existing.amountPaise, existing.paidByMemberId, existing.splitsPaise || {});
+      const revD = {};
+      Object.entries(oldD).forEach(([k, v]) => { revD[k] = -v; });
+      tx.set(revAdjRef, {
+        groupId, cycleId: postedCycleId, originalCycleId, type: "EXPENSE_REVERSAL",
+        sourceExpenseId: expenseId, amountPaise: -existing.amountPaise,
+        memberDeltasPaise: revD, idempotencyKey: `late-expense-delete:${expenseId}:${auditRef.id}`,
+        reason: `Reverse deleted expense: ${cleanReason}`, createdBy: user.uid,
+        memberUids: group.memberUids, createdAt: serverTimestamp()
+      });
+    }
+    if (!isClosed) {
+      tx.update(expRef, {
+        deleted: true, updatedBy: user.uid, updatedAt: serverTimestamp(),
+        cycleId: postedCycleId, originalCycleId,
+        expenseDateMillis: existing.expenseDateMillis || Date.now(),
+        isLateEntry: needsLateAdj
+      });
+    }
+    tx.update(groupRef, { memberBalancesPaise: balances, updatedAt: serverTimestamp() });
+    tx.set(auditRef, buildAuditPayload({
+      groupId, cycleId: postedCycleId, actionType: "EXPENSE_DELETED",
+      targetId: expenseId, targetLabel: existing.title, actorId: user.uid, actorNameStr: actor, reason: cleanReason,
+      beforeState: { title: existing.title, amount: formatInr(existing.amountPaise), paidBy: names[existing.paidByMemberId] || existing.paidByMemberId, status: "ACTIVE" },
+      afterState: { title: existing.title, amount: "₹0.00", status: "DELETED" },
+      memberUids: group.memberUids
+    }));
+    tx.set(msgRef, {
+      groupId, cycleId: postedCycleId,
+      type: needsLateAdj ? "LATE_EXPENSE_ADJUSTMENT" : "EXPENSE_UPDATE",
+      senderId: user.uid, senderName: actor,
+      body: `Expense "${existing.title}" (${formatInr(existing.amountPaise)}) was ${isClosed ? "reversed" : "removed"}.`,
+      metadata: { expenseId, action: "DELETED" },
+      memberUids: group.memberUids, createdAt: serverTimestamp()
+    });
+  });
+}
+
+// --- Settlements ---
+
+export async function initiateSettlement(groupId, { fromMemberId, toMemberId, expectedAmountPaise, actualPaidPaise, paymentMethod = "UPI", upiId = "", upiTxnId = "", note = "" }) {
+  const user = auth.currentUser;
+  if (!user) throw new Error("Not signed in.");
+  if (actualPaidPaise <= 0) throw new Error("Amount must be greater than ₹0.00.");
+  const variance = computeSettlementVariance(expectedAmountPaise, actualPaidPaise);
+  const cleanTxn = String(upiTxnId || "").trim() || `PGU-${Date.now()}`;
+  const groupRef = doc(db, "groups", groupId);
+  const sRef = doc(collection(db, "groups", groupId, "settlements"));
+  const auditRef = doc(collection(db, "groups", groupId, "audit_logs"));
+  const msgRef = doc(collection(db, "groups", groupId, "messages"));
+  const actor = actorName(user);
+
+  await runTransaction(db, async (tx) => {
+    const snap = await tx.get(groupRef);
+    if (!snap.exists()) throw new Error("Group not found.");
+    const group = snap.data();
+    const dup = (group.processedTransactions || []).some((t) => String(t).toLowerCase() === cleanTxn.toLowerCase());
+    if (dup) throw new Error(`Duplicate transaction ID '${cleanTxn}' already processed.`);
+    const names = memberNamesMap(group);
+
+    tx.set(sRef, {
+      groupId, cycleId: group.activeCycleId,
+      fromMemberId, toMemberId,
+      expectedAmountPaise, actualPaidPaise,
+      variancePaise: variance.variancePaise,
+      varianceType: variance.varianceType,
+      status: "PENDING_CONFIRMATION",
+      paymentMethod,
+      upiId: String(upiId || "").trim().slice(0, 120),
+      upiTxnId: cleanTxn.slice(0, 120),
+      note: String(note || "").trim().slice(0, 240),
+      initiatedBy: user.uid,
+      memberUids: group.memberUids,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp()
+    });
+    tx.set(auditRef, buildAuditPayload({
+      groupId, cycleId: group.activeCycleId, actionType: "SETTLEMENT_INITIATED",
+      targetId: sRef.id, targetLabel: `${names[fromMemberId] || fromMemberId} → ${names[toMemberId] || toMemberId}`,
+      actorId: user.uid, actorNameStr: actor,
+      reason: paymentMethod === "UPI" ? "UPI payment initiated (awaiting confirmation)" : "Manual settlement logged (awaiting confirmation)",
+      beforeState: { status: "NONE" },
+      afterState: { status: "PENDING_CONFIRMATION", actualPaid: formatInr(actualPaidPaise), upiTxnId: cleanTxn },
+      memberUids: group.memberUids
+    }));
+    tx.set(msgRef, {
+      groupId, cycleId: group.activeCycleId, type: "SETTLEMENT_UPDATE",
+      senderId: user.uid, senderName: actor,
+      body: `${names[fromMemberId] || fromMemberId} initiated ${formatInr(actualPaidPaise)} to ${names[toMemberId] || toMemberId}. Awaiting confirmation.`,
+      metadata: { settlementId: sRef.id, status: "PENDING_CONFIRMATION" },
+      memberUids: group.memberUids, createdAt: serverTimestamp()
+    });
+  });
+}
+
+export async function confirmSettlement(groupId, settlementId, { actualPaidPaise, note = "" }) {
+  const user = auth.currentUser;
+  if (!user) throw new Error("Not signed in.");
+  const groupRef = doc(db, "groups", groupId);
+  const sRef = doc(db, "groups", groupId, "settlements", settlementId);
+  const auditRef = doc(collection(db, "groups", groupId, "audit_logs"));
+  const msgRef = doc(collection(db, "groups", groupId, "messages"));
+  const actor = actorName(user);
+
+  await runTransaction(db, async (tx) => {
+    const gSnap = await tx.get(groupRef);
+    const sSnap = await tx.get(sRef);
+    if (!gSnap.exists() || !sSnap.exists()) throw new Error("Settlement not found.");
+    const group = gSnap.data();
+    const s = sSnap.data();
+    if (s.status !== "PENDING_CONFIRMATION") throw new Error(`Settlement is already ${s.status}.`);
+    if (s.cycleId !== group.activeCycleId || (group.closedCycles || []).includes(s.cycleId)) {
+      throw new Error("This pending settlement belongs to a closed month. Cancel it and log in the active cycle.");
+    }
+    const finalPaid = actualPaidPaise || s.actualPaidPaise;
+    if (finalPaid <= 0) throw new Error("Amount must be positive.");
+    const variance = computeSettlementVariance(s.expectedAmountPaise, finalPaid);
+    const balances = { ...parsedBalances(group) };
+    balances[s.fromMemberId] = (balances[s.fromMemberId] || 0) + finalPaid;
+    balances[s.toMemberId] = (balances[s.toMemberId] || 0) - finalPaid;
+    if (Object.values(balances).reduce((a, b) => a + b, 0) !== 0) throw new Error("Zero-sum invariant failed.");
+    const names = memberNamesMap(group);
+    const processed = [...new Set([...(group.processedTransactions || []), s.upiTxnId])];
+
+    tx.update(sRef, {
+      status: "CONFIRMED", confirmedBy: user.uid,
+      actualPaidPaise: finalPaid,
+      variancePaise: variance.variancePaise,
+      varianceType: variance.varianceType,
+      note: String(note || s.note || "").trim().slice(0, 240),
+      updatedAt: serverTimestamp()
+    });
+    tx.update(groupRef, { memberBalancesPaise: balances, processedTransactions: processed, updatedAt: serverTimestamp() });
+    tx.set(auditRef, buildAuditPayload({
+      groupId, cycleId: s.cycleId, actionType: "SETTLEMENT_CONFIRMED",
+      targetId: settlementId, targetLabel: `${names[s.fromMemberId] || s.fromMemberId} → ${names[s.toMemberId] || s.toMemberId}`,
+      actorId: user.uid, actorNameStr: actor, reason: note || variance.previewBannerText,
+      beforeState: { status: "PENDING_CONFIRMATION", actualPaid: formatInr(s.actualPaidPaise) },
+      afterState: { status: "CONFIRMED", actualPaid: formatInr(finalPaid), variance: variance.varianceType },
+      memberUids: group.memberUids
+    }));
+    tx.set(msgRef, {
+      groupId, cycleId: s.cycleId, type: "SETTLEMENT_UPDATE",
+      senderId: user.uid, senderName: actor,
+      body: `Confirmed ${formatInr(finalPaid)} from ${names[s.fromMemberId] || s.fromMemberId} to ${names[s.toMemberId] || s.toMemberId} — ${variance.previewBannerText}`,
+      metadata: { settlementId, status: "CONFIRMED" },
+      memberUids: group.memberUids, createdAt: serverTimestamp()
+    });
+  });
+}
+
+export async function cancelPendingSettlement(groupId, settlementId, reason = "Cancelled pending settlement") {
+  const user = auth.currentUser;
+  if (!user) throw new Error("Not signed in.");
+  const groupRef = doc(db, "groups", groupId);
+  const sRef = doc(db, "groups", groupId, "settlements", settlementId);
+  const auditRef = doc(collection(db, "groups", groupId, "audit_logs"));
+  const msgRef = doc(collection(db, "groups", groupId, "messages"));
+  const actor = actorName(user);
+
+  await runTransaction(db, async (tx) => {
+    const gSnap = await tx.get(groupRef);
+    const sSnap = await tx.get(sRef);
+    if (!gSnap.exists() || !sSnap.exists()) throw new Error("Settlement not found.");
+    const group = gSnap.data();
+    const s = sSnap.data();
+    if (s.status !== "PENDING_CONFIRMATION") throw new Error("Only pending settlements can be cancelled.");
+    const names = memberNamesMap(group);
+    tx.update(sRef, { status: "CANCELLED", note: String(reason).slice(0, 240), updatedAt: serverTimestamp() });
+    tx.set(auditRef, buildAuditPayload({
+      groupId, cycleId: s.cycleId, actionType: "SETTLEMENT_UPDATED",
+      targetId: settlementId, targetLabel: `${names[s.fromMemberId] || s.fromMemberId} → ${names[s.toMemberId] || s.toMemberId}`,
+      actorId: user.uid, actorNameStr: actor, reason: String(reason).slice(0, 300),
+      beforeState: { status: "PENDING_CONFIRMATION" }, afterState: { status: "CANCELLED" },
+      memberUids: group.memberUids
+    }));
+    tx.set(msgRef, {
+      groupId, cycleId: s.cycleId, type: "SETTLEMENT_UPDATE",
+      senderId: user.uid, senderName: actor,
+      body: `Pending settlement from ${names[s.fromMemberId] || s.fromMemberId} to ${names[s.toMemberId] || s.toMemberId} was cancelled.`,
+      metadata: { settlementId, status: "CANCELLED" },
+      memberUids: group.memberUids, createdAt: serverTimestamp()
+    });
+  });
+}
+
+export async function correctSettlement(groupId, settlementId, newActualPaidPaise, reason) {
+  const user = auth.currentUser;
+  if (!user) throw new Error("Not signed in.");
+  const cleanReason = String(reason || "").trim().slice(0, 300);
+  if (!cleanReason) throw new Error("Reason is required.");
+  const groupRef = doc(db, "groups", groupId);
+  const sRef = doc(db, "groups", groupId, "settlements", settlementId);
+  const adjRef = doc(collection(db, "groups", groupId, "adjustments"));
+  const auditRef = doc(collection(db, "groups", groupId, "audit_logs"));
+  const msgRef = doc(collection(db, "groups", groupId, "messages"));
+  const actor = actorName(user);
+
+  await runTransaction(db, async (tx) => {
+    const gSnap = await tx.get(groupRef);
+    const sSnap = await tx.get(sRef);
+    if (!gSnap.exists() || !sSnap.exists()) throw new Error("Settlement not found.");
+    const group = gSnap.data();
+    const s = sSnap.data();
+    if (s.status !== "CONFIRMED") throw new Error("Only confirmed settlements can be corrected.");
+    const delta = newActualPaidPaise - s.actualPaidPaise;
+    if (delta === 0) throw new Error("Amount is unchanged.");
+    const targetCycleId = (group.closedCycles || []).includes(s.cycleId) ? group.activeCycleId : s.cycleId;
+    const balances = { ...parsedBalances(group) };
+    if (targetCycleId === group.activeCycleId) {
+      balances[s.fromMemberId] = (balances[s.fromMemberId] || 0) + delta;
+      balances[s.toMemberId] = (balances[s.toMemberId] || 0) - delta;
+      tx.update(groupRef, { memberBalancesPaise: balances, updatedAt: serverTimestamp() });
+    }
+    tx.set(adjRef, {
+      groupId, cycleId: targetCycleId, originalCycleId: s.cycleId,
+      type: "SETTLEMENT_CORRECTION", sourceSettlementId: settlementId,
+      amountPaise: delta,
+      memberDeltasPaise: { [s.fromMemberId]: delta, [s.toMemberId]: -delta },
+      idempotencyKey: `settlement-correction:${settlementId}:${adjRef.id}`,
+      reason: cleanReason, createdBy: user.uid,
+      memberUids: group.memberUids, createdAt: serverTimestamp()
+    });
+    tx.set(auditRef, buildAuditPayload({
+      groupId, cycleId: targetCycleId, actionType: "SETTLEMENT_UPDATED",
+      targetId: settlementId, targetLabel: "Settlement correction",
+      actorId: user.uid, actorNameStr: actor, reason: cleanReason,
+      beforeState: { actualPaid: formatInr(s.actualPaidPaise) },
+      afterState: { newEffectivePaid: formatInr(newActualPaidPaise), delta: formatInr(delta, true) },
+      memberUids: group.memberUids
+    }));
+    tx.set(msgRef, {
+      groupId, cycleId: targetCycleId, type: "SETTLEMENT_ADJUSTMENT",
+      senderId: user.uid, senderName: actor,
+      body: `Settlement correction of ${formatInr(Math.abs(delta))} posted as a separate adjustment.`,
+      metadata: { settlementId, adjustmentId: adjRef.id },
+      memberUids: group.memberUids, createdAt: serverTimestamp()
+    });
+  });
+}
+
+// --- Monthly Rollover ---
+
+export async function closeMonthAndCarryForward(groupId, cycleId) {
+  const user = auth.currentUser;
+  if (!user) throw new Error("Not signed in.");
+  const groupRef = doc(db, "groups", groupId);
+  const auditRef = doc(collection(db, "groups", groupId, "audit_logs"));
+  const msgRef = doc(collection(db, "groups", groupId, "messages"));
+  const actor = actorName(user);
+
+  const [expSnap, setSnap, adjSnap] = await Promise.all([
+    getDocs(collection(db, "groups", groupId, "expenses")),
+    getDocs(collection(db, "groups", groupId, "settlements")),
+    getDocs(collection(db, "groups", groupId, "adjustments"))
+  ]);
+  const expenses = expSnap.docs.map((d) => ({ id: d.id, ...d.data() }));
+  const settlements = setSnap.docs.map((d) => ({ id: d.id, ...d.data() }));
+  const adjustments = adjSnap.docs.map((d) => ({ id: d.id, ...d.data() }));
+
+  return await runTransaction(db, async (tx) => {
+    const snap = await tx.get(groupRef);
+    if (!snap.exists()) throw new Error("Group not found.");
+    const group = snap.data();
+    if (group.activeCycleId !== cycleId) throw new Error(`Active cycle is already ${group.activeCycleId}.`);
+    if ((group.closedCycles || []).includes(cycleId)) throw new Error("Cycle is already closed.");
+
+    const memberIds = Object.keys(group.members || {});
+    const openings = group.openingBalancesByCycle?.[cycleId] || {};
+    const summary = computeCycleSummary({ cycleId, memberIds, openingBalancesPaise: openings, expenses, settlements, adjustments });
+    const nextSummary = computeCycleSummary({ cycleId: summary.nextCycleId, memberIds, openingBalancesPaise: summary.carryForwardBalancesPaise, expenses, settlements, adjustments });
+    const names = memberNamesMap(group);
+    const body = buildCarryForwardSummaryBody(summary, names);
+
+    tx.update(groupRef, {
+      activeCycleId: summary.nextCycleId,
+      closedCycles: [...new Set([...(group.closedCycles || []), cycleId])],
+      openingBalancesByCycle: { ...(group.openingBalancesByCycle || {}), [summary.nextCycleId]: summary.carryForwardBalancesPaise },
+      memberBalancesPaise: nextSummary.closingBalancesPaise,
+      updatedAt: serverTimestamp()
+    });
+    tx.set(msgRef, {
+      groupId, cycleId: summary.nextCycleId, type: "CARRY_FORWARD",
+      senderId: user.uid, senderName: actor, body,
+      metadata: { fromCycle: cycleId, toCycle: summary.nextCycleId, zeroSum: "₹0.00" },
+      memberUids: group.memberUids, createdAt: serverTimestamp()
+    });
+    tx.set(auditRef, buildAuditPayload({
+      groupId, cycleId, actionType: "MONTHLY_ROLLOVER",
+      targetId: cycleId, targetLabel: `${formatCycleLabel(cycleId)} → ${formatCycleLabel(summary.nextCycleId)}`,
+      actorId: user.uid, actorNameStr: actor,
+      reason: "Manual Close Month & Carry Forward executed",
+      beforeState: { activeCycleId: cycleId, totalSpend: formatInr(summary.totalSpendPaise) },
+      afterState: { activeCycleId: summary.nextCycleId, closedCycle: cycleId },
+      memberUids: group.memberUids
+    }));
+    return summary;
+  });
+}
+
+// --- Chat & Reminders ---
+
+export async function sendChatMessage(group, body) {
+  const user = auth.currentUser;
+  if (!user) throw new Error("Not signed in.");
+  const cleanBody = String(body || "").trim().slice(0, 1500);
+  if (!cleanBody) throw new Error("Message cannot be empty.");
+  const msgRef = doc(collection(db, "groups", group.id, "messages"));
+  await setDoc(msgRef, {
+    groupId: group.id,
+    cycleId: group.activeCycleId,
+    type: "TEXT",
+    senderId: user.uid,
+    senderName: actorName(user),
+    body: cleanBody,
+    memberUids: group.memberUids,
+    createdAt: serverTimestamp()
+  });
+}
+
+export async function sendSettlementReminderMessage(group) {
+  const user = auth.currentUser;
+  if (!user) throw new Error("Not signed in.");
+  const active = parsedMembers(group).filter((m) => m.active);
+  const debts = simplifyDebts(parsedBalances(group));
+  if (debts.length === 0) throw new Error("Everyone is settled — no reminder needed.");
+  const unsettledIds = new Set(debts.flatMap((d) => [d.fromMemberId, d.toMemberId]));
+  const unsettled = active.filter((m) => unsettledIds.has(m.memberId));
+  const lines = unsettled.map((m) => {
+    const pay = debts.filter((d) => d.fromMemberId === m.memberId).reduce((a, d) => a + d.amountPaise, 0);
+    const recv = debts.filter((d) => d.toMemberId === m.memberId).reduce((a, d) => a + d.amountPaise, 0);
+    return `${m.name}: Pay ${formatInr(pay)} • Receive ${formatInr(recv)}`;
+  });
+  const body = `SETTLEMENT REMINDER • ${group.name} • ${group.activeCycleId}\n${lines.join("\n")}`.slice(0, 1500);
+  await sendChatMessage(group, body);
+  return unsettled.length;
+}

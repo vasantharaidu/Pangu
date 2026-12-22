@@ -1,0 +1,277 @@
+import { formatInr, formatUpiDecimal } from "./accounting.js";
+
+/**
+ * XSS-safe DOM helper: never injects raw HTML; sets textContent and safe attributes only.
+ */
+export function h(tag, attrs = null, ...children) {
+  const el = document.createElement(tag);
+  if (attrs && typeof attrs === "object") {
+    for (const [key, value] of Object.entries(attrs)) {
+      if (value === null || value === undefined || value === false) continue;
+      if (key === "className") {
+        el.className = String(value);
+      } else if (key === "text") {
+        el.textContent = String(value);
+      } else if (key === "dataset" && typeof value === "object") {
+        for (const [dk, dv] of Object.entries(value)) {
+          el.dataset[dk] = String(dv);
+        }
+      } else if (key === "style" && typeof value === "object") {
+        Object.assign(el.style, value);
+      } else if (key.startsWith("on") && typeof value === "function") {
+        el.addEventListener(key.slice(2).toLowerCase(), value);
+      } else if (value === true) {
+        el.setAttribute(key, "");
+      } else {
+        el.setAttribute(key, String(value));
+      }
+    }
+  }
+  const append = (child) => {
+    if (child === null || child === undefined || child === false) return;
+    if (Array.isArray(child)) {
+      child.forEach(append);
+    } else if (child instanceof Node) {
+      el.appendChild(child);
+    } else {
+      el.appendChild(document.createTextNode(String(child)));
+    }
+  };
+  children.forEach(append);
+  return el;
+}
+
+export function clear(node) {
+  while (node.firstChild) node.removeChild(node.firstChild);
+}
+
+export function showToast(message, type = "info", durationMs = 3400) {
+  const root = document.getElementById("toast-root");
+  if (!root) return;
+  const toast = h("div", { className: `toast toast-${type}`, role: "status" }, message);
+  root.appendChild(toast);
+  requestAnimationFrame(() => toast.classList.add("show"));
+  window.setTimeout(() => {
+    toast.classList.remove("show");
+    window.setTimeout(() => toast.remove(), 260);
+  }, durationMs);
+}
+
+export function openModal({ title, subtitle = "", content, onClose = null, wide = false }) {
+  const root = document.getElementById("modal-root");
+  if (!root) return () => {};
+  const close = () => {
+    overlay.remove();
+    if (onClose) onClose();
+  };
+  const closeBtn = h("button", {
+    type: "button",
+    className: "icon-btn modal-close",
+    "aria-label": "Close dialog",
+    onClick: close
+  }, "✕");
+
+  const header = h("div", { className: "modal-header" },
+    h("div", { className: "modal-title-group" },
+      h("h2", { className: "modal-title" }, title),
+      subtitle ? h("p", { className: "modal-subtitle" }, subtitle) : null
+    ),
+    closeBtn
+  );
+
+  const sheet = h("div", { className: `modal-sheet${wide ? " modal-wide" : ""}` },
+    header,
+    h("div", { className: "modal-body" }, content)
+  );
+
+  const overlay = h("div", {
+    className: "modal-overlay",
+    onClick: (ev) => { if (ev.target === overlay) close(); }
+  }, sheet);
+
+  root.appendChild(overlay);
+  return close;
+}
+
+export async function copyToClipboard(text) {
+  try {
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      await navigator.clipboard.writeText(text);
+      return true;
+    }
+  } catch { /* fallback below */ }
+  const ta = document.createElement("textarea");
+  ta.value = text;
+  ta.style.position = "fixed";
+  ta.style.opacity = "0";
+  document.body.appendChild(ta);
+  ta.focus();
+  ta.select();
+  const ok = document.execCommand("copy");
+  ta.remove();
+  return ok;
+}
+
+export function normalizeIndianPhone(raw) {
+  const digits = String(raw || "").replace(/\D+/g, "");
+  if (digits.length === 10) return `91${digits}`;
+  if (digits.length === 12 && digits.startsWith("91")) return digits;
+  return digits;
+}
+
+export function normalizeEmail(raw) {
+  return String(raw || "").trim().toLowerCase();
+}
+
+export function isMissingOrPlaceholderEmail(raw) {
+  const clean = normalizeEmail(raw);
+  return !clean || clean === "member@pangu.app";
+}
+
+export function isValidGroupId(id) {
+  return /^[A-Za-z0-9_-]{1,128}$/.test(String(id || ""));
+}
+
+/**
+ * Matches Android PanguDeepLink.parseJoinInput(): accepts full WhatsApp message text,
+ * https://.../join?groupId=..., pangu://join?groupId=..., or a raw group ID.
+ */
+export function parseJoinInput(rawInput) {
+  const text = String(rawInput || "").trim();
+  if (!text) return null;
+
+  const urlMatch = text.match(/(https?:\/\/[^\s]+|pangu:\/\/[^\s]+)/i);
+  if (urlMatch) {
+    try {
+      const normalized = urlMatch[1].replace(/[),.;]+$/, "");
+      const url = new URL(normalized);
+      const gid = url.searchParams.get("groupId");
+      if (gid && isValidGroupId(gid)) {
+        return {
+          groupId: gid,
+          inviteToken: url.searchParams.get("inviteToken") || null
+        };
+      }
+      const pathMatch = url.pathname.match(/^\/join\/([A-Za-z0-9_-]{1,128})\/?$/);
+      if (pathMatch) {
+        return { groupId: pathMatch[1], inviteToken: url.searchParams.get("inviteToken") || null };
+      }
+    } catch { /* fall through */ }
+  }
+
+  if (isValidGroupId(text)) {
+    return { groupId: text, inviteToken: null };
+  }
+  return null;
+}
+
+export function buildGroupInviteUrl(groupId) {
+  const origin = window.location.origin;
+  return `${origin}/join?groupId=${encodeURIComponent(groupId)}`;
+}
+
+export function buildGroupInviteMessage(groupName, inviteUrl, groupId) {
+  return [
+    `Join my Pangu (பங்கு) group "${groupName}"!`,
+    "",
+    `Tap this link to join:`,
+    inviteUrl,
+    "",
+    `Or open Pangu → Groups → Join and paste Group ID: ${groupId}`
+  ].join("\n");
+}
+
+export function buildWhatsAppUrl(phone, text) {
+  const normalizedPhone = normalizeIndianPhone(phone);
+  const encoded = encodeURIComponent(text);
+  return normalizedPhone
+    ? `https://wa.me/${normalizedPhone}?text=${encoded}`
+    : `https://wa.me/?text=${encoded}`;
+}
+
+export function buildUpiPayUrl({ upiId, payeeName, amountPaise, note }) {
+  const params = new URLSearchParams({
+    pa: String(upiId || "").trim(),
+    pn: String(payeeName || "Pangu Member").trim().slice(0, 40),
+    am: formatUpiDecimal(amountPaise),
+    cu: "INR",
+    tn: String(note || "Pangu settlement").trim().slice(0, 50)
+  });
+  return `upi://pay?${params.toString()}`;
+}
+
+export function buildMemberStatementText({ group, member, breakdown, cycleLabel }) {
+  const lines = [
+    `Pangu (பங்கு) Member Statement — ${group.name}`,
+    `Cycle: ${cycleLabel}`,
+    `Member: ${member.name} (ID: ${member.memberId})`,
+    member.email ? `Email: ${member.email}` : null,
+    member.phone ? `Phone: ${member.phone}` : null,
+    member.upiId ? `UPI ID: ${member.upiId}` : null,
+    "",
+    `Opening Balance: ${formatInr(breakdown.openingPaise, true)}`,
+    `Paid in Month: ${formatInr(breakdown.paidInMonthPaise)}`,
+    `Share in Month: ${formatInr(breakdown.shareInMonthPaise)}`,
+    `Settlements Paid: ${formatInr(breakdown.settlementsPaidPaise)}`,
+    `Settlements Received: ${formatInr(breakdown.settlementsReceivedPaise)}`,
+    `Adjustments: ${formatInr(breakdown.adjustmentsPaise, true)}`,
+    `Closing Balance: ${formatInr(breakdown.closingPaise, true)}`,
+    "",
+    breakdown.closingPaise > 0
+      ? "Status: To receive"
+      : breakdown.closingPaise < 0
+        ? "Status: To pay"
+        : "Status: Settled (₹0.00)"
+  ].filter((x) => x !== null);
+  return lines.join("\n");
+}
+
+export function downloadCsv(filename, rows) {
+  const escape = (cell) => {
+    const str = String(cell ?? "");
+    const safe = /^[=+\-@\t\r]/.test(str) ? `'${str}` : str;
+    return `"${safe.replace(/"/g, '""')}"`;
+  };
+  const csv = rows.map((row) => row.map(escape).join(",")).join("\r\n");
+  const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  URL.revokeObjectURL(url);
+}
+
+export function formatTimestamp(ts) {
+  if (!ts) return "Just now";
+  const date = typeof ts.toDate === "function" ? ts.toDate() : new Date(ts);
+  if (Number.isNaN(date.getTime())) return "Just now";
+  return date.toLocaleString("en-IN", {
+    day: "2-digit",
+    month: "short",
+    hour: "2-digit",
+    minute: "2-digit"
+  });
+}
+
+export function isIosSafari() {
+  const ua = navigator.userAgent || "";
+  const isIos = /iPad|iPhone|iPod/.test(ua) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+  const isSafari = /Safari/.test(ua) && !/CriOS|FxiOS|EdgiOS/.test(ua);
+  return isIos && isSafari;
+}
+
+export function isStandalonePwa() {
+  return window.matchMedia?.("(display-mode: standalone)").matches || window.navigator.standalone === true;
+}
+
+export function initials(name) {
+  return String(name || "?")
+    .trim()
+    .split(/\s+/)
+    .slice(0, 2)
+    .map((p) => p[0]?.toUpperCase() || "")
+    .join("") || "?";
+}

@@ -463,7 +463,14 @@ service cloud.firestore {
                                incoming().activeMemberIds.size() == 1 &&
                                existing().activeMemberIds is list &&
                                existing().activeMemberIds.size() == 1 &&
-                               request.auth.uid in incoming().activeMemberIds &&
+                               (
+                                 request.auth.uid in incoming().activeMemberIds ||
+                                 (
+                                   (incoming().activeMemberIds[0] in incoming().members) &&
+                                   incoming().members[incoming().activeMemberIds[0]].uid == request.auth.uid &&
+                                   incoming().members[incoming().activeMemberIds[0]].active == true
+                                 )
+                               ) &&
                                incoming().archivedBy == request.auth.uid
                              )
                            )

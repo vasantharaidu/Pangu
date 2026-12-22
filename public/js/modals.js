@@ -1,0 +1,585 @@
+import { EXPENSE_CATEGORIES } from "./firebase-config.js";
+import {
+  formatInr,
+  toEditableRupees,
+  parseRupeesToPaise,
+  splitEqually,
+  splitByPercentages,
+  computeSettlementVariance,
+  formatCycleLabel,
+  buildCarryForwardSummaryBody
+} from "./accounting.js";
+import {
+  h,
+  openModal,
+  showToast,
+  copyToClipboard,
+  parseJoinInput,
+  buildGroupInviteUrl,
+  buildGroupInviteMessage,
+  buildWhatsAppUrl,
+  buildUpiPayUrl
+} from "./dom.js";
+import {
+  createGroup,
+  claimInvitedGroup,
+  createExpense,
+  correctExpense,
+  initiateSettlement,
+  confirmSettlement,
+  correctSettlement,
+  addGroupMember,
+  updateGroupMember,
+  closeMonthAndCarryForward,
+  parsedMembers
+} from "./repository.js";
+
+function withBusy(btn, fn) {
+  return async (ev) => {
+    ev?.preventDefault?.();
+    if (btn.disabled) return;
+    const orig = btn.textContent;
+    btn.disabled = true;
+    btn.textContent = "Working…";
+    try {
+      await fn();
+    } catch (err) {
+      showToast(err?.message || "Something went wrong.", "error", 4500);
+    } finally {
+      btn.disabled = false;
+      btn.textContent = orig;
+    }
+  };
+}
+
+export function openCreateGroupModal({ userProfile, onCreated }) {
+  const nameInput = h("input", { className: "input", placeholder: "e.g., Chennai Flatmates", maxlength: 80, required: true });
+  const descInput = h("input", { className: "input", placeholder: "Monthly rent, groceries & bills", maxlength: 240 });
+  const phoneInput = h("input", { className: "input", placeholder: "+91 98765 43210", value: userProfile?.phone || "", inputmode: "tel" });
+  const upiInput = h("input", { className: "input", placeholder: "yourname@okaxis", value: userProfile?.upiId || "" });
+  const submitBtn = h("button", { type: "submit", className: "btn btn-primary btn-full" }, "Create Group");
+
+  let close = () => {};
+  const form = h("form", { className: "col-lg" },
+    h("div", { className: "field" }, h("label", null, "Group Name *"), nameInput),
+    h("div", { className: "field" }, h("label", null, "Description"), descInput),
+    h("div", { className: "grid-2" },
+      h("div", { className: "field" }, h("label", null, "Your Mobile"), phoneInput),
+      h("div", { className: "field" }, h("label", null, "Your UPI ID"), upiInput)
+    ),
+    h("p", { className: "small muted", style: { margin: "0" } }, "After creating, add members manually or share an instant invite link via WhatsApp."),
+    submitBtn
+  );
+
+  submitBtn.addEventListener("click", withBusy(submitBtn, async () => {
+    if (!nameInput.value.trim()) throw new Error("Enter a group name.");
+    const groupId = await createGroup({
+      name: nameInput.value,
+      description: descInput.value,
+      selfPhone: phoneInput.value,
+      selfUpiId: upiInput.value
+    });
+    showToast("Group created!", "success");
+    close();
+    if (onCreated) onCreated(groupId);
+  }));
+
+  close = openModal({ title: "Create Group", subtitle: "Starts in the current monthly accounting cycle", content: form });
+}
+
+export function openJoinGroupModal({ initialText = "", onJoined } = {}) {
+  const input = h("textarea", {
+    className: "textarea",
+    placeholder: "Paste WhatsApp invite message, link, or Group ID…"
+  }, initialText);
+  const errorBox = h("div", { className: "inline-banner banner-deficit hidden" });
+  const pasteBtn = h("button", {
+    type: "button",
+    className: "btn btn-outline btn-sm",
+    onClick: async () => {
+      try {
+        const text = await navigator.clipboard.readText();
+        input.value = text;
+        errorBox.classList.add("hidden");
+      } catch {
+        showToast("Tap inside the box and paste manually.", "info");
+      }
+    }
+  }, "Paste from Clipboard");
+  const joinBtn = h("button", { type: "button", className: "btn btn-primary btn-full" }, "Join Group");
+  let close = () => {};
+
+  joinBtn.addEventListener("click", withBusy(joinBtn, async () => {
+    errorBox.classList.add("hidden");
+    const parsed = parseJoinInput(input.value);
+    if (!parsed) {
+      errorBox.textContent = "Paste a valid Pangu invite link, WhatsApp invite message, or Group ID.";
+      errorBox.classList.remove("hidden");
+      return;
+    }
+    await claimInvitedGroup(parsed.groupId);
+    showToast("Joined group!", "success");
+    close();
+    if (onJoined) onJoined(parsed.groupId);
+  }));
+
+  close = openModal({
+    title: "Join Group",
+    subtitle: "Paste an invite link, full WhatsApp message, or Group ID",
+    content: h("div", { className: "col-lg" },
+      h("div", { className: "field" }, h("label", null, "Invite Link or Group ID"), input),
+      h("div", { className: "row" }, pasteBtn),
+      errorBox,
+      joinBtn
+    )
+  });
+}
+
+export function openInviteGroupModal(group) {
+  const inviteUrl = buildGroupInviteUrl(group.id);
+  const message = buildGroupInviteMessage(group.name, inviteUrl, group.id);
+  const copiedBanner = h("div", { className: "inline-banner banner-credit hidden" }, "Copied!");
+
+  const flashCopied = (text) => {
+    copiedBanner.textContent = text;
+    copiedBanner.classList.remove("hidden");
+    window.setTimeout(() => copiedBanner.classList.add("hidden"), 2500);
+  };
+
+  const content = h("div", { className: "col-lg" },
+    copiedBanner,
+    h("div", { className: "kpi-box" },
+      h("div", { className: "kpi-label" }, "Invite Link"),
+      h("div", { className: "body-sm", style: { wordBreak: "break-all", marginTop: "4px" } }, inviteUrl),
+      h("button", {
+        type: "button",
+        className: "btn btn-tonal btn-sm",
+        style: { marginTop: "8px" },
+        onClick: async () => { await copyToClipboard(inviteUrl); flashCopied("Invite link copied!"); }
+      }, "Copy Link")
+    ),
+    h("div", { className: "kpi-box" },
+      h("div", { className: "kpi-label" }, "Group ID"),
+      h("div", { className: "body-sm amount", style: { wordBreak: "break-all", marginTop: "4px" } }, group.id),
+      h("button", {
+        type: "button",
+        className: "btn btn-outline btn-sm",
+        style: { marginTop: "8px" },
+        onClick: async () => { await copyToClipboard(group.id); flashCopied("Group ID copied!"); }
+      }, "Copy ID")
+    ),
+    h("a", {
+      href: buildWhatsAppUrl("", message),
+      target: "_blank",
+      rel: "noopener noreferrer",
+      className: "btn btn-whatsapp btn-full"
+    }, "Share via WhatsApp"),
+    navigator.share ? h("button", {
+      type: "button",
+      className: "btn btn-primary btn-full",
+      onClick: async () => {
+        try { await navigator.share({ title: `Join ${group.name} on Pangu`, text: message, url: inviteUrl }); }
+        catch { /* user cancelled */ }
+      }
+    }, "Share with other apps") : null
+  );
+
+  openModal({ title: `Invite to ${group.name}`, subtitle: "Friends can open this link in iOS Safari, Android, or Web", content });
+}
+
+export function openReasonModal({ title, subtitle = "", label = "Reason", placeholder = "Enter reason…", confirmText = "Confirm", danger = false, requireReason = true, onConfirm }) {
+  const input = h("textarea", { className: "textarea", placeholder, maxlength: 300 });
+  const btn = h("button", { type: "button", className: `btn ${danger ? "btn-danger" : "btn-primary"} btn-full` }, confirmText);
+  let close = () => {};
+  btn.addEventListener("click", withBusy(btn, async () => {
+    const reason = input.value.trim();
+    if (requireReason && !reason) throw new Error("Please enter a reason.");
+    await onConfirm(reason);
+    close();
+  }));
+  close = openModal({
+    title,
+    subtitle,
+    content: h("div", { className: "col-lg" },
+      h("div", { className: "field" }, h("label", null, label), input),
+      btn
+    )
+  });
+}
+
+export function openExpenseModal({ group, existing = null, currentMemberId }) {
+  const activeMembers = parsedMembers(group).filter((m) => m.active);
+  const splitMembers = [...activeMembers];
+  if (existing) {
+    parsedMembers(group).forEach((m) => {
+      if (!splitMembers.some((x) => x.memberId === m.memberId) && (m.memberId === existing.paidByMemberId || existing.splitsPaise?.[m.memberId] !== undefined)) {
+        splitMembers.push(m);
+      }
+    });
+  }
+
+  let splitType = existing?.splitType || "EQUAL";
+  const selectedIds = new Set(
+    existing ? Object.keys(existing.splitsPaise || {}) : splitMembers.map((m) => m.memberId)
+  );
+  const exactValues = {};
+  const pctValues = {};
+  splitMembers.forEach((m) => {
+    exactValues[m.memberId] = existing?.splitsPaise?.[m.memberId] ? toEditableRupees(existing.splitsPaise[m.memberId]) : "";
+    if (existing?.splitType === "PERCENTAGE" && existing.amountPaise > 0 && existing.splitsPaise?.[m.memberId]) {
+      pctValues[m.memberId] = ((existing.splitsPaise[m.memberId] / existing.amountPaise) * 100).toFixed(2).replace(/\.00$/, "");
+    } else {
+      pctValues[m.memberId] = "";
+    }
+  });
+
+  const titleInput = h("input", { className: "input", placeholder: "e.g., D-Mart groceries", value: existing?.title || "", maxlength: 120 });
+  const amountInput = h("input", { className: "input", placeholder: "0.00", inputmode: "decimal", value: existing ? toEditableRupees(existing.amountPaise) : "" });
+  const catSelect = h("select", { className: "select" },
+    EXPENSE_CATEGORIES.map((c) => h("option", { value: c, selected: (existing?.category || "Groceries") === c }, c))
+  );
+  const payerSelect = h("select", { className: "select" },
+    splitMembers.map((m) => h("option", { value: m.memberId, selected: (existing?.paidByMemberId || currentMemberId) === m.memberId }, m.name))
+  );
+  const todayStr = new Date(existing?.expenseDateMillis || Date.now()).toISOString().slice(0, 10);
+  const dateInput = h("input", { className: "input", type: "date", value: todayStr });
+  const notesInput = h("input", { className: "input", placeholder: "Optional note", value: existing?.notes || "", maxlength: 300 });
+  const reasonInput = existing ? h("input", { className: "input", placeholder: "Why are you correcting this?", maxlength: 300 }) : null;
+
+  const splitContainer = h("div", { className: "col" });
+  const previewBanner = h("div", { className: "inline-banner banner-info" });
+
+  function computeCurrentSplits() {
+    const amt = parseRupeesToPaise(amountInput.value);
+    if (!amt || amt <= 0) return { error: "Enter a positive amount in ₹." };
+    try {
+      if (splitType === "EQUAL") {
+        const ids = [...selectedIds];
+        if (ids.length === 0) return { error: "Select at least one member." };
+        return { amt, splits: splitEqually(amt, ids) };
+      }
+      if (splitType === "EXACT") {
+        const splits = {};
+        let sum = 0;
+        for (const m of splitMembers) {
+          const val = parseRupeesToPaise(exactValues[m.memberId] || "0") || 0;
+          if (val > 0) { splits[m.memberId] = val; sum += val; }
+        }
+        if (sum !== amt) return { error: `Exact shares total ${formatInr(sum)} (needs ${formatInr(amt)}).` };
+        return { amt, splits };
+      }
+      const pcts = {};
+      splitMembers.forEach((m) => { if (String(pctValues[m.memberId] || "").trim()) pcts[m.memberId] = pctValues[m.memberId]; });
+      return { amt, splits: splitByPercentages(amt, pcts) };
+    } catch (e) {
+      return { error: e.message };
+    }
+  }
+
+  function updatePreview() {
+    const res = computeCurrentSplits();
+    if (res.error) {
+      previewBanner.className = "inline-banner banner-amber";
+      previewBanner.textContent = res.error;
+    } else {
+      previewBanner.className = "inline-banner banner-credit";
+      previewBanner.textContent = `Balanced: ${Object.keys(res.splits).length} members · Total ${formatInr(res.amt)}`;
+    }
+  }
+
+  function renderSplitControls() {
+    while (splitContainer.firstChild) splitContainer.removeChild(splitContainer.firstChild);
+    splitMembers.forEach((m) => {
+      if (splitType === "EQUAL") {
+        const cb = h("input", {
+          type: "checkbox",
+          checked: selectedIds.has(m.memberId),
+          onChange: () => {
+            if (cb.checked) selectedIds.add(m.memberId);
+            else selectedIds.delete(m.memberId);
+            updatePreview();
+          }
+        });
+        splitContainer.appendChild(h("label", { className: "switch-row body-sm" }, h("span", null, m.name), cb));
+      } else if (splitType === "EXACT") {
+        const inp = h("input", {
+          className: "input",
+          style: { width: "120px", minHeight: "42px" },
+          inputmode: "decimal",
+          placeholder: "0.00",
+          value: exactValues[m.memberId] || "",
+          onInput: () => { exactValues[m.memberId] = inp.value; updatePreview(); }
+        });
+        splitContainer.appendChild(h("div", { className: "row-between body-sm" }, h("span", null, m.name), inp));
+      } else {
+        const inp = h("input", {
+          className: "input",
+          style: { width: "100px", minHeight: "42px" },
+          inputmode: "decimal",
+          placeholder: "%",
+          value: pctValues[m.memberId] || "",
+          onInput: () => { pctValues[m.memberId] = inp.value; updatePreview(); }
+        });
+        splitContainer.appendChild(h("div", { className: "row-between body-sm" }, h("span", null, m.name), inp));
+      }
+    });
+    updatePreview();
+  }
+
+  const modeBtns = ["EQUAL", "EXACT", "PERCENTAGE"].map((mode) =>
+    h("button", {
+      type: "button",
+      className: `chip${splitType === mode ? " active" : ""}`,
+      onClick: () => {
+        splitType = mode;
+        modeBtns.forEach((b, i) => b.classList.toggle("active", ["EQUAL", "EXACT", "PERCENTAGE"][i] === mode));
+        renderSplitControls();
+      }
+    }, mode === "PERCENTAGE" ? "Percent %" : mode.charAt(0) + mode.slice(1).toLowerCase())
+  );
+
+  amountInput.addEventListener("input", updatePreview);
+  renderSplitControls();
+
+  const submitBtn = h("button", { type: "button", className: "btn btn-primary btn-full" }, existing ? "Save Correction" : "Add Expense");
+  let close = () => {};
+  submitBtn.addEventListener("click", withBusy(submitBtn, async () => {
+    const res = computeCurrentSplits();
+    if (res.error) throw new Error(res.error);
+    if (!titleInput.value.trim()) throw new Error("Enter an expense title.");
+    if (existing) {
+      if (!reasonInput.value.trim()) throw new Error("Correction reason is required for the audit log.");
+      await correctExpense(group.id, existing.id, {
+        title: titleInput.value,
+        category: catSelect.value,
+        amountPaise: res.amt,
+        paidByMemberId: payerSelect.value,
+        splitType,
+        splitsPaise: res.splits,
+        notes: notesInput.value,
+        reason: reasonInput.value
+      });
+      showToast("Expense corrected & audited!", "success");
+    } else {
+      const parsedDate = new Date(`${dateInput.value}T12:00:00`).getTime();
+      await createExpense(group.id, {
+        title: titleInput.value,
+        category: catSelect.value,
+        amountPaise: res.amt,
+        paidByMemberId: payerSelect.value,
+        splitType,
+        splitsPaise: res.splits,
+        notes: notesInput.value,
+        expenseDateMillis: Number.isNaN(parsedDate) ? Date.now() : parsedDate
+      });
+      showToast("Expense added!", "success");
+    }
+    close();
+  }));
+
+  close = openModal({
+    title: existing ? "Correct Expense" : "Add Expense",
+    subtitle: `${group.name} · ${formatCycleLabel(group.activeCycleId)}`,
+    wide: true,
+    content: h("div", { className: "col-lg" },
+      h("div", { className: "field" }, h("label", null, "Title *"), titleInput),
+      h("div", { className: "grid-2" },
+        h("div", { className: "field" }, h("label", null, "Amount (₹) *"), amountInput),
+        h("div", { className: "field" }, h("label", null, "Category"), catSelect)
+      ),
+      h("div", { className: "grid-2" },
+        h("div", { className: "field" }, h("label", null, "Paid By"), payerSelect),
+        !existing ? h("div", { className: "field" }, h("label", null, "Date"), dateInput) : null
+      ),
+      h("div", { className: "field" },
+        h("label", null, "Split Mode"),
+        h("div", { className: "row-wrap" }, modeBtns)
+      ),
+      splitContainer,
+      previewBanner,
+      h("div", { className: "field" }, h("label", null, "Notes"), notesInput),
+      reasonInput ? h("div", { className: "field" }, h("label", null, "Correction Reason *"), reasonInput) : null,
+      submitBtn
+    )
+  });
+}
+
+export function openSettlementModal({ group, fromMember, toMember, expectedAmountPaise }) {
+  const paidInput = h("input", { className: "input", inputmode: "decimal", value: toEditableRupees(expectedAmountPaise) });
+  const methodSelect = h("select", { className: "select" },
+    h("option", { value: "UPI" }, "UPI Transfer"),
+    h("option", { value: "MANUAL" }, "Cash / Bank / Manual")
+  );
+  const upiInput = h("input", { className: "input", placeholder: "recipient@okaxis", value: toMember.upiId || "" });
+  const txnInput = h("input", { className: "input", placeholder: "UPI Ref / UTR (optional)" });
+  const noteInput = h("input", { className: "input", placeholder: "Optional note" });
+  const banner = h("div", { className: "inline-banner banner-credit" });
+
+  const updateVariance = () => {
+    const actual = parseRupeesToPaise(paidInput.value) || 0;
+    const v = computeSettlementVariance(expectedAmountPaise, actual);
+    banner.textContent = v.previewBannerText;
+    banner.className = `inline-banner ${v.varianceType === "EXACT" ? "banner-credit" : v.varianceType === "DEFICIT" ? "banner-deficit" : "banner-excess"}`;
+  };
+  paidInput.addEventListener("input", updateVariance);
+  updateVariance();
+
+  const upiBtn = h("button", {
+    type: "button",
+    className: "btn btn-outline btn-full",
+    onClick: () => {
+      const actual = parseRupeesToPaise(paidInput.value) || 0;
+      if (!upiInput.value.trim()) { showToast("Enter payee UPI ID first.", "error"); return; }
+      window.location.href = buildUpiPayUrl({
+        upiId: upiInput.value,
+        payeeName: toMember.name,
+        amountPaise: actual,
+        note: `Pangu ${group.name}`
+      });
+    }
+  }, "Open UPI App");
+
+  const saveBtn = h("button", { type: "button", className: "btn btn-primary btn-full" }, "Log as Pending Confirmation");
+  let close = () => {};
+  saveBtn.addEventListener("click", withBusy(saveBtn, async () => {
+    const actual = parseRupeesToPaise(paidInput.value);
+    if (!actual || actual <= 0) throw new Error("Enter a positive paid amount.");
+    await initiateSettlement(group.id, {
+      fromMemberId: fromMember.memberId,
+      toMemberId: toMember.memberId,
+      expectedAmountPaise,
+      actualPaidPaise: actual,
+      paymentMethod: methodSelect.value,
+      upiId: upiInput.value,
+      upiTxnId: txnInput.value,
+      note: noteInput.value
+    });
+    showToast("Settlement logged! Waiting for confirmation.", "success");
+    close();
+  }));
+
+  close = openModal({
+    title: "Record Settlement",
+    subtitle: `${fromMember.name} → ${toMember.name} · Expected ${formatInr(expectedAmountPaise)}`,
+    content: h("div", { className: "col-lg" },
+      h("div", { className: "grid-2" },
+        h("div", { className: "field" }, h("label", null, "Actual Paid (₹) *"), paidInput),
+        h("div", { className: "field" }, h("label", null, "Method"), methodSelect)
+      ),
+      banner,
+      h("div", { className: "field" }, h("label", null, `${toMember.name}'s UPI ID`), upiInput),
+      h("div", { className: "field" }, h("label", null, "Transaction / UTR ID"), txnInput),
+      h("div", { className: "field" }, h("label", null, "Note"), noteInput),
+      upiBtn,
+      saveBtn
+    )
+  });
+}
+
+export function openConfirmSettlementModal({ group, settlement, fromName, toName }) {
+  const paidInput = h("input", { className: "input", inputmode: "decimal", value: toEditableRupees(settlement.actualPaidPaise) });
+  const noteInput = h("input", { className: "input", placeholder: "Confirmation note (optional)" });
+  const banner = h("div", { className: "inline-banner banner-credit" });
+  const update = () => {
+    const val = parseRupeesToPaise(paidInput.value) || 0;
+    const v = computeSettlementVariance(settlement.expectedAmountPaise, val);
+    banner.textContent = v.previewBannerText;
+    banner.className = `inline-banner ${v.varianceType === "EXACT" ? "banner-credit" : v.varianceType === "DEFICIT" ? "banner-deficit" : "banner-excess"}`;
+  };
+  paidInput.addEventListener("input", update);
+  update();
+
+  const btn = h("button", { type: "button", className: "btn btn-primary btn-full" }, "Confirm Receipt");
+  let close = () => {};
+  btn.addEventListener("click", withBusy(btn, async () => {
+    const val = parseRupeesToPaise(paidInput.value);
+    if (!val || val <= 0) throw new Error("Enter a positive confirmed amount.");
+    await confirmSettlement(group.id, settlement.id, { actualPaidPaise: val, note: noteInput.value });
+    showToast("Settlement confirmed!", "success");
+    close();
+  }));
+  close = openModal({
+    title: "Confirm Settlement",
+    subtitle: `${fromName} → ${toName} · Ref ${settlement.upiTxnId}`,
+    content: h("div", { className: "col-lg" },
+      h("div", { className: "field" }, h("label", null, "Confirmed Amount (₹)"), paidInput),
+      banner,
+      h("div", { className: "field" }, h("label", null, "Note"), noteInput),
+      btn
+    )
+  });
+}
+
+export function openCorrectSettlementModal({ group, settlement }) {
+  const paidInput = h("input", { className: "input", inputmode: "decimal", value: toEditableRupees(settlement.actualPaidPaise) });
+  const reasonInput = h("input", { className: "input", placeholder: "Reason for adjustment *" });
+  const btn = h("button", { type: "button", className: "btn btn-primary btn-full" }, "Post Adjustment");
+  let close = () => {};
+  btn.addEventListener("click", withBusy(btn, async () => {
+    const val = parseRupeesToPaise(paidInput.value);
+    if (!val || val <= 0) throw new Error("Enter a positive amount.");
+    await correctSettlement(group.id, settlement.id, val, reasonInput.value);
+    showToast("Append-only correction posted!", "success");
+    close();
+  }));
+  close = openModal({
+    title: "Correct Settlement",
+    subtitle: "Original record stays immutable; delta posts as an adjustment",
+    content: h("div", { className: "col-lg" },
+      h("div", { className: "field" }, h("label", null, "Corrected Amount (₹)"), paidInput),
+      h("div", { className: "field" }, h("label", null, "Reason *"), reasonInput),
+      btn
+    )
+  });
+}
+
+export function openMemberModal({ group, member = null }) {
+  const nameInput = h("input", { className: "input", value: member?.name || "", placeholder: "Full name", maxlength: 60 });
+  const phoneInput = h("input", { className: "input", value: member?.phone || "", placeholder: "+91 98765 43210", inputmode: "tel" });
+  const emailInput = h("input", { className: "input", value: member?.email || "", placeholder: "friend@gmail.com", type: "email" });
+  const upiInput = h("input", { className: "input", value: member?.upiId || "", placeholder: "friend@okaxis" });
+  const btn = h("button", { type: "button", className: "btn btn-primary btn-full" }, member ? "Save Member" : "Add Member");
+  let close = () => {};
+  btn.addEventListener("click", withBusy(btn, async () => {
+    const data = { name: nameInput.value, phone: phoneInput.value, email: emailInput.value, upiId: upiInput.value };
+    if (member) {
+      await updateGroupMember(group.id, member.memberId, data);
+      showToast("Member updated!", "success");
+    } else {
+      await addGroupMember(group.id, data);
+      showToast("Member added!", "success");
+    }
+    close();
+  }));
+  close = openModal({
+    title: member ? "Edit Member Details" : "Add Member",
+    subtitle: member ? `Member ID: ${member.memberId}` : "Email & phone prevent duplicate members",
+    content: h("div", { className: "col-lg" },
+      h("div", { className: "field" }, h("label", null, "Name *"), nameInput),
+      h("div", { className: "field" }, h("label", null, "Email *"), emailInput),
+      h("div", { className: "field" }, h("label", null, "Mobile (+91) *"), phoneInput),
+      h("div", { className: "field" }, h("label", null, "UPI ID (optional)"), upiInput),
+      btn
+    )
+  });
+}
+
+export function openCloseMonthModal({ group, summary, memberNames }) {
+  const preview = buildCarryForwardSummaryBody(summary, memberNames);
+  const btn = h("button", { type: "button", className: "btn btn-primary btn-full" }, `Close ${formatCycleLabel(summary.cycleId)} & Start ${formatCycleLabel(summary.nextCycleId)}`);
+  let close = () => {};
+  btn.addEventListener("click", withBusy(btn, async () => {
+    await closeMonthAndCarryForward(group.id, summary.cycleId);
+    showToast(`Rolled over to ${formatCycleLabel(summary.nextCycleId)}!`, "success");
+    close();
+  }));
+  close = openModal({
+    title: "Close Month & Carry Forward",
+    subtitle: `${formatCycleLabel(summary.cycleId)} → ${formatCycleLabel(summary.nextCycleId)}`,
+    content: h("div", { className: "col-lg" },
+      h("div", { className: "diff-box", style: { whiteSpace: "pre-wrap", fontSize: "13px" } }, preview),
+      h("p", { className: "small muted", style: { margin: "0" } }, "Non-zero balances carry forward automatically as opening balances for the next month. Historical entries stay locked."),
+      btn
+    )
+  });
+}

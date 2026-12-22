@@ -16,6 +16,12 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.lifecycleScope
 import com.example.BuildConfig
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
@@ -24,11 +30,20 @@ import java.net.URL
 
 /**
  * GitHub Releases updater for APK-installed builds. Android still requires the user to approve
- * installation; this controller only checks, downloads, and opens the system package installer.
+ * installation; this controller checks, downloads Pangu.apk with progress, and opens the system
+ * package installer directly from inside the app.
  */
 class PanguGitHubUpdateController(private val activity: ComponentActivity) {
     private val preferences = activity.getSharedPreferences(PREFERENCES, Context.MODE_PRIVATE)
     private val downloadManager = activity.getSystemService(DownloadManager::class.java)
+
+    private val _uiState = MutableStateFlow<PlayUpdateUiState>(PlayUpdateUiState.Idle)
+    val uiState: StateFlow<PlayUpdateUiState> = _uiState.asStateFlow()
+
+    private var cachedRelease: Release? = null
+    private var pendingInstallUri: Uri? = null
+    private var progressJob: Job? = null
+
     private var activeDownloadId: Long
         get() = preferences.getLong(KEY_DOWNLOAD_ID, -1L)
         set(value) { preferences.edit().putLong(KEY_DOWNLOAD_ID, value).apply() }
@@ -51,62 +66,140 @@ class PanguGitHubUpdateController(private val activity: ComponentActivity) {
         )
     }
 
-    fun checkForUpdate() {
-        if (isInstalledFromGooglePlay()) return
-        if (resumeExistingDownload()) return
+    fun checkForUpdate(userInitiated: Boolean = false) {
+        if (isInstalledFromGooglePlay(activity)) {
+            if (userInitiated) {
+                _uiState.value = PlayUpdateUiState.InfoMessage(
+                    "Updates for this build are managed by Google Play."
+                )
+            }
+            return
+        }
+        if (resumeExistingDownload(userInitiated)) return
+
+        if (userInitiated) {
+            _uiState.value = PlayUpdateUiState.Checking
+        }
 
         activity.lifecycleScope.launch {
-            val release = withContext(Dispatchers.IO) {
-                runCatching { fetchLatestRelease() }.getOrNull()
-            } ?: return@launch
+            val result = withContext(Dispatchers.IO) { fetchLatestReleaseResult() }
+            val release = result.release
+            if (release == null) {
+                if (userInitiated) {
+                    _uiState.value = PlayUpdateUiState.InfoMessage(
+                        result.message ?: "Unable to check GitHub Releases right now. Check your connection and try again."
+                    )
+                }
+                return@launch
+            }
 
             if (PanguVersionComparator.compare(release.version, BuildConfig.VERSION_NAME) > 0) {
+                cachedRelease = release
+                _uiState.value = PlayUpdateUiState.UpdateAvailable(
+                    availableVersionCode = release.version.substringAfterLast('.').toIntOrNull()
+                        ?: BuildConfig.VERSION_CODE + 1,
+                    isImmediateRecommended = false,
+                    versionLabel = release.version
+                )
                 showUpdatePrompt(release)
+            } else {
+                cachedRelease = null
+                if (userInitiated) {
+                    _uiState.value = PlayUpdateUiState.UpToDate
+                }
             }
         }
+    }
+
+    fun startAvailableUpdate() {
+        val release = cachedRelease
+        if (release == null) {
+            checkForUpdate(userInitiated = true)
+            return
+        }
+        downloadUpdate(release)
+    }
+
+    fun completeDownloadedUpdate() {
+        val uri = pendingInstallUri
+            ?: preferences.getString(KEY_PENDING_INSTALL_URI, null)?.let(Uri::parse)
+        if (uri == null) {
+            checkForUpdate(userInitiated = true)
+            return
+        }
+        if (canInstallPackages()) {
+            preferences.edit().remove(KEY_PENDING_INSTALL_URI).apply()
+            pendingInstallUri = null
+            launchInstaller(uri)
+        } else {
+            requestInstallPermission(uri)
+        }
+    }
+
+    fun openReleasesPage(context: Context) {
+        val intent = Intent(Intent.ACTION_VIEW, Uri.parse(RELEASES_PAGE_URL)).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        runCatching { context.startActivity(intent) }
+            .onFailure {
+                Toast.makeText(context, "Could not open GitHub Releases page", Toast.LENGTH_LONG).show()
+            }
     }
 
     fun onResume() {
         val pendingUri = preferences.getString(KEY_PENDING_INSTALL_URI, null) ?: return
+        val parsed = Uri.parse(pendingUri)
+        pendingInstallUri = parsed
         if (canInstallPackages()) {
             preferences.edit().remove(KEY_PENDING_INSTALL_URI).apply()
-            launchInstaller(Uri.parse(pendingUri))
+            pendingInstallUri = null
+            launchInstaller(parsed)
+        } else {
+            _uiState.value = PlayUpdateUiState.DownloadedReadyToInstall
         }
     }
 
     fun release() {
+        progressJob?.cancel()
+        progressJob = null
         runCatching { activity.unregisterReceiver(downloadReceiver) }
     }
 
-    private fun isInstalledFromGooglePlay(): Boolean {
-        return runCatching {
-            val installer = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                activity.packageManager.getInstallSourceInfo(activity.packageName).installingPackageName
-            } else {
-                @Suppress("DEPRECATION")
-                activity.packageManager.getInstallerPackageName(activity.packageName)
+    private fun fetchLatestReleaseResult(): FetchResult {
+        val connection = runCatching {
+            (URL(RELEASES_API).openConnection() as HttpURLConnection).apply {
+                requestMethod = "GET"
+                connectTimeout = 7_000
+                readTimeout = 7_000
+                setRequestProperty("Accept", "application/vnd.github+json")
+                setRequestProperty("User-Agent", "Pangu-Android")
             }
-            installer == GOOGLE_PLAY_INSTALLER
-        }.getOrDefault(false)
-    }
-
-    private fun fetchLatestRelease(): Release? {
-        val connection = (URL(RELEASES_API).openConnection() as HttpURLConnection).apply {
-            requestMethod = "GET"
-            connectTimeout = 7_000
-            readTimeout = 7_000
-            setRequestProperty("Accept", "application/vnd.github+json")
-            setRequestProperty("User-Agent", "Pangu-Android")
+        }.getOrElse {
+            return FetchResult(null, "Unable to reach GitHub right now. Check your internet connection.")
         }
         return try {
-            if (connection.responseCode != HttpURLConnection.HTTP_OK) return null
+            val code = connection.responseCode
+            if (code == HttpURLConnection.HTTP_NOT_FOUND) {
+                return FetchResult(
+                    null,
+                    "No published release yet. Run 'Publish Pangu APK Release' in GitHub Actions once to enable direct in-app updates."
+                )
+            }
+            if (code != HttpURLConnection.HTTP_OK) {
+                return FetchResult(null, "Update check returned HTTP $code. Try again in a moment.")
+            }
             val json = connection.inputStream.bufferedReader().use { it.readText() }
             val release = JSONObject(json)
-            if (release.optBoolean("draft") || release.optBoolean("prerelease")) return null
+            if (release.optBoolean("draft") || release.optBoolean("prerelease")) {
+                return FetchResult(null, "No stable release is published yet.")
+            }
 
             val version = release.optString("tag_name").removePrefix("v").trim()
-            if (version.isBlank()) return null
-            val assets = release.optJSONArray("assets") ?: return null
+            if (version.isBlank()) {
+                return FetchResult(null, "Latest release is missing a version tag.")
+            }
+            val assets = release.optJSONArray("assets")
+                ?: return FetchResult(null, "Latest release has no downloadable APK attached.")
             var apkUrl: String? = null
             for (index in 0 until assets.length()) {
                 val asset = assets.optJSONObject(index) ?: continue
@@ -117,8 +210,10 @@ class PanguGitHubUpdateController(private val activity: ComponentActivity) {
             }
             val safeUrl = apkUrl?.takeIf {
                 it.startsWith(RELEASE_DOWNLOAD_PREFIX) && it.endsWith("/$APK_ASSET_NAME")
-            } ?: return null
-            Release(version, safeUrl)
+            } ?: return FetchResult(null, "Latest release is missing $APK_ASSET_NAME.")
+            FetchResult(Release(version, safeUrl), null)
+        } catch (_: Exception) {
+            FetchResult(null, "Could not read update details from GitHub. Try again shortly.")
         } finally {
             connection.disconnect()
         }
@@ -127,18 +222,22 @@ class PanguGitHubUpdateController(private val activity: ComponentActivity) {
     private fun showUpdatePrompt(release: Release) {
         if (activity.isFinishing || activity.isDestroyed) return
         AlertDialog.Builder(activity)
-            .setTitle("Pangu update available")
-            .setMessage("Version ${release.version} is available. You are using ${BuildConfig.VERSION_NAME}. Download and install it now?")
+            .setTitle("Pangu v${release.version} available")
+            .setMessage("You are using v${BuildConfig.VERSION_NAME}. Download and install v${release.version} directly inside Pangu?")
             .setNegativeButton("Later", null)
-            .setPositiveButton("Download & Install") { _, _ -> downloadUpdate(release) }
+            .setPositiveButton("Update Now") { _, _ -> downloadUpdate(release) }
             .show()
     }
 
     private fun downloadUpdate(release: Release) {
+        if (downloadManager == null) {
+            _uiState.value = PlayUpdateUiState.InfoMessage("Android Download Manager is unavailable on this device.")
+            return
+        }
         runCatching {
             val request = DownloadManager.Request(Uri.parse(release.apkUrl))
                 .setTitle("Pangu ${release.version}")
-                .setDescription("Downloading the latest Pangu update")
+                .setDescription("Downloading Pangu v${release.version}")
                 .setMimeType(APK_MIME_TYPE)
                 .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
                 .setDestinationInExternalFilesDir(
@@ -146,18 +245,60 @@ class PanguGitHubUpdateController(private val activity: ComponentActivity) {
                     Environment.DIRECTORY_DOWNLOADS,
                     "Pangu-update-${release.version}.apk"
                 )
-            activeDownloadId = downloadManager.enqueue(request)
-            Toast.makeText(activity, "Pangu update download started", Toast.LENGTH_LONG).show()
+            val id = downloadManager.enqueue(request)
+            activeDownloadId = id
+            _uiState.value = PlayUpdateUiState.Downloading(0L, 0L)
+            startProgressPolling(id)
+            Toast.makeText(activity, "Downloading Pangu v${release.version}…", Toast.LENGTH_SHORT).show()
         }.onFailure {
+            _uiState.value = PlayUpdateUiState.InfoMessage("Unable to start in-app update download.")
             Toast.makeText(activity, "Unable to start Pangu update download", Toast.LENGTH_LONG).show()
         }
     }
 
-    private fun resumeExistingDownload(): Boolean {
+    private fun startProgressPolling(downloadId: Long) {
+        progressJob?.cancel()
+        progressJob = activity.lifecycleScope.launch {
+            while (isActive && activeDownloadId == downloadId) {
+                val query = DownloadManager.Query().setFilterById(downloadId)
+                val statusTuple = runCatching {
+                    downloadManager?.query(query)?.use { cursor ->
+                        if (!cursor.moveToFirst()) return@use null
+                        val status = cursor.getInt(cursor.getColumnIndexOrThrow(DownloadManager.COLUMN_STATUS))
+                        val bytes = cursor.getLong(cursor.getColumnIndexOrThrow(DownloadManager.COLUMN_BYTES_DOWNLOADED_SO_FAR))
+                        val total = cursor.getLong(cursor.getColumnIndexOrThrow(DownloadManager.COLUMN_TOTAL_SIZE_BYTES))
+                        Triple(status, bytes, total)
+                    }
+                }.getOrNull() ?: break
+
+                when (statusTuple.first) {
+                    DownloadManager.STATUS_PENDING,
+                    DownloadManager.STATUS_RUNNING,
+                    DownloadManager.STATUS_PAUSED -> {
+                        _uiState.value = PlayUpdateUiState.Downloading(
+                            bytesDownloaded = statusTuple.second.coerceAtLeast(0L),
+                            totalBytesToDownload = statusTuple.third.coerceAtLeast(0L)
+                        )
+                    }
+                    DownloadManager.STATUS_SUCCESSFUL -> {
+                        handleDownloadCompletion(downloadId)
+                        break
+                    }
+                    DownloadManager.STATUS_FAILED -> {
+                        handleDownloadCompletion(downloadId)
+                        break
+                    }
+                }
+                delay(400L)
+            }
+        }
+    }
+
+    private fun resumeExistingDownload(userInitiated: Boolean): Boolean {
         val downloadId = activeDownloadId
         if (downloadId < 0L) return false
         val query = DownloadManager.Query().setFilterById(downloadId)
-        val cursor = runCatching { downloadManager.query(query) }.getOrNull() ?: return false
+        val cursor = runCatching { downloadManager?.query(query) }.getOrNull() ?: return false
         cursor.use {
             if (!it.moveToFirst()) {
                 activeDownloadId = -1L
@@ -166,7 +307,16 @@ class PanguGitHubUpdateController(private val activity: ComponentActivity) {
             return when (it.getInt(it.getColumnIndexOrThrow(DownloadManager.COLUMN_STATUS))) {
                 DownloadManager.STATUS_PENDING,
                 DownloadManager.STATUS_RUNNING,
-                DownloadManager.STATUS_PAUSED -> true
+                DownloadManager.STATUS_PAUSED -> {
+                    val bytes = it.getLong(it.getColumnIndexOrThrow(DownloadManager.COLUMN_BYTES_DOWNLOADED_SO_FAR))
+                    val total = it.getLong(it.getColumnIndexOrThrow(DownloadManager.COLUMN_TOTAL_SIZE_BYTES))
+                    _uiState.value = PlayUpdateUiState.Downloading(bytes.coerceAtLeast(0L), total.coerceAtLeast(0L))
+                    startProgressPolling(downloadId)
+                    if (userInitiated) {
+                        Toast.makeText(activity, "Update download is already in progress.", Toast.LENGTH_SHORT).show()
+                    }
+                    true
+                }
                 DownloadManager.STATUS_SUCCESSFUL -> {
                     handleDownloadCompletion(downloadId)
                     true
@@ -180,37 +330,60 @@ class PanguGitHubUpdateController(private val activity: ComponentActivity) {
     }
 
     private fun handleDownloadCompletion(downloadId: Long) {
+        progressJob?.cancel()
+        progressJob = null
+        val dm = downloadManager ?: return
         val query = DownloadManager.Query().setFilterById(downloadId)
-        downloadManager.query(query)?.use { cursor ->
+        dm.query(query)?.use { cursor ->
             if (!cursor.moveToFirst()) return
             val status = cursor.getInt(cursor.getColumnIndexOrThrow(DownloadManager.COLUMN_STATUS))
             if (status != DownloadManager.STATUS_SUCCESSFUL) {
                 val reason = cursor.getInt(cursor.getColumnIndexOrThrow(DownloadManager.COLUMN_REASON))
-                Toast.makeText(activity, "Pangu update download failed ($reason)", Toast.LENGTH_LONG).show()
                 activeDownloadId = -1L
+                _uiState.value = PlayUpdateUiState.InfoMessage("Update download failed (code $reason). Try again.")
+                Toast.makeText(activity, "Pangu update download failed ($reason)", Toast.LENGTH_LONG).show()
                 return
             }
         }
-        val apkUri = downloadManager.getUriForDownloadedFile(downloadId) ?: return
+        val apkUri = dm.getUriForDownloadedFile(downloadId)
+        if (apkUri == null) {
+            activeDownloadId = -1L
+            _uiState.value = PlayUpdateUiState.InfoMessage("Downloaded file could not be opened. Try again.")
+            return
+        }
         preferences.edit()
             .putString(KEY_PENDING_INSTALL_URI, apkUri.toString())
             .apply()
+        pendingInstallUri = apkUri
         activeDownloadId = -1L
+        _uiState.value = PlayUpdateUiState.DownloadedReadyToInstall
         if (canInstallPackages()) {
             preferences.edit().remove(KEY_PENDING_INSTALL_URI).apply()
+            pendingInstallUri = null
             launchInstaller(apkUri)
         } else {
-            Toast.makeText(
-                activity,
-                "Allow Pangu to install updates, then Android will show the install confirmation.",
-                Toast.LENGTH_LONG
-            ).show()
-            val settingsIntent = Intent(
-                Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
-                Uri.parse("package:${activity.packageName}")
-            )
-            activity.startActivity(settingsIntent)
+            requestInstallPermission(apkUri)
         }
+    }
+
+    private fun requestInstallPermission(apkUri: Uri) {
+        pendingInstallUri = apkUri
+        _uiState.value = PlayUpdateUiState.DownloadedReadyToInstall
+        Toast.makeText(
+            activity,
+            "Allow Pangu to install updates once, then tap Install Update.",
+            Toast.LENGTH_LONG
+        ).show()
+        val settingsIntent = Intent(
+            Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+            Uri.parse("package:${activity.packageName}")
+        )
+        runCatching { activity.startActivity(settingsIntent) }
+            .onFailure {
+                _uiState.value = PlayUpdateUiState.InfoMessage(
+                    "Enable 'Install unknown apps' for Pangu in Android Settings to finish updating."
+                )
+            }
     }
 
     private fun canInstallPackages(): Boolean =
@@ -224,21 +397,36 @@ class PanguGitHubUpdateController(private val activity: ComponentActivity) {
         }
         runCatching { activity.startActivity(installIntent) }
             .onFailure {
+                _uiState.value = PlayUpdateUiState.InfoMessage("Android could not open the Pangu installer.")
                 Toast.makeText(activity, "Android could not open the Pangu installer", Toast.LENGTH_LONG).show()
             }
     }
 
     private data class Release(val version: String, val apkUrl: String)
+    private data class FetchResult(val release: Release?, val message: String?)
 
-    private companion object {
-        const val PREFERENCES = "pangu_github_updates"
-        const val KEY_DOWNLOAD_ID = "download_id"
-        const val KEY_PENDING_INSTALL_URI = "pending_install_uri"
-        const val RELEASES_API = "https://api.github.com/repos/vasantharaidu/Pangu/releases/latest"
-        const val RELEASE_DOWNLOAD_PREFIX = "https://github.com/vasantharaidu/Pangu/releases/download/"
-        const val APK_ASSET_NAME = "Pangu.apk"
-        const val APK_MIME_TYPE = "application/vnd.android.package-archive"
-        const val GOOGLE_PLAY_INSTALLER = "com.android.vending"
+    companion object {
+        private const val PREFERENCES = "pangu_github_updates"
+        private const val KEY_DOWNLOAD_ID = "download_id"
+        private const val KEY_PENDING_INSTALL_URI = "pending_install_uri"
+        private const val RELEASES_API = "https://api.github.com/repos/vasantharaidu/Pangu/releases/latest"
+        private const val RELEASES_PAGE_URL = "https://github.com/vasantharaidu/Pangu/releases/latest"
+        private const val RELEASE_DOWNLOAD_PREFIX = "https://github.com/vasantharaidu/Pangu/releases/download/"
+        private const val APK_ASSET_NAME = "Pangu.apk"
+        private const val APK_MIME_TYPE = "application/vnd.android.package-archive"
+        private const val GOOGLE_PLAY_INSTALLER = "com.android.vending"
+
+        fun isInstalledFromGooglePlay(context: Context): Boolean {
+            return runCatching {
+                val installer = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                    context.packageManager.getInstallSourceInfo(context.packageName).installingPackageName
+                } else {
+                    @Suppress("DEPRECATION")
+                    context.packageManager.getInstallerPackageName(context.packageName)
+                }
+                installer == GOOGLE_PLAY_INSTALLER
+            }.getOrDefault(false)
+        }
     }
 }
 

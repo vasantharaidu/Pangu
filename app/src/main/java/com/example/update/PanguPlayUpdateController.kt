@@ -28,7 +28,8 @@ sealed interface PlayUpdateUiState {
     data object UpToDate : PlayUpdateUiState
     data class UpdateAvailable(
         val availableVersionCode: Int,
-        val isImmediateRecommended: Boolean
+        val isImmediateRecommended: Boolean,
+        val versionLabel: String? = null
     ) : PlayUpdateUiState
     data class Downloading(
         val bytesDownloaded: Long,

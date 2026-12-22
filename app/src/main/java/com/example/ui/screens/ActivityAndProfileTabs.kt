@@ -211,6 +211,7 @@ fun ProfileTabScreen(
     onRunReminderTestNow: () -> Unit,
     onOpenDiagnostics: () -> Unit,
     playUpdateState: PlayUpdateUiState = PlayUpdateUiState.Idle,
+    isGitHubUpdateChannel: Boolean = false,
     onCheckPlayUpdate: () -> Unit = {},
     onStartPlayUpdate: () -> Unit = {},
     onCompletePlayUpdate: () -> Unit = {},
@@ -521,6 +522,7 @@ fun ProfileTabScreen(
         item {
             PanguCard(modifier = Modifier.fillMaxWidth()) {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    val sourceLabel = if (isGitHubUpdateChannel) "GitHub Releases" else "Google Play"
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
@@ -535,11 +537,11 @@ fun ProfileTabScreen(
                             Spacer(Modifier.width(8.dp))
                             Column {
                                 Text(
-                                    text = "App Updates (Google Play)",
+                                    text = if (isGitHubUpdateChannel) "App Updates (In-App)" else "App Updates (Google Play)",
                                     style = MaterialTheme.typography.titleMedium
                                 )
                                 Text(
-                                    text = "Version ${BuildConfig.VERSION_NAME} (build ${BuildConfig.VERSION_CODE})",
+                                    text = "Version ${BuildConfig.VERSION_NAME} (build ${BuildConfig.VERSION_CODE}) • $sourceLabel",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
@@ -550,7 +552,11 @@ fun ProfileTabScreen(
                     when (playUpdateState) {
                         is PlayUpdateUiState.Idle -> {
                             Text(
-                                text = "Updates install seamlessly in-app via Google Play while keeping all groups and sign-in intact.",
+                                text = if (isGitHubUpdateChannel) {
+                                    "Checks for new releases and downloads & installs the signed Pangu APK right inside the app — no manual downloads."
+                                } else {
+                                    "Updates install seamlessly in-app via Google Play while keeping all groups and sign-in intact."
+                                },
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -561,42 +567,57 @@ fun ProfileTabScreen(
                                 horizontalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
                                 CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
-                                Text("Checking Google Play Store…", style = MaterialTheme.typography.bodySmall)
+                                Text("Checking $sourceLabel…", style = MaterialTheme.typography.bodySmall)
                             }
                         }
                         is PlayUpdateUiState.UpToDate -> {
                             Text(
-                                text = "Pangu is up to date on Google Play.",
+                                text = "Pangu is up to date (v${BuildConfig.VERSION_NAME}).",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.primary
                             )
                         }
                         is PlayUpdateUiState.UpdateAvailable -> {
+                            val label = playUpdateState.versionLabel?.let { "v$it" }
+                                ?: "build ${playUpdateState.availableVersionCode}"
                             Text(
-                                text = "New version (build ${playUpdateState.availableVersionCode}) is ready on Google Play.",
+                                text = "New version ($label) is ready to install via $sourceLabel.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.primary,
                                 fontWeight = FontWeight.SemiBold
                             )
                         }
                         is PlayUpdateUiState.Downloading -> {
-                            val progress = if (playUpdateState.totalBytesToDownload > 0L) {
+                            val hasTotal = playUpdateState.totalBytesToDownload > 0L
+                            val progress = if (hasTotal) {
                                 (playUpdateState.bytesDownloaded.toFloat() / playUpdateState.totalBytesToDownload.toFloat()).coerceIn(0f, 1f)
                             } else 0f
                             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                 Text(
-                                    text = "Downloading update from Google Play (${(progress * 100).toInt()}%)…",
+                                    text = if (hasTotal) {
+                                        "Downloading update (${(progress * 100).toInt()}%)…"
+                                    } else {
+                                        "Downloading update…"
+                                    },
                                     style = MaterialTheme.typography.bodySmall
                                 )
-                                LinearProgressIndicator(
-                                    progress = { progress },
-                                    modifier = Modifier.fillMaxWidth()
-                                )
+                                if (hasTotal) {
+                                    LinearProgressIndicator(
+                                        progress = { progress },
+                                        modifier = Modifier.fillMaxWidth()
+                                    )
+                                } else {
+                                    LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                                }
                             }
                         }
                         is PlayUpdateUiState.DownloadedReadyToInstall -> {
                             Text(
-                                text = "Update downloaded! Restart Pangu to complete installation.",
+                                text = if (isGitHubUpdateChannel) {
+                                    "Update downloaded! Tap Install Update to finish."
+                                } else {
+                                    "Update downloaded! Restart Pangu to complete installation."
+                                },
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.primary,
                                 fontWeight = FontWeight.SemiBold
@@ -624,7 +645,7 @@ fun ProfileTabScreen(
                                         .weight(1f)
                                         .testTag("play_update_install_button")
                                 ) {
-                                    Text("Restart & Install")
+                                    Text(if (isGitHubUpdateChannel) "Install Update" else "Restart & Install")
                                 }
                             }
                             is PlayUpdateUiState.UpdateAvailable -> {
@@ -654,7 +675,7 @@ fun ProfileTabScreen(
                             onClick = onOpenPlayStore,
                             modifier = Modifier.testTag("open_play_store_button")
                         ) {
-                            Text("Play Store")
+                            Text(if (isGitHubUpdateChannel) "Releases" else "Play Store")
                         }
                     }
                 }
