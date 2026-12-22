@@ -10,10 +10,15 @@ import {
   showToast,
   buildWhatsAppUrl,
   buildMemberStatementText,
-  downloadCsv,
   formatTimestamp,
   initials
 } from "./dom.js";
+import {
+  exportGroupExcel,
+  exportGroupPdf,
+  exportGroupCsv,
+  shareOrEmailGroupReport
+} from "./reports.js";
 import {
   parsedMembers,
   memberNamesMap,
@@ -47,7 +52,7 @@ const TABS = [
 ];
 
 export function renderGroupDetailScreen({ state, actions }) {
-  const { group, expenses, settlements, adjustments, messages, user, detailTab, viewingCycleId } = state;
+  const { group, expenses, settlements, adjustments, messages, auditLogs = [], user, detailTab, viewingCycleId } = state;
   const members = parsedMembers(group);
   const activeMembers = members.filter((m) => m.active);
   const inactiveMembers = members.filter((m) => !m.active);
@@ -82,9 +87,17 @@ export function renderGroupDetailScreen({ state, actions }) {
   const cycleSettlements = settlements
     .filter((s) => s.cycleId === cycleId)
     .sort((a, b) => (b.createdAt?.toMillis?.() || 0) - (a.createdAt?.toMillis?.() || 0));
+  const cycleAdjustments = adjustments
+    .filter((a) => a.cycleId === cycleId)
+    .sort((a, b) => (b.createdAt?.toMillis?.() || 0) - (a.createdAt?.toMillis?.() || 0));
   const cycleMessages = messages
     .filter((m) => !m.cycleId || m.cycleId === cycleId || m.type === "CARRY_FORWARD")
     .sort((a, b) => (a.createdAt?.toMillis?.() || 0) - (b.createdAt?.toMillis?.() || 0));
+  const recipientEmails = [...new Set(
+    activeMembers.map((m) => String(m.email || "").trim())
+      .filter((e) => e && e.includes("@") && e.toLowerCase() !== "member@pangu.app")
+  )];
+  const reportDetail = { group, cycleId, summary, names, cycleExpenses, cycleSettlements, cycleAdjustments, auditLogs };
 
   let simplifiedDebts = [];
   try { simplifiedDebts = simplifyDebts(balances); } catch { simplifiedDebts = []; }
@@ -142,7 +155,7 @@ export function renderGroupDetailScreen({ state, actions }) {
 
   let body;
   if (detailTab === "overview") {
-    body = renderOverviewTab({ group, summary, cycleExpenses, simplifiedDebts, members, names, isActiveCycle, currentMemberId });
+    body = renderOverviewTab({ group, summary, simplifiedDebts, members, names, isActiveCycle, currentMemberId, reportDetail, recipientEmails });
   } else if (detailTab === "activity") {
     body = renderActivityTab({ group, cycleExpenses, cycleSettlements, names, currentMemberId, isActiveCycle });
   } else if (detailTab === "members") {
@@ -150,27 +163,70 @@ export function renderGroupDetailScreen({ state, actions }) {
   } else if (detailTab === "chat") {
     body = renderChatTab({ group, cycleMessages, user });
   } else {
-    body = renderChartTab({ cycleExpenses, members, summary });
+    body = renderChartTab({ cycleExpenses, members, summary, reportDetail, recipientEmails });
   }
 
   return h("div", { className: "col-lg" }, header, tabBar, cycleRow, body);
 }
 
-function renderOverviewTab({ group, summary, cycleExpenses, simplifiedDebts, members, names, isActiveCycle, currentMemberId }) {
-  const membersById = Object.fromEntries(members.map((m) => [m.memberId, m]));
-
-  const exportCsv = () => {
-    const rows = [["Date", "Title", "Category", "Paid By", "Amount (INR)", "Split Type", "Notes"]];
-    cycleExpenses.forEach((e) => {
-      rows.push([
-        new Date(e.expenseDateMillis || Date.now()).toISOString().slice(0, 10),
-        e.title, e.category, names[e.paidByMemberId] || e.paidByMemberId,
-        (e.amountPaise / 100).toFixed(2), e.splitType, e.notes || ""
-      ]);
-    });
-    downloadCsv(`Pangu_${group.name.replace(/\W+/g, "_")}_${summary.cycleId}.csv`, rows);
-    showToast("CSV report exported!", "success");
+function renderReportExportCard(reportDetail, recipientEmails, { showCloseMonth = false, isActiveCycle = false, onCloseMonth = null } = {}) {
+  const onExcel = () => {
+    try {
+      const name = exportGroupExcel(reportDetail);
+      showToast(`Excel saved: ${name} (9 sheets)`, "success");
+    } catch (err) {
+      showToast(err?.message || "Excel export failed.", "error");
+    }
   };
+  const onPdf = () => {
+    try {
+      const name = exportGroupPdf(reportDetail);
+      showToast(`PDF saved: ${name}`, "success");
+    } catch (err) {
+      showToast(err?.message || "PDF export failed.", "error");
+    }
+  };
+  const onCsv = () => {
+    try {
+      const name = exportGroupCsv(reportDetail);
+      showToast(`CSV saved: ${name}`, "success");
+    } catch (err) {
+      showToast(err?.message || "CSV export failed.", "error");
+    }
+  };
+  const onShareEmail = async () => {
+    try {
+      const result = await shareOrEmailGroupReport(reportDetail, recipientEmails);
+      if (result === "shared") showToast("Shared Excel + PDF report!", "success");
+      else if (result === "downloaded_mailto") showToast("Excel + PDF downloaded. Attach them in your email draft.", "success", 4500);
+    } catch (err) {
+      showToast(err?.message || "Could not share report.", "error");
+    }
+  };
+
+  return h("div", { className: "card col" },
+    h("div", { className: "col", style: { gap: "2px" } },
+      h("h3", null, "Financial Report Exports"),
+      h("p", { className: "small muted", style: { margin: "0" } },
+        "Export member balances, expenses, settlements, adjustments and audit history for this month.")
+    ),
+    h("div", { className: "grid-2" },
+      h("button", { type: "button", className: "btn btn-primary btn-sm", onClick: onExcel }, "Excel (.xlsx)"),
+      h("button", { type: "button", className: "btn btn-tonal btn-sm", onClick: onPdf }, "PDF Report")
+    ),
+    h("button", { type: "button", className: "btn btn-outline btn-sm btn-full", onClick: onShareEmail },
+      `Email / Share Report • Excel + PDF${recipientEmails.length ? ` (${recipientEmails.length})` : ""}`),
+    h("div", { className: showCloseMonth && isActiveCycle ? "grid-2" : "col" },
+      h("button", { type: "button", className: "btn btn-ghost btn-sm", onClick: onCsv }, "CSV (.csv)"),
+      showCloseMonth && isActiveCycle && onCloseMonth
+        ? h("button", { type: "button", className: "btn btn-outline btn-sm", onClick: onCloseMonth }, "Close Month")
+        : null
+    )
+  );
+}
+
+function renderOverviewTab({ group, summary, simplifiedDebts, members, names, isActiveCycle, currentMemberId, reportDetail, recipientEmails }) {
+  const membersById = Object.fromEntries(members.map((m) => [m.memberId, m]));
 
   return h("div", { className: "col-lg" },
     h("div", { className: "card card-primary col" },
@@ -231,17 +287,11 @@ function renderOverviewTab({ group, summary, cycleExpenses, simplifiedDebts, mem
           );
         })
     ),
-    h("div", { className: "card col" },
-      h("h3", null, "Cycle Controls"),
-      h("div", { className: "grid-2" },
-        isActiveCycle ? h("button", {
-          type: "button",
-          className: "btn btn-outline btn-sm",
-          onClick: () => openCloseMonthModal({ group, summary, memberNames: names })
-        }, "Close Month") : null,
-        h("button", { type: "button", className: "btn btn-outline btn-sm", onClick: exportCsv }, "Export CSV")
-      )
-    )
+    renderReportExportCard(reportDetail, recipientEmails, {
+      showCloseMonth: true,
+      isActiveCycle,
+      onCloseMonth: () => openCloseMonthModal({ group, summary, memberNames: names })
+    })
   );
 }
 
@@ -468,8 +518,9 @@ function renderChatTab({ group, cycleMessages, user }) {
   );
 }
 
-function renderChartTab({ cycleExpenses, members, summary }) {
+function renderChartTab({ cycleExpenses, members, summary, reportDetail, recipientEmails }) {
   return h("div", { className: "col-lg" },
+    renderReportExportCard(reportDetail, recipientEmails),
     h("div", { className: "card col" },
       h("h2", null, "Spend by Category"),
       renderCategoryDonut(cycleExpenses)

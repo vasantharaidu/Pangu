@@ -240,6 +240,74 @@ object PanguIntentHelper {
         }
     }
 
+    const val APP_WEB_URL = "https://gen-lang-client-0094084672.web.app"
+    const val APP_RELEASES_URL = "https://github.com/vasantharaidu/Pangu/releases/latest"
+
+    /** Builds a shareable plain-text message with free Web/iPhone PWA and Android APK links. */
+    fun buildAppShareMessage(): String = buildString {
+        appendLine("Try Pangu (பங்கு) — free shared expense tracker & group ledger with exact INR paise accounting, UPI settlements, Excel/PDF reports, and real-time sync.")
+        appendLine()
+        appendLine("iPhone & Web (Add to Home Screen):")
+        appendLine(APP_WEB_URL)
+        appendLine()
+        append("Android APK (free, with in-app updates):")
+        append("\n")
+        append(APP_RELEASES_URL)
+    }
+
+    /** Shares the Pangu app links through Android's native share sheet. */
+    fun launchShareApp(context: Context, newTask: Boolean = false): Boolean {
+        val message = buildAppShareMessage()
+        val launchContext = unwrapActivity(context) ?: context
+        val needsNewTask = newTask || launchContext !is android.app.Activity
+        val intent = Intent(Intent.ACTION_SEND).apply {
+            type = "text/plain"
+            putExtra(Intent.EXTRA_SUBJECT, "Pangu (பங்கு) — Free Shared Expense Tracker")
+            putExtra(Intent.EXTRA_TEXT, message)
+            if (needsNewTask) addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        return try {
+            val chooser = Intent.createChooser(intent, "Share Pangu App").apply {
+                if (needsNewTask) addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            launchContext.startActivity(chooser)
+            true
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    /** Shares the Pangu app links directly via WhatsApp / WhatsApp Business, falling back to the share sheet. */
+    fun launchShareAppWhatsApp(context: Context, newTask: Boolean = false): Boolean {
+        val message = buildAppShareMessage()
+        val launchContext = unwrapActivity(context) ?: context
+        val needsNewTask = newTask || launchContext !is android.app.Activity
+        for (pkg in listOf("com.whatsapp", "com.whatsapp.w4b")) {
+            val directIntent = Intent(Intent.ACTION_SEND).apply {
+                type = "text/plain"
+                setPackage(pkg)
+                putExtra(Intent.EXTRA_TEXT, message)
+                if (needsNewTask) addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            try {
+                launchContext.startActivity(directIntent)
+                return true
+            } catch (_: Exception) {
+                // Try next WhatsApp package or browser/share fallback.
+            }
+        }
+        val encoded = URLEncoder.encode(message, StandardCharsets.UTF_8.name())
+        val waIntent = Intent(Intent.ACTION_VIEW, Uri.parse("https://wa.me/?text=$encoded")).apply {
+            if (needsNewTask) addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        return try {
+            launchContext.startActivity(waIntent)
+            true
+        } catch (_: Exception) {
+            launchShareApp(launchContext, needsNewTask)
+        }
+    }
+
     private tailrec fun unwrapActivity(context: Context): android.app.Activity? = when (context) {
         is android.app.Activity -> context
         is android.content.ContextWrapper -> unwrapActivity(context.baseContext)

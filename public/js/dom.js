@@ -181,6 +181,31 @@ export function buildGroupInviteMessage(groupName, inviteUrl, groupId) {
   ].join("\n");
 }
 
+export function buildAppShareMessage(webUrl, releaseUrl) {
+  return [
+    "Try Pangu (பங்கு) — free shared expense tracker & group ledger with exact INR paise accounting, UPI settlements, Excel/PDF reports, and real-time sync.",
+    "",
+    "iPhone & Web (Add to Home Screen):",
+    webUrl,
+    "",
+    "Android APK (free, with in-app updates):",
+    releaseUrl
+  ].join("\n");
+}
+
+export async function shareAppText({ title, text }) {
+  if (navigator.share) {
+    try {
+      await navigator.share({ title, text });
+      return "shared";
+    } catch (err) {
+      if (err?.name === "AbortError") return "cancelled";
+    }
+  }
+  const ok = await copyToClipboard(text);
+  return ok ? "copied" : "failed";
+}
+
 export function buildWhatsAppUrl(phone, text) {
   const normalizedPhone = normalizeIndianPhone(phone);
   const encoded = encodeURIComponent(text);

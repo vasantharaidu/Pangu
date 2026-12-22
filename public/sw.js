@@ -1,4 +1,4 @@
-const CACHE_NAME = "pangu-pwa-v1.0.26";
+const CACHE_NAME = "pangu-pwa-v1.0.27";
 const APP_SHELL = [
   "/",
   "/index.html",
@@ -7,6 +7,7 @@ const APP_SHELL = [
   "/js/firebase-config.js",
   "/js/accounting.js",
   "/js/dom.js",
+  "/js/reports.js",
   "/js/repository.js",
   "/js/charts.js",
   "/js/modals.js",
