@@ -3,6 +3,7 @@
 export const PANGU_WEB_VERSION = "1.0.32";
 export const PANGU_WEB_URL = "https://ourpangu.web.app";
 export const PANGU_RELEASE_URL = "https://github.com/vasantharaidu/Pangu/releases/latest";
+export const PANGU_CREATOR_EMAIL = "vasantharaidu@gmail.com";
 
 export const FIREBASE_CONFIG = {
   apiKey: "AIzaSyCZC5Tc2Eco7hbPfX2YH3bs4xfFPTnKQNo",

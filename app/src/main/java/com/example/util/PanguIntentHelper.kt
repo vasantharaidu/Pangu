@@ -426,4 +426,41 @@ object PanguIntentHelper {
             false
         }
     }
+
+    const val CREATOR_FEEDBACK_EMAIL = "vasantharaidu@gmail.com"
+
+    /**
+     * Opens an email composer pre-addressed to the Pangu creator (`vasantharaidu@gmail.com`).
+     * Falls back to `ACTION_SEND` chooser with EXTRA_EMAIL if no mailto handler is registered.
+     */
+    fun launchFeedbackEmail(
+        context: Context,
+        subject: String,
+        body: String
+    ): Boolean {
+        val mailtoIntent = Intent(Intent.ACTION_SENDTO).apply {
+            data = Uri.parse("mailto:")
+            putExtra(Intent.EXTRA_EMAIL, arrayOf(CREATOR_FEEDBACK_EMAIL))
+            putExtra(Intent.EXTRA_SUBJECT, subject)
+            putExtra(Intent.EXTRA_TEXT, body)
+        }
+        try {
+            context.startActivity(Intent.createChooser(mailtoIntent, "Send feedback to creator"))
+            return true
+        } catch (_: ActivityNotFoundException) {
+            // Fall through to generic ACTION_SEND
+        }
+        val fallbackIntent = Intent(Intent.ACTION_SEND).apply {
+            type = "text/plain"
+            putExtra(Intent.EXTRA_EMAIL, arrayOf(CREATOR_FEEDBACK_EMAIL))
+            putExtra(Intent.EXTRA_SUBJECT, subject)
+            putExtra(Intent.EXTRA_TEXT, body)
+        }
+        return try {
+            context.startActivity(Intent.createChooser(fallbackIntent, "Send feedback to creator"))
+            true
+        } catch (_: ActivityNotFoundException) {
+            false
+        }
+    }
 }

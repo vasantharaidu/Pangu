@@ -3,7 +3,8 @@ import {
   PANGU_LAYOUTS,
   PANGU_WEB_VERSION,
   PANGU_WEB_URL,
-  PANGU_RELEASE_URL
+  PANGU_RELEASE_URL,
+  PANGU_CREATOR_EMAIL
 } from "./firebase-config.js";
 import { formatInr, formatCycleLabel } from "./accounting.js";
 import {
@@ -58,7 +59,9 @@ const state = {
   auditsByGroup: {},
   pendingJoinGroupId: null,
   deferredInstallPrompt: null,
-  swRegistered: false
+  swRegistered: false,
+  feedbackCategory: "Feature Idea",
+  feedbackDraft: ""
 };
 
 let unsubProfile = null;
@@ -551,6 +554,58 @@ function renderProfileTab() {
       h("span", { className: "body-sm muted" }, `Pangu PWA v${PANGU_WEB_VERSION} · ${isStandalonePwa() ? "Installed on Home Screen" : "Running in browser"}`),
       renderInstallBanner(),
       h("a", { href: PANGU_RELEASE_URL, target: "_blank", rel: "noopener noreferrer", className: "btn btn-outline btn-sm btn-full" }, "Android APK Releases")
+    ),
+    h("div", { className: "card col" },
+      h("h2", null, "Send Feedback"),
+      h("span", { className: "body-sm muted" }, `Goes directly to Vasantharaidu (${PANGU_CREATOR_EMAIL})`),
+      h("div", { className: "row-wrap", style: { gap: "6px" } },
+        ...["Bug", "Feature Idea", "Other"].map((cat) =>
+          h("button", {
+            type: "button",
+            className: `chip ${state.feedbackCategory === cat ? "chip-active" : ""}`,
+            onClick: () => { state.feedbackCategory = cat; render(); }
+          }, cat)
+        )
+      ),
+      h("textarea", {
+        rows: 3,
+        placeholder: "Share a suggestion, bug, or idea…",
+        value: state.feedbackDraft,
+        onInput: (e) => { state.feedbackDraft = e.target.value; }
+      }),
+      h("div", { className: "grid-2" },
+        h("button", {
+          type: "button",
+          className: "btn btn-primary btn-sm",
+          onClick: () => {
+            const msg = String(state.feedbackDraft || "").trim();
+            if (!msg) {
+              showToast("Please enter your feedback first.", "error");
+              return;
+            }
+            const sender = `${state.profile?.displayName || state.user?.displayName || "Pangu User"} (${state.user?.email || ""})`;
+            const subject = `Pangu Feedback [${state.feedbackCategory}] — v${PANGU_WEB_VERSION}`;
+            const body = `${msg}\n\n---\nCategory: ${state.feedbackCategory}\nFrom: ${sender}\nApp: Pangu Web PWA v${PANGU_WEB_VERSION}`;
+            window.location.href = `mailto:${encodeURIComponent(PANGU_CREATOR_EMAIL)}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;
+            state.feedbackDraft = "";
+            showToast("Opening email app to send feedback…", "success");
+            render();
+          }
+        }, "Send to Creator"),
+        h("button", {
+          type: "button",
+          className: "btn btn-outline btn-sm",
+          onClick: async () => {
+            const msg = String(state.feedbackDraft || "").trim();
+            if (!msg) {
+              showToast("Please enter your feedback first.", "error");
+              return;
+            }
+            const ok = await copyToClipboard(`To: ${PANGU_CREATOR_EMAIL}\n[${state.feedbackCategory}] ${msg}`);
+            showToast(ok ? `Feedback copied for ${PANGU_CREATOR_EMAIL}` : "Could not copy feedback.", ok ? "success" : "error");
+          }
+        }, "Copy")
+      )
     ),
     h("div", { className: "card col" },
       h("h2", null, "Credits"),

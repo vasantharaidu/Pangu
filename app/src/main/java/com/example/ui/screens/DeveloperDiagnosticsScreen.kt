@@ -58,6 +58,7 @@ import androidx.work.WorkInfo
 import androidx.work.WorkManager
 import com.example.BuildConfig
 import com.example.R
+import com.example.util.PanguIntentHelper
 import com.example.data.PanguDiagnosticsTracker
 import com.example.data.PanguFirestoreProvider
 import com.example.ui.components.PanguCard
@@ -218,12 +219,16 @@ fun DeveloperDiagnosticsScreen(
                             }
                             Button(
                                 onClick = {
-                                    val sendIntent = Intent(Intent.ACTION_SEND).apply {
-                                        type = "text/plain"
-                                        putExtra(Intent.EXTRA_SUBJECT, "Pangu feedback — ${BuildConfig.VERSION_NAME}")
-                                        putExtra(Intent.EXTRA_TEXT, diagnosticReport)
+                                    val launched = PanguIntentHelper.launchFeedbackEmail(
+                                        context = context,
+                                        subject = "Pangu feedback — v${BuildConfig.VERSION_NAME}",
+                                        body = diagnosticReport
+                                    )
+                                    if (!launched) {
+                                        val clipboard = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as ClipboardManager
+                                        clipboard.setPrimaryClip(ClipData.newPlainText("Pangu diagnostic report", diagnosticReport))
+                                        onMessage("No email app found. Report copied — email it to ${PanguIntentHelper.CREATOR_FEEDBACK_EMAIL}.")
                                     }
-                                    context.startActivity(Intent.createChooser(sendIntent, "Send Pangu feedback"))
                                 },
                                 modifier = Modifier.weight(1f).testTag("diagnostics_send_feedback_button")
                             ) {

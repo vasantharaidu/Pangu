@@ -31,6 +31,7 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowForward
 import androidx.compose.material.icons.automirrored.rounded.Logout
 import androidx.compose.material.icons.rounded.BugReport
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.Email
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.HistoryEdu
 import androidx.compose.material.icons.rounded.NotificationsActive
@@ -253,6 +254,8 @@ fun ProfileTabScreen(
     var quietEnabled by remember(preferences.quietHoursEnabled) { mutableStateOf(preferences.quietHoursEnabled) }
     var quietStart by remember(preferences.quietStartHour) { mutableIntStateOf(preferences.quietStartHour) }
     var quietEnd by remember(preferences.quietEndHour) { mutableIntStateOf(preferences.quietEndHour) }
+    var feedbackCategory by remember { mutableStateOf("Feature Idea") }
+    var feedbackText by remember { mutableStateOf("") }
 
     val notificationPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
@@ -868,6 +871,104 @@ fun ProfileTabScreen(
                         contentDescription = "Open Developer Diagnostics",
                         tint = MaterialTheme.colorScheme.onSurfaceVariant
                     )
+                }
+            }
+        }
+
+        // Feedback to Creator
+        item {
+            PanguCard(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("feedback_card")
+            ) {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(
+                            imageVector = Icons.Rounded.Email,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Column {
+                            Text(
+                                text = "Send Feedback",
+                                style = MaterialTheme.typography.titleMedium
+                            )
+                            Text(
+                                text = "Goes directly to Vasantharaidu (${PanguIntentHelper.CREATOR_FEEDBACK_EMAIL})",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        listOf("Bug", "Feature Idea", "Other").forEach { option ->
+                            FilterChip(
+                                selected = feedbackCategory == option,
+                                onClick = { feedbackCategory = option },
+                                label = { Text(option) },
+                                leadingIcon = if (feedbackCategory == option) {
+                                    {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Check,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                    }
+                                } else null
+                            )
+                        }
+                    }
+                    OutlinedTextField(
+                        value = feedbackText,
+                        onValueChange = { feedbackText = it },
+                        label = { Text("Your feedback") },
+                        placeholder = { Text("Share a suggestion, bug, or idea…") },
+                        minLines = 2,
+                        maxLines = 5,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("profile_feedback_input")
+                    )
+                    Button(
+                        onClick = {
+                            val senderName = userProfile?.displayName?.ifBlank { fallbackName } ?: fallbackName
+                            val senderEmail = userProfile?.email?.ifBlank { fallbackEmail } ?: fallbackEmail
+                            val subject = "Pangu Feedback [$feedbackCategory] — v${BuildConfig.VERSION_NAME}"
+                            val body = buildString {
+                                appendLine(feedbackText.trim())
+                                appendLine()
+                                appendLine("---")
+                                appendLine("Category: $feedbackCategory")
+                                appendLine("From: $senderName ($senderEmail)")
+                                appendLine("App: Pangu Android v${BuildConfig.VERSION_NAME} (build ${BuildConfig.VERSION_CODE})")
+                            }
+                            val sent = PanguIntentHelper.launchFeedbackEmail(context, subject, body)
+                            if (!sent) {
+                                val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                                clipboard.setPrimaryClip(ClipData.newPlainText("Pangu feedback", body))
+                                Toast.makeText(
+                                    context,
+                                    "No email app found. Copied feedback for ${PanguIntentHelper.CREATOR_FEEDBACK_EMAIL}.",
+                                    Toast.LENGTH_LONG
+                                ).show()
+                            } else {
+                                feedbackText = ""
+                            }
+                        },
+                        enabled = feedbackText.isNotBlank(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("profile_send_feedback_button")
+                    ) {
+                        Icon(Icons.Rounded.Email, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text("Send to Creator")
+                    }
                 }
             }
         }
