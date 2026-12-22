@@ -80,12 +80,13 @@ object TeaGangTestData {
     fun buildMemberId(name: String): String =
         "tg_" + name.lowercase().replace(Regex("[^a-z0-9]+"), "_").trim('_')
 
-    fun buildMembers(): List<GroupMember> = PARTICIPANTS.map { name ->
+    fun buildMembers(): List<GroupMember> = PARTICIPANTS.mapIndexed { idx, name ->
+        val slug = name.lowercase().replace(Regex("[^a-z0-9]+"), ".").trim('.')
         GroupMember(
             memberId = buildMemberId(name),
             name = name,
-            phone = "",
-            email = "",
+            phone = "900000000${idx + 1}",
+            email = "$slug@teagang.example",
             upiId = "",
             uid = "",
             active = true

@@ -82,7 +82,12 @@ export async function importTeaGangTestData(onProgress = () => {}) {
     name: "Tea Gang (Test Compare)",
     description: "Imported from ExpenseCount PDF (Dec 2026 · 40 txns · ₹3,025.00)",
     initialCycleId: "2026-12",
-    additionalMembers: TEA_GANG_PARTICIPANTS.map((name) => ({ name, phone: "", email: "", upiId: "" }))
+    additionalMembers: TEA_GANG_PARTICIPANTS.map((name, idx) => ({
+      name,
+      phone: `900000000${idx + 1}`,
+      email: `${name.toLowerCase().replace(/[^a-z0-9]+/g, ".").replace(/^\.+|\.+$/g, "")}@teagang.example`,
+      upiId: ""
+    }))
   });
   const grp = await getGroupById(groupId);
   if (!grp) throw new Error("Could not load newly created group.");
