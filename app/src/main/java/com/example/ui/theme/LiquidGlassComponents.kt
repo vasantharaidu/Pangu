@@ -6,6 +6,7 @@ import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
@@ -15,6 +16,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
@@ -47,11 +49,35 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+
+/**
+ * Tactile spring scale animation for buttons, chips, swatches, and interactive cards.
+ */
+@Composable
+fun Modifier.panguPressScale(
+    interactionSource: MutableInteractionSource,
+    pressedScale: Float = 0.95f
+): Modifier {
+    val pressed by interactionSource.collectIsPressedAsState()
+    val scale by animateFloatAsState(
+        targetValue = if (pressed) pressedScale else 1f,
+        animationSpec = spring(
+            dampingRatio = 0.58f,
+            stiffness = Spring.StiffnessMediumLow
+        ),
+        label = "pangu_press_scale"
+    )
+    return this.graphicsLayer {
+        scaleX = scale
+        scaleY = scale
+    }
+}
 
 /**
  * ColorOS-inspired luminous animated atmospheric backdrop.
@@ -78,7 +104,10 @@ fun LiquidGlassBackdrop(
         return
     }
 
-    val (orbA, orbB, orbC) = theme.glassOrbColors
+    val (rawOrbA, rawOrbB, rawOrbC) = theme.glassOrbColors
+    val orbA by animateColorAsState(rawOrbA, tween(450), label = "orb_a_color")
+    val orbB by animateColorAsState(rawOrbB, tween(450), label = "orb_b_color")
+    val orbC by animateColorAsState(rawOrbC, tween(450), label = "orb_c_color")
     val infinite = rememberInfiniteTransition(label = "liquid_glass_orbs")
     val driftX by infinite.animateFloat(
         initialValue = 0.12f,
@@ -217,9 +246,10 @@ fun LiquidGlassSurface(
     val topSheenColor = if (isDark) Color.White.copy(alpha = 0.10f) else Color.White.copy(alpha = 0.58f)
     val shadowAmbient = if (isDark) Color.Black.copy(alpha = 0.45f) else theme.swatchPrimary.copy(alpha = 0.14f)
 
+    val surfaceInteraction = remember { MutableInteractionSource() }
     val clickModifier = if (onClick != null) {
         Modifier.clickable(
-            interactionSource = remember { MutableInteractionSource() },
+            interactionSource = surfaceInteraction,
             indication = ripple(bounded = true),
             onClick = onClick
         )
@@ -229,6 +259,7 @@ fun LiquidGlassSurface(
 
     Box(
         modifier = modifier
+            .then(if (onClick != null) Modifier.panguPressScale(surfaceInteraction, 0.975f) else Modifier)
             .shadow(
                 elevation = elevation,
                 shape = shape,
@@ -375,11 +406,19 @@ fun LiquidGlassBottomDock(
                     label = "dock_icon_size"
                 )
 
+                val iconLift by animateDpAsState(
+                    targetValue = if (selected) (-2).dp else 0.dp,
+                    animationSpec = spring(dampingRatio = 0.62f, stiffness = Spring.StiffnessMedium),
+                    label = "dock_icon_lift"
+                )
+                val tabInteraction = remember { MutableInteractionSource() }
+
                 val pillShape = RoundedCornerShape(24.dp)
                 Box(
                     modifier = Modifier
                         .weight(1f)
                         .defaultMinSize(minHeight = 52.dp)
+                        .panguPressScale(tabInteraction, pressedScale = 0.91f)
                         .clip(pillShape)
                         .background(pillColor)
                         .then(
@@ -396,7 +435,7 @@ fun LiquidGlassBottomDock(
                             } else Modifier
                         )
                         .clickable(
-                            interactionSource = remember { MutableInteractionSource() },
+                            interactionSource = tabInteraction,
                             indication = ripple(bounded = true),
                             onClick = { onSelect(idx) }
                         )
@@ -412,7 +451,9 @@ fun LiquidGlassBottomDock(
                             imageVector = if (selected) item.selectedIcon else item.unselectedIcon,
                             contentDescription = item.label,
                             tint = contentColor,
-                            modifier = Modifier.size(iconSize)
+                            modifier = Modifier
+                                .graphicsLayer { translationY = iconLift.toPx() }
+                                .size(iconSize)
                         )
                         Spacer(Modifier.height(2.dp))
                         Text(

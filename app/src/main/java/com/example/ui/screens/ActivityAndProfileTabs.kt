@@ -4,9 +4,15 @@ import android.Manifest
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -40,6 +46,7 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.widget.Toast
 import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.rounded.Dataset
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.Save
 import androidx.compose.material.icons.rounded.Share
@@ -68,6 +75,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -85,6 +93,7 @@ import com.example.ui.components.PanguCard
 import com.example.ui.theme.LocalPanguLayout
 import com.example.ui.theme.PanguColorTheme
 import com.example.ui.theme.PanguLayoutPreset
+import com.example.ui.theme.panguPressScale
 import com.example.ui.viewmodel.UiState
 import com.example.worker.OverdueReminderWorker
 
@@ -239,6 +248,8 @@ fun ProfileTabScreen(
     onStartPlayUpdate: () -> Unit = {},
     onCompletePlayUpdate: () -> Unit = {},
     onOpenPlayStore: () -> Unit = {},
+    teaGangImportProgress: Pair<Int, Int>? = null,
+    onImportTeaGang: () -> Unit = {},
     onSignOut: () -> Unit
 ) {
     val context = LocalContext.current
@@ -332,7 +343,7 @@ fun ProfileTabScreen(
             }
         }
 
-        // 12-Theme PanguTheme System (Pangu Glass + Classic Palettes)
+        // 18-Theme PanguTheme System (Animated Glass + Classic Palettes)
         item {
             PanguCard(modifier = Modifier.fillMaxWidth()) {
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -340,7 +351,7 @@ fun ProfileTabScreen(
                         Icon(Icons.Rounded.Palette, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
                         Spacer(Modifier.width(8.dp))
                         Text(
-                            text = "Pangu Themes • Liquid Glass & Palettes",
+                            text = "Pangu Themes (${PanguColorTheme.entries.size} Palettes)",
                             style = MaterialTheme.typography.titleMedium
                         )
                     }
@@ -350,12 +361,18 @@ fun ProfileTabScreen(
                     ) {
                         PanguColorTheme.entries.forEach { theme ->
                             val selected = theme == preferences.theme
+                            val swatchInteraction = remember { MutableInteractionSource() }
                             Surface(
                                 shape = RoundedCornerShape(14.dp),
                                 color = if (selected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
                                 border = if (selected) BorderStroke(2.dp, MaterialTheme.colorScheme.primary) else null,
                                 modifier = Modifier
-                                    .clickable { onSelectTheme(theme) }
+                                    .panguPressScale(swatchInteraction, pressedScale = 0.94f)
+                                    .clickable(
+                                        interactionSource = swatchInteraction,
+                                        indication = androidx.compose.material3.ripple(bounded = true),
+                                        onClick = { onSelectTheme(theme) }
+                                    )
                                     .testTag("theme_swatch_${theme.name}")
                             ) {
                                 Row(
@@ -364,12 +381,20 @@ fun ProfileTabScreen(
                                 ) {
                                     Box(
                                         modifier = Modifier
-                                            .size(20.dp)
+                                            .size(22.dp)
                                             .clip(CircleShape)
-                                            .background(theme.swatchPrimary),
+                                            .background(
+                                                Brush.linearGradient(
+                                                    listOf(theme.swatchPrimary, theme.swatchAccent)
+                                                )
+                                            ),
                                         contentAlignment = Alignment.Center
                                     ) {
-                                        if (selected) {
+                                        androidx.compose.animation.AnimatedVisibility(
+                                            visible = selected,
+                                            enter = scaleIn() + fadeIn(),
+                                            exit = scaleOut() + fadeOut()
+                                        ) {
                                             Icon(
                                                 imageVector = Icons.Rounded.Check,
                                                 contentDescription = "Selected",
@@ -380,11 +405,27 @@ fun ProfileTabScreen(
                                     }
                                     Spacer(Modifier.width(8.dp))
                                     Column {
-                                        Text(
-                                            text = theme.displayName,
-                                            style = MaterialTheme.typography.labelLarge,
-                                            color = MaterialTheme.colorScheme.onSurface
-                                        )
+                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                            Text(
+                                                text = theme.displayName,
+                                                style = MaterialTheme.typography.labelLarge,
+                                                color = MaterialTheme.colorScheme.onSurface
+                                            )
+                                            if (theme.isGlassTheme) {
+                                                Spacer(Modifier.width(5.dp))
+                                                Surface(
+                                                    shape = RoundedCornerShape(99.dp),
+                                                    color = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)
+                                                ) {
+                                                    Text(
+                                                        text = "Glass",
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        color = MaterialTheme.colorScheme.primary,
+                                                        modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
+                                                    )
+                                                }
+                                            }
+                                        }
                                         Text(
                                             text = theme.tamilSubtitle,
                                             style = MaterialTheme.typography.labelSmall,
@@ -828,6 +869,68 @@ fun ProfileTabScreen(
                             modifier = Modifier.testTag("open_play_store_button")
                         ) {
                             Text(if (isGitHubUpdateChannel) "Releases" else "Play Store")
+                        }
+                    }
+                }
+            }
+        }
+
+        // Test & Compare: Tea Gang ExpenseCount PDF Import
+        item {
+            val importInteraction = remember { MutableInteractionSource() }
+            PanguCard(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("tea_gang_import_card")
+            ) {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(
+                            imageVector = Icons.Rounded.Dataset,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Column {
+                            Text(
+                                text = "Test & Compare: Tea Gang (40 txns)",
+                                style = MaterialTheme.typography.titleMedium
+                            )
+                            Text(
+                                text = "ExpenseCount PDF · Dec 2026 · 7 members · ₹3,025.00",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                    Text(
+                        text = "Creates a real group in your account with all 40 extracted transactions. Paid totals match the PDF exactly; splits default to Equal because the PDF omits custom per-person amounts.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    if (teaGangImportProgress != null) {
+                        val (done, total) = teaGangImportProgress
+                        LinearProgressIndicator(
+                            progress = { if (total > 0) done.toFloat() / total.toFloat() else 0f },
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        Text(
+                            text = "Importing $done / $total transactions…",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                    } else {
+                        Button(
+                            onClick = onImportTeaGang,
+                            interactionSource = importInteraction,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .panguPressScale(importInteraction)
+                                .testTag("import_tea_gang_button")
+                        ) {
+                            Icon(Icons.Rounded.Dataset, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(8.dp))
+                            Text("Load Tea Gang Test Data")
                         }
                     }
                 }

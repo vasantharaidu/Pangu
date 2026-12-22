@@ -262,14 +262,14 @@ export function observeSubcollection(groupId, name, onData, onError) {
   );
 }
 
-export async function createGroup({ name, description = "", selfPhone = "", selfUpiId = "", additionalMembers = [] }) {
+export async function createGroup({ name, description = "", selfPhone = "", selfUpiId = "", additionalMembers = [], initialCycleId = null }) {
   const user = auth.currentUser;
   if (!user) throw new Error("Please sign in first.");
   const cleanName = String(name || "").trim();
   if (!cleanName || cleanName.length > 80) throw new Error("Group name must be 1–80 characters.");
 
   const groupRef = doc(collection(db, "groups"));
-  const initialCycle = currentCycleId();
+  const initialCycle = initialCycleId || currentCycleId();
   const membersMap = {};
   const balancesMap = {};
 
@@ -320,6 +320,12 @@ export async function createGroup({ name, description = "", selfPhone = "", self
     updatedAt: serverTimestamp()
   });
   return groupRef.id;
+}
+
+export async function getGroupById(groupId) {
+  const snap = await getDoc(doc(db, "groups", groupId));
+  if (!snap.exists()) return null;
+  return { id: snap.id, ...snap.data() };
 }
 
 export async function claimInvitedGroup(groupId) {

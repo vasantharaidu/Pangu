@@ -1,5 +1,12 @@
 package com.example.ui
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -275,6 +282,7 @@ private fun AuthenticatedPanguShell(
     )
 
     val preferences by viewModel.preferences.collectAsStateWithLifecycle()
+    val teaGangImportProgress by viewModel.teaGangImportProgress.collectAsStateWithLifecycle()
     val userProfile by viewModel.userProfile.collectAsStateWithLifecycle()
     val groupsState by viewModel.groupsState.collectAsStateWithLifecycle()
     val allAuditLogsState by viewModel.allAuditLogsState.collectAsStateWithLifecycle()
@@ -560,7 +568,19 @@ private fun AuthenticatedPanguShell(
             ) {
                 val resolvedDisplayName = userProfile?.displayName?.ifBlank { userDisplayName } ?: userDisplayName
                 val openProfileTab = { activeTabIndex = 3 }
-                when (activeTabIndex) {
+                AnimatedContent(
+                    targetState = activeTabIndex,
+                    transitionSpec = {
+                        val forward = targetState >= initialState
+                        (fadeIn(tween(220)) + slideInHorizontally(tween(240)) { w ->
+                            if (forward) w / 10 else -w / 10
+                        }) togetherWith (fadeOut(tween(170)) + slideOutHorizontally(tween(200)) { w ->
+                            if (forward) -w / 12 else w / 12
+                        })
+                    },
+                    label = "main_tab_transition"
+                ) { tabIndex ->
+                    when (tabIndex) {
                     0 -> HomeTabScreen(
                         currentUserId = currentUserId,
                         userDisplayName = resolvedDisplayName,
@@ -614,10 +634,13 @@ private fun AuthenticatedPanguShell(
                         onStartPlayUpdate = onStartPlayUpdate,
                         onCompletePlayUpdate = onCompletePlayUpdate,
                         onOpenPlayStore = onOpenPlayStore,
+                        teaGangImportProgress = teaGangImportProgress,
+                        onImportTeaGang = { viewModel.importTeaGangTestData() },
                         onSignOut = {
                             signOutPangu(credentialManager, scope)
                         }
                     )
+                    }
                 }
             }
         }

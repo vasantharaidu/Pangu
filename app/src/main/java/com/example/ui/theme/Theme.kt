@@ -1,5 +1,7 @@
 package com.example.ui.theme
 
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Shapes
@@ -7,6 +9,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -106,12 +109,48 @@ fun PanguTheme(
         medium = RoundedCornerShape(layoutPreset.cardCornerRadius),
         large = RoundedCornerShape(layoutPreset.cardCornerRadius * 1.25f)
     )
+    val rawScheme = theme.toColorScheme()
+    val animSpec = tween<Color>(durationMillis = 360)
+    val primary by animateColorAsState(rawScheme.primary, animSpec, label = "theme_primary")
+    val onPrimary by animateColorAsState(rawScheme.onPrimary, animSpec, label = "theme_onPrimary")
+    val primaryContainer by animateColorAsState(rawScheme.primaryContainer, animSpec, label = "theme_primaryContainer")
+    val onPrimaryContainer by animateColorAsState(rawScheme.onPrimaryContainer, animSpec, label = "theme_onPrimaryContainer")
+    val secondary by animateColorAsState(rawScheme.secondary, animSpec, label = "theme_secondary")
+    val onSecondary by animateColorAsState(rawScheme.onSecondary, animSpec, label = "theme_onSecondary")
+    val secondaryContainer by animateColorAsState(rawScheme.secondaryContainer, animSpec, label = "theme_secondaryContainer")
+    val onSecondaryContainer by animateColorAsState(rawScheme.onSecondaryContainer, animSpec, label = "theme_onSecondaryContainer")
+    val tertiary by animateColorAsState(rawScheme.tertiary, animSpec, label = "theme_tertiary")
+    val background by animateColorAsState(rawScheme.background, animSpec, label = "theme_background")
+    val onBackground by animateColorAsState(rawScheme.onBackground, animSpec, label = "theme_onBackground")
+    val surface by animateColorAsState(rawScheme.surface, animSpec, label = "theme_surface")
+    val onSurface by animateColorAsState(rawScheme.onSurface, animSpec, label = "theme_onSurface")
+    val surfaceVariant by animateColorAsState(rawScheme.surfaceVariant, animSpec, label = "theme_surfaceVariant")
+    val onSurfaceVariant by animateColorAsState(rawScheme.onSurfaceVariant, animSpec, label = "theme_onSurfaceVariant")
+    val outline by animateColorAsState(rawScheme.outline, animSpec, label = "theme_outline")
+    val animatedScheme = rawScheme.copy(
+        primary = primary,
+        onPrimary = onPrimary,
+        primaryContainer = primaryContainer,
+        onPrimaryContainer = onPrimaryContainer,
+        secondary = secondary,
+        onSecondary = onSecondary,
+        secondaryContainer = secondaryContainer,
+        onSecondaryContainer = onSecondaryContainer,
+        tertiary = tertiary,
+        background = background,
+        onBackground = onBackground,
+        surface = surface,
+        onSurface = onSurface,
+        surfaceVariant = surfaceVariant,
+        onSurfaceVariant = onSurfaceVariant,
+        outline = outline
+    )
     CompositionLocalProvider(
         LocalPanguLayout provides layoutPreset,
         LocalPanguTheme provides theme
     ) {
         MaterialTheme(
-            colorScheme = theme.toColorScheme(),
+            colorScheme = animatedScheme,
             typography = PanguTypography,
             shapes = shapes,
             content = content

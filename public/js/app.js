@@ -36,6 +36,7 @@ import {
 } from "./repository.js";
 import { openCreateGroupModal, openJoinGroupModal } from "./modals.js";
 import { renderGroupDetailScreen } from "./views-group.js";
+import { importTeaGangTestData } from "./tea-gang-data.js";
 
 const appRoot = document.getElementById("app");
 
@@ -61,7 +62,8 @@ const state = {
   deferredInstallPrompt: null,
   swRegistered: false,
   feedbackCategory: "Feature Idea",
-  feedbackDraft: ""
+  feedbackDraft: "",
+  teaGangImportProgress: null
 };
 
 let unsubProfile = null;
@@ -461,7 +463,7 @@ function renderProfileTab() {
       saveBtn
     ),
     h("div", { className: "card col" },
-      h("h2", null, "Pangu Themes (12 Palettes)"),
+      h("h2", null, `Pangu Themes (${PANGU_THEMES.length} Palettes)`),
       h("div", { className: "theme-grid" },
         PANGU_THEMES.map((t) => h("button", {
           type: "button",
@@ -472,11 +474,15 @@ function renderProfileTab() {
             try { await updateUserProfile(state.user.uid, { selectedTheme: t.id }); } catch {}
           }
         },
-          h("span", { className: "swatch-dot", style: { background: t.primary } }),
-          h("div", { className: "col", style: { gap: "0" } },
+          h("span", {
+            className: "swatch-dot",
+            style: { background: `linear-gradient(135deg, ${t.primary}, ${t.accent || t.primary})` }
+          }),
+          h("div", { className: "col", style: { gap: "0", minWidth: "0" } },
             h("strong", { className: "small" }, t.name),
             h("span", { style: { fontSize: "10px", opacity: "0.75" } }, t.tamil)
-          )
+          ),
+          t.isGlass ? h("span", { className: "glass-pill" }, "Glass") : null
         ))
       )
     ),
@@ -628,6 +634,48 @@ function renderProfileTab() {
         )
       )
     ),
+    h("div", { className: "card col" },
+      h("h2", null, "Test & Compare: Tea Gang (40 txns)"),
+      h("span", { className: "small muted" }, "ExpenseCount PDF · Dec 2026 · 7 members · ₹3,025.00"),
+      h("span", { className: "body-sm muted" }, "Creates a real group in your account with all 40 extracted transactions. Paid totals match the PDF exactly; splits default to Equal because the PDF omits custom per-person amounts."),
+      state.teaGangImportProgress
+        ? h("div", { className: "col", style: { gap: "6px" } },
+            h("div", { className: "bar-track" },
+              h("div", {
+                className: "bar-fill",
+                style: { width: `${Math.round((state.teaGangImportProgress.done / state.teaGangImportProgress.total) * 100)}%` }
+              })
+            ),
+            h("span", { className: "small text-primary", style: { fontWeight: "700" } },
+              `Importing ${state.teaGangImportProgress.done} / ${state.teaGangImportProgress.total} transactions…`
+            )
+          )
+        : h("button", {
+            type: "button",
+            className: "btn btn-primary btn-full",
+            onClick: async () => {
+              if (state.teaGangImportProgress) return;
+              state.teaGangImportProgress = { done: 0, total: 40 };
+              render();
+              try {
+                const groupId = await importTeaGangTestData((done, total) => {
+                  state.teaGangImportProgress = { done, total };
+                  render();
+                });
+                state.teaGangImportProgress = null;
+                state.selectedGroupId = groupId;
+                state.detailTab = "overview";
+                state.viewingCycleId = "2026-12";
+                showToast("Imported Tea Gang (40 txns · ₹3,025.00)!", "success", 4500);
+                render();
+              } catch (err) {
+                state.teaGangImportProgress = null;
+                showToast(err?.message || "Import failed.", "error", 4500);
+                render();
+              }
+            }
+          }, "Load Tea Gang Test Data")
+    ),
     h("button", {
       type: "button",
       className: "btn btn-danger btn-full",
@@ -710,7 +758,11 @@ function render() {
     }, h("span", { className: "dock-icon" }, item.icon), h("span", null, item.label)))
   );
 
-  appRoot.appendChild(h("div", { className: "shell" }, rail, h("main", { className: "main-col" }, content), dock));
+  appRoot.appendChild(h("div", { className: "shell" },
+    rail,
+    h("main", { className: "main-col" }, h("div", { className: "col-lg screen-animate" }, content)),
+    dock
+  ));
 }
 
 // --- Boot ---

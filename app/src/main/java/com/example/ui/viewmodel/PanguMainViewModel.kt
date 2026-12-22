@@ -591,6 +591,26 @@ class PanguMainViewModel(
         }
     }
 
+    private val _teaGangImportProgress = MutableStateFlow<Pair<Int, Int>?>(null)
+    val teaGangImportProgress: StateFlow<Pair<Int, Int>?> = _teaGangImportProgress.asStateFlow()
+
+    fun importTeaGangTestData() {
+        if (_teaGangImportProgress.value != null) return
+        viewModelScope.launch {
+            _teaGangImportProgress.value = 0 to com.example.data.TeaGangTestData.TRANSACTIONS.size
+            val result = com.example.data.TeaGangTestData.importIntoFirestore(repository) { done, total ->
+                _teaGangImportProgress.value = done to total
+            }
+            _teaGangImportProgress.value = null
+            result.onSuccess { groupId ->
+                emitMessage("Imported Tea Gang (40 txns · ₹3,025.00)")
+                openGroup(groupId)
+            }.onFailure { err ->
+                emitMessage(err.message ?: "Failed to import Tea Gang test data")
+            }
+        }
+    }
+
     fun updateTheme(theme: PanguColorTheme) {
         viewModelScope.launch {
             preferencesRepository.setTheme(theme)
