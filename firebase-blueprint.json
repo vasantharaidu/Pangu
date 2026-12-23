@@ -304,12 +304,30 @@
         "memberUids",
         "timestamp"
       ]
+    },
+    "AnonymousFeedback": {
+      "title": "AnonymousFeedback",
+      "description": "Anonymous bug reports, ideas, or ratings stored without userId, email, or display name.",
+      "type": "object",
+      "properties": {
+        "category": { "type": "string", "enum": ["Bug", "Feature Idea", "Good", "Other"] },
+        "message": { "type": "string" },
+        "rating": { "type": "integer" },
+        "platform": { "type": "string", "enum": ["ANDROID", "WEB"] },
+        "appVersion": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["category", "message", "platform", "appVersion", "createdAt"]
     }
   },
   "firestore": {
     "/users/{userId}": {
       "schema": { "$ref": "#/entities/UserProfile" },
       "description": "Private user profile, UPI ID, +91 phone, normalizedPhone, and reminder/theme preferences."
+    },
+    "/anonymous_feedback/{feedbackId}": {
+      "schema": { "$ref": "#/entities/AnonymousFeedback" },
+      "description": "Anonymous user feedback readable only by the verified app owner."
     },
     "/group_invites/{inviteId}": {
       "schema": { "$ref": "#/entities/GroupInvite" },

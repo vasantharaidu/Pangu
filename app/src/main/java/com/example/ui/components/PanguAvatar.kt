@@ -41,15 +41,27 @@ fun UserAvatar(
     displayName: String,
     size: Dp = 44.dp,
     modifier: Modifier = Modifier,
+    email: String = "",
     showCameraBadge: Boolean = false,
     onClick: (() -> Unit)? = null,
     testTag: String? = null
 ) {
     val bitmap = remember(photoDataUrl) { ImageCompressor.decodeDataUrl(photoDataUrl) }
-    val initials = remember(displayName) { extractInitials(displayName, "P") }
-    val gradient = Brush.linearGradient(
-        listOf(MaterialTheme.colorScheme.primary, MaterialTheme.colorScheme.tertiary)
-    )
+    val seedLabel = remember(displayName, email) {
+        displayName.trim().ifBlank { email.substringBefore("@").ifBlank { "P" } }
+    }
+    val initials = remember(seedLabel) { extractInitials(seedLabel, "P") }
+    val fallbackGradient = remember(email, seedLabel) {
+        val seed = email.trim().lowercase().ifBlank { seedLabel.lowercase() }
+        emailAvatarGradient(seed)
+    }
+    val gradient = if (email.isNotBlank()) {
+        fallbackGradient
+    } else {
+        Brush.linearGradient(
+            listOf(MaterialTheme.colorScheme.primary, MaterialTheme.colorScheme.tertiary)
+        )
+    }
     val baseModifier = modifier
         .then(if (testTag != null) Modifier.testTag(testTag) else Modifier)
         .then(
@@ -66,7 +78,7 @@ fun UserAvatar(
                 .fillMaxSize()
                 .clip(CircleShape)
                 .background(gradient)
-                .border(1.5.dp, MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.35f), CircleShape),
+                .border(1.5.dp, Color.White.copy(alpha = 0.35f), CircleShape),
             contentAlignment = Alignment.Center
         ) {
             if (bitmap != null) {
@@ -79,7 +91,7 @@ fun UserAvatar(
             } else {
                 Text(
                     text = initials,
-                    color = MaterialTheme.colorScheme.onPrimary,
+                    color = if (email.isNotBlank()) Color.White else MaterialTheme.colorScheme.onPrimary,
                     fontWeight = FontWeight.ExtraBold,
                     fontSize = (size.value * 0.36f).coerceIn(11f, 28f).sp
                 )
@@ -201,4 +213,22 @@ private fun extractInitials(name: String, fallback: String): String {
     } else {
         "${parts[0].first()}${parts[1].first()}".uppercase()
     }
+}
+
+private fun emailAvatarGradient(seed: String): Brush {
+    val palettes = listOf(
+        Color(0xFF0F766E) to Color(0xFF0284C7),
+        Color(0xFF4F46E5) to Color(0xFF7C3AED),
+        Color(0xFFBE185D) to Color(0xFFEA580C),
+        Color(0xFF047857) to Color(0xFF16A34A),
+        Color(0xFFB45309) to Color(0xFFDC2626),
+        Color(0xFF0369A1) to Color(0xFF1D4ED8),
+        Color(0xFF6D28D9) to Color(0xFFC026D3),
+        Color(0xFF334155) to Color(0xFF0E7490)
+    )
+    var hash = 0
+    for (ch in seed) hash = (hash * 31 + ch.code)
+    val idx = (hash and 0x7FFFFFFF) % palettes.size
+    val (start, end) = palettes[idx]
+    return Brush.linearGradient(listOf(start, end))
 }

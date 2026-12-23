@@ -266,6 +266,8 @@ fun PanguTheme(
     val surfaceVariant by animateColorAsState(rawScheme.surfaceVariant, animSpec, label = "theme_surfaceVariant")
     val onSurfaceVariant by animateColorAsState(rawScheme.onSurfaceVariant, animSpec, label = "theme_onSurfaceVariant")
     val outline by animateColorAsState(rawScheme.outline, animSpec, label = "theme_outline")
+    val onErrorResolved = if (theme.isDark) Color(0xFF2B0707) else Color.White
+    val onErrorContainerResolved = if (theme.isDark) Color(0xFFFECACA) else Color(0xFF5F1414)
     val animatedScheme = rawScheme.copy(
         primary = primary,
         onPrimary = onPrimary,
@@ -282,7 +284,15 @@ fun PanguTheme(
         onSurface = onSurface,
         surfaceVariant = surfaceVariant,
         onSurfaceVariant = onSurfaceVariant,
-        outline = outline
+        outline = outline,
+        outlineVariant = outline.copy(alpha = if (theme.isDark) 0.45f else 0.55f),
+        surfaceContainerLowest = background,
+        surfaceContainerLow = surface,
+        surfaceContainer = surface,
+        surfaceContainerHigh = surfaceVariant,
+        surfaceContainerHighest = surfaceVariant,
+        onError = onErrorResolved,
+        onErrorContainer = onErrorContainerResolved
     )
     CompositionLocalProvider(
         LocalPanguLayout provides layoutPreset,
@@ -297,6 +307,16 @@ fun PanguTheme(
         )
     }
 }
+
+@Composable
+fun panguSwitchColors() = androidx.compose.material3.SwitchDefaults.colors(
+    checkedThumbColor = MaterialTheme.colorScheme.onPrimary,
+    checkedTrackColor = MaterialTheme.colorScheme.primary,
+    checkedBorderColor = MaterialTheme.colorScheme.primary,
+    uncheckedThumbColor = MaterialTheme.colorScheme.onSurfaceVariant,
+    uncheckedTrackColor = MaterialTheme.colorScheme.surfaceVariant,
+    uncheckedBorderColor = MaterialTheme.colorScheme.outline
+)
 
 @Composable
 fun MyApplicationTheme(content: @Composable () -> Unit) {

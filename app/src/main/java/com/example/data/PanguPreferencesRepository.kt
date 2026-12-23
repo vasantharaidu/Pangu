@@ -84,6 +84,7 @@ class PanguPreferencesRepository(context: Context) {
         dataStore.edit {
             it[KEY_THEME] = theme.name
             it[KEY_THEME_MODE] = com.example.ui.theme.PanguThemeMode.CUSTOM.name
+            it[KEY_DYNAMIC_COLOR] = false
         }
     }
 

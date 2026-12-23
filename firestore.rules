@@ -506,6 +506,22 @@ service cloud.firestore {
       allow delete: if isSignedIn() && isValidId(userId) && (request.auth.uid == userId || isAppOwner());
     }
 
+    // 1c. Anonymous Feedback (No uid, email, or name ever stored — readable only by app owner)
+    match /anonymous_feedback/{feedbackId} {
+      allow get, list, delete: if isAppOwner();
+      allow update: if false;
+      allow create: if isSignedIn() &&
+                       isValidId(feedbackId) &&
+                       incoming().keys().hasAll(['category', 'message', 'platform', 'appVersion', 'createdAt']) &&
+                       incoming().keys().hasOnly(['category', 'message', 'rating', 'platform', 'appVersion', 'createdAt']) &&
+                       incoming().category in ['Bug', 'Feature Idea', 'Good', 'Other'] &&
+                       isBoundedString(incoming().message, 1, 1000) &&
+                       incoming().platform in ['ANDROID', 'WEB'] &&
+                       isBoundedString(incoming().appVersion, 1, 40) &&
+                       (!('rating' in incoming()) || (incoming().rating is int && incoming().rating >= 1 && incoming().rating <= 5)) &&
+                       isValidTimestamp(incoming().createdAt);
+    }
+
     // 2. Collaborative Groups
     match /groups/{groupId} {
       allow get: if isSignedIn() && isValidId(groupId) && (

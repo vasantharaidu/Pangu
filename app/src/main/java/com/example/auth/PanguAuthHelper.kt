@@ -169,22 +169,24 @@ fun onGoogleSignInClicked(
 }
 
 /**
- * Safe sign-out clearing CredentialManager inside NonCancellable before Firebase.auth.signOut().
+ * Fast sign-out: signs out of Firebase immediately for instant UI response,
+ * then clears CredentialManager state asynchronously in the background.
  */
 fun signOutPangu(
     credentialManager: CredentialManager,
     scope: CoroutineScope,
     onSignOutComplete: () -> Unit = {}
 ) {
-    scope.launch {
+    Firebase.auth.signOut()
+    onSignOutComplete()
+    scope.launch(kotlinx.coroutines.Dispatchers.IO) {
         withContext(NonCancellable) {
             try {
-                credentialManager.clearCredentialState(ClearCredentialStateRequest())
+                kotlinx.coroutines.withTimeoutOrNull(1500L) {
+                    credentialManager.clearCredentialState(ClearCredentialStateRequest())
+                }
             } catch (e: Exception) {
-                Log.w("Auth", "Failed to clear credential state: ${e.message}")
-            } finally {
-                Firebase.auth.signOut()
-                onSignOutComplete()
+                Log.w("Auth", "Background credential clear skipped: ${e.message}")
             }
         }
     }

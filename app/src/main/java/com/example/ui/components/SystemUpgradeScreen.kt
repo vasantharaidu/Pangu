@@ -9,10 +9,13 @@ import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -47,9 +50,12 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -133,7 +139,7 @@ fun SystemUpgradeScreen(
     val bullets = remember(state) {
         when {
             updateInfo?.releaseBullets?.isNotEmpty() == true -> updateInfo.releaseBullets
-            !updateInfo?.releaseNotes.isNullOrBlank() -> updateInfo!!.releaseNotes!!.split("•").map { it.trim() }.filter { it.isNotBlank() }
+            !updateInfo?.releaseNotes.isNullOrBlank() -> updateInfo.releaseNotes.orEmpty().split("•").map { it.trim() }.filter { it.isNotBlank() }
             isUpToDate -> listOf(
                 "You are running the latest Pangu release (v${BuildConfig.VERSION_NAME}).",
                 "Background update checks run automatically every 15 minutes with instant notifications."
@@ -252,36 +258,68 @@ fun SystemUpgradeScreen(
 
                     Spacer(Modifier.height(22.dp))
 
-                    // Concentric animated glowing arc rings + Chai, Snacks & Share hero animation
-                    Box(
+                    // Animated Tea Master pouring meter-tea & friends chatting (with hidden 5-tap Easter egg!)
+                    var teaTapCount by remember { mutableIntStateOf(0) }
+                    val easterEggUnlocked = teaTapCount >= 5
+                    val haptics = LocalHapticFeedback.current
+                    val tapSource = remember { MutableInteractionSource() }
+
+                    Surface(
+                        shape = RoundedCornerShape(24.dp),
+                        color = Color(0xFF141118),
+                        border = BorderStroke(
+                            1.5.dp,
+                            if (easterEggUnlocked) Color(0xFFFBBF24) else Color(0xFFF59E0B).copy(alpha = 0.35f)
+                        ),
+                        shadowElevation = 14.dp,
                         modifier = Modifier
-                            .size(204.dp)
+                            .fillMaxWidth()
+                            .height(176.dp)
                             .graphicsLayer {
                                 scaleX = heroScale
                                 scaleY = heroScale
-                            },
-                        contentAlignment = Alignment.Center
+                            }
+                            .clickable(
+                                interactionSource = tapSource,
+                                indication = null
+                            ) {
+                                teaTapCount += 1
+                                haptics.performHapticFeedback(
+                                    if (teaTapCount == 5) HapticFeedbackType.LongPress else HapticFeedbackType.TextHandleMove
+                                )
+                            }
+                            .testTag("upgrade_tea_kadai_scene")
                     ) {
-                        ConcentricUpgradeRings(modifier = Modifier.fillMaxSize())
-                        Surface(
-                            shape = CircleShape,
-                            color = Color(0xFF121016),
-                            border = BorderStroke(1.5.dp, Color(0xFFF59E0B).copy(alpha = 0.45f)),
-                            shadowElevation = 14.dp,
-                            modifier = Modifier.size(104.dp)
-                        ) {
-                            ChaiSnacksShareHero(modifier = Modifier.fillMaxSize())
-                        }
+                        TeaKadaiUpgradeScene(
+                            turboPour = easterEggUnlocked,
+                            modifier = Modifier.fillMaxSize()
+                        )
                     }
 
                     Spacer(Modifier.height(10.dp))
+                    AnimatedVisibility(visible = easterEggUnlocked) {
+                        Surface(
+                            shape = RoundedCornerShape(999.dp),
+                            color = Color(0xFF3F2B08),
+                            border = BorderStroke(1.dp, Color(0xFFFBBF24)),
+                            modifier = Modifier.padding(bottom = 6.dp)
+                        ) {
+                            Text(
+                                text = "Secret unlocked: Double Strong Meter Tea! ☕",
+                                color = Color(0xFFFEF08A),
+                                fontSize = 11.5.sp,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp)
+                            )
+                        }
+                    }
                     Surface(
                         shape = RoundedCornerShape(999.dp),
                         color = Color(0xFF1E1914),
                         border = BorderStroke(1.dp, Color(0xFFF59E0B).copy(alpha = 0.35f))
                     ) {
                         Text(
-                            text = "Chai • Snacks • Share",
+                            text = if (easterEggUnlocked) "Master's Special • Share & Cheers" else "Chai Kadai • Snacks • Share",
                             color = Color(0xFFFDE68A),
                             fontSize = 11.5.sp,
                             fontWeight = FontWeight.SemiBold,
@@ -595,10 +633,327 @@ private fun UpgradeStepIndicator(
 }
 
 @Composable
+fun TeaKadaiUpgradeScene(
+    turboPour: Boolean = false,
+    modifier: Modifier = Modifier
+) {
+    val transition = rememberInfiniteTransition(label = "tea_kadai_scene")
+    val pourPhase by transition.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(
+            tween(if (turboPour) 1250 else 2100, easing = LinearEasing),
+            RepeatMode.Reverse
+        ),
+        label = "pour_phase"
+    )
+    val steamPhase by transition.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(tween(2300, easing = LinearEasing), RepeatMode.Restart),
+        label = "steam_phase"
+    )
+    val chatPhase by transition.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(tween(2800, easing = LinearEasing), RepeatMode.Restart),
+        label = "chat_phase"
+    )
+
+    Canvas(modifier = modifier) {
+        val w = size.width
+        val h = size.height
+
+        // Evening warm tea-shop sky glow
+        drawRect(
+            brush = Brush.verticalGradient(
+                colors = listOf(Color(0xFF131624), Color(0xFF1D1821), Color(0xFF2B1C14))
+            )
+        )
+        drawCircle(
+            brush = Brush.radialGradient(
+                colors = listOf(
+                    Color(if (turboPour) 0x66FBBF24 else 0x44F59E0B),
+                    Color.Transparent
+                ),
+                center = Offset(w * 0.30f, h * 0.35f),
+                radius = w * 0.42f
+            ),
+            radius = w * 0.42f,
+            center = Offset(w * 0.30f, h * 0.35f)
+        )
+
+        // Tea shop roof awning & hanging warm bulb
+        val awningPath = Path().apply {
+            moveTo(0f, 0f)
+            lineTo(w * 0.56f, 0f)
+            lineTo(w * 0.52f, h * 0.17f)
+            lineTo(0f, h * 0.17f)
+            close()
+        }
+        drawPath(awningPath, color = Color(0xFF7C2D12))
+        for (i in 0..5) {
+            val sx = i * (w * 0.095f)
+            drawRect(
+                color = if (i % 2 == 0) Color(0xFFF59E0B).copy(alpha = 0.25f) else Color.Transparent,
+                topLeft = Offset(sx, 0f),
+                size = Size(w * 0.045f, h * 0.17f)
+            )
+        }
+        // Hanging warm bulb
+        val bulbX = w * 0.29f
+        drawLine(Color(0xFF64748B), Offset(bulbX, h * 0.17f), Offset(bulbX, h * 0.26f), strokeWidth = 1.5.dp.toPx())
+        drawCircle(Color(0x55FDE047), radius = 14.dp.toPx(), center = Offset(bulbX, h * 0.28f))
+        drawCircle(Color(0xFFFEF08A), radius = 4.2.dp.toPx(), center = Offset(bulbX, h * 0.28f))
+
+        // Ground strip
+        val groundY = h * 0.85f
+        drawRect(
+            color = Color(0xFF1F1B24),
+            topLeft = Offset(0f, groundY),
+            size = Size(w, h - groundY)
+        )
+
+        // Wooden tea counter on the left
+        val counterTop = h * 0.61f
+        drawRect(
+            color = Color(0xFF6D442B),
+            topLeft = Offset(w * 0.05f, counterTop),
+            size = Size(w * 0.44f, groundY - counterTop)
+        )
+        drawRect(
+            color = Color(0xFF9A623C),
+            topLeft = Offset(w * 0.03f, counterTop - 5.dp.toPx()),
+            size = Size(w * 0.48f, 7.dp.toPx())
+        )
+
+        // Steaming brass kettle on the counter
+        val kettleCx = w * 0.14f
+        val kettleCy = counterTop - 16.dp.toPx()
+        drawOval(
+            color = Color(0xFFD97706),
+            topLeft = Offset(kettleCx - 11.dp.toPx(), kettleCy - 9.dp.toPx()),
+            size = Size(22.dp.toPx(), 19.dp.toPx())
+        )
+        drawLine(
+            Color(0xFFFDE68A),
+            Offset(kettleCx + 8.dp.toPx(), kettleCy - 2.dp.toPx()),
+            Offset(kettleCx + 16.dp.toPx(), kettleCy - 9.dp.toPx()),
+            strokeWidth = 3.dp.toPx(),
+            cap = StrokeCap.Round
+        )
+        // Rising steam wisps from kettle
+        for (i in 0..2) {
+            val ph = (steamPhase + i * 0.33f) % 1f
+            val alpha = sin(ph * PI).toFloat().coerceIn(0f, 1f) * 0.72f
+            val rise = ph * 26.dp.toPx()
+            val sway = sin((ph * 2f + i) * PI).toFloat() * 4.dp.toPx()
+            drawCircle(
+                color = Color(0xFFFFF7ED).copy(alpha = alpha),
+                radius = (2.5f + ph * 3f).dp.toPx(),
+                center = Offset(kettleCx + 14.dp.toPx() + sway, kettleCy - 12.dp.toPx() - rise)
+            )
+        }
+
+        // Crispy samosa plate on counter
+        val plateX = w * 0.41f
+        val plateY = counterTop - 6.dp.toPx()
+        drawOval(
+            color = Color(0xFFE2E8F0),
+            topLeft = Offset(plateX - 11.dp.toPx(), plateY),
+            size = Size(22.dp.toPx(), 5.dp.toPx())
+        )
+        val samosa = Path().apply {
+            moveTo(plateX, plateY - 9.dp.toPx())
+            lineTo(plateX + 7.dp.toPx(), plateY + 1.dp.toPx())
+            lineTo(plateX - 7.dp.toPx(), plateY + 1.dp.toPx())
+            close()
+        }
+        drawPath(samosa, color = Color(0xFFF59E0B))
+
+        // --- TEA MASTER (behind counter) ---
+        val masterX = w * 0.27f
+        val masterHeadY = h * 0.36f
+        val bodyColor = Color(0xFFF8FAFC)
+        val skinColor = Color(0xFFD99A6C)
+
+        // Torso & lungi hint + shoulder towel
+        drawRoundRect(
+            color = bodyColor,
+            topLeft = Offset(masterX - 13.dp.toPx(), masterHeadY + 11.dp.toPx()),
+            size = Size(26.dp.toPx(), 36.dp.toPx()),
+            cornerRadius = CornerRadius(10.dp.toPx())
+        )
+        // Red-gold shoulder towel (classic Tamil tea master!)
+        drawRoundRect(
+            color = Color(0xFFDC2626),
+            topLeft = Offset(masterX - 14.dp.toPx(), masterHeadY + 12.dp.toPx()),
+            size = Size(7.dp.toPx(), 24.dp.toPx()),
+            cornerRadius = CornerRadius(4.dp.toPx())
+        )
+        // Head & mustache
+        drawCircle(skinColor, radius = 10.5.dp.toPx(), center = Offset(masterX, masterHeadY))
+        drawArc(
+            color = Color(0xFF1E293B),
+            startAngle = 180f,
+            sweepAngle = 180f,
+            useCenter = true,
+            topLeft = Offset(masterX - 10.5.dp.toPx(), masterHeadY - 11.dp.toPx()),
+            size = Size(21.dp.toPx(), 15.dp.toPx())
+        )
+        drawLine(
+            Color(0xFF1E293B),
+            Offset(masterX - 4.dp.toPx(), masterHeadY + 4.dp.toPx()),
+            Offset(masterX + 4.dp.toPx(), masterHeadY + 4.dp.toPx()),
+            strokeWidth = 2.dp.toPx(),
+            cap = StrokeCap.Round
+        )
+
+        // Animated meter-tea pulling hands!
+        val liftRange = if (turboPour) 26.dp.toPx() else 18.dp.toPx()
+        val topHandY = masterHeadY + 10.dp.toPx() - pourPhase * liftRange
+        val botHandY = masterHeadY + 26.dp.toPx() + pourPhase * 5.dp.toPx()
+        val topHandX = masterX + 18.dp.toPx()
+        val botHandX = masterX + 21.dp.toPx()
+
+        // Master's arms
+        drawLine(
+            skinColor,
+            Offset(masterX + 10.dp.toPx(), masterHeadY + 18.dp.toPx()),
+            Offset(topHandX, topHandY),
+            strokeWidth = 4.5.dp.toPx(),
+            cap = StrokeCap.Round
+        )
+        drawLine(
+            skinColor,
+            Offset(masterX + 10.dp.toPx(), masterHeadY + 25.dp.toPx()),
+            Offset(botHandX, botHandY),
+            strokeWidth = 4.5.dp.toPx(),
+            cap = StrokeCap.Round
+        )
+
+        // Glowing golden meter-tea stream arc!
+        val streamPath = Path().apply {
+            moveTo(topHandX - 1.dp.toPx(), topHandY + 4.dp.toPx())
+            quadraticTo(
+                topHandX + 5.dp.toPx(),
+                (topHandY + botHandY) / 2f,
+                botHandX,
+                botHandY - 2.dp.toPx()
+            )
+        }
+        drawPath(
+            path = streamPath,
+            color = if (turboPour) Color(0xFFFDE047) else Color(0xFFF59E0B),
+            style = Stroke(width = (if (turboPour) 3.8f else 2.8f).dp.toPx(), cap = StrokeCap.Round)
+        )
+        // Upper & lower steel tumblers
+        drawRoundRect(
+            color = Color(0xFFE2E8F0),
+            topLeft = Offset(topHandX - 5.dp.toPx(), topHandY - 5.dp.toPx()),
+            size = Size(10.dp.toPx(), 10.dp.toPx()),
+            cornerRadius = CornerRadius(2.dp.toPx())
+        )
+        drawRoundRect(
+            color = Color(0xFFE2E8F0),
+            topLeft = Offset(botHandX - 5.5.dp.toPx(), botHandY - 4.dp.toPx()),
+            size = Size(11.dp.toPx(), 11.dp.toPx()),
+            cornerRadius = CornerRadius(2.dp.toPx())
+        )
+        // Frothy foam puff in lower glass
+        drawCircle(
+            color = Color(0xFFFFFBEB).copy(alpha = 0.78f),
+            radius = (3.5f + pourPhase * 2f).dp.toPx(),
+            center = Offset(botHandX, botHandY - 3.dp.toPx())
+        )
+
+        // --- NEARBY SHOP FRIENDS STANDING & CHATTING (right side) ---
+        val friendConfigs = listOf(
+            Triple(w * 0.65f, Color(0xFF38BDF8), 0f),
+            Triple(w * 0.79f, Color(0xFF34D399), 0.35f),
+            Triple(w * 0.91f, Color(0xFFA78BFA), 0.68f)
+        )
+        friendConfigs.forEachIndexed { idx, (fx, shirtColor, delay) ->
+            val bob = sin(((chatPhase + delay) % 1f) * 2f * PI).toFloat() * 2.2.dp.toPx()
+            val headY = groundY - 56.dp.toPx() + bob
+            // Legs
+            drawLine(
+                Color(0xFF334155),
+                Offset(fx - 4.dp.toPx(), groundY - 22.dp.toPx()),
+                Offset(fx - 5.dp.toPx(), groundY),
+                strokeWidth = 4.dp.toPx(),
+                cap = StrokeCap.Round
+            )
+            drawLine(
+                Color(0xFF334155),
+                Offset(fx + 4.dp.toPx(), groundY - 22.dp.toPx()),
+                Offset(fx + 5.dp.toPx(), groundY),
+                strokeWidth = 4.dp.toPx(),
+                cap = StrokeCap.Round
+            )
+            // Shirt
+            drawRoundRect(
+                color = shirtColor,
+                topLeft = Offset(fx - 9.5.dp.toPx(), headY + 9.dp.toPx()),
+                size = Size(19.dp.toPx(), 26.dp.toPx()),
+                cornerRadius = CornerRadius(7.dp.toPx())
+            )
+            // Head
+            drawCircle(
+                color = if (idx == 1) Color(0xFFC68652) else Color(0xFFD99A6C),
+                radius = 8.dp.toPx(),
+                center = Offset(fx, headY)
+            )
+            // Little chai glass in hand
+            val cupX = if (idx == 0) fx + 12.dp.toPx() else fx - 12.dp.toPx()
+            val cupY = headY + 20.dp.toPx() - bob * 0.6f
+            drawRect(
+                color = Color(0xFFFDE68A),
+                topLeft = Offset(cupX - 2.5.dp.toPx(), cupY),
+                size = Size(5.dp.toPx(), 6.5.dp.toPx())
+            )
+            // Alternating animated chat bubbles above talking friends
+            val bubbleAlpha = sin(((chatPhase + delay) % 1f) * PI).toFloat().coerceIn(0f, 1f)
+            if (bubbleAlpha > 0.2f) {
+                val bY = headY - 22.dp.toPx() - bubbleAlpha * 4.dp.toPx()
+                drawRoundRect(
+                    color = Color(0xFFF8FAFC).copy(alpha = bubbleAlpha * 0.92f),
+                    topLeft = Offset(fx - 13.dp.toPx(), bY),
+                    size = Size(26.dp.toPx(), 12.dp.toPx()),
+                    cornerRadius = CornerRadius(6.dp.toPx())
+                )
+                for (dot in 0..2) {
+                    drawCircle(
+                        color = Color(0xFF0F172A).copy(alpha = bubbleAlpha * 0.7f),
+                        radius = 1.6.dp.toPx(),
+                        center = Offset(fx - 6.dp.toPx() + dot * 6.dp.toPx(), bY + 6.dp.toPx())
+                    )
+                }
+            }
+        }
+
+        // Hidden Easter Egg sparkle burst when unlocked (5 taps)!
+        if (turboPour) {
+            for (i in 0..9) {
+                val angle = (chatPhase * 360f + i * 36f) * PI / 180.0
+                val rad = (24f + sin((steamPhase + i * 0.2f) * PI).toFloat() * 26f).dp.toPx()
+                val px = masterX + 18.dp.toPx() + (cos(angle) * rad).toFloat()
+                val py = masterHeadY + 12.dp.toPx() + (sin(angle) * rad * 0.7f).toFloat()
+                drawCircle(
+                    color = if (i % 2 == 0) Color(0xFFFDE047) else Color(0xFF34D399),
+                    radius = 2.6.dp.toPx(),
+                    center = Offset(px, py)
+                )
+            }
+        }
+    }
+}
+
+@Composable
 fun ConcentricUpgradeRings(
     modifier: Modifier = Modifier
 ) {
-    val transition = rememberInfiniteTransition(label = "upgrade_rings")
+    val transition = rememberInfiniteTransition(label = "splash_rings")
     val spinA by transition.animateFloat(
         initialValue = 0f,
         targetValue = 360f,
@@ -611,260 +966,40 @@ fun ConcentricUpgradeRings(
         animationSpec = infiniteRepeatable(tween(12000, easing = LinearEasing), RepeatMode.Restart),
         label = "ring_b"
     )
-    val spinC by transition.animateFloat(
-        initialValue = 0f,
-        targetValue = 360f,
-        animationSpec = infiniteRepeatable(tween(15000, easing = LinearEasing), RepeatMode.Restart),
-        label = "ring_c"
-    )
 
     Canvas(modifier = modifier) {
         val diameter = size.minDimension
         val cx = size.width / 2f
         val cy = size.height / 2f
-
-        val ringDefs = listOf(
-            RingDef(0.96f, 4.5.dp.toPx(), spinC, Color(0xFF4F8DFF), Color(0xFFEC4899), 200f),
-            RingDef(0.84f, 6.dp.toPx(), spinB, Color(0xFFF59E0B), Color(0xFF10B981), 245f),
-            RingDef(0.72f, 5.dp.toPx(), spinA, Color(0xFFF97316), Color(0xFF38BDF8), 270f),
-            RingDef(0.60f, 3.8.dp.toPx(), spinB * 1.4f, Color(0xFF22C55E), Color(0xFFFACC15), 210f)
+        val rings = listOf(
+            Triple(0.94f, spinA, Color(0xFF4F8DFF) to Color(0xFFEC4899)),
+            Triple(0.80f, spinB, Color(0xFFF59E0B) to Color(0xFF10B981)),
+            Triple(0.66f, spinA * 1.3f, Color(0xFFF97316) to Color(0xFF38BDF8))
         )
-
-        ringDefs.forEach { ring ->
-            val d = diameter * ring.fraction
+        rings.forEach { (frac, rot, colors) ->
+            val d = diameter * frac
             val topLeft = Offset(cx - d / 2f, cy - d / 2f)
             val arcSize = Size(d, d)
             drawArc(
-                color = ring.startColor.copy(alpha = 0.14f),
+                color = colors.first.copy(alpha = 0.14f),
                 startAngle = 0f,
                 sweepAngle = 360f,
                 useCenter = false,
                 topLeft = topLeft,
                 size = arcSize,
-                style = Stroke(width = ring.strokeWidth)
+                style = Stroke(width = 4.5.dp.toPx())
             )
             drawArc(
-                brush = Brush.sweepGradient(
-                    0f to ring.startColor.copy(alpha = 0.95f),
-                    0.5f to ring.endColor.copy(alpha = 0.92f),
-                    1f to ring.startColor.copy(alpha = 0.15f)
-                ),
-                startAngle = ring.rotation,
-                sweepAngle = ring.sweep,
+                brush = Brush.sweepGradient(listOf(colors.first, colors.second, colors.first.copy(alpha = 0.15f))),
+                startAngle = rot,
+                sweepAngle = 240f,
                 useCenter = false,
                 topLeft = topLeft,
                 size = arcSize,
-                style = Stroke(width = ring.strokeWidth, cap = StrokeCap.Round)
+                style = Stroke(width = 4.5.dp.toPx(), cap = StrokeCap.Round)
             )
         }
     }
 }
 
-@Composable
-private fun ChaiSnacksShareHero(
-    modifier: Modifier = Modifier
-) {
-    val transition = rememberInfiniteTransition(label = "chai_snacks_share")
-    val steamPhase by transition.animateFloat(
-        initialValue = 0f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(tween(2400, easing = LinearEasing), RepeatMode.Restart),
-        label = "steam"
-    )
-    val bobPhase by transition.animateFloat(
-        initialValue = -1f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(tween(1800, easing = LinearEasing), RepeatMode.Reverse),
-        label = "bob"
-    )
-    val orbitAngle by transition.animateFloat(
-        initialValue = 0f,
-        targetValue = 360f,
-        animationSpec = infiniteRepeatable(tween(6500, easing = LinearEasing), RepeatMode.Restart),
-        label = "share_orbit"
-    )
 
-    Canvas(modifier = modifier) {
-        val w = size.width
-        val h = size.height
-        val cx = w / 2f
-        val cy = h / 2f
-
-        // Warm chai glow aura
-        drawCircle(
-            brush = Brush.radialGradient(
-                colors = listOf(Color(0x55F59E0B), Color(0x18EA580C), Color.Transparent),
-                center = Offset(cx, cy + h * 0.04f),
-                radius = w * 0.48f
-            ),
-            radius = w * 0.48f,
-            center = Offset(cx, cy + h * 0.04f)
-        )
-
-        // Subtle wooden saucer / plate rim
-        drawOval(
-            color = Color(0xFF3B2820),
-            topLeft = Offset(w * 0.16f, h * 0.67f),
-            size = Size(w * 0.68f, h * 0.13f)
-        )
-        drawOval(
-            color = Color(0xFFF59E0B).copy(alpha = 0.35f),
-            topLeft = Offset(w * 0.16f, h * 0.67f),
-            size = Size(w * 0.68f, h * 0.13f),
-            style = Stroke(width = 1.2.dp.toPx())
-        )
-
-        // Rising masala chai steam wisps (3 looping curls)
-        val glassCenterX = w * 0.42f
-        val steamBaseY = h * 0.38f
-        for (i in 0..2) {
-            val offsetPhase = (steamPhase + i * 0.33f) % 1f
-            val alpha = sin(offsetPhase * PI).toFloat().coerceIn(0f, 1f) * 0.8f
-            val rise = offsetPhase * h * 0.24f
-            val sway = sin((offsetPhase * 2f + i) * PI).toFloat() * w * 0.035f
-            val startX = glassCenterX + (i - 1) * w * 0.065f
-            val path = Path().apply {
-                moveTo(startX, steamBaseY - rise * 0.15f)
-                cubicTo(
-                    startX + sway, steamBaseY - rise * 0.45f,
-                    startX - sway, steamBaseY - rise * 0.78f,
-                    startX + sway * 0.5f, steamBaseY - rise
-                )
-            }
-            drawPath(
-                path = path,
-                color = Color(0xFFFFF7ED).copy(alpha = alpha),
-                style = Stroke(width = 2.dp.toPx(), cap = StrokeCap.Round)
-            )
-        }
-
-        // Masala Chai Cutting Glass (left-center)
-        val cupTopY = h * 0.40f + bobPhase * 1.4.dp.toPx()
-        val cupBottomY = h * 0.71f + bobPhase * 1.4.dp.toPx()
-        val glassPath = Path().apply {
-            moveTo(glassCenterX - w * 0.14f, cupTopY)
-            lineTo(glassCenterX + w * 0.14f, cupTopY)
-            lineTo(glassCenterX + w * 0.105f, cupBottomY)
-            lineTo(glassCenterX - w * 0.105f, cupBottomY)
-            close()
-        }
-        val teaPath = Path().apply {
-            val topTea = cupTopY + h * 0.055f
-            moveTo(glassCenterX - w * 0.132f, topTea)
-            lineTo(glassCenterX + w * 0.132f, topTea)
-            lineTo(glassCenterX + w * 0.10f, cupBottomY - h * 0.015f)
-            lineTo(glassCenterX - w * 0.10f, cupBottomY - h * 0.015f)
-            close()
-        }
-        drawPath(
-            path = glassPath,
-            color = Color(0x33FFFFFF)
-        )
-        drawPath(
-            path = teaPath,
-            brush = Brush.verticalGradient(
-                colors = listOf(Color(0xFFE08A3C), Color(0xFFB45309), Color(0xFF78350F)),
-                startY = cupTopY,
-                endY = cupBottomY
-            )
-        )
-        // Creamy chai top foam rim
-        drawOval(
-            color = Color(0xFFFDE68A),
-            topLeft = Offset(glassCenterX - w * 0.13f, cupTopY + h * 0.036f),
-            size = Size(w * 0.26f, h * 0.042f)
-        )
-        drawPath(
-            path = glassPath,
-            color = Color(0xFFE2E8F0).copy(alpha = 0.72f),
-            style = Stroke(width = 1.6.dp.toPx(), join = StrokeJoin.Round)
-        )
-        // Small glass rim highlight
-        drawLine(
-            color = Color.White.copy(alpha = 0.55f),
-            start = Offset(glassCenterX - w * 0.085f, cupTopY + h * 0.09f),
-            end = Offset(glassCenterX - w * 0.068f, cupBottomY - h * 0.06f),
-            strokeWidth = 1.5.dp.toPx(),
-            cap = StrokeCap.Round
-        )
-
-        // Golden Crispy Samosa Snack (right side, gently rocking)
-        val samosaCx = w * 0.67f
-        val samosaCy = h * 0.61f - bobPhase * 2.dp.toPx()
-        rotate(degrees = bobPhase * 4.5f, pivot = Offset(samosaCx, samosaCy)) {
-            val samosa = Path().apply {
-                moveTo(samosaCx, samosaCy - h * 0.11f)
-                lineTo(samosaCx + w * 0.125f, samosaCy + h * 0.09f)
-                quadraticTo(samosaCx, samosaCy + h * 0.13f, samosaCx - w * 0.115f, samosaCy + h * 0.085f)
-                close()
-            }
-            drawPath(
-                path = samosa,
-                brush = Brush.linearGradient(
-                    colors = listOf(Color(0xFFFBBF24), Color(0xFFD97706), Color(0xFF92400E)),
-                    start = Offset(samosaCx - w * 0.1f, samosaCy - h * 0.1f),
-                    end = Offset(samosaCx + w * 0.12f, samosaCy + h * 0.12f)
-                )
-            )
-            // Samosa folded crust ridge
-            drawLine(
-                color = Color(0xFFFEF3C7).copy(alpha = 0.72f),
-                start = Offset(samosaCx - w * 0.08f, samosaCy + h * 0.06f),
-                end = Offset(samosaCx + w * 0.09f, samosaCy + h * 0.065f),
-                strokeWidth = 1.4.dp.toPx(),
-                cap = StrokeCap.Round
-            )
-            drawPath(
-                path = samosa,
-                color = Color(0xFFFDE68A).copy(alpha = 0.5f),
-                style = Stroke(width = 1.dp.toPx(), join = StrokeJoin.Round)
-            )
-        }
-
-        // Orbiting Share Coins & Curved Split Links (representing friends sharing bills)
-        val orbitRx = w * 0.41f
-        val orbitRy = h * 0.38f
-        val coinColors = listOf(Color(0xFF34D399), Color(0xFFFBBF24), Color(0xFF38BDF8))
-        val points = List(3) { idx ->
-            val rad = ((orbitAngle + idx * 120f) * PI / 180.0)
-            Offset(
-                x = cx + (cos(rad) * orbitRx).toFloat(),
-                y = cy + (sin(rad) * orbitRy).toFloat()
-            )
-        }
-        // Subtle dashed-like orbiting share arc
-        drawOval(
-            color = Color(0xFFFDE68A).copy(alpha = 0.2f),
-            topLeft = Offset(cx - orbitRx, cy - orbitRy),
-            size = Size(orbitRx * 2f, orbitRy * 2f),
-            style = Stroke(width = 1.dp.toPx())
-        )
-        // Small share coin dots
-        points.forEachIndexed { i, pt ->
-            drawCircle(
-                color = coinColors[i].copy(alpha = 0.32f),
-                radius = 5.5.dp.toPx(),
-                center = pt
-            )
-            drawCircle(
-                color = coinColors[i],
-                radius = 3.2.dp.toPx(),
-                center = pt
-            )
-            drawCircle(
-                color = Color.White.copy(alpha = 0.7f),
-                radius = 1.1.dp.toPx(),
-                center = Offset(pt.x - 1.dp.toPx(), pt.y - 1.dp.toPx())
-            )
-        }
-    }
-}
-
-private data class RingDef(
-    val fraction: Float,
-    val strokeWidth: Float,
-    val rotation: Float,
-    val startColor: Color,
-    val endColor: Color,
-    val sweep: Float
-)

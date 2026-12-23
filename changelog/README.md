@@ -1,0 +1,76 @@
+# Pangu (பங்கு) — Full Version History Archive
+
+From the initial Pangu expense-splitting foundation to the latest release. Inside the app, **What's New** displays only the latest **4 releases** to keep the screen clean and easy to scan — this folder archives the full journey.
+
+---
+
+## v1.0.47 — Polish, Tea Kadai Upgrade, Anonymous Feedback & DP
+- Replaced concentric ring upgrade visual with an animated South Indian **Tea Master pouring meter-tea & friends chatting** scene with a hidden 5-tap Easter egg.
+- Fixed theme-apply override so picking a Theme Pack (e.g. Stormbreaker) turns off Match Phone Wallpaper and harmonizes all Material 3 surface/switch colors.
+- Simplified **Settings**, **Theme Packs**, and **Diagnostics** (KISS): removed duplicate theme settings from Settings, tucked Sound & FX into a collapsible drawer, and kept Diagnostics focused on core health.
+- Switched **Feedback** to truly **anonymous** in-app submission (no email/UID/name stored) with a warm thank-you confirmation and an optional separate email note for replies.
+- Made **Sign Out** instant by signing out immediately and clearing CredentialManager in the background.
+- Upgraded **Profile Picture (DP)**: defaults to the registered Google account photo / deterministic email monogram avatar, with reliable Photo Picker upload & reset.
+- Trimmed in-app **What's New** to the latest 4 versions and created this `changelog/` archive.
+
+## v1.0.46 — Cycle Close Reliability & Monthly Wrap Accuracy
+- Added Early Close Notice when closing a billing cycle before the calendar month ends.
+- Unblocked Revert Close Month when deleted late entries net out to zero per member.
+- Scoped Monthly Wrap strictly to the selected cycle with exact percentages and regular/late/reversal breakdown.
+- Added Reversed badges on closed-cycle expenses and automatic + manual Sync Stored Balances.
+
+## v1.0.45 — Revert Close Month & Worldwide Festivals
+- Two-person Revert Close Month with mandatory reason, auto-rollover pause & zero-sum verification.
+- Currency-aware worldwide festivals across all 12 currencies with Christmas bells, stars, Santa sleigh & reindeer.
+- Chai, Snacks & Share animated update showcase (pure vector/Canvas, APK well under 20 MB).
+
+## v1.0.44 — Web PWA Startup Fix
+- Fixed Web PWA startup SyntaxError that prevented `ourpangu.web.app` from opening.
+- Network-first Service Worker & no-cache JS/CSS headers to prevent stale module mismatches.
+- Non-blocking auth boot and preserved Follow Phone theme mode on reload.
+
+## v1.0.43 — Owner Admin Overhaul & Seasonal Theme Engine
+- Overhauled Owner Admin console with clean KPI grid, approval workflow, From/To Premium dates & Theme Engine.
+- Automatic Premium expiry notifications (7 days, 1 day & expired) plus in-app renewal warning banner.
+- Dynamic Seasonal & Heroic Theme Engine with symbol-only Doomsday, Christmas, New Year, Pongal & Diwali artwork.
+- Fixed Theme Pack screen shift on selection and added live Preview-Before-Confirm dialog.
+
+## v1.0.42 — Startup Crash Fix
+- Fixed immediate startup crash from v1.0.41 caused by adaptive launcher icon rendering in splash & upgrade screens.
+- Added R8 keep rules for background update checks and home screen balance widget.
+
+## v1.0.41 — System Upgrade UI, Currencies & Widget
+- Full-screen System Upgrade UI with size/date chips, 3-step tracker & auto update notifications.
+- Per-group currency setup across 12 currencies (INR, USD, EUR, GBP, AED, SGD, MYR, SAR, QAR, JPY, AUD, CAD).
+- Animated Monthly Wrap summary card per group cycle with category bars & one-tap share.
+- Lightweight native Home Screen balance widget with quick-add shortcut.
+- Adaptive phone theme sync (Follow Phone auto Light/Dark + Android 12+ Material You + Use Default).
+- Animated cold-launch splash & 6 new Theme Packs (20 total).
+
+## v1.0.40 — Size Slim-Down & Per-Group Styling
+- Major APK slim-down with compressed banners and release shrinking (all features intact).
+- Dark theme font & card contrast improvements across Liquid Glass, Heroic & Classic palettes.
+- ON/OFF chime & voice cues when toggling Sound Effects, Voice Acknowledgements or Celebration FX.
+- Profile & Group pictures via zero-permission Photo Picker.
+- Per-Group theme & layout overrides + Owner Admin Console (testing mode).
+
+## v1.0.39 — Profile Studio Hub & Multi-Language Voices
+- Clean Profile menu hub separating Personal Info, Theme Packs, Settings, Update, What's New & Feedback.
+- 14 one-tap Theme Packs incl. Neon Arcade, Temple Silk, Madras Coffee, Monsoon Aurora, Solar Sunset & Emerald Zen.
+- Offline Retro 8-Bit & Temple Bell synth chimes + diamond & pixel celebration FX.
+- 4 Voice Styles across English, Tanglish, Tamil, Hinglish & Hindi.
+- Persistent auto-update banner & Delete Account confirmation flow.
+
+## v1.0.38 — Heroic Packs & Voice Acknowledgements
+- 6 Heroic palettes, 3 tactical layouts & custom 16:9 pack banners.
+- Sound effects, offline voice acknowledgements & celebration overlays.
+- Free vs Pro (₹99 / 3 months) roadmap card.
+
+## v1.0.37 — Group Sync, Solo Delete & UPI QR Scan
+- Fixed group listing permissions for created and joined groups.
+- Solo-creator Delete Group option on Android and Web PWA.
+- Scan UPI QR directly inside Add Expense (camera, gallery & paste).
+
+## v1.0.0 – v1.0.36 — Foundation Era (Summary)
+- Started Pangu (பங்கு) as a shared expense tracker in exact integer paise for groups & flatmates.
+- Built Google Sign-In via Credential Manager, real-time Firestore ledger sync, equal/exact/percentage splits, UPI settlements with variance tracking, monthly billing cycle rollover, audit trails, WhatsApp reminders, CSV bulk import, and the companion Web PWA (`ourpangu.web.app`).

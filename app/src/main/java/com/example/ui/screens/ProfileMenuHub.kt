@@ -53,11 +53,11 @@ enum class ProfileSection(val title: String, val subtitle: String) {
     MENU("Profile & Studio", "Manage your account, packs, settings & updates"),
     PERSONAL_INFO("Personal Info", "Name, email, mobile, UPI ID & plan"),
     OWNER_ADMIN("Owner Admin", "Approve, grant or revoke Premium access requests"),
-    THEME_PACKS("Theme Packs", "14 packs, voices, sound FX, 24 themes & 12 layouts"),
-    SETTINGS("Settings", "Reminders, quiet hours, share links, CSV & credits"),
+    THEME_PACKS("Theme Packs", "Default mode, packs, palettes & layouts"),
+    SETTINGS("Settings", "Reminders, share links, CSV import & credits"),
     UPDATE("Update", "Current version & automatic update check"),
-    WHATS_NEW("What's New", "Recent features, packs & improvements"),
-    FEEDBACK("Feedback", "Send bugs or ideas directly to the creator")
+    WHATS_NEW("What's New", "Latest 4 releases (full archive in changelog/)"),
+    FEEDBACK("Feedback", "Send anonymous feedback or bug reports")
 }
 
 @Composable
@@ -78,6 +78,7 @@ fun ProfileMenuHeader(
             UserAvatar(
                 photoDataUrl = photoDataUrl,
                 displayName = displayName,
+                email = email,
                 size = 56.dp,
                 showCameraBadge = onAvatarClick != null,
                 onClick = onAvatarClick,

@@ -232,7 +232,8 @@ class PanguRepository(
     }
 
     suspend fun updateUserPhoto(photoDataUrl: String): Result<Unit> {
-        val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Not signed in"))
+        val user = auth.currentUser ?: return Result.failure(IllegalStateException("Not signed in"))
+        val uid = user.uid
         val clean = photoDataUrl.trim()
         if (clean.isNotEmpty()) {
             val validPrefix = clean.startsWith("data:image/jpeg;base64,") ||
@@ -245,18 +246,81 @@ class PanguRepository(
         val docRef = db.collection("users").document(uid)
         return try {
             trackWrite("updateUserPhoto", docRef.path) {
-                docRef.update(
-                    mapOf(
-                        "photoDataUrl" to clean,
-                        "updatedAt" to FieldValue.serverTimestamp()
-                    )
-                ).await()
+                val snap = docRef.get().await()
+                if (!snap.exists()) {
+                    val email = resolveAuthEmail(user).ifBlank { "member@pangu.app" }.take(160)
+                    val displayName = user.displayName?.ifBlank { "Pangu Member" }?.take(80) ?: "Pangu Member"
+                    docRef.set(
+                        mapOf(
+                            "userId" to uid,
+                            "displayName" to displayName,
+                            "email" to email,
+                            "phone" to "",
+                            "upiId" to "",
+                            "photoDataUrl" to clean,
+                            "notificationsEnabled" to true,
+                            "quietStartHour" to 22,
+                            "quietEndHour" to 8,
+                            "selectedTheme" to "LIQUID_GLASS",
+                            "selectedLayout" to "PILL_MODERN",
+                            "createdAt" to FieldValue.serverTimestamp(),
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    ).await()
+                } else {
+                    docRef.update(
+                        mapOf(
+                            "photoDataUrl" to clean,
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    ).await()
+                }
             }
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.UPDATE, docRef.path)
+            Result.failure(e)
+        }
+    }
+
+    /**
+     * Submits genuinely anonymous feedback: stores NO userId, email, or displayName.
+     */
+    suspend fun submitAnonymousFeedback(
+        category: String,
+        message: String,
+        rating: Int? = null,
+        appVersion: String
+    ): Result<Unit> {
+        requireUserId()
+        val allowed = setOf("Bug", "Feature Idea", "Good", "Other")
+        val cleanCategory = if (category in allowed) category else "Other"
+        val cleanMessage = message.trim().take(1000)
+        if (cleanMessage.isEmpty()) {
+            return Result.failure(IllegalArgumentException("Please enter your feedback first."))
+        }
+        val docRef = db.collection("anonymous_feedback").document(UUID.randomUUID().toString())
+        val payload = mutableMapOf<String, Any>(
+            "category" to cleanCategory,
+            "message" to cleanMessage,
+            "platform" to "ANDROID",
+            "appVersion" to appVersion.ifBlank { "1.0.47" }.take(40),
+            "createdAt" to FieldValue.serverTimestamp()
+        )
+        if (rating != null && rating in 1..5) {
+            payload["rating"] = rating
+        }
+        return try {
+            trackWrite("submitAnonymousFeedback", docRef.path) {
+                docRef.set(payload).await()
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, docRef.path)
             Result.failure(e)
         }
     }

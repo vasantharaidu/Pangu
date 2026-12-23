@@ -95,6 +95,7 @@ fun ThemePacksCard(
 ) {
     var selectedCategory by remember { mutableStateOf<PanguPackCategory?>(null) }
     var pendingPreviewPack by remember { mutableStateOf<PanguThemePack?>(null) }
+    var showSoundControls by remember { mutableStateOf(false) }
     val visiblePacks = remember(selectedCategory) {
         if (selectedCategory == null) PanguThemePack.entries
         else PanguThemePack.entries.filter { it.category == selectedCategory }
@@ -111,129 +112,137 @@ fun ThemePacksCard(
                 Spacer(Modifier.width(8.dp))
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = "Theme Packs (${PanguThemePack.entries.size} One-Tap)",
+                        text = "Theme Packs (${PanguThemePack.entries.size})",
                         style = MaterialTheme.typography.titleMedium
                     )
                     Text(
-                        text = "Artwork, fonts, layout, celebration FX & voice cues",
+                        text = "Pick a style, preview it, and tap Apply",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
+                TextButton(
+                    onClick = { showSoundControls = !showSoundControls },
+                    modifier = Modifier.testTag("toggle_sound_fx_panel")
+                ) {
+                    Text(if (showSoundControls) "Hide FX" else "Sound & FX")
+                }
             }
 
-            // Sensory feedback controls: SFX, Voice ("Thank you"), Visual FX & language
-            Surface(
-                shape = RoundedCornerShape(14.dp),
-                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Column(
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp)
+            androidx.compose.animation.AnimatedVisibility(visible = showSoundControls) {
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                    modifier = Modifier.fillMaxWidth()
                 ) {
-                    SensoryToggleRow(
-                        icon = {
-                            Icon(
-                                imageVector = if (packSoundsEnabled) {
-                                    Icons.AutoMirrored.Rounded.VolumeUp
-                                } else {
-                                    Icons.AutoMirrored.Rounded.VolumeOff
-                                },
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(20.dp)
-                            )
-                        },
-                        title = "Sound Effects",
-                        subtitle = "Chime on expense add & settlement confirm",
-                        checked = packSoundsEnabled,
-                        onCheckedChange = onTogglePackSounds,
-                        testTag = "toggle_pack_sounds"
-                    )
-                    SensoryToggleRow(
-                        icon = {
-                            Icon(
-                                imageVector = Icons.Rounded.RecordVoiceOver,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(20.dp)
-                            )
-                        },
-                        title = "Voice Acknowledgements",
-                        subtitle = "Offline speech e.g. \"Expense added — thank you!\"",
-                        checked = packVoiceEnabled,
-                        onCheckedChange = onTogglePackVoice,
-                        testTag = "toggle_pack_voice"
-                    )
-                    if (packVoiceEnabled) {
-                        val activePack = remember(currentTheme, currentLayout) {
-                            PanguThemePack.findMatching(currentTheme, currentLayout)
-                        }
-                        val activeLang = PanguVoiceLanguage.fromCode(packVoiceLanguage)
-                        val activeStyle = PanguVoiceStyle.fromCode(packVoiceStyle)
-                        Column(
-                            modifier = Modifier.padding(start = 30.dp, bottom = 6.dp),
-                            verticalArrangement = Arrangement.spacedBy(4.dp)
-                        ) {
-                            Text(
-                                text = "Language",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                            FlowRow(
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    Column(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        SensoryToggleRow(
+                            icon = {
+                                Icon(
+                                    imageVector = if (packSoundsEnabled) {
+                                        Icons.AutoMirrored.Rounded.VolumeUp
+                                    } else {
+                                        Icons.AutoMirrored.Rounded.VolumeOff
+                                    },
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            },
+                            title = "Sound Effects",
+                            subtitle = "Chime on add & settle",
+                            checked = packSoundsEnabled,
+                            onCheckedChange = onTogglePackSounds,
+                            testTag = "toggle_pack_sounds"
+                        )
+                        SensoryToggleRow(
+                            icon = {
+                                Icon(
+                                    imageVector = Icons.Rounded.RecordVoiceOver,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            },
+                            title = "Voice Acknowledgements",
+                            subtitle = "Spoken confirmation cue",
+                            checked = packVoiceEnabled,
+                            onCheckedChange = onTogglePackVoice,
+                            testTag = "toggle_pack_voice"
+                        )
+                        if (packVoiceEnabled) {
+                            val activePack = remember(currentTheme, currentLayout) {
+                                PanguThemePack.findMatching(currentTheme, currentLayout)
+                            }
+                            val activeLang = PanguVoiceLanguage.fromCode(packVoiceLanguage)
+                            val activeStyle = PanguVoiceStyle.fromCode(packVoiceStyle)
+                            Column(
+                                modifier = Modifier.padding(start = 30.dp, bottom = 6.dp),
                                 verticalArrangement = Arrangement.spacedBy(4.dp)
                             ) {
-                                PanguVoiceLanguage.entries.forEach { lang ->
-                                    FilterChip(
-                                        selected = packVoiceLanguage == lang.code,
-                                        onClick = { onSelectVoiceLanguage(lang.code) },
-                                        label = { Text(lang.label, fontSize = 12.sp) },
-                                        modifier = Modifier.testTag("voice_lang_${lang.code}")
-                                    )
+                                Text(
+                                    text = "Language",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                FlowRow(
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    PanguVoiceLanguage.entries.forEach { lang ->
+                                        FilterChip(
+                                            selected = packVoiceLanguage == lang.code,
+                                            onClick = { onSelectVoiceLanguage(lang.code) },
+                                            label = { Text(lang.label, fontSize = 12.sp) },
+                                            modifier = Modifier.testTag("voice_lang_${lang.code}")
+                                        )
+                                    }
                                 }
-                            }
-                            Text(
-                                text = "Voice Style",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                            FlowRow(
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                verticalArrangement = Arrangement.spacedBy(4.dp)
-                            ) {
-                                PanguVoiceStyle.entries.forEach { style ->
-                                    FilterChip(
-                                        selected = packVoiceStyle == style.code,
-                                        onClick = { onSelectVoiceStyle(style.code) },
-                                        label = { Text(style.label, fontSize = 12.sp) },
-                                        modifier = Modifier.testTag("voice_style_${style.code}")
-                                    )
+                                Text(
+                                    text = "Voice Style",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                FlowRow(
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    PanguVoiceStyle.entries.forEach { style ->
+                                        FilterChip(
+                                            selected = packVoiceStyle == style.code,
+                                            onClick = { onSelectVoiceStyle(style.code) },
+                                            label = { Text(style.label, fontSize = 12.sp) },
+                                            modifier = Modifier.testTag("voice_style_${style.code}")
+                                        )
+                                    }
                                 }
+                                Text(
+                                    text = "Sample: \"${PanguVoiceEngine.phraseFor(activePack, PanguSoundEvent.EXPENSE_ADDED, activeLang, activeStyle)}\"",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
                             }
-                            Text(
-                                text = "Sample: \"${PanguVoiceEngine.phraseFor(activePack, PanguSoundEvent.EXPENSE_ADDED, activeLang, activeStyle)}\"",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.primary
-                            )
                         }
+                        SensoryToggleRow(
+                            icon = {
+                                Icon(
+                                    imageVector = Icons.Rounded.AutoAwesome,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            },
+                            title = "Celebration Effects",
+                            subtitle = "Subtle burst on expense & settle",
+                            checked = packEffectsEnabled,
+                            onCheckedChange = onTogglePackEffects,
+                            testTag = "toggle_pack_effects"
+                        )
                     }
-                    SensoryToggleRow(
-                        icon = {
-                            Icon(
-                                imageVector = Icons.Rounded.AutoAwesome,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(20.dp)
-                            )
-                        },
-                        title = "Special Celebration FX",
-                        subtitle = "Arc sparks, comic pop burst & energy waves",
-                        checked = packEffectsEnabled,
-                        onCheckedChange = onTogglePackEffects,
-                        testTag = "toggle_pack_effects"
-                    )
                 }
             }
 
@@ -492,6 +501,7 @@ private fun SensoryToggleRow(
         Switch(
             checked = checked,
             onCheckedChange = onCheckedChange,
+            colors = com.example.ui.theme.panguSwitchColors(),
             modifier = Modifier.testTag(testTag)
         )
     }
