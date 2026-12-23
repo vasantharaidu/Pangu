@@ -8,7 +8,9 @@ import {
   splitByPercentages,
   computeSettlementVariance,
   formatCycleLabel,
-  buildCarryForwardSummaryBody
+  buildCarryForwardSummaryBody,
+  currentCycleId,
+  compareCycles
 } from "./accounting.js";
 import {
   h,
@@ -768,6 +770,7 @@ export function openMemberModal({ group, member = null }) {
 
 export function openCloseMonthModal({ group, summary, memberNames }) {
   const preview = buildCarryForwardSummaryBody(summary, memberNames);
+  const isEarlyClose = compareCycles(summary.cycleId, currentCycleId()) >= 0;
   const btn = h("button", { type: "button", className: "btn btn-primary btn-full" }, `Close ${formatCycleLabel(summary.cycleId)} & Start ${formatCycleLabel(summary.nextCycleId)}`);
   let close = () => {};
   btn.addEventListener("click", withBusy(btn, async () => {
@@ -779,6 +782,9 @@ export function openCloseMonthModal({ group, summary, memberNames }) {
     title: "Close Month & Carry Forward",
     subtitle: `${formatCycleLabel(summary.cycleId)} → ${formatCycleLabel(summary.nextCycleId)}`,
     content: h("div", { className: "col-lg" },
+      isEarlyClose ? h("div", { className: "inline-banner banner-amber" },
+        `Early Close Notice: ${formatCycleLabel(summary.cycleId)} has not ended on the calendar yet. New expenses dated this month will carry into ${formatCycleLabel(summary.nextCycleId)} as Late Entries. If closed accidentally, use Revert Close Month (2-member confirmation) before adding new entries.`
+      ) : null,
       h("div", { className: "diff-box", style: { whiteSpace: "pre-wrap", fontSize: "13px" } }, preview),
       h("p", { className: "small muted", style: { margin: "0" } }, "Non-zero balances carry forward automatically as opening balances for the next month. Historical entries stay locked."),
       btn

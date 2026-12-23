@@ -4,7 +4,8 @@ import {
   formatCycleLabel,
   computeCycleSummary,
   simplifyDebts,
-  compareCycles
+  compareCycles,
+  hasActiveCycleEntries
 } from "./accounting.js";
 import {
   h,
@@ -30,6 +31,7 @@ import {
   parsedBalances,
   deleteExpense,
   reconcileOrphanedLateExpenseReversal,
+  reconcileGroupBalances,
   cancelPendingSettlement,
   restoreGroupMember,
   removeGroupMember,
@@ -61,6 +63,8 @@ const TABS = [
   { id: "chat", label: "Chat" },
   { id: "chart", label: "Chart" }
 ];
+
+const autoBalanceSyncKeys = new Set();
 
 export function renderGroupDetailScreen({ state, actions }) {
   const { group, expenses, settlements, adjustments, messages, auditLogs = [], user, detailTab, viewingCycleId } = state;
@@ -131,6 +135,14 @@ export function renderGroupDetailScreen({ state, actions }) {
     .filter((a) => a.type === "LATE_EXPENSE" && a.sourceExpenseId && deletedExpensesById[a.sourceExpenseId] && !reversedSourceIds.has(a.sourceExpenseId))
     .map((a) => ({ expense: deletedExpensesById[a.sourceExpenseId], adj: a }));
 
+  if (hasBalanceMismatch && orphanedLateAdjustments.length === 0) {
+    const syncKey = `${group.id}:${group.activeCycleId}:${JSON.stringify(nonZeroEntries(balances))}:${JSON.stringify(nonZeroEntries(summary.closingBalancesPaise))}`;
+    if (!autoBalanceSyncKeys.has(syncKey)) {
+      autoBalanceSyncKeys.add(syncKey);
+      Promise.resolve().then(() => reconcileGroupBalances(group.id).catch(() => {}));
+    }
+  }
+
   let simplifiedDebts = [];
   try { simplifiedDebts = simplifyDebts(summary.closingBalancesPaise); } catch { simplifiedDebts = []; }
 
@@ -182,7 +194,7 @@ export function renderGroupDetailScreen({ state, actions }) {
         className: "icon-btn",
         "aria-label": "Monthly Wrap summary",
         title: "Monthly Wrap",
-        onClick: () => openMonthlyWrapModal({ group, cycleId, cycleExpenses, summary, names, currentMemberId })
+        onClick: () => openMonthlyWrapModal({ group, cycleId, cycleExpenses, cycleAdjustments, summary, names, currentMemberId })
       }, "✨"),
       actions.onOpenGroupStyle ? h("button", {
         type: "button",
@@ -239,7 +251,7 @@ export function renderGroupDetailScreen({ state, actions }) {
   if (detailTab === "overview") {
     body = renderOverviewTab({ group, user, expenses, settlements, adjustments, summary, simplifiedDebts, members, names, isActiveCycle, currentMemberId, reportDetail, recipientEmails, hasBalanceMismatch, orphanedLateAdjustments });
   } else if (detailTab === "activity") {
-    body = renderActivityTab({ group, cycleExpenses, cycleSettlements, cycleAdjustments, names, currentMemberId, isActiveCycle });
+    body = renderActivityTab({ group, cycleExpenses, cycleSettlements, cycleAdjustments, allAdjustments: adjustments, names, currentMemberId, isActiveCycle });
   } else if (detailTab === "members") {
     body = renderMembersTab({ group, activeMembers, inactiveMembers, summary, cycleId, user });
   } else if (detailTab === "chat") {
@@ -317,10 +329,7 @@ function renderOverviewTab({ group, user, expenses = [], settlements = [], adjus
   const pendingRevert = group.pendingRolloverRevert || null;
   const closedCycles = group.closedCycles || [];
   const latestClosedCycle = closedCycles.length > 0 ? closedCycles[closedCycles.length - 1] : null;
-  const activeCycleHasEntries =
-    expenses.some((e) => !e.deleted && e.cycleId === group.activeCycleId) ||
-    settlements.some((s) => s.status !== "CANCELLED" && s.cycleId === group.activeCycleId) ||
-    adjustments.some((a) => a.cycleId === group.activeCycleId);
+  const activeCycleHasEntries = hasActiveCycleEntries(group.activeCycleId, expenses, settlements, adjustments);
   const linkedActiveCount = members.filter((m) => m.active && m.uid).length;
   const isRevertRequester = pendingRevert && pendingRevert.requestedByUid === user?.uid;
 
@@ -436,8 +445,24 @@ function renderOverviewTab({ group, user, expenses = [], settlements = [], adjus
         }, "Reverse Adjustment & Fix Balances")
       )
     ) : []),
-    hasBalanceMismatch ? h("div", { className: "inline-banner banner-amber" },
-      "Balance check: stored group summary differs from this cycle's double-entry ledger (Member tab). Compare both tabs before settling.") : null,
+    hasBalanceMismatch ? h("div", { className: "card col", style: { borderColor: "var(--warning, #d97706)", background: "rgba(217, 119, 6, 0.08)", gap: "8px" } },
+      h("span", { className: "small", style: { color: "var(--warning, #b45309)" } },
+        "Balance check: stored group summary differs from this cycle's double-entry ledger. Figures shown here use the verified split calculation."),
+      h("button", {
+        type: "button",
+        className: "btn btn-primary btn-sm",
+        onClick: async (ev) => {
+          ev.currentTarget.disabled = true;
+          try {
+            const changed = await reconcileGroupBalances(group.id);
+            showToast(changed ? "Stored group balances synced to double-entry ledger!" : "Balances are already in sync.", "success");
+          } catch (err) {
+            ev.currentTarget.disabled = false;
+            showToast(err?.message || "Unable to sync balances.", "error");
+          }
+        }
+      }, "Sync Stored Balances")
+    ) : null,
     h("div", { className: "grid-2" },
       h("button", {
         type: "button",
@@ -512,7 +537,14 @@ function renderOverviewTab({ group, user, expenses = [], settlements = [], adjus
   );
 }
 
-function renderActivityTab({ group, cycleExpenses, cycleSettlements, cycleAdjustments = [], names, currentMemberId, isActiveCycle }) {
+function renderActivityTab({ group, cycleExpenses, cycleSettlements, cycleAdjustments = [], allAdjustments = [], names, currentMemberId, isActiveCycle }) {
+  const closedSet = new Set(group.closedCycles || []);
+  const reversedCycleByExpenseId = {};
+  for (const adj of allAdjustments) {
+    if (adj.type === "EXPENSE_REVERSAL" && adj.sourceExpenseId) {
+      reversedCycleByExpenseId[adj.sourceExpenseId] = adj.cycleId;
+    }
+  }
   return h("div", { className: "col-lg" },
     h("button", {
       type: "button",
@@ -566,35 +598,40 @@ function renderActivityTab({ group, cycleExpenses, cycleSettlements, cycleAdjust
       h("h2", null, `Expenses (${cycleExpenses.length})`),
       cycleExpenses.length === 0
         ? h("div", { className: "card empty-state body-sm" }, "No expenses in this cycle yet. Tap + Add Expense to start.")
-        : cycleExpenses.map((e) => h("div", { className: "card col" },
-          h("div", { className: "row-between" },
-            h("div", { className: "col", style: { gap: "2px", minWidth: "0" } },
-              h("strong", null, e.title),
-              h("span", { className: "small muted" }, `${e.category} · Paid by ${names[e.paidByMemberId] || e.paidByMemberId} · ${e.splitType}`)
+        : cycleExpenses.map((e) => {
+          const reversedInCycle = reversedCycleByExpenseId[e.id];
+          const isReversedClosed = Boolean(reversedInCycle && closedSet.has(e.cycleId));
+          return h("div", { className: "card col" },
+            h("div", { className: "row-between" },
+              h("div", { className: "col", style: { gap: "2px", minWidth: "0" } },
+                h("strong", null, e.title),
+                h("span", { className: "small muted" }, `${e.category} · Paid by ${names[e.paidByMemberId] || e.paidByMemberId} · ${e.splitType}`)
+              ),
+              h("span", { className: "amount" }, formatInr(e.amountPaise))
             ),
-            h("span", { className: "amount" }, formatInr(e.amountPaise))
-          ),
-          e.isLateEntry ? h("span", { className: "badge badge-amber", style: { width: "fit-content" } }, `Late entry from ${formatCycleLabel(e.originalCycleId)}`) : null,
-          e.notes ? h("div", { className: "small muted" }, e.notes) : null,
-          h("div", { className: "grid-2" },
-            h("button", {
-              type: "button",
-              className: "btn btn-tonal btn-sm",
-              onClick: () => openExpenseModal({ group, existing: e, currentMemberId })
-            }, "Edit"),
-            h("button", {
-              type: "button",
-              className: "btn btn-danger btn-sm",
-              onClick: () => openReasonModal({
-                title: "Delete Expense",
-                subtitle: `${e.title} (${formatInr(e.amountPaise)})`,
-                confirmText: "Delete",
-                danger: true,
-                onConfirm: async (reason) => { await deleteExpense(group.id, e.id, reason); showToast("Expense removed & audited.", "success"); }
-              })
-            }, "Delete")
-          )
-        ))
+            e.isLateEntry ? h("span", { className: "badge badge-amber", style: { width: "fit-content" } }, `Late entry from ${formatCycleLabel(e.originalCycleId)}`) : null,
+            isReversedClosed ? h("span", { className: "badge badge-deficit", style: { width: "fit-content" } }, `Reversed in ${formatCycleLabel(reversedInCycle)}`) : null,
+            e.notes ? h("div", { className: "small muted" }, e.notes) : null,
+            !isReversedClosed ? h("div", { className: "grid-2" },
+              h("button", {
+                type: "button",
+                className: "btn btn-tonal btn-sm",
+                onClick: () => openExpenseModal({ group, existing: e, currentMemberId })
+              }, "Edit"),
+              h("button", {
+                type: "button",
+                className: "btn btn-danger btn-sm",
+                onClick: () => openReasonModal({
+                  title: "Delete Expense",
+                  subtitle: `${e.title} (${formatInr(e.amountPaise)})`,
+                  confirmText: "Delete",
+                  danger: true,
+                  onConfirm: async (reason) => { await deleteExpense(group.id, e.id, reason); showToast("Expense removed & audited.", "success"); }
+                })
+              }, "Delete")
+            ) : null
+          );
+        })
     ),
     cycleAdjustments.length > 0 ? h("div", { className: "col" },
       h("h2", null, `Ledger Adjustments (${cycleAdjustments.length})`),
@@ -783,8 +820,8 @@ function renderChartTab({ cycleExpenses, members, summary, reportDetail, recipie
   );
 }
 
-function openMonthlyWrapModal({ group, cycleId, cycleExpenses, summary, names, currentMemberId }) {
-  const activeExpenses = cycleExpenses.filter((e) => !e.deleted);
+function openMonthlyWrapModal({ group, cycleId, cycleExpenses, cycleAdjustments = [], summary, names, currentMemberId }) {
+  const activeExpenses = cycleExpenses.filter((e) => !e.deleted && (!e.cycleId || e.cycleId === cycleId));
   const currency = group.currency || "INR";
   const categoryTotals = {};
   const payerTotals = {};
@@ -797,7 +834,8 @@ function openMonthlyWrapModal({ group, cycleId, cycleExpenses, summary, names, c
     if (!biggest || amt > Math.round(Number(biggest.amountPaise) || 0)) biggest = exp;
   }
   const sortedCategories = Object.entries(categoryTotals).sort((a, b) => b[1] - a[1]);
-  const maxCat = Math.max(1, sortedCategories[0]?.[1] || 1);
+  const totalSpend = Math.max(1, summary.totalSpendPaise || sortedCategories.reduce((acc, [, v]) => acc + v, 0));
+  const reversalCount = cycleAdjustments.filter((a) => a.type === "EXPENSE_REVERSAL" || a.type === "SETTLEMENT_CORRECTION").length;
   const topCat = sortedCategories[0] || null;
   const topPayerEntry = Object.entries(payerTotals).sort((a, b) => b[1] - a[1])[0] || null;
   const topPayerName = topPayerEntry ? (names[topPayerEntry[0]] || "Member") : "—";
@@ -807,17 +845,23 @@ function openMonthlyWrapModal({ group, cycleId, cycleExpenses, summary, names, c
   const shareText = [
     `Pangu Monthly Wrap — ${group.name} (${cycleLabel})`,
     `Total Spend: ${formatMoney(summary.totalSpendPaise, currency)} across ${activeExpenses.length} expenses`,
-    topCat ? `Top Category: ${topCat[0]} (${formatMoney(topCat[1], currency)})` : null,
+    summary.lateSpendPaise > 0 ? `(${formatMoney(summary.regularSpendPaise, currency)} current + ${formatMoney(summary.lateSpendPaise, currency)} late entries)` : null,
+    reversalCount > 0 ? `Includes ${reversalCount} prior-month reversal/correction adjustment(s)` : null,
+    topCat ? `Top Category: ${topCat[0]} (${formatMoney(topCat[1], currency)} • ${Math.round((topCat[1] / totalSpend) * 100)}%)` : null,
     topPayerEntry ? `Top Payer: ${topPayerName} (${formatMoney(topPayerEntry[1], currency)})` : null,
     biggest ? `Biggest Expense: ${biggest.title} (${formatMoney(biggest.amountPaise, currency)})` : null,
-    `Your Net Balance: ${formatMoney(myClosing, currency, true)}`
+    `Cycle Net Closing: ${myClosing === 0 ? "All settled up" : formatMoney(myClosing, currency, true)}`
   ].filter(Boolean).join("\n");
 
   const body = h("div", { className: "col-lg" },
     h("div", { className: "card card-primary col" },
       h("span", { className: "small", style: { opacity: "0.9", fontWeight: "700" } }, `MONTHLY WRAP · ${cycleLabel.toUpperCase()}`),
       h("div", { className: "amount-lg" }, formatMoney(summary.totalSpendPaise, currency)),
-      h("span", { className: "small", style: { opacity: "0.9" } }, `${activeExpenses.length} expenses • ${currency}`)
+      h("span", { className: "small", style: { opacity: "0.9" } }, `${activeExpenses.length} expenses • ${currency}`),
+      summary.lateSpendPaise > 0 ? h("span", { className: "small", style: { opacity: "0.92" } },
+        `${formatMoney(summary.regularSpendPaise, currency)} current + ${formatMoney(summary.lateSpendPaise, currency)} late entries`) : null,
+      reversalCount > 0 ? h("span", { className: "small", style: { opacity: "0.88" } },
+        `Includes ${reversalCount} prior-month reversal/adjustment(s)`) : null
     ),
     h("div", { className: "grid-2" },
       h("div", { className: "kpi-box" },
@@ -839,22 +883,28 @@ function openMonthlyWrapModal({ group, cycleId, cycleExpenses, summary, names, c
       h("span", { className: "amount text-primary" }, formatMoney(biggest.amountPaise, currency))
     ) : null,
     h("div", { className: "card row-between" },
-      h("span", { className: "body-sm" }, "Your Net Status"),
+      h("div", { className: "col", style: { gap: "2px" } },
+        h("span", { className: "body-sm" }, "Cycle Net Closing"),
+        h("span", { className: "small muted" }, "Includes carry-forward & adjustments")
+      ),
       h("strong", { className: `amount ${myClosing > 0 ? "text-credit" : myClosing < 0 ? "text-deficit" : ""}` },
         myClosing === 0 ? "All settled up" : formatMoney(myClosing, currency, true)
       )
     ),
     sortedCategories.length > 0 ? h("div", { className: "card col", style: { gap: "8px" } },
       h("strong", { className: "body-sm" }, "Category Breakdown"),
-      sortedCategories.slice(0, 5).map(([cat, amt]) => h("div", { className: "col", style: { gap: "4px" } },
-        h("div", { className: "row-between small" },
-          h("span", null, cat),
-          h("strong", { className: "amount" }, formatMoney(amt, currency))
-        ),
-        h("div", { style: { height: "8px", borderRadius: "999px", background: "var(--surface-var)", overflow: "hidden" } },
-          h("div", { style: { width: `${Math.max(4, Math.round((amt / maxCat) * 100))}%`, height: "100%", borderRadius: "999px", background: "var(--primary)" } })
-        )
-      ))
+      sortedCategories.slice(0, 5).map(([cat, amt]) => {
+        const pct = Math.round((amt / totalSpend) * 100);
+        return h("div", { className: "col", style: { gap: "4px" } },
+          h("div", { className: "row-between small" },
+            h("span", null, cat),
+            h("strong", { className: "amount" }, `${formatMoney(amt, currency)} (${pct}%)`)
+          ),
+          h("div", { style: { height: "8px", borderRadius: "999px", background: "var(--surface-var)", overflow: "hidden" } },
+            h("div", { style: { width: `${Math.max(3, pct)}%`, height: "100%", borderRadius: "999px", background: "var(--primary)" } })
+          )
+        );
+      })
     ) : null,
     h("button", {
       type: "button",

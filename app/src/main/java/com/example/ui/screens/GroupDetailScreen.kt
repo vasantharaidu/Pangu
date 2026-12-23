@@ -152,7 +152,8 @@ fun GroupDetailScreen(
     seasonalConfig: com.example.ui.theme.SeasonalAdminConfig = com.example.ui.theme.SeasonalAdminConfig(),
     onRequestRevertCloseMonth: (targetCycleId: String, reason: String) -> Unit = { _, _ -> },
     onApproveRevertCloseMonth: () -> Unit = {},
-    onCancelOrRejectRevertCloseMonth: (isReject: Boolean) -> Unit = {}
+    onCancelOrRejectRevertCloseMonth: (isReject: Boolean) -> Unit = {},
+    onReconcileBalances: (silent: Boolean) -> Unit = {}
 ) {
     BackHandler(onBack = onBack)
     val context = LocalContext.current
@@ -199,9 +200,11 @@ fun GroupDetailScreen(
             groupName = detail.group.name,
             currencyCode = groupCurrency,
             cycleId = detail.viewingCycleId,
-            expenses = detail.expenses,
+            expenses = detail.cycleExpenses,
             members = detail.group.parsedMembers(),
             currentUserNetPaise = myNetForWrap,
+            cycleSummary = detail.cycleSummary,
+            cycleAdjustments = detail.cycleAdjustments,
             onDismiss = { showMonthlyWrapDialog = false }
         )
     }
@@ -210,6 +213,13 @@ fun GroupDetailScreen(
     LaunchedEffect(detail.group.id, detail.group.activeCycleId, detail.autoRolloverPending) {
         if (detail.autoRolloverPending) {
             onTriggerAutoRollover(detail)
+        }
+    }
+
+    // Self-heal stored summary balances if historical mutations left memberBalancesPaise out of sync
+    LaunchedEffect(detail.group.id, detail.group.activeCycleId, detail.hasBalanceMismatch, detail.orphanedLateAdjustments.size) {
+        if (detail.hasBalanceMismatch && detail.orphanedLateAdjustments.isEmpty()) {
+            onReconcileBalances(true)
         }
     }
 
@@ -481,7 +491,8 @@ fun GroupDetailScreen(
                     onEditExpense = { editingExpense = it },
                     onDeleteExpense = { deletingExpense = it },
                     onSendSettlementReminder = onSendSettlementReminder,
-                    onReconcileOrphanedLateExpense = onReconcileOrphanedLateExpense
+                    onReconcileOrphanedLateExpense = onReconcileOrphanedLateExpense,
+                    onReconcileBalances = { onReconcileBalances(false) }
                 )
                 1 -> GroupActivityTab(detail = detail)
                 2 -> GroupMembersTab(
@@ -715,6 +726,8 @@ fun GroupDetailScreen(
         val memberNames = detail.group.memberNamesMap()
         val previewText = MonthlyRolloverManager.buildCarryForwardSummaryBody(detail.cycleSummary, memberNames)
         val pendingCount = detail.cycleSettlements.count { it.parsedStatus() == SettlementStatus.PENDING_CONFIRMATION }
+        val calendarCycleId = remember { MonthlyRolloverManager.currentCycleId() }
+        val isEarlyClose = MonthlyRolloverManager.compareCycles(detail.group.activeCycleId, calendarCycleId) >= 0
         AlertDialog(
             onDismissRequest = { showCloseMonthDialog = false },
             title = { Text("Close Month & Carry Forward") },
@@ -724,6 +737,20 @@ fun GroupDetailScreen(
                         text = "Atomically closes ${MonthlyRolloverManager.formatCycleLabel(detail.group.activeCycleId)} and writes non-zero closing balances as opening balances in ${MonthlyRolloverManager.formatCycleLabel(detail.cycleSummary.nextCycleId)}.",
                         style = MaterialTheme.typography.bodyMedium
                     )
+                    if (isEarlyClose) {
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = panguWarningBg(),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(
+                                text = "Early Close Notice: ${MonthlyRolloverManager.formatCycleLabel(detail.group.activeCycleId)} has not ended on the calendar yet. Any new expenses dated this month will carry into ${MonthlyRolloverManager.formatCycleLabel(detail.cycleSummary.nextCycleId)} as Late Entries. If closed accidentally, use Revert Close Month (2-member confirmation) before adding new entries.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = panguWarningFg(),
+                                modifier = Modifier.padding(10.dp)
+                            )
+                        }
+                    }
                     if (pendingCount > 0) {
                         Surface(
                             shape = RoundedCornerShape(12.dp),
@@ -966,7 +993,8 @@ private fun GroupOverviewTab(
     onEditExpense: (PanguExpense) -> Unit,
     onDeleteExpense: (PanguExpense) -> Unit,
     onSendSettlementReminder: () -> Unit,
-    onReconcileOrphanedLateExpense: (expenseId: String, title: String) -> Unit
+    onReconcileOrphanedLateExpense: (expenseId: String, title: String) -> Unit,
+    onReconcileBalances: () -> Unit = {}
 ) {
     val layout = LocalPanguLayout.current
     val context = LocalContext.current
@@ -981,10 +1009,12 @@ private fun GroupOverviewTab(
     val pendingRevert = detail.group.pendingRolloverRevert
     val latestClosedCycle = detail.group.closedCycles.lastOrNull()
     val activeCycleHasEntries = remember(detail.expenses, detail.settlements, detail.adjustments, detail.group.activeCycleId) {
-        val active = detail.group.activeCycleId
-        detail.expenses.any { !it.deleted && it.cycleId == active } ||
-            detail.settlements.any { it.parsedStatus() != SettlementStatus.CANCELLED && it.cycleId == active } ||
-            detail.adjustments.any { it.cycleId == active }
+        MonthlyRolloverManager.hasActiveCycleEntries(
+            cycleId = detail.group.activeCycleId,
+            expenses = detail.expenses.map { it.toLedgerEntry() },
+            settlements = detail.settlements.map { it.toLedgerEntry() },
+            adjustments = detail.adjustments.map { it.toLedgerEntry() }
+        )
     }
     val linkedActiveMembersCount = remember(detail.group.members) {
         detail.group.parsedMembers().count { it.active && it.uid.isNotBlank() }
@@ -1258,17 +1288,32 @@ private fun GroupOverviewTab(
                             color = panguWarningBg(),
                             modifier = Modifier.fillMaxWidth()
                         ) {
-                            Text(
-                                text = when {
-                                    detail.hasCarryForwardDrift ->
-                                        "Carry-forward check: stored opening balance differs from prior closed month(s) due to an earlier out-of-band edit. Review the Audit Log and Carry-Forward tab in exports."
-                                    else ->
-                                        "Balance check: group summary snapshot differs from this cycle's double-entry ledger. Figures shown here use the verified ledger breakdown."
-                                },
-                                style = MaterialTheme.typography.labelSmall,
-                                color = panguWarningFg(),
-                                modifier = Modifier.padding(10.dp)
-                            )
+                            Column(
+                                modifier = Modifier.padding(10.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Text(
+                                    text = when {
+                                        detail.hasCarryForwardDrift ->
+                                            "Carry-forward check: stored opening balance differs from prior closed month(s) due to an earlier out-of-band edit. Review the Audit Log and Carry-Forward tab in exports."
+                                        else ->
+                                            "Balance check: stored group summary differs from this cycle's double-entry ledger. Figures shown here use the verified split calculation."
+                                    },
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = panguWarningFg()
+                                )
+                                if (detail.hasBalanceMismatch && !detail.hasCarryForwardDrift) {
+                                    Button(
+                                        onClick = onReconcileBalances,
+                                        shape = RoundedCornerShape(10.dp),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .testTag("reconcile_balances_button")
+                                    ) {
+                                        Text("Sync Stored Balances")
+                                    }
+                                }
+                            }
                         }
                     }
 
@@ -1579,8 +1624,13 @@ private fun GroupOverviewTab(
                 }
             }
         } else {
+            val reversedCycleByExpenseId = detail.adjustments
+                .filter { it.type == "EXPENSE_REVERSAL" && it.sourceExpenseId.isNotBlank() }
+                .associate { it.sourceExpenseId to it.cycleId }
             items(detail.cycleExpenses, key = { it.id }) { expense ->
                 val payerName = membersById[expense.paidByMemberId]?.name ?: expense.paidByMemberId
+                val reversedInCycle = reversedCycleByExpenseId[expense.id]
+                val isReversedClosedExpense = reversedInCycle != null && expense.cycleId in detail.group.closedCycles
                 PanguCard(modifier = Modifier.fillMaxWidth()) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -1591,10 +1641,17 @@ private fun GroupOverviewTab(
                             val lateBadge = if (expense.isLateEntry) {
                                 " • Late (${MonthlyRolloverManager.formatCycleLabel(expense.originalCycleId.ifBlank { expense.cycleId })})"
                             } else ""
+                            val reversedBadge = if (isReversedClosedExpense) {
+                                " • Reversed in ${MonthlyRolloverManager.formatCycleLabel(reversedInCycle!!)}"
+                            } else ""
                             Text(
-                                text = "${expense.category} • Paid by $payerName • ${expense.splitType}$lateBadge",
+                                text = "${expense.category} • Paid by $payerName • ${expense.splitType}$lateBadge$reversedBadge",
                                 style = MaterialTheme.typography.bodySmall,
-                                color = if (expense.isLateEntry) panguWarningFg() else MaterialTheme.colorScheme.onSurfaceVariant
+                                color = when {
+                                    isReversedClosedExpense -> panguDeficitFg()
+                                    expense.isLateEntry -> panguWarningFg()
+                                    else -> MaterialTheme.colorScheme.onSurfaceVariant
+                                }
                             )
                         }
                         PanguAmountText(
@@ -1602,22 +1659,24 @@ private fun GroupOverviewTab(
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.Bold
                         )
-                        IconButton(
-                            onClick = { onEditExpense(expense) },
-                            modifier = Modifier.testTag("edit_expense_${expense.id}")
-                        ) {
-                            Icon(Icons.Rounded.Edit, contentDescription = "Correct expense", modifier = Modifier.size(18.dp))
-                        }
-                        IconButton(
-                            onClick = { onDeleteExpense(expense) },
-                            modifier = Modifier.testTag("delete_expense_${expense.id}")
-                        ) {
-                            Icon(
-                                Icons.Rounded.DeleteOutline,
-                                contentDescription = "Remove expense",
-                                tint = MaterialTheme.colorScheme.error,
-                                modifier = Modifier.size(18.dp)
-                            )
+                        if (!isReversedClosedExpense) {
+                            IconButton(
+                                onClick = { onEditExpense(expense) },
+                                modifier = Modifier.testTag("edit_expense_${expense.id}")
+                            ) {
+                                Icon(Icons.Rounded.Edit, contentDescription = "Correct expense", modifier = Modifier.size(18.dp))
+                            }
+                            IconButton(
+                                onClick = { onDeleteExpense(expense) },
+                                modifier = Modifier.testTag("delete_expense_${expense.id}")
+                            ) {
+                                Icon(
+                                    Icons.Rounded.DeleteOutline,
+                                    contentDescription = "Remove expense",
+                                    tint = MaterialTheme.colorScheme.error,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
                         }
                     }
                 }

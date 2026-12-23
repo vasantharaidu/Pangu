@@ -117,6 +117,30 @@ object MonthlyRolloverManager {
     }
 
     /**
+     * Returns true when `cycleId` has any non-deleted expense, non-cancelled settlement, or
+     * adjustments whose net member deltas are non-zero. Cleanly cancelled late-entry pairs
+     * (`LATE_EXPENSE` + `EXPENSE_REVERSAL` summing to 0 per member) do not block month-close revert.
+     */
+    fun hasActiveCycleEntries(
+        cycleId: String,
+        expenses: List<ExpenseLedgerEntry>,
+        settlements: List<SettlementLedgerEntry>,
+        adjustments: List<LedgerAdjustmentEntry>
+    ): Boolean {
+        if (expenses.any { !it.deleted && it.cycleId == cycleId }) return true
+        if (settlements.any { it.status != SettlementStatus.CANCELLED && it.cycleId == cycleId }) return true
+        val netDeltasByMember = mutableMapOf<String, Long>()
+        adjustments.asSequence()
+            .filter { it.cycleId == cycleId }
+            .forEach { adj ->
+                adj.memberDeltasPaise.forEach { (memberId, delta) ->
+                    netDeltasByMember[memberId] = (netDeltasByMember[memberId] ?: 0L) + delta
+                }
+            }
+        return netDeltasByMember.values.any { it != 0L }
+    }
+
+    /**
      * Computes full member-level monthly ledger breakdown and non-zero carry-forward opening balances
      * for `nextCycleId`. Strictly excludes `PENDING_CONFIRMATION` and `CANCELLED` settlements and deleted expenses.
      */

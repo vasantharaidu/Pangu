@@ -668,6 +668,13 @@ private fun AuthenticatedPanguShell(
                                     },
                                     onCancelOrRejectRevertCloseMonth = { isReject ->
                                         viewModel.cancelOrRejectRevertCloseMonth(detail.group.id, isReject)
+                                    },
+                                    onReconcileBalances = { silent ->
+                                        viewModel.reconcileGroupBalances(
+                                            groupId = detail.group.id,
+                                            activeCycleId = detail.group.activeCycleId,
+                                            silent = silent
+                                        )
                                     }
                                 )
                             }

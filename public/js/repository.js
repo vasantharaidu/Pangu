@@ -40,7 +40,8 @@ import {
   computeCycleSummary,
   buildCarryForwardSummaryBody,
   expenseMemberDeltas,
-  simplifyDebts
+  simplifyDebts,
+  hasActiveCycleEntries
 } from "./accounting.js";
 import { normalizeEmail, isMissingOrPlaceholderEmail, isValidGroupId } from "./dom.js";
 
@@ -1368,6 +1369,45 @@ export async function reconcileOrphanedLateExpenseReversal(groupId, expenseId, r
   });
 }
 
+export async function reconcileGroupBalances(groupId) {
+  const user = auth.currentUser;
+  if (!user) throw new Error("Not signed in.");
+  const groupRef = doc(db, "groups", groupId);
+  const [expSnap, setSnap, adjSnap] = await Promise.all([
+    getDocs(collection(db, "groups", groupId, "expenses")),
+    getDocs(collection(db, "groups", groupId, "settlements")),
+    getDocs(collection(db, "groups", groupId, "adjustments"))
+  ]);
+  const expenses = expSnap.docs.map((d) => ({ id: d.id, ...d.data() }));
+  const settlements = setSnap.docs.map((d) => ({ id: d.id, ...d.data() }));
+  const adjustments = adjSnap.docs.map((d) => ({ id: d.id, ...d.data() }));
+
+  return await runTransaction(db, async (tx) => {
+    const snap = await tx.get(groupRef);
+    if (!snap.exists()) throw new Error("Group not found.");
+    const group = snap.data();
+    const activeSummary = computeCycleSummary({
+      cycleId: group.activeCycleId,
+      memberIds: Object.keys(group.members || {}),
+      openingBalancesPaise: group.openingBalancesByCycle?.[group.activeCycleId] || {},
+      expenses,
+      settlements,
+      adjustments
+    });
+    const nonZero = (obj) => Object.entries(obj || {})
+      .filter(([, v]) => Math.round(Number(v) || 0) !== 0)
+      .sort(([a], [b]) => a.localeCompare(b));
+    if (JSON.stringify(nonZero(parsedBalances(group))) === JSON.stringify(nonZero(activeSummary.closingBalancesPaise))) {
+      return false;
+    }
+    tx.update(groupRef, {
+      memberBalancesPaise: activeSummary.closingBalancesPaise,
+      updatedAt: serverTimestamp()
+    });
+    return true;
+  });
+}
+
 // --- Settlements ---
 
 export async function initiateSettlement(groupId, { fromMemberId, toMemberId, expectedAmountPaise, actualPaidPaise, paymentMethod = "UPI", upiId = "", upiTxnId = "", note = "" }) {
@@ -1635,10 +1675,7 @@ export async function closeMonthAndCarryForward(groupId, cycleId) {
 // --- Two-Person Revert Close Month (Dual-Control Safety) ---
 
 function hasActiveEntriesInCycle(cycleId, expenses, settlements, adjustments) {
-  const hasExp = expenses.some((e) => !e.deleted && e.cycleId === cycleId);
-  const hasStl = settlements.some((s) => s.status !== "CANCELLED" && s.cycleId === cycleId);
-  const hasAdj = adjustments.some((a) => a.cycleId === cycleId);
-  return hasExp || hasStl || hasAdj;
+  return hasActiveCycleEntries(cycleId, expenses, settlements, adjustments);
 }
 
 export async function requestRevertCloseMonth(groupId, targetCycleId, reason) {

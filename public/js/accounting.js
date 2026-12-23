@@ -264,6 +264,19 @@ export function shouldAutoRollover(activeCycleId, calendarCycleId, closedCycles 
   return compareCycles(activeCycleId, calendarCycleId) < 0;
 }
 
+export function hasActiveCycleEntries(cycleId, expenses = [], settlements = [], adjustments = []) {
+  if (expenses.some((e) => !e.deleted && e.cycleId === cycleId)) return true;
+  if (settlements.some((s) => s.status !== "CANCELLED" && s.cycleId === cycleId)) return true;
+  const netDeltas = {};
+  for (const adj of adjustments) {
+    if (adj.cycleId !== cycleId) continue;
+    Object.entries(adj.memberDeltasPaise || {}).forEach(([m, delta]) => {
+      netDeltas[m] = (netDeltas[m] || 0) + Math.round(Number(delta) || 0);
+    });
+  }
+  return Object.values(netDeltas).some((v) => v !== 0);
+}
+
 export function computeCycleSummary({
   cycleId,
   memberIds = [],

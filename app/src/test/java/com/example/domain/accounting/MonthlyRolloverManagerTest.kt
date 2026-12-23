@@ -540,4 +540,93 @@ class MonthlyRolloverManagerTest {
         )
         assertTrue(expectedDecOpening.isEmpty())
     }
+
+    @Test
+    fun `hasActiveCycleEntries allows revert when deleted late expense adjustments net to zero`() {
+        val cancelledLateExpense = ExpenseLedgerEntry(
+            id = "e_late_deleted",
+            cycleId = "2027-01",
+            amountPaise = 50_000L,
+            paidByMemberId = "alice",
+            splitsPaise = mapOf("alice" to 25_000L, "bob" to 25_000L),
+            deleted = true,
+            isLateEntry = true
+        )
+        val cancellingAdjustments = listOf(
+            LedgerAdjustmentEntry(
+                id = "adj_late",
+                cycleId = "2027-01",
+                originalCycleId = "2026-12",
+                type = "LATE_EXPENSE",
+                memberDeltasPaise = mapOf("alice" to 25_000L, "bob" to -25_000L),
+                idempotencyKey = "late:e_late_deleted"
+            ),
+            LedgerAdjustmentEntry(
+                id = "adj_rev",
+                cycleId = "2027-01",
+                originalCycleId = "2026-12",
+                type = "EXPENSE_REVERSAL",
+                memberDeltasPaise = mapOf("alice" to -25_000L, "bob" to 25_000L),
+                idempotencyKey = "late:e_late_deleted:rev"
+            )
+        )
+        assertFalse(
+            MonthlyRolloverManager.hasActiveCycleEntries(
+                cycleId = "2027-01",
+                expenses = listOf(cancelledLateExpense),
+                settlements = emptyList(),
+                adjustments = cancellingAdjustments
+            )
+        )
+
+        // Single unreversed EXPENSE_REVERSAL (e.g. reversing a closed Dec expense into Jan) MUST block revert
+        assertTrue(
+            MonthlyRolloverManager.hasActiveCycleEntries(
+                cycleId = "2027-01",
+                expenses = emptyList(),
+                settlements = emptyList(),
+                adjustments = listOf(cancellingAdjustments.last())
+            )
+        )
+    }
+
+    @Test
+    fun `deleting a closed-cycle expense posts reversal in active cycle and zeroes carried balance`() {
+        val wrongDecExpense = ExpenseLedgerEntry(
+            id = "e_wrong_dec",
+            cycleId = "2026-12",
+            amountPaise = 100_000L,
+            paidByMemberId = "alice",
+            splitsPaise = mapOf("alice" to 50_000L, "bob" to 50_000L),
+            deleted = false
+        )
+        val decSummary = MonthlyRolloverManager.computeCycleSummary(
+            cycleId = "2026-12",
+            memberIds = listOf("alice", "bob"),
+            openingBalancesPaise = emptyMap(),
+            expenses = listOf(wrongDecExpense),
+            settlements = emptyList()
+        )
+        assertEquals(mapOf("alice" to 50_000L, "bob" to -50_000L), decSummary.carryForwardBalancesPaise)
+
+        val janReversal = LedgerAdjustmentEntry(
+            id = "rev_del_e_wrong_dec",
+            cycleId = "2027-01",
+            originalCycleId = "2026-12",
+            type = "EXPENSE_REVERSAL",
+            memberDeltasPaise = mapOf("alice" to -50_000L, "bob" to 50_000L),
+            idempotencyKey = "late-expense-delete:e_wrong_dec"
+        )
+        val janSummary = MonthlyRolloverManager.computeCycleSummary(
+            cycleId = "2027-01",
+            memberIds = listOf("alice", "bob"),
+            openingBalancesPaise = decSummary.carryForwardBalancesPaise,
+            expenses = listOf(wrongDecExpense),
+            settlements = emptyList(),
+            adjustments = listOf(janReversal)
+        )
+        assertEquals(0L, janSummary.closingBalancesPaise["alice"])
+        assertEquals(0L, janSummary.closingBalancesPaise["bob"])
+        assertTrue(janSummary.carryForwardBalancesPaise.isEmpty())
+    }
 }

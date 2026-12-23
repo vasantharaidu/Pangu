@@ -92,6 +92,7 @@ class PanguMainViewModel(
     val isBusy: StateFlow<Boolean> = _isBusy.asStateFlow()
 
     private val autoRolloverAttempted = mutableSetOf<String>()
+    private val autoBalanceSyncAttempted = mutableSetOf<String>()
 
     val preferences: StateFlow<PanguUserPreferences> = preferencesRepository.preferencesFlow
         .stateIn(
@@ -280,7 +281,7 @@ class PanguMainViewModel(
                             viewingCycleId = viewingCycle,
                             availableCycles = availableCycles,
                             expenses = expenses,
-                            cycleExpenses = expenses.filter { it.cycleId == viewingCycle },
+                            cycleExpenses = expenses.filter { !it.deleted && it.cycleId == viewingCycle },
                             settlements = settlements,
                             cycleSettlements = settlements.filter { it.cycleId == viewingCycle },
                             adjustments = adjustments,
@@ -592,6 +593,27 @@ class PanguMainViewModel(
                 expenseId = expenseId,
                 reason = "Posted missing reversal for deleted late expense \"$title\""
             )
+        }
+    }
+
+    fun reconcileGroupBalances(groupId: String, activeCycleId: String = "", silent: Boolean = false) {
+        val syncKey = "$groupId:$activeCycleId"
+        if (silent && !autoBalanceSyncAttempted.add(syncKey)) return
+        viewModelScope.launch {
+            if (!silent) _isBusy.value = true
+            val result = repository.reconcileGroupBalances(groupId)
+            if (!silent) _isBusy.value = false
+            result.onSuccess { changed ->
+                if (!silent) {
+                    emitMessage(if (changed) "Stored group balances synced to double-entry ledger." else "Balances are already in sync.")
+                }
+            }.onFailure { err ->
+                if (silent) {
+                    autoBalanceSyncAttempted.remove(syncKey)
+                } else {
+                    emitMessage(err.message ?: "Unable to sync balances right now.")
+                }
+            }
         }
     }
 

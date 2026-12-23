@@ -2306,6 +2306,68 @@ class PanguRepository(
         }
     }
 
+    /**
+     * Recomputes the group's active-cycle double-entry closing balances from server ledger collections
+     * and atomically updates `memberBalancesPaise` when stored summary balances have drifted.
+     */
+    suspend fun reconcileGroupBalances(groupId: String): Result<Boolean> {
+        val groupRef = db.collection("groups").document(groupId)
+        return try {
+            requireUserId()
+            val freshExpenses = runCatching {
+                groupRef.collection("expenses").get(Source.SERVER).await()
+            }.getOrElse { groupRef.collection("expenses").get().await() }
+                .toObjects(PanguExpense::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+            val freshSettlements = runCatching {
+                groupRef.collection("settlements").get(Source.SERVER).await()
+            }.getOrElse { groupRef.collection("settlements").get().await() }
+                .toObjects(PanguSettlement::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+            val freshAdjustments = runCatching {
+                groupRef.collection("adjustments").get(Source.SERVER).await()
+            }.getOrElse { groupRef.collection("adjustments").get().await() }
+                .toObjects(PanguLedgerAdjustment::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+
+            val ledgerExpenses = freshExpenses.map { it.toLedgerEntry() }
+            val ledgerSettlements = freshSettlements.map { it.toLedgerEntry() }
+            val ledgerAdjustments = freshAdjustments.map { it.toLedgerEntry() }
+
+            val updated = trackWrite("TX_RECONCILE_BALANCES", groupRef.path, "memberBalancesPaise") {
+                db.runTransaction { tx ->
+                    val group = tx.get(groupRef).toObject(PanguGroup::class.java)
+                        ?: throw IllegalStateException("Group not found")
+                    val activeSummary = MonthlyRolloverManager.computeCycleSummary(
+                        cycleId = group.activeCycleId,
+                        memberIds = group.members.keys,
+                        openingBalancesPaise = group.parsedOpeningBalances(group.activeCycleId),
+                        expenses = ledgerExpenses,
+                        settlements = ledgerSettlements,
+                        adjustments = ledgerAdjustments
+                    )
+                    val storedNonZero = group.parsedMemberBalances().filterValues { it != 0L }
+                    val computedNonZero = activeSummary.closingBalancesPaise.filterValues { it != 0L }
+                    if (storedNonZero == computedNonZero) {
+                        false
+                    } else {
+                        tx.update(
+                            groupRef,
+                            mapOf(
+                                "memberBalancesPaise" to activeSummary.closingBalancesPaise,
+                                "updatedAt" to FieldValue.serverTimestamp()
+                            )
+                        )
+                        true
+                    }
+                }.await()
+            }
+            Result.success(updated)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, groupRef.path)
+            Result.failure(e)
+        }
+    }
+
     // --- Variable UPI Settlements & Duplicate Guard ---
 
     /**
@@ -2933,13 +2995,14 @@ class PanguRepository(
                         "Only the most recently closed month can be reverted."
                     }
                     val fromActive = group.activeCycleId
-                    val hasExpenses = freshExpenses.any { !it.deleted && it.cycleId == fromActive }
-                    val hasSettlements = freshSettlements.any {
-                        it.parsedStatus() != SettlementStatus.CANCELLED && it.cycleId == fromActive
-                    }
-                    val hasAdjustments = freshAdjustments.any { it.cycleId == fromActive }
-                    require(!hasExpenses && !hasSettlements && !hasAdjustments) {
-                        "Cannot revert because ${MonthlyRolloverManager.formatCycleLabel(fromActive)} already has expenses, settlements, or adjustments."
+                    val hasActiveEntries = MonthlyRolloverManager.hasActiveCycleEntries(
+                        cycleId = fromActive,
+                        expenses = freshExpenses.map { it.toLedgerEntry() },
+                        settlements = freshSettlements.map { it.toLedgerEntry() },
+                        adjustments = freshAdjustments.map { it.toLedgerEntry() }
+                    )
+                    require(!hasActiveEntries) {
+                        "Cannot revert because ${MonthlyRolloverManager.formatCycleLabel(fromActive)} already has active expenses, settlements, or net adjustments."
                     }
 
                     val request = RolloverRevertRequest(
@@ -3042,12 +3105,13 @@ class PanguRepository(
                         "Cycle state changed since this request was created. Please cancel and retry."
                     }
                     val fromActive = req.fromActiveCycleId
-                    val hasExpenses = freshExpenses.any { !it.deleted && it.cycleId == fromActive }
-                    val hasSettlements = freshSettlements.any {
-                        it.parsedStatus() != SettlementStatus.CANCELLED && it.cycleId == fromActive
-                    }
-                    val hasAdjustments = freshAdjustments.any { it.cycleId == fromActive }
-                    require(!hasExpenses && !hasSettlements && !hasAdjustments) {
+                    val hasActiveEntries = MonthlyRolloverManager.hasActiveCycleEntries(
+                        cycleId = fromActive,
+                        expenses = ledgerExpenses,
+                        settlements = ledgerSettlements,
+                        adjustments = ledgerAdjustments
+                    )
+                    require(!hasActiveEntries) {
                         "Blocked: ${MonthlyRolloverManager.formatCycleLabel(fromActive)} now has active entries. Delete/cancel them first."
                     }
 

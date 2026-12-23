@@ -9,7 +9,8 @@ import {
   simplifyDebts,
   computeCycleSummary,
   buildCarryForwardSummaryBody,
-  nextCycleId
+  nextCycleId,
+  hasActiveCycleEntries
 } from "../public/js/accounting.js";
 import { parseUpiQrPayload, suggestUpiCategory } from "../public/js/upi-qr.js";
 
@@ -90,4 +91,44 @@ test("parses NPCI upi://pay QR links, standalone VPAs, and rejects invalid URIs"
 
   assert.equal(parseUpiQrPayload("https://evil.example/?pa=a@b&am=100"), null);
   assert.equal(parseUpiQrPayload("upi://collect?pa=shop@okaxis&am=50"), null);
+});
+
+test("hasActiveCycleEntries unblocks revert when cancelled late adjustments net to zero", () => {
+  const cancelledExpense = {
+    id: "exp_late_1",
+    cycleId: "2027-01",
+    deleted: true,
+    isLateEntry: true
+  };
+  const adjustments = [
+    { id: "a1", cycleId: "2027-01", type: "LATE_EXPENSE", memberDeltasPaise: { a: 25000, b: -25000 } },
+    { id: "a2", cycleId: "2027-01", type: "EXPENSE_REVERSAL", memberDeltasPaise: { a: -25000, b: 25000 } }
+  ];
+  assert.equal(hasActiveCycleEntries("2027-01", [cancelledExpense], [], adjustments), false);
+  assert.equal(hasActiveCycleEntries("2027-01", [], [], [adjustments[1]]), true);
+});
+
+test("deleting closed-cycle expense reverses carry-forward balance in active cycle", () => {
+  const decExpense = { id: "e_dec", cycleId: "2026-12", amountPaise: 100000, paidByMemberId: "a", splitsPaise: { a: 50000, b: 50000 }, deleted: false };
+  const decSummary = computeCycleSummary({
+    cycleId: "2026-12",
+    memberIds: ["a", "b"],
+    openingBalancesPaise: {},
+    expenses: [decExpense],
+    settlements: []
+  });
+  assert.deepEqual(decSummary.carryForwardBalancesPaise, { a: 50000, b: -50000 });
+
+  const janSummary = computeCycleSummary({
+    cycleId: "2027-01",
+    memberIds: ["a", "b"],
+    openingBalancesPaise: decSummary.carryForwardBalancesPaise,
+    expenses: [decExpense],
+    settlements: [],
+    adjustments: [
+      { id: "rev_e_dec", cycleId: "2027-01", type: "EXPENSE_REVERSAL", memberDeltasPaise: { a: -50000, b: 50000 } }
+    ]
+  });
+  assert.deepEqual(janSummary.closingBalancesPaise, { a: 0, b: 0 });
+  assert.deepEqual(janSummary.carryForwardBalancesPaise, {});
 });

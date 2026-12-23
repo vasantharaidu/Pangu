@@ -51,10 +51,13 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import com.example.data.model.GroupMember
 import com.example.data.model.PanguExpense
+import com.example.data.model.PanguLedgerAdjustment
+import com.example.domain.accounting.MonthlyCycleSummary
 import com.example.domain.accounting.MonthlyRolloverManager
 import com.example.domain.accounting.PanguCurrency
 import com.example.ui.theme.LocalPanguTheme
 import com.example.ui.theme.PanguAmountText
+import kotlin.math.roundToInt
 
 /**
  * Animated, shareable Monthly Wrap summary card for a group's selected billing cycle.
@@ -67,6 +70,8 @@ fun MonthlyWrapDialog(
     expenses: List<PanguExpense>,
     members: List<GroupMember>,
     currentUserNetPaise: Long,
+    cycleSummary: MonthlyCycleSummary? = null,
+    cycleAdjustments: List<PanguLedgerAdjustment> = emptyList(),
     onDismiss: () -> Unit
 ) {
     val context = LocalContext.current
@@ -79,8 +84,15 @@ fun MonthlyWrapDialog(
         label = "wrap_scale"
     )
 
-    val activeExpenses = remember(expenses) { expenses.filter { !it.deleted } }
-    val totalPaise = remember(activeExpenses) { activeExpenses.sumOf { it.amountPaise } }
+    val activeExpenses = remember(expenses, cycleId) {
+        expenses.filter { !it.deleted && (it.cycleId.isBlank() || it.cycleId == cycleId) }
+    }
+    val totalPaise = remember(activeExpenses, cycleSummary) {
+        cycleSummary?.totalSpendPaise ?: activeExpenses.sumOf { it.amountPaise }
+    }
+    val reversalCount = remember(cycleAdjustments) {
+        cycleAdjustments.count { it.type == "EXPENSE_REVERSAL" || it.type == "SETTLEMENT_CORRECTION" }
+    }
     val membersById = remember(members) { members.associateBy { it.memberId } }
 
     val topCategories = remember(activeExpenses) {
@@ -108,12 +120,18 @@ fun MonthlyWrapDialog(
         else -> "All settled up!"
     }
 
-    val shareText = remember(groupName, cycleLabel, totalPaise, topCategory, topPayer, biggestExpense, netLabel) {
+    val shareText = remember(groupName, cycleLabel, totalPaise, topCategory, topPayer, biggestExpense, netLabel, cycleSummary, reversalCount) {
         buildString {
             appendLine("✨ Pangu Monthly Wrap — $groupName ($cycleLabel)")
             appendLine("💰 Total Spend: ${fmt(totalPaise)} across ${activeExpenses.size} expenses")
+            if (cycleSummary != null && cycleSummary.lateSpendPaise > 0L) {
+                appendLine("   (${fmt(cycleSummary.regularSpendPaise)} in-month + ${fmt(cycleSummary.lateSpendPaise)} late entries)")
+            }
+            if (reversalCount > 0) {
+                appendLine("↩ Includes $reversalCount prior-month reversal/correction adjustment(s)")
+            }
             if (topCategory != null) {
-                val pct = if (totalPaise > 0L) ((topCategory.value * 100) / totalPaise).toInt() else 0
+                val pct = if (totalPaise > 0L) ((topCategory.value.toDouble() * 100.0) / totalPaise.toDouble()).roundToInt() else 0
                 appendLine("🏆 Top Category: ${topCategory.key} (${fmt(topCategory.value)} • $pct%)")
             }
             if (topPayer != null) {
@@ -122,7 +140,7 @@ fun MonthlyWrapDialog(
             if (biggestExpense != null) {
                 appendLine("⚡ Biggest Expense: ${biggestExpense.title} (${fmt(biggestExpense.amountPaise)})")
             }
-            appendLine("📊 Status: $netLabel")
+            appendLine("📊 Cycle Net Closing: $netLabel")
             append("Tracked with Pangu • Split fair. Settle fast.")
         }
     }
@@ -214,7 +232,7 @@ fun MonthlyWrapDialog(
                     ) {
                         Column(modifier = Modifier.padding(16.dp)) {
                             Text(
-                                text = "Total Group Spend",
+                                text = "Cycle Spend ($cycleLabel)",
                                 color = Color.White.copy(alpha = 0.7f),
                                 fontSize = 12.sp
                             )
@@ -225,9 +243,25 @@ fun MonthlyWrapDialog(
                                 fontWeight = FontWeight.ExtraBold,
                                 color = Color.White
                             )
+                            if (cycleSummary != null && cycleSummary.lateSpendPaise > 0L) {
+                                Spacer(Modifier.height(2.dp))
+                                Text(
+                                    text = "${fmt(cycleSummary.regularSpendPaise)} current + ${fmt(cycleSummary.lateSpendPaise)} late entries",
+                                    color = Color(0xFFFBBF24),
+                                    fontSize = 11.5.sp
+                                )
+                            }
+                            if (reversalCount > 0) {
+                                Spacer(Modifier.height(2.dp))
+                                Text(
+                                    text = "Includes $reversalCount prior-month reversal/adjustment(s)",
+                                    color = Color.White.copy(alpha = 0.7f),
+                                    fontSize = 11.5.sp
+                                )
+                            }
                             Spacer(Modifier.height(6.dp))
                             Text(
-                                text = netLabel,
+                                text = "Cycle Net Closing (incl. carry-forward): $netLabel",
                                 color = when {
                                     currentUserNetPaise > 0L -> Color(0xFF34D399)
                                     currentUserNetPaise < 0L -> Color(0xFFF87171)
@@ -281,7 +315,8 @@ fun MonthlyWrapDialog(
                                 Color(0xFFFBBF24)
                             )
                             topCategories.forEachIndexed { idx, (cat, amount) ->
-                                val ratio = (amount.toFloat() / totalPaise.toFloat()).coerceIn(0.03f, 1f)
+                                val barFill = (amount.toFloat() / totalPaise.toFloat()).coerceIn(0.03f, 1f)
+                                val pct = ((amount.toDouble() * 100.0) / totalPaise.toDouble()).roundToInt()
                                 Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
                                     Row(
                                         modifier = Modifier.fillMaxWidth(),
@@ -289,7 +324,7 @@ fun MonthlyWrapDialog(
                                     ) {
                                         Text(cat, color = Color.White.copy(alpha = 0.9f), fontSize = 12.sp)
                                         Text(
-                                            "${fmt(amount)} (${(ratio * 100).toInt()}%)",
+                                            "${fmt(amount)} ($pct%)",
                                             color = Color.White.copy(alpha = 0.72f),
                                             fontSize = 11.5.sp
                                         )
@@ -303,7 +338,7 @@ fun MonthlyWrapDialog(
                                     ) {
                                         Box(
                                             modifier = Modifier
-                                                .fillMaxWidth(ratio)
+                                                .fillMaxWidth(barFill)
                                                 .height(7.dp)
                                                 .clip(RoundedCornerShape(999.dp))
                                                 .background(palette[idx % palette.size])
