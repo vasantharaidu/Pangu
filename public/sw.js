@@ -1,4 +1,4 @@
-const CACHE_NAME = "pangu-pwa-v1.0.38";
+const CACHE_NAME = "pangu-pwa-v1.0.39";
 const APP_SHELL = [
   "/",
   "/index.html",
@@ -47,6 +47,7 @@ self.addEventListener("fetch", (event) => {
   // Never intercept Firebase Auth/Firestore/Functions or cross-origin API calls.
   if (url.origin !== self.location.origin) return;
   if (url.pathname.startsWith("/.well-known/") || url.pathname.startsWith("/__/")) return;
+  if (url.pathname === "/version.json") return;
 
   if (request.mode === "navigate") {
     event.respondWith(

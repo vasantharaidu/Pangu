@@ -26,7 +26,8 @@ data class PanguUserPreferences(
     val packSoundsEnabled: Boolean = true,
     val packVoiceEnabled: Boolean = true,
     val packEffectsEnabled: Boolean = true,
-    val packVoiceLanguage: String = "EN"
+    val packVoiceLanguage: String = "EN",
+    val packVoiceStyle: String = "FRIENDLY"
 ) {
     fun isWithinQuietHours(hourOfDay24: Int): Boolean {
         if (!quietHoursEnabled) return false
@@ -52,7 +53,8 @@ class PanguPreferencesRepository(context: Context) {
             packSoundsEnabled = prefs[KEY_PACK_SOUNDS] ?: true,
             packVoiceEnabled = prefs[KEY_PACK_VOICE] ?: true,
             packEffectsEnabled = prefs[KEY_PACK_EFFECTS] ?: true,
-            packVoiceLanguage = prefs[KEY_PACK_VOICE_LANG] ?: "EN"
+            packVoiceLanguage = prefs[KEY_PACK_VOICE_LANG] ?: "EN",
+            packVoiceStyle = prefs[KEY_PACK_VOICE_STYLE] ?: "FRIENDLY"
         )
     }
 
@@ -82,6 +84,10 @@ class PanguPreferencesRepository(context: Context) {
         dataStore.edit { it[KEY_PACK_VOICE_LANG] = code }
     }
 
+    suspend fun setPackVoiceStyle(code: String) {
+        dataStore.edit { it[KEY_PACK_VOICE_STYLE] = code }
+    }
+
     suspend fun setReminderSettings(
         remindersEnabled: Boolean,
         quietHoursEnabled: Boolean,
@@ -107,5 +113,6 @@ class PanguPreferencesRepository(context: Context) {
         val KEY_PACK_VOICE = booleanPreferencesKey("pack_voice_enabled")
         val KEY_PACK_EFFECTS = booleanPreferencesKey("pack_effects_enabled")
         val KEY_PACK_VOICE_LANG = stringPreferencesKey("pack_voice_lang")
+        val KEY_PACK_VOICE_STYLE = stringPreferencesKey("pack_voice_style")
     }
 }

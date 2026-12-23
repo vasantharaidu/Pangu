@@ -6,6 +6,7 @@ import {
   signInWithRedirect,
   getRedirectResult,
   signOut,
+  deleteUser,
   onAuthStateChanged
 } from "https://www.gstatic.com/firebasejs/11.6.0/firebase-auth.js";
 import {
@@ -16,6 +17,7 @@ import {
   getDocs,
   setDoc,
   updateDoc,
+  deleteDoc,
   query,
   where,
   onSnapshot,
@@ -190,6 +192,22 @@ export async function signInWithGoogle() {
 
 export async function signOutPangu() {
   await signOut(auth);
+}
+
+export async function deletePanguAccount() {
+  const user = auth.currentUser;
+  if (!user) throw new Error("No signed-in user found.");
+  try {
+    await deleteDoc(doc(db, "users", user.uid));
+  } catch {}
+  try {
+    await deleteUser(user);
+  } catch (err) {
+    if (err?.code === "auth/requires-recent-login") {
+      throw new Error("For security, please sign out, sign back in with Google, and then try Delete Account again.");
+    }
+    throw err;
+  }
 }
 
 // --- User Profile ---

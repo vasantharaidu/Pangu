@@ -189,3 +189,47 @@ fun signOutPangu(
         }
     }
 }
+
+/**
+ * Permanently deletes the current user's Firestore profile document and Firebase Auth login.
+ * Handles recent-login requirement gracefully without wiping group ledger records.
+ */
+fun deletePanguAccount(
+    context: Context,
+    credentialManager: CredentialManager,
+    scope: CoroutineScope,
+    onResult: (Result<Unit>) -> Unit
+) {
+    scope.launch {
+        val user = Firebase.auth.currentUser
+        if (user == null) {
+            onResult(Result.failure(IllegalStateException("No signed-in user found.")))
+            return@launch
+        }
+        try {
+            val db = com.example.data.PanguFirestoreProvider.getInstance(context)
+            runCatching {
+                db.collection("users").document(user.uid).delete().await()
+            }
+            user.delete().await()
+            withContext(NonCancellable) {
+                runCatching {
+                    credentialManager.clearCredentialState(ClearCredentialStateRequest())
+                }
+                Firebase.auth.signOut()
+            }
+            onResult(Result.success(Unit))
+        } catch (e: com.google.firebase.auth.FirebaseAuthRecentLoginRequiredException) {
+            onResult(
+                Result.failure(
+                    IllegalStateException("For security, please sign out, sign back in with Google, and then tap Delete Account again.")
+                )
+            )
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.e("Auth", "Account deletion failed", e)
+            onResult(Result.failure(IllegalStateException(e.localizedMessage ?: "Could not delete account. Please try again.")))
+        }
+    }
+}

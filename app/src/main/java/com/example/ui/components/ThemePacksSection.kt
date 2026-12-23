@@ -66,7 +66,10 @@ import com.example.ui.theme.PanguLayoutPreset
 import com.example.ui.theme.PanguPackCategory
 import com.example.ui.theme.PanguThemePack
 import com.example.ui.theme.panguPressScale
+import com.example.util.PanguSoundEvent
+import com.example.util.PanguVoiceEngine
 import com.example.util.PanguVoiceLanguage
+import com.example.util.PanguVoiceStyle
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -77,10 +80,12 @@ fun ThemePacksCard(
     packVoiceEnabled: Boolean = true,
     packEffectsEnabled: Boolean = true,
     packVoiceLanguage: String = "EN",
+    packVoiceStyle: String = "FRIENDLY",
     onTogglePackSounds: (Boolean) -> Unit = {},
     onTogglePackVoice: (Boolean) -> Unit = {},
     onTogglePackEffects: (Boolean) -> Unit = {},
     onSelectVoiceLanguage: (String) -> Unit = {},
+    onSelectVoiceStyle: (String) -> Unit = {},
     onPreviewPack: (PanguThemePack) -> Unit = {},
     onApplyPack: (PanguThemePack) -> Unit,
     modifier: Modifier = Modifier
@@ -158,18 +163,56 @@ fun ThemePacksCard(
                         testTag = "toggle_pack_voice"
                     )
                     if (packVoiceEnabled) {
-                        FlowRow(
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            modifier = Modifier.padding(start = 30.dp, bottom = 4.dp)
+                        val activePack = remember(currentTheme, currentLayout) {
+                            PanguThemePack.findMatching(currentTheme, currentLayout)
+                        }
+                        val activeLang = PanguVoiceLanguage.fromCode(packVoiceLanguage)
+                        val activeStyle = PanguVoiceStyle.fromCode(packVoiceStyle)
+                        Column(
+                            modifier = Modifier.padding(start = 30.dp, bottom = 6.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
-                            PanguVoiceLanguage.entries.forEach { lang ->
-                                FilterChip(
-                                    selected = packVoiceLanguage == lang.code,
-                                    onClick = { onSelectVoiceLanguage(lang.code) },
-                                    label = { Text(lang.label, fontSize = 12.sp) },
-                                    modifier = Modifier.testTag("voice_lang_${lang.code}")
-                                )
+                            Text(
+                                text = "Language",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                PanguVoiceLanguage.entries.forEach { lang ->
+                                    FilterChip(
+                                        selected = packVoiceLanguage == lang.code,
+                                        onClick = { onSelectVoiceLanguage(lang.code) },
+                                        label = { Text(lang.label, fontSize = 12.sp) },
+                                        modifier = Modifier.testTag("voice_lang_${lang.code}")
+                                    )
+                                }
                             }
+                            Text(
+                                text = "Voice Style",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                PanguVoiceStyle.entries.forEach { style ->
+                                    FilterChip(
+                                        selected = packVoiceStyle == style.code,
+                                        onClick = { onSelectVoiceStyle(style.code) },
+                                        label = { Text(style.label, fontSize = 12.sp) },
+                                        modifier = Modifier.testTag("voice_style_${style.code}")
+                                    )
+                                }
+                            }
+                            Text(
+                                text = "Sample: \"${PanguVoiceEngine.phraseFor(activePack, PanguSoundEvent.EXPENSE_ADDED, activeLang, activeStyle)}\"",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.primary
+                            )
                         }
                     }
                     SensoryToggleRow(
@@ -570,7 +613,7 @@ fun PanguPlanCard(
                         color = MaterialTheme.colorScheme.primary
                     )
                     Text(
-                        text = "• All Heroic Theme Packs with custom artwork banners\n• Special celebration FX (arc reticle, lightning, comic burst)\n• Spoken voice cues in English, Tanglish & Tamil\n• Unlimited created groups & future PDF/Excel exports",
+                        text = "• All 14 Theme Packs incl. Heroic artwork, Retro Arcade & Festive Silk\n• Special celebration FX (arc reticle, lightning, pixel burst, gold diamond)\n• 4 Voice Styles across English, Tanglish, Tamil, Hinglish & Hindi\n• Unlimited created groups & future PDF/Excel exports",
                         style = MaterialTheme.typography.bodySmall
                     )
                     Text(

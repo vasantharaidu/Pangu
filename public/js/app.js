@@ -18,6 +18,11 @@ import {
   setPackEffectsEnabled,
   getPackVoiceLanguage,
   setPackVoiceLanguage,
+  getPackVoiceStyle,
+  setPackVoiceStyle,
+  VOICE_LANGUAGES,
+  VOICE_STYLES,
+  voicePhraseFor,
   soundProfileFor,
   SOUND_PROFILE_LABELS,
   playPanguSound,
@@ -42,6 +47,7 @@ import {
   subscribeAuth,
   signInWithGoogle,
   signOutPangu,
+  deletePanguAccount,
   ensureUserProfile,
   observeUserProfile,
   updateUserProfile,
@@ -90,7 +96,11 @@ const state = {
   packSoundsEnabled: isPackSoundsEnabled(),
   packVoiceEnabled: isPackVoiceEnabled(),
   packEffectsEnabled: isPackEffectsEnabled(),
-  packVoiceLanguage: getPackVoiceLanguage()
+  packVoiceLanguage: getPackVoiceLanguage(),
+  packVoiceStyle: getPackVoiceStyle(),
+  availableUpdate: null,
+  updateDismissed: false,
+  profileSection: "MENU" // MENU | PERSONAL_INFO | THEME_PACKS | SETTINGS | DIAGNOSTICS | UPDATE | WHATS_NEW | FEEDBACK
 };
 
 let unsubProfile = null;
@@ -459,7 +469,135 @@ function renderActivityTab() {
   );
 }
 
+function renderProfileMenuRow({ icon, title, subtitle, badge = null, destructive = false, onClick }) {
+  return h("button", {
+    type: "button",
+    className: `profile-menu-row${destructive ? " destructive" : ""}`,
+    onClick
+  },
+    h("span", { className: `profile-menu-icon${destructive ? " destructive" : ""}` }, icon),
+    h("div", { className: "col", style: { gap: "2px", minWidth: "0", flex: "1", textAlign: "left" } },
+      h("div", { className: "row", style: { gap: "6px" } },
+        h("strong", { className: "body-sm" }, title),
+        badge ? h("span", { className: "badge" }, badge) : null
+      ),
+      h("span", { className: "small muted", style: { overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" } }, subtitle)
+    ),
+    h("span", { className: "profile-menu-chevron" }, "›")
+  );
+}
+
+function renderProfileSubHeader(title, subtitle) {
+  return h("div", { className: "row", style: { gap: "8px", alignItems: "center" } },
+    h("button", {
+      type: "button",
+      className: "icon-btn",
+      "aria-label": "Back to Profile menu",
+      onClick: () => { state.profileSection = "MENU"; render(); }
+    }, "←"),
+    h("div", { className: "col", style: { gap: "2px", minWidth: "0", flex: "1" } },
+      h("h1", { style: { fontSize: "22px", margin: "0" } }, title),
+      h("span", { className: "small muted" }, subtitle)
+    )
+  );
+}
+
 function renderProfileTab() {
+  const sec = state.profileSection || "MENU";
+  const displayName = state.profile?.displayName || state.user.displayName || "Member";
+  const email = state.user.email || state.profile?.email || "";
+  const planBadge = state.profile?.isFounder
+    ? "FOUNDER"
+    : (!PANGU_BILLING_ENFORCED ? "EARLY ACCESS" : (state.profile?.planTier === "PREMIUM" ? "PRO ACTIVE" : "FREE PLAN"));
+
+  if (sec === "MENU") {
+    return h("div", { className: "col-lg" },
+      h("h1", null, "Profile"),
+      h("div", { className: "card row", style: { gap: "14px", alignItems: "center" } },
+        h("div", { className: "profile-avatar-lg" }, initials(displayName)),
+        h("div", { className: "col", style: { gap: "3px", minWidth: "0", flex: "1" } },
+          h("strong", { style: { fontSize: "17px" } }, displayName),
+          email ? h("span", { className: "small muted", style: { overflow: "hidden", textOverflow: "ellipsis" } }, email) : null,
+          h("div", { className: "row", style: { gap: "6px" } },
+            h("span", { className: "badge" }, planBadge),
+            h("span", { className: "small muted" }, `v${PANGU_WEB_VERSION}`)
+          )
+        )
+      ),
+      h("div", { className: "col", style: { gap: "10px" } },
+        renderProfileMenuRow({
+          icon: "👤",
+          title: "Personal Info",
+          subtitle: "Name, email, mobile, UPI ID & Pangu Plan",
+          onClick: () => { state.profileSection = "PERSONAL_INFO"; render(); }
+        }),
+        renderProfileMenuRow({
+          icon: "✨",
+          title: "Theme Packs",
+          subtitle: `${PANGU_THEME_PACKS.length} packs, voices, sound FX, themes & layouts`,
+          onClick: () => { state.profileSection = "THEME_PACKS"; render(); }
+        }),
+        renderProfileMenuRow({
+          icon: "⚙",
+          title: "Settings",
+          subtitle: "Share app links, CSV bulk import & credits",
+          onClick: () => { state.profileSection = "SETTINGS"; render(); }
+        }),
+        renderProfileMenuRow({
+          icon: "🛠",
+          title: "Developer Diagnostics",
+          subtitle: "Auth, Firestore, Service Worker & cache status",
+          onClick: () => { state.profileSection = "DIAGNOSTICS"; render(); }
+        }),
+        renderProfileMenuRow({
+          icon: "⬇",
+          title: "Update",
+          subtitle: `Pangu Web PWA v${PANGU_WEB_VERSION}`,
+          badge: state.availableUpdate ? "NEW" : null,
+          onClick: () => { state.profileSection = "UPDATE"; render(); }
+        }),
+        renderProfileMenuRow({
+          icon: "🆕",
+          title: "What's New",
+          subtitle: "Latest features, theme packs & fixes",
+          onClick: () => { state.profileSection = "WHATS_NEW"; render(); }
+        }),
+        renderProfileMenuRow({
+          icon: "✉",
+          title: "Feedback",
+          subtitle: "Report bugs or share ideas with Vasantharaidu",
+          onClick: () => { state.profileSection = "FEEDBACK"; render(); }
+        }),
+        h("div", { style: { height: "4px" } }),
+        renderProfileMenuRow({
+          icon: "↪",
+          title: "Sign Out",
+          subtitle: "Sign out of your Google account on this device",
+          onClick: async () => { await signOutPangu(); }
+        }),
+        renderProfileMenuRow({
+          icon: "🗑",
+          title: "Delete Account",
+          subtitle: "Permanently remove your login and profile data",
+          destructive: true,
+          onClick: async () => {
+            const answer = window.prompt("Type DELETE to permanently remove your Pangu login and personal profile (shared group history stays intact):");
+            if (String(answer || "").trim().toUpperCase() !== "DELETE") {
+              if (answer !== null) showToast("Deletion cancelled — type DELETE exactly.");
+              return;
+            }
+            try {
+              await deletePanguAccount();
+              showToast("Account deleted.", "success");
+            } catch (err) {
+              showToast(err?.message || "Could not delete account.", "error", 5500);
+            }
+          }
+        })
+      )
+    );
+  }
+
   const nameInp = h("input", { className: "input", value: state.profile?.displayName || state.user.displayName || "" });
   const phoneInp = h("input", { className: "input", value: state.profile?.phone || "", placeholder: "+91 98765 43210", inputmode: "tel" });
   const upiInp = h("input", { className: "input", value: state.profile?.upiId || "", placeholder: "yourname@okaxis" });
@@ -480,16 +618,22 @@ function renderProfileTab() {
   }, "Save Profile & UPI ID");
 
   return h("div", { className: "col-lg" },
-    h("h1", null, "Profile & Studio"),
-    h("div", { className: "card col" },
+    sec === "PERSONAL_INFO" ? renderProfileSubHeader("Personal Info", "Name, email, mobile, UPI ID & plan") : null,
+    sec === "THEME_PACKS" ? renderProfileSubHeader("Theme Packs", `${PANGU_THEME_PACKS.length} packs, voices, FX, themes & layouts`) : null,
+    sec === "SETTINGS" ? renderProfileSubHeader("Settings", "Share links, CSV bulk import & credits") : null,
+    sec === "DIAGNOSTICS" ? renderProfileSubHeader("Developer Diagnostics", "Auth, Firestore, Service Worker & cache status") : null,
+    sec === "UPDATE" ? renderProfileSubHeader("Update", "Current version & live update checker") : null,
+    sec === "WHATS_NEW" ? renderProfileSubHeader("What's New", "Recent features, packs & improvements") : null,
+    sec === "FEEDBACK" ? renderProfileSubHeader("Feedback", "Send bugs or ideas directly to the creator") : null,
+    sec === "PERSONAL_INFO" ? h("div", { className: "card col" },
       h("h2", null, "UPI & Contact Details"),
-      h("span", { className: "small muted" }, state.user.email || state.profile?.email || ""),
+      h("span", { className: "small muted" }, email),
       h("div", { className: "field" }, h("label", null, "Display Name"), nameInp),
       h("div", { className: "field" }, h("label", null, "Indian Mobile (+91)"), phoneInp),
       h("div", { className: "field" }, h("label", null, "Your UPI ID"), upiInp),
       saveBtn
-    ),
-    h("div", { className: "card col" },
+    ) : null,
+    sec === "PERSONAL_INFO" ? h("div", { className: "card col" },
       h("div", { className: "row-between" },
         h("h2", null, "Pangu Plan"),
         h("span", { className: "badge" },
@@ -503,10 +647,46 @@ function renderProfileTab() {
       ),
       h("div", { className: "diff-box" },
         h("div", null, h("strong", null, "FREE (₹0): "), "Unlimited joins, splits, settlements, QR scan, up to 5 created groups & starter themes."),
-        h("div", null, h("strong", null, `PRO (${PANGU_PREMIUM_PRICE_LABEL}): `), "Heroic artwork packs, celebration FX, English/Tanglish/Tamil voice cues, unlimited created groups & future exports.")
+        h("div", null, h("strong", null, `PRO (${PANGU_PREMIUM_PRICE_LABEL}): `), "All 14 Theme Packs, celebration FX, 4 voice styles across EN/Tanglish/Tamil/Hinglish/Hindi, unlimited created groups & future exports.")
       )
-    ),
-    h("div", { className: "card col" },
+    ) : null,
+    sec === "DIAGNOSTICS" ? h("div", { className: "card col" },
+      h("h2", null, "Runtime Status"),
+      h("div", { className: "diff-box" },
+        h("div", null, h("strong", null, "Web Version: "), `v${PANGU_WEB_VERSION}`),
+        h("div", null, h("strong", null, "User UID: "), state.user?.uid || "—"),
+        h("div", null, h("strong", null, "Groups Loaded: "), String(state.groups.length)),
+        h("div", null, h("strong", null, "Service Worker: "), state.swRegistered ? "Active" : "Pending"),
+        h("div", null, h("strong", null, "Display Mode: "), isStandalonePwa() ? "Standalone PWA" : "Browser Tab")
+      ),
+      h("button", {
+        type: "button",
+        className: "btn btn-outline btn-sm btn-full",
+        onClick: () => applyWebUpdate()
+      }, "Clear Cache & Reload")
+    ) : null,
+    sec === "WHATS_NEW" ? h("div", { className: "col", style: { gap: "12px" } },
+      h("div", { className: "card col" },
+        h("div", { className: "row-between" }, h("h2", null, "v1.0.39"), h("span", { className: "badge" }, "LATEST")),
+        h("span", { className: "body-sm" }, "• Clean 9-item Profile menu hub — tap each item to open its screen"),
+        h("span", { className: "body-sm" }, "• 14 Theme Packs incl. Neon Arcade, Temple Silk, Madras Coffee, Monsoon Aurora, Solar Sunset & Emerald Zen"),
+        h("span", { className: "body-sm" }, "• Retro 8-Bit & Temple Bell chimes + diamond & pixel celebration FX"),
+        h("span", { className: "body-sm" }, "• 4 Voice Styles across English, Tanglish, Tamil, Hinglish & Hindi"),
+        h("span", { className: "body-sm" }, "• Live auto-update banner showing newer version & release notes"),
+        h("span", { className: "body-sm" }, "• Delete Account with strict confirmation")
+      ),
+      h("div", { className: "card col" },
+        h("div", { className: "row-between" }, h("h2", null, "v1.0.38"), h("span", { className: "badge" }, "PACKS")),
+        h("span", { className: "body-sm" }, "• 6 Heroic palettes, 3 tactical layouts & custom 16:9 artwork banners"),
+        h("span", { className: "body-sm" }, "• Offline voice acknowledgements & Free vs Pro (₹99 / 3 mo) roadmap")
+      ),
+      h("div", { className: "card col" },
+        h("div", { className: "row-between" }, h("h2", null, "v1.0.37"), h("span", { className: "badge" }, "FIX")),
+        h("span", { className: "body-sm" }, "• Fixed group listing permissions & added solo-creator Delete Group"),
+        h("span", { className: "body-sm" }, "• Scan UPI QR directly inside Add Expense")
+      )
+    ) : null,
+    sec === "THEME_PACKS" ? h("div", { className: "card col" },
       h("h2", null, `Theme Packs (${PANGU_THEME_PACKS.length} One-Tap)`),
       h("span", { className: "small muted" }, "Artwork, fonts, layout, celebration FX & voice cues"),
       h("div", { className: "col", style: { gap: "6px", background: "var(--surface-var)", borderRadius: "14px", padding: "8px 12px" } },
@@ -545,26 +725,45 @@ function renderProfileTab() {
             }
           })
         ),
-        state.packVoiceEnabled ? h("div", { className: "scroll-x", style: { paddingBottom: "4px" } },
-          [
-            ["EN", "English"],
-            ["TANGLISH", "Tanglish"],
-            ["TA", "தமிழ்"]
-          ].map(([code, label]) => h("button", {
-            type: "button",
-            className: `chip${state.packVoiceLanguage === code ? " active" : ""}`,
-            onClick: () => {
-              state.packVoiceLanguage = code;
-              setPackVoiceLanguage(code);
-              showToast(`Voice language: ${label}`);
-              render();
-            }
-          }, label))
+        state.packVoiceEnabled ? h("div", { className: "col", style: { gap: "6px", paddingBottom: "4px" } },
+          h("span", { className: "small muted" }, "Language"),
+          h("div", { className: "scroll-x" },
+            VOICE_LANGUAGES.map(([code, label]) => h("button", {
+              type: "button",
+              className: `chip${state.packVoiceLanguage === code ? " active" : ""}`,
+              onClick: () => {
+                state.packVoiceLanguage = code;
+                setPackVoiceLanguage(code);
+                showToast(`Voice language: ${label}`);
+                render();
+              }
+            }, label))
+          ),
+          h("span", { className: "small muted" }, "Voice Style"),
+          h("div", { className: "scroll-x" },
+            VOICE_STYLES.map((st) => h("button", {
+              type: "button",
+              className: `chip${state.packVoiceStyle === st.id ? " active" : ""}`,
+              onClick: () => {
+                state.packVoiceStyle = st.id;
+                setPackVoiceStyle(st.id);
+                showToast(`Voice style: ${st.label}`);
+                render();
+              }
+            }, st.label))
+          ),
+          h("span", { className: "small text-primary", style: { fontWeight: "600" } },
+            `Sample: "${voicePhraseFor(
+              PANGU_THEME_PACKS.find((p) => p.themeId === state.theme && p.layoutId === state.layout)?.id || null,
+              "EXPENSE_ADDED",
+              state.packVoiceLanguage,
+              state.packVoiceStyle
+            )}"`)
         ) : null,
         h("div", { className: "switch-row" },
           h("div", { className: "col", style: { gap: "1px" } },
             h("strong", { className: "body-sm" }, "Special Celebration FX"),
-            h("span", { className: "small muted" }, "Energy ring, sparks & comic pop burst")
+            h("span", { className: "small muted" }, "Energy ring, pixel burst, gold diamond & comic pop")
           ),
           h("input", {
             type: "checkbox",
@@ -583,6 +782,7 @@ function renderProfileTab() {
         [
           ["ALL", "All"],
           ["HEROIC", "Heroic"],
+          ["FESTIVE", "Festive & Retro"],
           ["GLASS", "Glass"],
           ["CLASSIC", "Classic"]
         ].map(([id, label]) => h("button", {
@@ -708,7 +908,7 @@ function renderProfileTab() {
           })
       )
     ),
-    h("div", { className: "card col" },
+    sec === "THEME_PACKS" ? h("div", { className: "card col" },
       h("h2", null, `Pangu Themes (${PANGU_THEMES.length} Palettes)`),
       h("div", { className: "theme-grid" },
         PANGU_THEMES.map((t) => h("button", {
@@ -732,7 +932,7 @@ function renderProfileTab() {
         ))
       )
     ),
-    h("div", { className: "card col" },
+    sec === "THEME_PACKS" ? h("div", { className: "card col" },
       h("h2", null, `Layouts & Fonts (${PANGU_LAYOUTS.length} Styles)`),
       PANGU_LAYOUTS.map((l) => h("button", {
         type: "button",
@@ -773,7 +973,7 @@ function renderProfileTab() {
         )
       ))
     ),
-    h("div", { className: "card col" },
+    sec === "SETTINGS" ? h("div", { className: "card col" },
       h("h2", null, "Share Pangu App"),
       h("span", { className: "body-sm muted" }, "Share free links for iPhone & Web (PWA) and Android APK."),
       h("a", {
@@ -824,13 +1024,28 @@ function renderProfileTab() {
         }, "Copy All Links")
       )
     ),
-    h("div", { className: "card col" },
+    sec === "UPDATE" ? h("div", { className: "card col" },
       h("h2", null, "App Version & Install"),
       h("span", { className: "body-sm muted" }, `Pangu PWA v${PANGU_WEB_VERSION} · ${isStandalonePwa() ? "Installed on Home Screen" : "Running in browser"}`),
+      state.availableUpdate
+        ? h("div", { className: "inline-banner banner-info" }, `New version v${state.availableUpdate.version} is available!`)
+        : h("span", { className: "small muted" }, "Tap below to check for the latest web release."),
+      h("button", {
+        type: "button",
+        className: "btn btn-primary btn-sm btn-full",
+        onClick: async () => {
+          if (state.availableUpdate) {
+            await applyWebUpdate();
+            return;
+          }
+          const found = await checkWebVersion(true);
+          if (!found) showToast(`Pangu Web PWA is up to date (v${PANGU_WEB_VERSION}).`, "success");
+        }
+      }, state.availableUpdate ? `Update to v${state.availableUpdate.version}` : "Check for Updates"),
       renderInstallBanner(),
       h("a", { href: PANGU_RELEASE_URL, target: "_blank", rel: "noopener noreferrer", className: "btn btn-outline btn-sm btn-full" }, "Android APK Releases")
-    ),
-    h("div", { className: "card col" },
+    ) : null,
+    sec === "FEEDBACK" ? h("div", { className: "card col" },
       h("h2", null, "Send Feedback"),
       h("span", { className: "body-sm muted" }, `Goes directly to Vasantharaidu (${PANGU_CREATOR_EMAIL})`),
       h("div", { className: "row-wrap", style: { gap: "6px" } },
@@ -882,7 +1097,7 @@ function renderProfileTab() {
         }, "Copy")
       )
     ),
-    h("div", { className: "card col" },
+    sec === "SETTINGS" ? h("div", { className: "card col" },
       h("h2", null, "Credits"),
       h("div", { className: "row-between" },
         h("span", { className: "small muted" }, "Creator"),
@@ -903,7 +1118,7 @@ function renderProfileTab() {
         )
       )
     ),
-    h("div", { className: "card col" },
+    sec === "SETTINGS" ? h("div", { className: "card col" },
       h("h2", null, "CSV Template & Bulk Import"),
       h("span", { className: "small muted" }, "Fill group, members (email + phone) & expenses (EQUAL or EXACT)"),
       h("span", { className: "body-sm muted" }, "Download a template to edit in Excel or Google Sheets, fill real emails/phones and custom EXACT splits (e.g. Name:50.00;Name:70.00), then upload it as a synced group."),
@@ -963,12 +1178,7 @@ function renderProfileTab() {
               }
             }, "Import CSV")
           )
-    ),
-    h("button", {
-      type: "button",
-      className: "btn btn-danger btn-full",
-      onClick: async () => { await signOutPangu(); }
-    }, "Sign Out")
+    ) : null
   );
 }
 
@@ -997,6 +1207,7 @@ function render() {
   const goTab = (id) => {
     state.activeTab = id;
     state.selectedGroupId = null;
+    if (id === "profile") state.profileSection = "MENU";
     window.history.replaceState({}, "", `/#${id}`);
     render();
   };
@@ -1046,9 +1257,33 @@ function render() {
     }, h("span", { className: "dock-icon" }, item.icon), h("span", null, item.label)))
   );
 
+  const updateBanner = (state.availableUpdate && !state.updateDismissed)
+    ? h("div", { className: "update-top-banner", role: "status" },
+        h("div", { className: "col", style: { gap: "2px", minWidth: "0", flex: "1" } },
+          h("strong", { className: "body-sm" }, `New version v${state.availableUpdate.version} available`),
+          h("span", { className: "small" }, state.availableUpdate.notes || `You have v${PANGU_WEB_VERSION}. Tap Update to reload cleanly.`)
+        ),
+        h("div", { className: "row", style: { gap: "6px" } },
+          h("button", {
+            type: "button",
+            className: "btn btn-primary btn-sm",
+            onClick: () => applyWebUpdate()
+          }, "Update"),
+          h("button", {
+            type: "button",
+            className: "icon-btn",
+            "aria-label": "Dismiss update banner",
+            onClick: () => { state.updateDismissed = true; render(); }
+          }, "✕")
+        )
+      )
+    : null;
+
   appRoot.appendChild(h("div", { className: "shell" },
     rail,
-    h("main", { className: "main-col" }, h("div", { className: "col-lg screen-animate" }, content)),
+    h("main", { className: "main-col" },
+      h("div", { className: "col-lg screen-animate" }, updateBanner, content)
+    ),
     dock
   ));
 }
@@ -1063,14 +1298,68 @@ window.addEventListener("beforeinstallprompt", (ev) => {
   render();
 });
 
+function compareVersions(a, b) {
+  const pa = String(a || "").replace(/^v/, "").split(".").map((n) => parseInt(n, 10) || 0);
+  const pb = String(b || "").replace(/^v/, "").split(".").map((n) => parseInt(n, 10) || 0);
+  const len = Math.max(pa.length, pb.length);
+  for (let i = 0; i < len; i++) {
+    const diff = (pa[i] || 0) - (pb[i] || 0);
+    if (diff !== 0) return diff;
+  }
+  return 0;
+}
+
+let lastWebVersionCheck = 0;
+async function checkWebVersion(force = false) {
+  if (!force && Date.now() - lastWebVersionCheck < 15 * 60 * 1000) return false;
+  lastWebVersionCheck = Date.now();
+  try {
+    const res = await fetch(`/version.json?t=${Date.now()}`, { cache: "no-store" });
+    if (!res.ok) return false;
+    const data = await res.json();
+    if (data?.version && compareVersions(data.version, PANGU_WEB_VERSION) > 0) {
+      state.availableUpdate = { version: data.version, notes: data.notes || "" };
+      state.updateDismissed = false;
+      render();
+      return true;
+    }
+  } catch {}
+  return false;
+}
+
+async function applyWebUpdate() {
+  try {
+    if ("caches" in window) {
+      const keys = await caches.keys();
+      await Promise.all(keys.map((k) => caches.delete(k)));
+    }
+    if ("serviceWorker" in navigator) {
+      const reg = await navigator.serviceWorker.getRegistration();
+      if (reg) await reg.update().catch(() => {});
+    }
+  } catch {}
+  window.location.reload();
+}
+
+checkWebVersion(true);
+document.addEventListener("visibilitychange", () => {
+  if (document.visibilityState === "visible") checkWebVersion(false);
+});
+setInterval(() => checkWebVersion(false), 30 * 60 * 1000);
+
 if ("serviceWorker" in navigator) {
   window.addEventListener("load", () => {
     const hadController = Boolean(navigator.serviceWorker.controller);
-    let refreshing = false;
     navigator.serviceWorker.addEventListener("controllerchange", () => {
-      if (!hadController || refreshing) return;
-      refreshing = true;
-      window.location.reload();
+      if (!hadController) return;
+      if (!state.availableUpdate) {
+        state.availableUpdate = {
+          version: "New",
+          notes: `Updated version ready (current: v${PANGU_WEB_VERSION}). Tap Update to refresh.`
+        };
+        state.updateDismissed = false;
+        render();
+      }
     });
     navigator.serviceWorker.register("/sw.js")
       .then((reg) => {

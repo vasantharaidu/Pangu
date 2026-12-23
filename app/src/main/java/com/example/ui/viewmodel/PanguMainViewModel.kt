@@ -678,6 +678,13 @@ class PanguMainViewModel(
         }
     }
 
+    fun updatePackVoiceStyle(code: String) {
+        viewModelScope.launch {
+            preferencesRepository.setPackVoiceStyle(code)
+            emitMessage("Voice style updated")
+        }
+    }
+
     fun updateReminderSettings(
         enabled: Boolean,
         quietHoursEnabled: Boolean,

@@ -2,8 +2,14 @@ package com.example.ui.screens
 
 import android.Manifest
 import android.os.Build
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.DeleteForever
+import androidx.compose.material.icons.rounded.NewReleases
+import androidx.compose.material.icons.rounded.Person
+import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -250,6 +256,7 @@ fun ProfileTabScreen(
     onTogglePackVoice: (Boolean) -> Unit = {},
     onTogglePackEffects: (Boolean) -> Unit = {},
     onSelectVoiceLanguage: (String) -> Unit = {},
+    onSelectVoiceStyle: (String) -> Unit = {},
     onPreviewPack: (PanguThemePack) -> Unit = {},
     onUpdateReminders: (enabled: Boolean, quietEnabled: Boolean, quietStart: Int, quietEnd: Int) -> Unit,
     onRunReminderTestNow: () -> Unit,
@@ -262,7 +269,8 @@ fun ProfileTabScreen(
     onOpenPlayStore: () -> Unit = {},
     csvImportProgress: Pair<Int, Int>? = null,
     onImportCsv: (csvText: String, fallbackName: String) -> Unit = { _, _ -> },
-    onSignOut: () -> Unit
+    onSignOut: () -> Unit,
+    onDeleteAccount: (onResult: (Result<Unit>) -> Unit) -> Unit = { it(Result.failure(IllegalStateException("Unavailable"))) }
 ) {
     val context = LocalContext.current
     val layout = LocalPanguLayout.current
@@ -288,21 +296,172 @@ fun ProfileTabScreen(
         }
     }
 
+    var activeSection by remember { mutableStateOf(ProfileSection.MENU) }
+    var showDeleteDialog by remember { mutableStateOf(false) }
+    var deletingAccount by remember { mutableStateOf(false) }
+    var deleteError by remember { mutableStateOf<String?>(null) }
+
+    BackHandler(enabled = activeSection != ProfileSection.MENU) {
+        activeSection = ProfileSection.MENU
+    }
+
+    val planLabel = when {
+        userProfile?.isFounder == true -> "FOUNDER"
+        userProfile?.hasPremiumAccess(billingEnforced = true) == true -> "PRO ACTIVE"
+        !UserProfile.BILLING_ENFORCED -> "EARLY ACCESS"
+        else -> "FREE PLAN"
+    }
+    val hasUpdateBadge = when (playUpdateState) {
+        is PlayUpdateUiState.UpdateAvailable -> "NEW"
+        is PlayUpdateUiState.DownloadedReadyToInstall -> "READY"
+        else -> null
+    }
+
+    if (showDeleteDialog) {
+        DeleteAccountConfirmDialog(
+            deleting = deletingAccount,
+            errorMessage = deleteError,
+            onDismiss = {
+                if (!deletingAccount) {
+                    showDeleteDialog = false
+                    deleteError = null
+                }
+            },
+            onConfirmDelete = {
+                deletingAccount = true
+                deleteError = null
+                onDeleteAccount { result ->
+                    deletingAccount = false
+                    result.onSuccess {
+                        showDeleteDialog = false
+                    }.onFailure { err ->
+                        deleteError = err.message ?: "Could not delete account."
+                    }
+                }
+            }
+        )
+    }
+
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(layout.itemSpacing)
     ) {
-        item {
-            Text(
-                text = "Profile & Pangu Studio",
-                style = MaterialTheme.typography.headlineLarge,
-                color = MaterialTheme.colorScheme.onBackground
-            )
+        if (activeSection == ProfileSection.MENU) {
+            item {
+                Text(
+                    text = "Profile",
+                    style = MaterialTheme.typography.headlineLarge,
+                    color = MaterialTheme.colorScheme.onBackground
+                )
+            }
+            item {
+                ProfileMenuHeader(
+                    displayName = userProfile?.displayName?.ifBlank { fallbackName } ?: fallbackName,
+                    email = fallbackEmail.ifBlank { userProfile?.email.orEmpty() },
+                    planLabel = planLabel
+                )
+            }
+            item {
+                ProfileMenuRow(
+                    icon = Icons.Rounded.Person,
+                    title = "Personal Info",
+                    subtitle = "Name, email, mobile, UPI ID & Pangu Plan",
+                    testTag = "profile_menu_personal_info",
+                    onClick = { activeSection = ProfileSection.PERSONAL_INFO }
+                )
+            }
+            item {
+                ProfileMenuRow(
+                    icon = Icons.Rounded.AutoAwesome,
+                    title = "Theme Packs",
+                    subtitle = "${PanguThemePack.entries.size} packs, voices, sound FX, themes & layouts",
+                    testTag = "profile_menu_theme_packs",
+                    onClick = { activeSection = ProfileSection.THEME_PACKS }
+                )
+            }
+            item {
+                ProfileMenuRow(
+                    icon = Icons.Rounded.Settings,
+                    title = "Settings",
+                    subtitle = "Reminders, quiet hours, share app, CSV & credits",
+                    testTag = "profile_menu_settings",
+                    onClick = { activeSection = ProfileSection.SETTINGS }
+                )
+            }
+            item {
+                ProfileMenuRow(
+                    icon = Icons.Rounded.BugReport,
+                    title = "Developer Diagnostics",
+                    subtitle = "Firestore listeners, offline queue & reminders",
+                    testTag = "open_developer_diagnostics_button",
+                    onClick = onOpenDiagnostics
+                )
+            }
+            item {
+                ProfileMenuRow(
+                    icon = Icons.Rounded.SystemUpdate,
+                    title = "Update",
+                    subtitle = "v${BuildConfig.VERSION_NAME} (build ${BuildConfig.VERSION_CODE})",
+                    badgeText = hasUpdateBadge,
+                    testTag = "profile_menu_update",
+                    onClick = { activeSection = ProfileSection.UPDATE }
+                )
+            }
+            item {
+                ProfileMenuRow(
+                    icon = Icons.Rounded.NewReleases,
+                    title = "What's New",
+                    subtitle = "Latest features, theme packs & fixes",
+                    testTag = "profile_menu_whats_new",
+                    onClick = { activeSection = ProfileSection.WHATS_NEW }
+                )
+            }
+            item {
+                ProfileMenuRow(
+                    icon = Icons.Rounded.Email,
+                    title = "Feedback",
+                    subtitle = "Report bugs or share ideas with Vasantharaidu",
+                    testTag = "profile_menu_feedback",
+                    onClick = { activeSection = ProfileSection.FEEDBACK }
+                )
+            }
+            item {
+                Spacer(Modifier.height(4.dp))
+                ProfileMenuRow(
+                    icon = Icons.AutoMirrored.Rounded.Logout,
+                    title = "Sign Out",
+                    subtitle = "Sign out of your Google account on this device",
+                    testTag = "sign_out_button",
+                    onClick = onSignOut
+                )
+            }
+            item {
+                ProfileMenuRow(
+                    icon = Icons.Rounded.DeleteForever,
+                    title = "Delete Account",
+                    subtitle = "Permanently remove your login and profile data",
+                    testTag = "delete_account_button",
+                    destructive = true,
+                    onClick = {
+                        deleteError = null
+                        showDeleteDialog = true
+                    }
+                )
+                Spacer(Modifier.height(16.dp))
+            }
+        } else {
+            item {
+                ProfileSubPageHeader(
+                    title = activeSection.title,
+                    subtitle = activeSection.subtitle,
+                    onBack = { activeSection = ProfileSection.MENU }
+                )
+            }
         }
 
         // Identity & UPI Details
-        item {
+        if (activeSection == ProfileSection.PERSONAL_INFO) item {
             PanguCard(modifier = Modifier.fillMaxWidth()) {
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Text(
@@ -356,12 +515,12 @@ fun ProfileTabScreen(
         }
 
         // Read-only Plan Tier Status (Free vs ₹99 / 3 months Pro roadmap)
-        item {
+        if (activeSection == ProfileSection.PERSONAL_INFO) item {
             PanguPlanCard(userProfile = userProfile)
         }
 
         // Curated 1-Tap Theme Packs (Artwork + Colors + Font + Layout + FX + Sound + Voice)
-        item {
+        if (activeSection == ProfileSection.THEME_PACKS) item {
             ThemePacksCard(
                 currentTheme = preferences.theme,
                 currentLayout = preferences.layoutPreset,
@@ -369,17 +528,19 @@ fun ProfileTabScreen(
                 packVoiceEnabled = preferences.packVoiceEnabled,
                 packEffectsEnabled = preferences.packEffectsEnabled,
                 packVoiceLanguage = preferences.packVoiceLanguage,
+                packVoiceStyle = preferences.packVoiceStyle,
                 onTogglePackSounds = onTogglePackSounds,
                 onTogglePackVoice = onTogglePackVoice,
                 onTogglePackEffects = onTogglePackEffects,
                 onSelectVoiceLanguage = onSelectVoiceLanguage,
+                onSelectVoiceStyle = onSelectVoiceStyle,
                 onPreviewPack = onPreviewPack,
                 onApplyPack = onApplyThemePack
             )
         }
 
         // 24-Theme PanguTheme System (Animated Glass + Classic + Heroic Palettes)
-        item {
+        if (activeSection == ProfileSection.THEME_PACKS) item {
             PanguCard(modifier = Modifier.fillMaxWidth()) {
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -476,7 +637,7 @@ fun ProfileTabScreen(
         }
 
         // 12-Layout Font & Design System with live samples
-        item {
+        if (activeSection == ProfileSection.THEME_PACKS) item {
             PanguCard(modifier = Modifier.fillMaxWidth()) {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -590,7 +751,7 @@ fun ProfileTabScreen(
         }
 
         // Periodic Auto-Reminder Worker & Quiet Hours
-        item {
+        if (activeSection == ProfileSection.SETTINGS) item {
             PanguCard(modifier = Modifier.fillMaxWidth()) {
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -681,7 +842,7 @@ fun ProfileTabScreen(
         }
 
         // Share Pangu App Card
-        item {
+        if (activeSection == ProfileSection.SETTINGS) item {
             PanguCard(modifier = Modifier.fillMaxWidth()) {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -807,8 +968,8 @@ fun ProfileTabScreen(
             }
         }
 
-        // Google Play In-App Updates Card
-        item {
+        // Google Play / GitHub In-App Updates Card
+        if (activeSection == ProfileSection.UPDATE) item {
             PanguCard(modifier = Modifier.fillMaxWidth()) {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     val sourceLabel = if (isGitHubUpdateChannel) "GitHub Releases" else "Google Play"
@@ -972,7 +1133,7 @@ fun ProfileTabScreen(
         }
 
         // Reusable CSV Template Import/Export
-        item {
+        if (activeSection == ProfileSection.SETTINGS) item {
             var pendingCsvContent by remember { mutableStateOf<String?>(null) }
             val saveCsvLauncher = rememberLauncherForActivityResult(
                 contract = ActivityResultContracts.CreateDocument("text/csv")
@@ -1083,49 +1244,13 @@ fun ProfileTabScreen(
             }
         }
 
-        // Developer Diagnostics Entry
-        item {
-            PanguCard(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("open_developer_diagnostics_button"),
-                onClick = onOpenDiagnostics
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
-                        Icon(
-                            imageVector = Icons.Rounded.BugReport,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary
-                        )
-                        Spacer(Modifier.width(12.dp))
-                        Column {
-                            Text(
-                                text = "Developer Diagnostics",
-                                style = MaterialTheme.typography.titleMedium
-                            )
-                            Text(
-                                text = "Firestore listeners, offline pending writes & WorkManager queue",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                    }
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Rounded.ArrowForward,
-                        contentDescription = "Open Developer Diagnostics",
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-            }
+        // What's New Changelog
+        if (activeSection == ProfileSection.WHATS_NEW) item {
+            WhatsNewSectionContent()
         }
 
         // Feedback to Creator
-        item {
+        if (activeSection == ProfileSection.FEEDBACK) item {
             PanguCard(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -1222,8 +1347,8 @@ fun ProfileTabScreen(
             }
         }
 
-        // Credits
-        item {
+        // Credits (shown inside Settings)
+        if (activeSection == ProfileSection.SETTINGS) item {
             PanguCard(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -1259,22 +1384,6 @@ fun ProfileTabScreen(
                         )
                     }
                 }
-            }
-        }
-
-        // Sign Out
-        item {
-            OutlinedButton(
-                onClick = onSignOut,
-                colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(50.dp)
-                    .testTag("sign_out_button")
-            ) {
-                Icon(Icons.AutoMirrored.Rounded.Logout, contentDescription = null)
-                Spacer(Modifier.width(8.dp))
-                Text("Sign Out")
             }
             Spacer(Modifier.height(16.dp))
         }

@@ -29,7 +29,8 @@ sealed interface PlayUpdateUiState {
     data class UpdateAvailable(
         val availableVersionCode: Int,
         val isImmediateRecommended: Boolean,
-        val versionLabel: String? = null
+        val versionLabel: String? = null,
+        val releaseNotes: String? = null
     ) : PlayUpdateUiState
     data class Downloading(
         val bytesDownloaded: Long,
@@ -150,6 +151,8 @@ class PanguPlayUpdateController(
     /**
      * Resumes stalled immediate updates or notifies when a flexible update finished downloading in background.
      */
+    private var lastAutoCheckMs: Long = 0L
+
     fun onResume() {
         appUpdateManager.appUpdateInfo.addOnSuccessListener { info ->
             cachedUpdateInfo = info
@@ -159,6 +162,9 @@ class PanguPlayUpdateController(
                 info.isUpdateTypeAllowed(AppUpdateType.IMMEDIATE)
             ) {
                 launchUpdateFlow(info, immediate = true)
+            } else if (System.currentTimeMillis() - lastAutoCheckMs >= AUTO_CHECK_INTERVAL_MS) {
+                lastAutoCheckMs = System.currentTimeMillis()
+                checkForUpdate(userInitiated = false)
             }
         }
     }
@@ -247,5 +253,6 @@ class PanguPlayUpdateController(
         private const val TAG = "PanguPlayUpdate"
         private const val IMMEDIATE_PRIORITY_THRESHOLD = 4
         private const val IMMEDIATE_STALENESS_DAYS = 7
+        private const val AUTO_CHECK_INTERVAL_MS = 30L * 60L * 1000L
     }
 }

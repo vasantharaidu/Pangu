@@ -5,6 +5,7 @@ import com.example.R
 
 enum class PanguPackCategory(val label: String) {
     HEROIC("Heroic"),
+    FESTIVE("Festive & Retro"),
     GLASS("Glass"),
     CLASSIC("Classic")
 }
@@ -90,6 +91,72 @@ enum class PanguThemePack(
         isPremiumTier = true,
         fxLabel = "Portal Pop"
     ),
+    NEON_ARCADE(
+        displayName = "Neon Arcade",
+        tamilSubtitle = "நியான் ஆட்டம்",
+        tagline = "Electric cyan-magenta retro terminal & 8-bit coin FX",
+        category = PanguPackCategory.FESTIVE,
+        theme = PanguColorTheme.NEON_CYBER,
+        layout = PanguLayoutPreset.TERMINAL_MONO,
+        bannerRes = null,
+        isPremiumTier = true,
+        fxLabel = "Pixel Burst"
+    ),
+    TEMPLE_SILK(
+        displayName = "Temple Silk",
+        tamilSubtitle = "காஞ்சிப் பட்டு",
+        tagline = "Festive maroon-gold silk & resonant temple bell",
+        category = PanguPackCategory.FESTIVE,
+        theme = PanguColorTheme.KANCHI_SILK,
+        layout = PanguLayoutPreset.EDITORIAL_CARDS,
+        bannerRes = null,
+        isPremiumTier = true,
+        fxLabel = "Gold Diamond"
+    ),
+    MADRAS_COFFEE(
+        displayName = "Madras Coffee",
+        tamilSubtitle = "ஃபில்டர் காபி",
+        tagline = "Chola bronze warmth, journal serif & brass chime",
+        category = PanguPackCategory.FESTIVE,
+        theme = PanguColorTheme.CHOLA_BRONZE,
+        layout = PanguLayoutPreset.WARM_JOURNAL,
+        bannerRes = null,
+        isPremiumTier = false,
+        fxLabel = "Warm Spark"
+    ),
+    MONSOON_AURORA(
+        displayName = "Monsoon Aurora",
+        tamilSubtitle = "மழை ஒளி",
+        tagline = "Midnight rain glass with glowing aurora ripple",
+        category = PanguPackCategory.GLASS,
+        theme = PanguColorTheme.AURORA_GLASS,
+        layout = PanguLayoutPreset.PILL_MODERN,
+        bannerRes = null,
+        isPremiumTier = true,
+        fxLabel = "Aurora Wave"
+    ),
+    SOLAR_SUNSET(
+        displayName = "Solar Sunset",
+        tamilSubtitle = "மாலை வெயில்",
+        tagline = "Rose-amber golden hour bubbles & cheerful pop",
+        category = PanguPackCategory.GLASS,
+        theme = PanguColorTheme.SUNSET_GLASS,
+        layout = PanguLayoutPreset.SOFT_BUBBLE,
+        bannerRes = null,
+        isPremiumTier = false,
+        fxLabel = "Sunburst"
+    ),
+    EMERALD_ZEN(
+        displayName = "Emerald Zen",
+        tamilSubtitle = "மரகத அமைதி",
+        tagline = "Calm emerald prism glass & crisp ledger balance",
+        category = PanguPackCategory.GLASS,
+        theme = PanguColorTheme.EMERALD_PRISM,
+        layout = PanguLayoutPreset.CLASSIC_LEDGER,
+        bannerRes = null,
+        isPremiumTier = false,
+        fxLabel = "Zen Ripple"
+    ),
     COLOROS_GLASS(
         displayName = "ColorOS Glass",
         tamilSubtitle = "திரவக் கண்ணாடி",
@@ -110,7 +177,7 @@ enum class PanguThemePack(
         layout = PanguLayoutPreset.SERIF_LUXE,
         bannerRes = null,
         isPremiumTier = true,
-        fxLabel = "Gold Spark"
+        fxLabel = "Gold Diamond"
     );
 
     fun isActive(currentTheme: PanguColorTheme, currentLayout: PanguLayoutPreset): Boolean =

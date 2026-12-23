@@ -67,6 +67,10 @@ fun PackCelebrationOverlay(
     val isComic = trigger.layout == PanguLayoutPreset.COMIC_PANEL
     val isHud = trigger.layout == PanguLayoutPreset.STARK_HUD
     val isStorm = trigger.theme == PanguColorTheme.THUNDER_STORM
+    val isArcade = trigger.theme == PanguColorTheme.NEON_CYBER
+    val isGoldDiamond = trigger.theme == PanguColorTheme.KANCHI_SILK ||
+        trigger.theme == PanguColorTheme.OBSIDIAN_GOLD ||
+        trigger.theme == PanguColorTheme.CHOLA_BRONZE
 
     Box(
         modifier = modifier.fillMaxSize(),
@@ -76,16 +80,31 @@ fun PackCelebrationOverlay(
             val center = Offset(size.width * 0.5f, size.height * 0.42f)
             val maxR = size.minDimension * 0.46f
 
-            // Expanding energy rings (HUD reticle / tactical wave)
+            // Expanding energy rings (HUD reticle / diamond crest / tactical wave)
             val ringRadius1 = maxR * p * 1.15f
             val ringRadius2 = maxR * (p * 0.85f)
-            drawCircle(
-                color = primary.copy(alpha = fadeOut * 0.55f),
-                radius = ringRadius1,
-                center = center,
-                style = Stroke(width = if (isComic) 10f else 5f)
-            )
-            if (isHud || isStorm) {
+            if (isGoldDiamond) {
+                val dPath = Path().apply {
+                    moveTo(center.x, center.y - ringRadius1)
+                    lineTo(center.x + ringRadius1, center.y)
+                    lineTo(center.x, center.y + ringRadius1)
+                    lineTo(center.x - ringRadius1, center.y)
+                    close()
+                }
+                drawPath(
+                    path = dPath,
+                    color = accent.copy(alpha = fadeOut * 0.7f),
+                    style = Stroke(width = 5f)
+                )
+            } else {
+                drawCircle(
+                    color = primary.copy(alpha = fadeOut * 0.55f),
+                    radius = ringRadius1,
+                    center = center,
+                    style = Stroke(width = if (isComic) 10f else 5f)
+                )
+            }
+            if (isHud || isStorm || isArcade) {
                 drawCircle(
                     color = accent.copy(alpha = fadeOut * 0.65f),
                     radius = ringRadius2,
@@ -124,7 +143,7 @@ fun PackCelebrationOverlay(
                 }
             }
 
-            // Radial spark / confetti particles
+            // Radial spark / pixel / confetti particles
             val particleCount = 18
             for (i in 0 until particleCount) {
                 val angle = (2.0 * PI * i / particleCount) + (if (i % 2 == 0) 0.1 else -0.08)
@@ -137,12 +156,20 @@ fun PackCelebrationOverlay(
                     1 -> accent
                     else -> Color.White
                 }
-                val dotSize = if (isComic) 11f * fadeOut + 2f else 8f * fadeOut + 2f
-                drawCircle(
-                    color = dotColor.copy(alpha = fadeOut * 0.9f),
-                    radius = dotSize,
-                    center = Offset(x, y)
-                )
+                val dotSize = if (isComic || isArcade) 11f * fadeOut + 2f else 8f * fadeOut + 2f
+                if (isArcade) {
+                    drawRect(
+                        color = dotColor.copy(alpha = fadeOut * 0.92f),
+                        topLeft = Offset(x - dotSize, y - dotSize),
+                        size = androidx.compose.ui.geometry.Size(dotSize * 2f, dotSize * 2f)
+                    )
+                } else {
+                    drawCircle(
+                        color = dotColor.copy(alpha = fadeOut * 0.9f),
+                        radius = dotSize,
+                        center = Offset(x, y)
+                    )
+                }
             }
         }
 

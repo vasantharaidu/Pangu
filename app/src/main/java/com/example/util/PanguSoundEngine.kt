@@ -19,11 +19,18 @@ enum class PanguSoundProfile(val label: String) {
     HUD_TECH("Arc Pulse"),
     TACTICAL_GRID("Command Ping"),
     COMIC_POP("Comic Hit"),
+    ARCADE_8BIT("Retro 8-Bit"),
+    TEMPLE_BELL("Temple Bell"),
     CRYSTAL_GLASS("Glass Chime"),
     CLASSIC_COIN("Coin Spark");
 
     companion object {
         fun forSelection(theme: PanguColorTheme, layout: PanguLayoutPreset): PanguSoundProfile = when {
+            theme == PanguColorTheme.NEON_CYBER && layout == PanguLayoutPreset.TERMINAL_MONO -> ARCADE_8BIT
+            theme == PanguColorTheme.NEON_CYBER -> ARCADE_8BIT
+            theme == PanguColorTheme.KANCHI_SILK ||
+                theme == PanguColorTheme.CHOLA_BRONZE ||
+                theme == PanguColorTheme.OBSIDIAN_GOLD -> TEMPLE_BELL
             layout == PanguLayoutPreset.COMIC_PANEL ||
                 theme == PanguColorTheme.GAMMA_TITAN ||
                 theme == PanguColorTheme.QUANTUM_NEXUS -> COMIC_POP
@@ -123,6 +130,39 @@ object PanguSoundEngine {
                 PanguSoundEvent.PACK_APPLIED -> listOf(
                     ToneNote(0, 150, 170.0, 68.0, 0.38, 6.8, 0.25),
                     ToneNote(55, 200, 440.0, 880.0, 0.22, 4.8, 0.28)
+                )
+            }
+            PanguSoundProfile.ARCADE_8BIT -> when (event) {
+                PanguSoundEvent.EXPENSE_ADDED -> listOf(
+                    ToneNote(0, 75, 587.0, 587.0, 0.22, 5.5, 0.48),
+                    ToneNote(65, 75, 880.0, 880.0, 0.22, 5.5, 0.48),
+                    ToneNote(130, 150, 1175.0, 1175.0, 0.24, 4.8, 0.45)
+                )
+                PanguSoundEvent.SETTLEMENT_CONFIRMED -> listOf(
+                    ToneNote(0, 70, 523.0, 523.0, 0.22, 5.5, 0.48),
+                    ToneNote(60, 70, 659.0, 659.0, 0.22, 5.5, 0.48),
+                    ToneNote(120, 70, 784.0, 784.0, 0.22, 5.5, 0.48),
+                    ToneNote(180, 220, 1046.0, 1046.0, 0.25, 4.0, 0.45)
+                )
+                PanguSoundEvent.PACK_APPLIED -> listOf(
+                    ToneNote(0, 65, 440.0, 880.0, 0.22, 5.0, 0.48),
+                    ToneNote(70, 65, 659.0, 1318.0, 0.22, 5.0, 0.45),
+                    ToneNote(140, 180, 1568.0, 1568.0, 0.22, 4.2, 0.42)
+                )
+            }
+            PanguSoundProfile.TEMPLE_BELL -> when (event) {
+                PanguSoundEvent.EXPENSE_ADDED -> listOf(
+                    ToneNote(0, 320, 659.0, 659.0, 0.20, 3.0, 0.35),
+                    ToneNote(110, 360, 988.0, 988.0, 0.16, 2.8, 0.28)
+                )
+                PanguSoundEvent.SETTLEMENT_CONFIRMED -> listOf(
+                    ToneNote(0, 300, 523.0, 523.0, 0.20, 3.0, 0.35),
+                    ToneNote(120, 320, 659.0, 659.0, 0.20, 2.8, 0.32),
+                    ToneNote(240, 420, 1046.0, 1046.0, 0.18, 2.4, 0.30)
+                )
+                PanguSoundEvent.PACK_APPLIED -> listOf(
+                    ToneNote(0, 380, 440.0, 440.0, 0.20, 2.6, 0.38),
+                    ToneNote(120, 420, 659.0, 659.0, 0.18, 2.4, 0.32)
                 )
             }
             PanguSoundProfile.CRYSTAL_GLASS -> when (event) {

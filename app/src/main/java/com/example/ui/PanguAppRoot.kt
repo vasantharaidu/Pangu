@@ -61,6 +61,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
+import com.example.auth.deletePanguAccount
 import com.example.auth.signOutPangu
 import com.example.data.PanguFirestoreProvider
 import com.example.data.PanguPreferencesRepository
@@ -297,6 +298,7 @@ private fun AuthenticatedPanguShell(
     var showSecureInviteDialog by remember { mutableStateOf(false) }
     var manualSecureInvite by remember { mutableStateOf<PanguDeepLink.GroupInvite?>(null) }
     var inviteDialogState by remember { mutableStateOf<Triple<String, String, String>?>(null) } // groupId, groupName, inviteLink
+    var updateBannerDismissed by remember { mutableStateOf(false) }
 
     suspend fun handleInviteClaim(
         requestedGroupId: String,
@@ -381,7 +383,8 @@ private fun AuthenticatedPanguShell(
                     context = context,
                     pack = activePack,
                     event = event,
-                    language = com.example.util.PanguVoiceLanguage.fromCode(prefs.packVoiceLanguage)
+                    language = com.example.util.PanguVoiceLanguage.fromCode(prefs.packVoiceLanguage),
+                    style = com.example.util.PanguVoiceStyle.fromCode(prefs.packVoiceStyle)
                 )
             }
             if (prefs.packEffectsEnabled) {
@@ -601,11 +604,24 @@ private fun AuthenticatedPanguShell(
                 }
             }
         ) { innerPadding ->
-            Box(
+            Column(
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(innerPadding)
             ) {
+                com.example.ui.components.PanguUpdateBanner(
+                    state = playUpdateState,
+                    isGitHubChannel = isGitHubUpdateChannel,
+                    dismissed = updateBannerDismissed,
+                    onDismiss = { updateBannerDismissed = true },
+                    onStartUpdate = onStartPlayUpdate,
+                    onCompleteUpdate = onCompletePlayUpdate
+                )
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth()
+                ) {
                 val resolvedDisplayName = userProfile?.displayName?.ifBlank { userDisplayName } ?: userDisplayName
                 val openProfileTab = { activeTabIndex = 3 }
                 AnimatedContent(
@@ -673,6 +689,9 @@ private fun AuthenticatedPanguShell(
                         onSelectVoiceLanguage = { code ->
                             viewModel.updatePackVoiceLanguage(code)
                         },
+                        onSelectVoiceStyle = { code ->
+                            viewModel.updatePackVoiceStyle(code)
+                        },
                         onPreviewPack = { pack ->
                             com.example.util.PanguSoundEngine.play(
                                 context,
@@ -685,6 +704,7 @@ private fun AuthenticatedPanguShell(
                                     pack = pack,
                                     event = com.example.util.PanguSoundEvent.EXPENSE_ADDED,
                                     language = com.example.util.PanguVoiceLanguage.fromCode(latestPreferences.packVoiceLanguage),
+                                    style = com.example.util.PanguVoiceStyle.fromCode(latestPreferences.packVoiceStyle),
                                     respectRingerMode = false
                                 )
                             }
@@ -716,9 +736,13 @@ private fun AuthenticatedPanguShell(
                         onImportCsv = { csvText, fallback -> viewModel.importCsvTemplate(csvText, fallback) },
                         onSignOut = {
                             signOutPangu(credentialManager, scope)
+                        },
+                        onDeleteAccount = { onResult ->
+                            deletePanguAccount(context, credentialManager, scope, onResult)
                         }
                     )
                     }
+                }
                 }
             }
         }

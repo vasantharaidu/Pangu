@@ -48,6 +48,10 @@ class PanguGitHubUpdateController(private val activity: ComponentActivity) {
         get() = preferences.getLong(KEY_DOWNLOAD_ID, -1L)
         set(value) { preferences.edit().putLong(KEY_DOWNLOAD_ID, value).apply() }
 
+    private var lastAutoCheckMs: Long
+        get() = preferences.getLong(KEY_LAST_CHECK_MS, 0L)
+        set(value) { preferences.edit().putLong(KEY_LAST_CHECK_MS, value).apply() }
+
     private val downloadReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
             if (intent?.action != DownloadManager.ACTION_DOWNLOAD_COMPLETE) return
@@ -80,6 +84,7 @@ class PanguGitHubUpdateController(private val activity: ComponentActivity) {
         if (userInitiated) {
             _uiState.value = PlayUpdateUiState.Checking
         }
+        lastAutoCheckMs = System.currentTimeMillis()
 
         activity.lifecycleScope.launch {
             val result = withContext(Dispatchers.IO) { fetchLatestReleaseResult() }
@@ -99,9 +104,12 @@ class PanguGitHubUpdateController(private val activity: ComponentActivity) {
                     availableVersionCode = release.version.substringAfterLast('.').toIntOrNull()
                         ?: BuildConfig.VERSION_CODE + 1,
                     isImmediateRecommended = false,
-                    versionLabel = release.version
+                    versionLabel = release.version,
+                    releaseNotes = release.notes
                 )
-                showUpdatePrompt(release)
+                if (userInitiated) {
+                    showUpdatePrompt(release)
+                }
             } else {
                 cachedRelease = null
                 if (userInitiated) {
@@ -147,15 +155,21 @@ class PanguGitHubUpdateController(private val activity: ComponentActivity) {
     }
 
     fun onResume() {
-        val pendingUri = preferences.getString(KEY_PENDING_INSTALL_URI, null) ?: return
-        val parsed = Uri.parse(pendingUri)
-        pendingInstallUri = parsed
-        if (canInstallPackages()) {
-            preferences.edit().remove(KEY_PENDING_INSTALL_URI).apply()
-            pendingInstallUri = null
-            launchInstaller(parsed)
-        } else {
-            _uiState.value = PlayUpdateUiState.DownloadedReadyToInstall
+        val pendingUri = preferences.getString(KEY_PENDING_INSTALL_URI, null)
+        if (pendingUri != null) {
+            val parsed = Uri.parse(pendingUri)
+            pendingInstallUri = parsed
+            if (canInstallPackages()) {
+                preferences.edit().remove(KEY_PENDING_INSTALL_URI).apply()
+                pendingInstallUri = null
+                launchInstaller(parsed)
+            } else {
+                _uiState.value = PlayUpdateUiState.DownloadedReadyToInstall
+            }
+            return
+        }
+        if (activeDownloadId < 0L && System.currentTimeMillis() - lastAutoCheckMs >= AUTO_CHECK_INTERVAL_MS) {
+            checkForUpdate(userInitiated = false)
         }
     }
 
@@ -211,7 +225,15 @@ class PanguGitHubUpdateController(private val activity: ComponentActivity) {
             val safeUrl = apkUrl?.takeIf {
                 it.startsWith(RELEASE_DOWNLOAD_PREFIX) && it.endsWith("/$APK_ASSET_NAME")
             } ?: return FetchResult(null, "Latest release is missing $APK_ASSET_NAME.")
-            FetchResult(Release(version, safeUrl), null)
+            val rawNotes = release.optString("body")
+                .lines()
+                .map { it.trim().removePrefix("- ").removePrefix("* ").trim() }
+                .filter { it.isNotBlank() && !it.startsWith("#") }
+                .take(2)
+                .joinToString(" • ")
+                .take(140)
+                .ifBlank { null }
+            FetchResult(Release(version, safeUrl, rawNotes), null)
         } catch (_: Exception) {
             FetchResult(null, "Could not read update details from GitHub. Try again shortly.")
         } finally {
@@ -402,13 +424,15 @@ class PanguGitHubUpdateController(private val activity: ComponentActivity) {
             }
     }
 
-    private data class Release(val version: String, val apkUrl: String)
+    private data class Release(val version: String, val apkUrl: String, val notes: String? = null)
     private data class FetchResult(val release: Release?, val message: String?)
 
     companion object {
         private const val PREFERENCES = "pangu_github_updates"
         private const val KEY_DOWNLOAD_ID = "download_id"
         private const val KEY_PENDING_INSTALL_URI = "pending_install_uri"
+        private const val KEY_LAST_CHECK_MS = "last_auto_check_ms"
+        private const val AUTO_CHECK_INTERVAL_MS = 30L * 60L * 1000L
         private const val RELEASES_API = "https://api.github.com/repos/vasantharaidu/Pangu/releases/latest"
         private const val RELEASES_PAGE_URL = "https://github.com/vasantharaidu/Pangu/releases/latest"
         private const val RELEASE_DOWNLOAD_PREFIX = "https://github.com/vasantharaidu/Pangu/releases/download/"
