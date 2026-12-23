@@ -46,9 +46,11 @@ class PanguBalanceWidget : AppWidgetProvider() {
                 .putString(KEY_UPDATED_LABEL, "$groupsCount active group${if (groupsCount == 1) "" else "s"}")
                 .apply()
 
-            val manager = AppWidgetManager.getInstance(context.applicationContext)
-            val ids = manager.getAppWidgetIds(ComponentName(context.applicationContext, PanguBalanceWidget::class.java))
-            ids.forEach { id -> updateWidget(context.applicationContext, manager, id) }
+            runCatching {
+                val manager = AppWidgetManager.getInstance(context.applicationContext) ?: return@runCatching
+                val ids = manager.getAppWidgetIds(ComponentName(context.applicationContext, PanguBalanceWidget::class.java))
+                ids.forEach { id -> updateWidget(context.applicationContext, manager, id) }
+            }
         }
 
         private fun updateWidget(

@@ -60,6 +60,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
@@ -179,8 +180,9 @@ fun SystemUpgradeScreen(
                     horizontalArrangement = Arrangement.Center
                 ) {
                     Image(
-                        painter = painterResource(R.mipmap.ic_launcher),
+                        painter = painterResource(R.drawable.img_pangu_tamil_logo_1797183135101),
                         contentDescription = "Pangu",
+                        contentScale = ContentScale.Crop,
                         modifier = Modifier
                             .size(40.dp)
                             .clip(RoundedCornerShape(11.dp))
@@ -262,8 +264,9 @@ fun SystemUpgradeScreen(
                             modifier = Modifier.size(84.dp)
                         ) {
                             Image(
-                                painter = painterResource(R.mipmap.ic_launcher),
+                                painter = painterResource(R.drawable.img_pangu_tamil_logo_1797183135101),
                                 contentDescription = "Pangu App Icon",
+                                contentScale = ContentScale.Crop,
                                 modifier = Modifier.fillMaxSize()
                             )
                         }

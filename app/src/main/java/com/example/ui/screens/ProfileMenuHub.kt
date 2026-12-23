@@ -276,8 +276,16 @@ private data class ReleaseNoteEntry(
 
 private val WHATS_NEW_ENTRIES = listOf(
     ReleaseNoteEntry(
+        version = "v1.0.42",
+        tag = "FIX",
+        items = listOf(
+            "Fixed immediate startup crash from v1.0.41 caused by loading the adaptive launcher icon inside the new animated launch splash & System Upgrade screen",
+            "Added extra R8 keep rules for background update checks and the home screen balance widget"
+        )
+    ),
+    ReleaseNoteEntry(
         version = "v1.0.41",
-        tag = "LATEST",
+        tag = "UPDATE",
         items = listOf(
             "Full-screen System Upgrade UI with rotating concentric rings, size/date chips, 3-step tracker & auto update notifications",
             "Per-group currency setup across 12 currencies (INR, USD, EUR, GBP, AED, SGD, MYR, SAR, QAR, JPY, AUD, CAD)",

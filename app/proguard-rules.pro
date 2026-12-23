@@ -20,3 +20,7 @@
 -dontwarn com.google.mlkit.**
 -dontwarn org.slf4j.**
 -dontwarn javax.annotation.**
+
+# Preserve WorkManager worker & AppWidget receiver instantiated by Android OS
+-keep class com.example.update.UpdateCheckWorker { *; }
+-keep class com.example.widget.PanguBalanceWidget { *; }

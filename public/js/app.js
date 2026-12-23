@@ -1068,7 +1068,12 @@ function renderProfileTab() {
     ) : null,
     sec === "WHATS_NEW" ? h("div", { className: "col", style: { gap: "12px" } },
       h("div", { className: "card col" },
-        h("div", { className: "row-between" }, h("h2", null, "v1.0.41"), h("span", { className: "badge" }, "LATEST")),
+        h("div", { className: "row-between" }, h("h2", null, "v1.0.42"), h("span", { className: "badge" }, "FIX")),
+        h("span", { className: "body-sm" }, "• Fixed immediate Android startup crash from v1.0.41 (adaptive-icon rendering in launch splash & System Upgrade screen)"),
+        h("span", { className: "body-sm" }, "• Added extra R8 keep rules for background update worker & home screen widget")
+      ),
+      h("div", { className: "card col" },
+        h("div", { className: "row-between" }, h("h2", null, "v1.0.41"), h("span", { className: "badge" }, "UPDATE")),
         h("span", { className: "body-sm" }, "• Full-screen System Upgrade UI with rotating rings, version/size/date chips & 3-step tracker"),
         h("span", { className: "body-sm" }, "• Per-group currency setup across 12 currencies (INR, USD, EUR, GBP, AED, SGD, MYR, SAR, QAR, JPY, AUD, CAD)"),
         h("span", { className: "body-sm" }, "• Monthly Wrap shareable summary card per group cycle"),

@@ -1,4 +1,4 @@
 {
-  "version": "1.0.41",
-  "notes": "System Upgrade UI, 12 per-group currencies, Monthly Wrap summary, Home Screen widget, adaptive phone theme sync, launch splash & 20 Theme Packs."
+  "version": "1.0.42",
+  "notes": "Hotfix: fixed immediate cold-launch crash caused by adaptive-icon rendering on Android launch splash & System Upgrade screen."
 }
