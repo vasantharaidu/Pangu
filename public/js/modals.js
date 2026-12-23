@@ -37,6 +37,7 @@ import {
   addGroupMember,
   updateGroupMember,
   closeMonthAndCarryForward,
+  requestRevertCloseMonth,
   parsedMembers
 } from "./repository.js";
 
@@ -780,6 +781,34 @@ export function openCloseMonthModal({ group, summary, memberNames }) {
     content: h("div", { className: "col-lg" },
       h("div", { className: "diff-box", style: { whiteSpace: "pre-wrap", fontSize: "13px" } }, preview),
       h("p", { className: "small muted", style: { margin: "0" } }, "Non-zero balances carry forward automatically as opening balances for the next month. Historical entries stay locked."),
+      btn
+    )
+  });
+}
+
+export function openRevertCloseMonthModal({ group, targetCycleId }) {
+  const targetLabel = formatCycleLabel(targetCycleId);
+  const activeLabel = formatCycleLabel(group.activeCycleId);
+  const reasonInput = h("textarea", {
+    className: "input",
+    rows: 3,
+    maxlength: 300,
+    placeholder: "e.g. Closed accidentally before adding electricity bill"
+  });
+  const btn = h("button", { type: "button", className: "btn btn-primary btn-full" }, "Send Revert Request");
+  let close = () => {};
+  btn.addEventListener("click", withBusy(btn, async () => {
+    await requestRevertCloseMonth(group.id, targetCycleId, reasonInput.value);
+    showToast("Revert request sent — waiting for another member to confirm.", "success");
+    close();
+  }));
+  close = openModal({
+    title: `Request Revert: ${targetLabel}`,
+    subtitle: `${activeLabel} ↩ ${targetLabel} (Two-person confirmation)`,
+    content: h("div", { className: "col-lg" },
+      h("p", { className: "small muted", style: { margin: "0" } },
+        `Reopens ${targetLabel} and removes the empty ${activeLabel} rollover snapshot so balances return strictly to ${targetLabel}. Another active member must approve before any ledger change occurs.`),
+      h("div", { className: "field" }, h("label", null, "Reason for reverting *"), reasonInput),
       btn
     )
   });

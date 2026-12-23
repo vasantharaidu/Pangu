@@ -36,8 +36,11 @@ import {
   archiveGroup,
   sendChatMessage,
   sendSettlementReminderMessage,
-  updateGroupPhoto
+  updateGroupPhoto,
+  approveRevertCloseMonth,
+  cancelOrRejectRevertCloseMonth
 } from "./repository.js";
+import { resolveThemeForCurrency, buildFestivalOverlaySvg } from "./themes.js";
 import { renderCategoryDonut, renderMemberSpendBars } from "./charts.js";
 import {
   openInviteGroupModal,
@@ -47,7 +50,8 @@ import {
   openConfirmSettlementModal,
   openCorrectSettlementModal,
   openMemberModal,
-  openCloseMonthModal
+  openCloseMonthModal,
+  openRevertCloseMonthModal
 } from "./modals.js";
 
 const TABS = [
@@ -233,7 +237,7 @@ export function renderGroupDetailScreen({ state, actions }) {
 
   let body;
   if (detailTab === "overview") {
-    body = renderOverviewTab({ group, summary, simplifiedDebts, members, names, isActiveCycle, currentMemberId, reportDetail, recipientEmails, hasBalanceMismatch, orphanedLateAdjustments });
+    body = renderOverviewTab({ group, user, expenses, settlements, adjustments, summary, simplifiedDebts, members, names, isActiveCycle, currentMemberId, reportDetail, recipientEmails, hasBalanceMismatch, orphanedLateAdjustments });
   } else if (detailTab === "activity") {
     body = renderActivityTab({ group, cycleExpenses, cycleSettlements, cycleAdjustments, names, currentMemberId, isActiveCycle });
   } else if (detailTab === "members") {
@@ -303,14 +307,104 @@ function renderReportExportCard(reportDetail, recipientEmails, { showCloseMonth 
   );
 }
 
-function renderOverviewTab({ group, summary, simplifiedDebts, members, names, isActiveCycle, currentMemberId, reportDetail, recipientEmails, hasBalanceMismatch, orphanedLateAdjustments = [] }) {
+function renderOverviewTab({ group, user, expenses = [], settlements = [], adjustments = [], summary, simplifiedDebts, members, names, isActiveCycle, currentMemberId, reportDetail, recipientEmails, hasBalanceMismatch, orphanedLateAdjustments = [] }) {
   const membersById = Object.fromEntries(members.map((m) => [m.memberId, m]));
+  const currencyCode = String(group.currency || "INR").trim().toUpperCase() || "INR";
+  const festival = resolveThemeForCurrency(currencyCode);
+  const festivalOverlayEl = h("div", { className: "festival-overlay-slot" });
+  festivalOverlayEl.innerHTML = buildFestivalOverlaySvg(festival.overlayEffect, festival.accentPrimary, festival.accentSecondary);
+
+  const pendingRevert = group.pendingRolloverRevert || null;
+  const closedCycles = group.closedCycles || [];
+  const latestClosedCycle = closedCycles.length > 0 ? closedCycles[closedCycles.length - 1] : null;
+  const activeCycleHasEntries =
+    expenses.some((e) => !e.deleted && e.cycleId === group.activeCycleId) ||
+    settlements.some((s) => s.status !== "CANCELLED" && s.cycleId === group.activeCycleId) ||
+    adjustments.some((a) => a.cycleId === group.activeCycleId);
+  const linkedActiveCount = members.filter((m) => m.active && m.uid).length;
+  const isRevertRequester = pendingRevert && pendingRevert.requestedByUid === user?.uid;
 
   return h("div", { className: "col-lg" },
+    // Currency-Aware Global Festival Banner (with Christmas bells, stars, Santa sleigh & reindeer)
+    h("div", { className: "festival-banner", style: { background: festival.bgGradient, borderColor: `${festival.accentPrimary}55` } },
+      festivalOverlayEl,
+      h("div", { className: "festival-banner-content" },
+        h("span", {
+          className: "badge",
+          style: { width: "fit-content", background: `${festival.accentPrimary}33`, color: festival.greetingColor, border: `1px solid ${festival.accentPrimary}88` }
+        }, `${currencyCode} • ${festival.badgeLabel}`),
+        h("strong", { style: { color: "#ffffff", fontSize: "14px" } }, festival.greetingText),
+        h("span", { className: "small", style: { color: festival.greetingColor, opacity: "0.9" } }, festival.tamilGreeting || "")
+      )
+    ),
+    // Dual-Control Pending Revert Close Month Banner
+    pendingRevert ? h("div", {
+      className: "card col",
+      style: { borderColor: "var(--warning, #d97706)", background: "rgba(217, 119, 6, 0.1)" }
+    },
+      h("strong", { style: { color: "var(--warning, #b45309)" } },
+        `Revert Close Month Pending: ${formatCycleLabel(pendingRevert.fromActiveCycleId)} ↩ ${formatCycleLabel(pendingRevert.targetCycleId)}`),
+      h("span", { className: "body-sm" }, `Requested by ${pendingRevert.requestedByName}: "${pendingRevert.reason}"`),
+      isRevertRequester
+        ? h("div", { className: "col", style: { gap: "6px" } },
+          h("span", { className: "small muted" }, "Waiting for another active group member to confirm this revert."),
+          h("button", {
+            type: "button",
+            className: "btn btn-outline btn-sm",
+            onClick: async (ev) => {
+              ev.currentTarget.disabled = true;
+              try {
+                await cancelOrRejectRevertCloseMonth(group.id);
+                showToast("Revert request cancelled.", "success");
+              } catch (err) {
+                ev.currentTarget.disabled = false;
+                showToast(err?.message || "Could not cancel request.", "error");
+              }
+            }
+          }, "Cancel Revert Request")
+        )
+        : h("div", { className: "col", style: { gap: "6px" } },
+          h("div", { className: "grid-2" },
+            h("button", {
+              type: "button",
+              className: "btn btn-primary btn-sm",
+              disabled: activeCycleHasEntries,
+              onClick: async (ev) => {
+                ev.currentTarget.disabled = true;
+                try {
+                  await approveRevertCloseMonth(group.id);
+                  showToast("Month close reverted & balances restored!", "success");
+                } catch (err) {
+                  ev.currentTarget.disabled = false;
+                  showToast(err?.message || "Could not approve revert.", "error");
+                }
+              }
+            }, "Approve & Revert"),
+            h("button", {
+              type: "button",
+              className: "btn btn-outline btn-sm",
+              onClick: async (ev) => {
+                ev.currentTarget.disabled = true;
+                try {
+                  await cancelOrRejectRevertCloseMonth(group.id);
+                  showToast("Revert request rejected.", "success");
+                } catch (err) {
+                  ev.currentTarget.disabled = false;
+                  showToast(err?.message || "Could not reject request.", "error");
+                }
+              }
+            }, "Reject")
+          ),
+          activeCycleHasEntries
+            ? h("span", { className: "small", style: { color: "var(--deficit)" } },
+              `Blocked: ${formatCycleLabel(pendingRevert.fromActiveCycleId)} already has active entries. Remove them first.`)
+            : null
+        )
+    ) : null,
     h("div", { className: "card card-primary col" },
       h("div", { className: "row-between" },
         h("span", { className: "small", style: { opacity: "0.9", fontWeight: "700" } }, `TOTAL SPEND · ${formatCycleLabel(summary.cycleId).toUpperCase()}`),
-        h("span", { className: "badge", style: { background: "rgba(255,255,255,0.2)", color: "#fff" } }, `${(group.currency || "INR").toUpperCase()} · Σ = 0`)
+        h("span", { className: "badge", style: { background: "rgba(255,255,255,0.2)", color: "#fff" } }, `${currencyCode} · Σ = 0`)
       ),
       h("div", { className: "amount-lg" }, formatMoney(summary.totalSpendPaise, group.currency)),
       h("div", { className: "row-wrap small", style: { opacity: "0.92" } },
@@ -391,11 +485,30 @@ function renderOverviewTab({ group, summary, simplifiedDebts, members, names, is
           );
         })
     ),
+    group.autoRolloverPausedCycle === group.activeCycleId && isActiveCycle
+      ? h("div", { className: "inline-banner banner-amber" },
+        "Auto-rollover is paused after reverting a mistaken month close. Close manually when ready.")
+      : null,
     renderReportExportCard(reportDetail, recipientEmails, {
       showCloseMonth: true,
       isActiveCycle,
       onCloseMonth: () => openCloseMonthModal({ group, summary, memberNames: names })
-    })
+    }),
+    !pendingRevert && latestClosedCycle && (isActiveCycle || summary.cycleId === latestClosedCycle)
+      ? h("div", { className: "card col", style: { gap: "6px" } },
+        h("button", {
+          type: "button",
+          className: "btn btn-outline btn-sm btn-full",
+          disabled: linkedActiveCount < 2 || activeCycleHasEntries,
+          onClick: () => openRevertCloseMonthModal({ group, targetCycleId: latestClosedCycle })
+        }, `Revert Close Month (${formatCycleLabel(latestClosedCycle)})`),
+        linkedActiveCount < 2
+          ? h("span", { className: "small muted" }, "Two-person confirmation requires at least 2 linked active members.")
+          : activeCycleHasEntries
+            ? h("span", { className: "small muted" }, `Blocked: ${formatCycleLabel(group.activeCycleId)} already has active entries.`)
+            : h("span", { className: "small muted" }, "Mistakenly closed? Request a revert with reason — another active member confirms.")
+      )
+      : null
   );
 }
 

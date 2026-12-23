@@ -1435,10 +1435,99 @@ input[type="checkbox"] { width: 20px; height: 20px; accent-color: var(--primary)
 
 @media (prefers-reduced-motion: reduce) {
   .orb, .screen-animate, .dock-btn.active .dock-icon, .btn-primary:hover::after, .btn-primary:active::after,
-  .seasonal-overlay::after {
+  .seasonal-overlay::after, .fest-bells, .fest-sleigh, .fest-twinkle, .chai-steam, .chai-bob, .chai-orbit {
     animation: none !important;
   }
   .btn, .card, .card-interactive, .theme-swatch, .dock-btn {
     transition: none !important;
   }
+}
+
+/* --- Worldwide Currency-Aware Festival Banner (0 KB raster bloat) --- */
+.festival-banner {
+  position: relative;
+  overflow: hidden;
+  border-radius: 18px;
+  padding: 14px 16px;
+  color: #f8fafc;
+  border: 1px solid rgba(251, 191, 36, 0.32);
+}
+.festival-banner-content {
+  position: relative;
+  z-index: 2;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.festival-svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  z-index: 1;
+  pointer-events: none;
+}
+@keyframes festSway {
+  0%, 100% { transform: translate(312px, 6px) rotate(-6deg); }
+  50% { transform: translate(312px, 6px) rotate(6deg); }
+}
+.fest-bells {
+  transform-origin: 19px 8px;
+  animation: festSway 2.6s ease-in-out infinite;
+}
+@keyframes festSleighGlide {
+  0% { transform: translate(-80px, 52px); opacity: 0.2; }
+  20%, 80% { opacity: 0.9; }
+  100% { transform: translate(380px, 30px); opacity: 0.2; }
+}
+.fest-sleigh {
+  animation: festSleighGlide 16s linear infinite;
+}
+@keyframes festTwinkle {
+  0%, 100% { opacity: 0.3; }
+  50% { opacity: 1; }
+}
+.fest-twinkle { animation: festTwinkle 2.1s ease-in-out infinite; }
+.fest-twinkle.d2 { animation-delay: 0.7s; }
+.fest-twinkle.d3 { animation-delay: 1.3s; }
+
+/* --- Chai, Snacks & Share Update Hero Animation --- */
+.chai-hero-wrap {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  padding: 16px 0 8px;
+}
+.chai-hero-ring {
+  width: 132px;
+  height: 132px;
+  border-radius: 999px;
+  background: radial-gradient(circle, rgba(245, 158, 11, 0.2), rgba(15, 23, 42, 0.92) 70%);
+  border: 1.5px solid rgba(251, 191, 36, 0.45);
+  box-shadow: 0 0 28px rgba(245, 158, 11, 0.22);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+@keyframes chaiSteamRise {
+  0% { transform: translateY(4px); opacity: 0; }
+  40% { opacity: 0.85; }
+  100% { transform: translateY(-10px); opacity: 0; }
+}
+.chai-steam { animation: chaiSteamRise 2.2s ease-in-out infinite; }
+.chai-steam.s2 { animation-delay: 0.7s; }
+.chai-steam.s3 { animation-delay: 1.4s; }
+@keyframes chaiBob {
+  0%, 100% { transform: translateY(0); }
+  50% { transform: translateY(-3px); }
+}
+.chai-bob { animation: chaiBob 2.4s ease-in-out infinite; }
+@keyframes chaiOrbit {
+  0% { transform: rotate(0deg); }
+  100% { transform: rotate(360deg); }
+}
+.chai-orbit {
+  transform-origin: 60px 60px;
+  animation: chaiOrbit 7s linear infinite;
 }

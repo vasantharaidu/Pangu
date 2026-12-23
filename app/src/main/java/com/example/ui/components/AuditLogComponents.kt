@@ -315,6 +315,9 @@ private fun auditVisualStyle(actionType: String): AuditVisualStyle = when (actio
     AuditActionType.MONTHLY_ROLLOVER -> AuditVisualStyle(
         "CARRY FORWARD", Icons.Rounded.Autorenew, PanguExcessIndigoContainer, PanguExcessIndigo
     )
+    AuditActionType.MONTHLY_ROLLOVER_REVERTED -> AuditVisualStyle(
+        "MONTH REVERTED", Icons.Rounded.Autorenew, PanguWarningAmberContainer, PanguWarningAmber
+    )
     else -> AuditVisualStyle(
         actionType, Icons.Rounded.EditNote, PanguExcessIndigoContainer, PanguExcessIndigo
     )

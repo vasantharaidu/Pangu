@@ -141,7 +141,12 @@ fun ActivityTabScreen(
                     AuditActionType.SETTLEMENT_UPDATED
                 )
             }
-            "ROLLOVERS" -> allLogs.filter { it.second.actionType == AuditActionType.MONTHLY_ROLLOVER }
+            "ROLLOVERS" -> allLogs.filter {
+                it.second.actionType in setOf(
+                    AuditActionType.MONTHLY_ROLLOVER,
+                    AuditActionType.MONTHLY_ROLLOVER_REVERTED
+                )
+            }
             else -> allLogs
         }
     }

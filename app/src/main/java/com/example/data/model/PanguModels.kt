@@ -121,6 +121,26 @@ data class GroupMember(
 
 @Keep
 @IgnoreExtraProperties
+data class RolloverRevertRequest(
+    val targetCycleId: String = "",
+    val fromActiveCycleId: String = "",
+    val reason: String = "",
+    val requestedByUid: String = "",
+    val requestedByName: String = "",
+    val requestedAtMillis: Long = 0L
+) {
+    fun toMap(): Map<String, Any> = mapOf(
+        "targetCycleId" to targetCycleId,
+        "fromActiveCycleId" to fromActiveCycleId,
+        "reason" to reason,
+        "requestedByUid" to requestedByUid,
+        "requestedByName" to requestedByName,
+        "requestedAtMillis" to requestedAtMillis
+    )
+}
+
+@Keep
+@IgnoreExtraProperties
 data class PanguGroup(
     @DocumentId val id: String = "",
     val name: String = "",
@@ -140,6 +160,8 @@ data class PanguGroup(
     val processedTransactions: List<String> = emptyList(),
     val openingBalancesByCycle: Map<String, Map<String, Any>> = emptyMap(),
     val memberBalancesPaise: Map<String, Any> = emptyMap(),
+    val pendingRolloverRevert: RolloverRevertRequest? = null,
+    val autoRolloverPausedCycle: String? = null,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 ) {
@@ -314,6 +336,7 @@ object AuditActionType {
     const val SETTLEMENT_CONFIRMED = "SETTLEMENT_CONFIRMED"
     const val SETTLEMENT_UPDATED = "SETTLEMENT_UPDATED"
     const val MONTHLY_ROLLOVER = "MONTHLY_ROLLOVER"
+    const val MONTHLY_ROLLOVER_REVERTED = "MONTHLY_ROLLOVER_REVERTED"
 }
 
 val EXPENSE_CATEGORIES = listOf(

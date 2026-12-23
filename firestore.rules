@@ -275,6 +275,19 @@ service cloud.firestore {
              (data.processedTransactions.size() == 0 || data.processedTransactions[0] is string) &&
              data.openingBalancesByCycle is map &&
              data.memberBalancesPaise is map &&
+             (!('pendingRolloverRevert' in data) || data.pendingRolloverRevert == null ||
+               (data.pendingRolloverRevert is map &&
+                data.pendingRolloverRevert.keys().hasAll([
+                  'targetCycleId', 'fromActiveCycleId', 'reason',
+                  'requestedByUid', 'requestedByName', 'requestedAtMillis'
+                ]) &&
+                isCycleId(data.pendingRolloverRevert.targetCycleId) &&
+                isCycleId(data.pendingRolloverRevert.fromActiveCycleId) &&
+                isBoundedString(data.pendingRolloverRevert.reason, 1, 300) &&
+                isBoundedString(data.pendingRolloverRevert.requestedByUid, 1, 128) &&
+                isBoundedString(data.pendingRolloverRevert.requestedByName, 1, 80) &&
+                data.pendingRolloverRevert.requestedAtMillis is int)) &&
+             (!('autoRolloverPausedCycle' in data) || data.autoRolloverPausedCycle == null || isCycleId(data.autoRolloverPausedCycle)) &&
              isValidTimestamp(data.createdAt) &&
              isValidTimestamp(data.updatedAt);
     }
@@ -371,7 +384,8 @@ service cloud.firestore {
                'SETTLEMENT_INITIATED',
                'SETTLEMENT_CONFIRMED',
                'SETTLEMENT_UPDATED',
-               'MONTHLY_ROLLOVER'
+               'MONTHLY_ROLLOVER',
+               'MONTHLY_ROLLOVER_REVERTED'
              ] &&
              isBoundedString(data.targetId, 1, 128) &&
              isBoundedString(data.targetLabel, 1, 160) &&
@@ -531,8 +545,30 @@ service cloud.firestore {
                            incoming().createdAt == existing().createdAt && (
                              incoming().diff(existing()).affectedKeys().hasOnly([
                                'memberBalancesPaise', 'processedTransactions', 'activeCycleId',
-                               'closedCycles', 'openingBalancesByCycle', 'updatedAt'
-                             ]) ||
+                               'closedCycles', 'openingBalancesByCycle', 'pendingRolloverRevert',
+                               'autoRolloverPausedCycle', 'updatedAt'
+                             ]) && (
+                               // Normal rollover / balance update when closedCycles does not shrink
+                               incoming().closedCycles.size() >= existing().closedCycles.size() ||
+                               // Revert close month MUST be approved by a DIFFERENT member than the requester
+                               (
+                                 ('pendingRolloverRevert' in existing()) &&
+                                 existing().pendingRolloverRevert != null &&
+                                 existing().pendingRolloverRevert.requestedByUid != request.auth.uid &&
+                                 (!('pendingRolloverRevert' in incoming()) || incoming().pendingRolloverRevert == null)
+                               )
+                             ) ||
+                             (
+                               incoming().diff(existing()).affectedKeys().hasOnly([
+                                 'pendingRolloverRevert', 'updatedAt'
+                               ]) && (
+                                 // Any active member can open a revert request as themselves
+                                 (incoming().pendingRolloverRevert != null &&
+                                  incoming().pendingRolloverRevert.requestedByUid == request.auth.uid) ||
+                                 // Any active member can cancel or reject a pending revert request
+                                 incoming().pendingRolloverRevert == null
+                               )
+                             ) ||
                              incoming().diff(existing()).affectedKeys().hasOnly([
                                'photoDataUrl', 'updatedAt'
                              ]) ||

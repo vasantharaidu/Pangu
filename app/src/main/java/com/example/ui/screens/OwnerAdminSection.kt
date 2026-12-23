@@ -163,12 +163,25 @@ fun OwnerAdminSection(
             border = BorderStroke(1.dp, activeSeasonalTheme.accentPrimary.copy(alpha = 0.35f))
         ) {
             Box(modifier = Modifier.fillMaxWidth()) {
-                Image(
-                    painter = painterResource(id = activeSeasonalTheme.bgRes),
-                    contentDescription = null,
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier.matchParentSize()
-                )
+                val headerBgRes = activeSeasonalTheme.bgRes
+                if (headerBgRes != null) {
+                    Image(
+                        painter = painterResource(id = headerBgRes),
+                        contentDescription = null,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.matchParentSize()
+                    )
+                } else {
+                    Box(
+                        modifier = Modifier
+                            .matchParentSize()
+                            .background(
+                                Brush.linearGradient(
+                                    listOf(activeSeasonalTheme.scrimTop, activeSeasonalTheme.accentPrimary.copy(alpha = 0.3f), activeSeasonalTheme.scrimBottom)
+                                )
+                            )
+                    )
+                }
                 Box(
                     modifier = Modifier
                         .matchParentSize()
@@ -967,12 +980,25 @@ private fun ThemeEngineControlPanel(
                                 .fillMaxWidth()
                                 .height(86.dp)
                         ) {
-                            Image(
-                                painter = painterResource(id = spec.bgRes),
-                                contentDescription = spec.name,
-                                contentScale = ContentScale.Crop,
-                                modifier = Modifier.fillMaxSize()
-                            )
+                            val cardBgRes = spec.bgRes
+                            if (cardBgRes != null) {
+                                Image(
+                                    painter = painterResource(id = cardBgRes),
+                                    contentDescription = spec.name,
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier.fillMaxSize()
+                                )
+                            } else {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .background(
+                                            Brush.linearGradient(
+                                                listOf(spec.scrimTop, spec.accentPrimary.copy(alpha = 0.32f), spec.scrimBottom)
+                                            )
+                                        )
+                                )
+                            }
                             Box(
                                 modifier = Modifier
                                     .fillMaxSize()

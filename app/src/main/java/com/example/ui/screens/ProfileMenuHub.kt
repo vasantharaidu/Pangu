@@ -277,12 +277,12 @@ private data class ReleaseNoteEntry(
 private val WHATS_NEW_ENTRIES = listOf(
     ReleaseNoteEntry(
         version = "v1.0.44",
-        tag = "FIX",
+        tag = "NEW",
         items = listOf(
-            "Fixed Web PWA startup SyntaxError that prevented ourpangu.web.app from opening",
-            "Network-first Service Worker & no-cache JS/CSS headers to prevent stale module mismatches",
-            "Non-blocking auth boot and preserved Follow Phone theme mode on reload",
-            "Aligned Android app & Web PWA versions at v1.0.44"
+            "Two-person Revert Close Month with mandatory reason, auto-rollover pause & zero-sum verification",
+            "Currency-aware worldwide festivals across all 12 currencies with Christmas bells, stars, Santa sleigh & reindeer",
+            "Chai, Snacks & Share animated update showcase (pure Compose Canvas — 0 KB raster bloat, APK under 20 MB)",
+            "Fixed Web PWA startup SyntaxError & added network-first Service Worker headers"
         )
     ),
     ReleaseNoteEntry(

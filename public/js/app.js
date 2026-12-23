@@ -636,7 +636,7 @@ function renderActivityTab() {
   const filtered = all.filter(({ log }) => {
     if (state.auditFilter === "CORRECTIONS") return ["EXPENSE_CORRECTED", "EXPENSE_DELETED", "SETTLEMENT_UPDATED"].includes(log.actionType);
     if (state.auditFilter === "SETTLEMENTS") return ["SETTLEMENT_INITIATED", "SETTLEMENT_CONFIRMED", "SETTLEMENT_UPDATED"].includes(log.actionType);
-    if (state.auditFilter === "ROLLOVERS") return log.actionType === "MONTHLY_ROLLOVER";
+    if (state.auditFilter === "ROLLOVERS") return ["MONTHLY_ROLLOVER", "MONTHLY_ROLLOVER_REVERTED"].includes(log.actionType);
     return true;
   });
 
@@ -1381,11 +1381,12 @@ function renderProfileTab() {
     ) : null,
     sec === "WHATS_NEW" ? h("div", { className: "col", style: { gap: "12px" } },
       h("div", { className: "card col" },
-        h("div", { className: "row-between" }, h("h2", null, "v1.0.44"), h("span", { className: "badge" }, "FIX")),
-        h("span", { className: "body-sm" }, "• Fixed Web PWA startup SyntaxError in Profile view that blocked the app from opening"),
-        h("span", { className: "body-sm" }, "• Network-first Service Worker for JS/CSS with strict MIME-type guards & no-cache CDN headers"),
-        h("span", { className: "body-sm" }, "• Non-blocking auth boot & preserved Follow Phone theme mode on reload"),
-        h("span", { className: "body-sm" }, "• Synced Android & Web version numbers to v1.0.44")
+        h("div", { className: "row-between" }, h("h2", null, "v1.0.44"), h("span", { className: "badge" }, "NEW")),
+        h("span", { className: "body-sm" }, "• Two-person Revert Close Month with mandatory reason, auto-rollover pause & zero-sum verification"),
+        h("span", { className: "body-sm" }, "• Currency-aware worldwide festivals across all 12 currencies with Christmas bells, stars, Santa sleigh & reindeer"),
+        h("span", { className: "body-sm" }, "• Chai, Snacks & Share animated update showcase (pure vector/Canvas — 0 KB extra APK size)"),
+        h("span", { className: "body-sm" }, "• Fixed Web PWA startup SyntaxError & added network-first Service Worker headers"),
+        h("span", { className: "body-sm" }, "• Synced Android & Web version numbers to v1.0.44 (APK well under 20 MB)")
       ),
       h("div", { className: "card col" },
         h("div", { className: "row-between" }, h("h2", null, "v1.0.43"), h("span", { className: "badge" }, "NEW")),
@@ -1853,6 +1854,42 @@ function renderProfileTab() {
     ) : null,
     sec === "UPDATE" ? h("div", { className: "card col" },
       h("h2", null, "App Version & Install"),
+      (() => {
+        const hero = h("div", { className: "chai-hero-wrap" });
+        hero.innerHTML = `
+          <div class="chai-hero-ring">
+            <svg width="112" height="112" viewBox="0 0 120 120" aria-label="Chai, snacks and share animation">
+              <ellipse cx="60" cy="88" rx="40" ry="7" fill="#3b2820" stroke="rgba(251,191,36,0.35)" stroke-width="1.2"/>
+              <g class="chai-steam" stroke="#fff7ed" stroke-width="2" fill="none" stroke-linecap="round">
+                <path d="M40,46 Q36,38 42,30"/>
+              </g>
+              <g class="chai-steam s2" stroke="#fff7ed" stroke-width="2" fill="none" stroke-linecap="round">
+                <path d="M49,44 Q53,36 47,28"/>
+              </g>
+              <g class="chai-steam s3" stroke="#fff7ed" stroke-width="2" fill="none" stroke-linecap="round">
+                <path d="M58,46 Q54,38 60,30"/>
+              </g>
+              <g class="chai-bob">
+                <polygon points="34,50 64,50 59,86 39,86" fill="rgba(255,255,255,0.16)" stroke="#e2e8f0" stroke-width="1.5"/>
+                <polygon points="35.5,57 62.5,57 58.2,84 39.8,84" fill="#d97706"/>
+                <ellipse cx="49" cy="57" rx="13.5" ry="2.8" fill="#fde68a"/>
+                <line x1="40" y1="60" x2="43" y2="80" stroke="rgba(255,255,255,0.55)" stroke-width="1.6" stroke-linecap="round"/>
+              </g>
+              <g class="chai-bob" style="animation-delay:0.4s">
+                <path d="M84,59 L99,83 Q84,88 70,82 Z" fill="#f59e0b" stroke="#fde68a" stroke-width="1.2"/>
+                <line x1="74" y1="79" x2="94" y2="80" stroke="#fef3c7" stroke-width="1.4" stroke-linecap="round"/>
+              </g>
+              <g class="chai-orbit">
+                <circle cx="60" cy="12" r="4" fill="#34d399"/>
+                <circle cx="102" cy="84" r="4" fill="#fbbf24"/>
+                <circle cx="18" cy="84" r="4" fill="#38bdf8"/>
+              </g>
+            </svg>
+          </div>
+          <span class="badge" style="color:#fde68a;border-color:rgba(251,191,36,0.45);background:rgba(30,25,20,0.8)">Chai • Snacks • Share</span>
+        `;
+        return hero;
+      })(),
       h("span", { className: "body-sm muted" }, `Pangu PWA v${PANGU_WEB_VERSION} · ${isStandalonePwa() ? "Installed on Home Screen" : "Running in browser"}`),
       state.availableUpdate
         ? h("div", { className: "inline-banner banner-info" }, `New version v${state.availableUpdate.version} is available!`)

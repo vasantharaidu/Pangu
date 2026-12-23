@@ -253,7 +253,8 @@ class PanguMainViewModel(
 
                     val debts = SettlementEngine.simplifyDebts(summary.closingBalancesPaise)
                     val calendarCycle = MonthlyRolloverManager.currentCycleId()
-                    val needsAutoRollover = MonthlyRolloverManager.shouldAutoRollover(
+                    val isPausedAfterRevert = group.autoRolloverPausedCycle == group.activeCycleId
+                    val needsAutoRollover = !isPausedAfterRevert && MonthlyRolloverManager.shouldAutoRollover(
                         activeCycleId = group.activeCycleId,
                         currentCalendarCycleId = calendarCycle,
                         closedCycles = group.closedCycles
@@ -391,6 +392,7 @@ class PanguMainViewModel(
      */
     fun triggerAutoRolloverIfNeeded(detail: GroupDetailState) {
         if (!detail.autoRolloverPending) return
+        if (detail.group.autoRolloverPausedCycle == detail.group.activeCycleId) return
         val key = "${detail.group.id}:${detail.group.activeCycleId}"
         if (!autoRolloverAttempted.add(key)) return
 
@@ -427,6 +429,30 @@ class PanguMainViewModel(
             )
             res.onSuccess { summary ->
                 _selectedCycleOverride.value = summary.nextCycleId
+                autoRolloverAttempted.remove("${detail.group.id}:${detail.group.activeCycleId}")
+            }
+            res.map { }
+        }
+    }
+
+    fun requestRevertCloseMonth(groupId: String, targetCycleId: String, reason: String) {
+        runMutation("Revert request sent — waiting for another member to confirm.") {
+            repository.requestRevertCloseMonth(groupId, targetCycleId, reason)
+        }
+    }
+
+    fun cancelOrRejectRevertCloseMonth(groupId: String, isReject: Boolean) {
+        runMutation(if (isReject) "Revert request rejected." else "Revert request cancelled.") {
+            repository.cancelOrRejectRevertCloseMonth(groupId, isReject)
+        }
+    }
+
+    fun approveRevertCloseMonth(groupId: String) {
+        runMutation("Month close reverted & balances restored!") {
+            val res = repository.approveRevertCloseMonth(groupId)
+            res.onSuccess { reopenedCycle ->
+                _selectedCycleOverride.value = reopenedCycle
+                autoRolloverAttempted.remove("$groupId:$reopenedCycle")
             }
             res.map { }
         }

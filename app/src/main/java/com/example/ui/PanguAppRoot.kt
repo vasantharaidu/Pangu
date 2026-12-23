@@ -656,6 +656,18 @@ private fun AuthenticatedPanguShell(
                                     },
                                     onUpdateGroupPhoto = { dataUrl ->
                                         viewModel.updateGroupPhoto(detail.group.id, dataUrl)
+                                    },
+                                    seasonalConfig = remember(preferences.seasonalAdminConfigJson) {
+                                        com.example.ui.theme.SeasonalAdminConfig.fromJsonString(preferences.seasonalAdminConfigJson)
+                                    },
+                                    onRequestRevertCloseMonth = { targetCycleId, reason ->
+                                        viewModel.requestRevertCloseMonth(detail.group.id, targetCycleId, reason)
+                                    },
+                                    onApproveRevertCloseMonth = {
+                                        viewModel.approveRevertCloseMonth(detail.group.id)
+                                    },
+                                    onCancelOrRejectRevertCloseMonth = { isReject ->
+                                        viewModel.cancelOrRejectRevertCloseMonth(detail.group.id, isReject)
                                     }
                                 )
                             }
@@ -744,8 +756,13 @@ private fun AuthenticatedPanguShell(
                         val seasonalConfig = remember(preferences.seasonalAdminConfigJson) {
                             com.example.ui.theme.SeasonalAdminConfig.fromJsonString(preferences.seasonalAdminConfigJson)
                         }
-                        val activeSeasonalTheme = remember(seasonalConfig) {
-                            com.example.ui.theme.PanguSeasonalThemes.resolveActive(java.util.Date(), seasonalConfig)
+                        val primaryCurrency = (groupsState as? UiState.Success)?.data?.firstOrNull()?.currency ?: "INR"
+                        val activeSeasonalTheme = remember(seasonalConfig, primaryCurrency) {
+                            com.example.ui.theme.GlobalFestivalEngine.resolveForCurrency(
+                                currencyCode = primaryCurrency,
+                                date = java.util.Date(),
+                                config = seasonalConfig
+                            )
                         }
                         val expiryFmt = remember { java.text.SimpleDateFormat("dd MMM yyyy", java.util.Locale.getDefault()) }
                         LaunchedEffect(userProfile?.planExpiresAt, userProfile?.planTier, userProfile?.isFounder) {

@@ -1,6 +1,7 @@
 package com.example.ui.screens
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -147,7 +148,11 @@ fun GroupDetailScreen(
     groupLayoutOverride: PanguLayoutPreset? = null,
     onUpdateGroupStyle: (PanguColorTheme?, PanguLayoutPreset?) -> Unit = { _, _ -> },
     onUpdateGroupCurrency: (String) -> Unit = {},
-    onUpdateGroupPhoto: (String) -> Unit = {}
+    onUpdateGroupPhoto: (String) -> Unit = {},
+    seasonalConfig: com.example.ui.theme.SeasonalAdminConfig = com.example.ui.theme.SeasonalAdminConfig(),
+    onRequestRevertCloseMonth: (targetCycleId: String, reason: String) -> Unit = { _, _ -> },
+    onApproveRevertCloseMonth: () -> Unit = {},
+    onCancelOrRejectRevertCloseMonth: (isReject: Boolean) -> Unit = {}
 ) {
     BackHandler(onBack = onBack)
     val context = LocalContext.current
@@ -216,8 +221,16 @@ fun GroupDetailScreen(
     var editingSettlement by remember { mutableStateOf<PanguSettlement?>(null) }
     var whatsAppNudgeTarget by remember { mutableStateOf<PairwiseDebt?>(null) }
     var showCloseMonthDialog by remember { mutableStateOf(false) }
+    var showRevertCloseMonthDialog by remember { mutableStateOf(false) }
     var showAddMemberDialog by remember { mutableStateOf(false) }
     var removingMember by remember { mutableStateOf<GroupMember?>(null) }
+    val groupFestivalTheme = remember(groupCurrency, seasonalConfig) {
+        com.example.ui.theme.GlobalFestivalEngine.resolveForCurrency(
+            currencyCode = groupCurrency,
+            date = java.util.Date(),
+            config = seasonalConfig
+        )
+    }
     var editingMember by remember { mutableStateOf<GroupMember?>(null) }
     var showDeleteGroupDialog by remember { mutableStateOf(false) }
 
@@ -452,6 +465,8 @@ fun GroupDetailScreen(
             when (selectedTabIndex) {
                 0 -> GroupOverviewTab(
                     detail = detail,
+                    currentUserId = currentUserId,
+                    groupFestivalTheme = groupFestivalTheme,
                     membersById = membersById,
                     isViewingActiveCycle = isViewingActiveCycle,
                     onSettleDebt = { settlingDebt = it },
@@ -460,6 +475,9 @@ fun GroupDetailScreen(
                     onEditSettlement = { editingSettlement = it },
                     onCancelSettlement = { onCancelSettlement(it, "Cancelled from Group Overview") },
                     onOpenCloseMonth = { showCloseMonthDialog = true },
+                    onOpenRevertCloseMonth = { showRevertCloseMonthDialog = true },
+                    onApproveRevertCloseMonth = onApproveRevertCloseMonth,
+                    onCancelOrRejectRevertCloseMonth = onCancelOrRejectRevertCloseMonth,
                     onEditExpense = { editingExpense = it },
                     onDeleteExpense = { deletingExpense = it },
                     onSendSettlementReminder = onSendSettlementReminder,
@@ -750,6 +768,53 @@ fun GroupDetailScreen(
         )
     }
 
+    // Two-Person Revert Close Month Request Dialog
+    val latestClosedCycleForRevert = detail.group.closedCycles.lastOrNull()
+    if (showRevertCloseMonthDialog && latestClosedCycleForRevert != null) {
+        var revertReason by remember(latestClosedCycleForRevert) { mutableStateOf("") }
+        val targetLabel = MonthlyRolloverManager.formatCycleLabel(latestClosedCycleForRevert)
+        val activeLabel = MonthlyRolloverManager.formatCycleLabel(detail.group.activeCycleId)
+        AlertDialog(
+            onDismissRequest = { showRevertCloseMonthDialog = false },
+            title = { Text("Request Revert: $targetLabel") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        text = "Reopens $targetLabel and removes the empty $activeLabel rollover snapshot so balances return strictly to $targetLabel. Another active member must confirm before any ledger change occurs.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    OutlinedTextField(
+                        value = revertReason,
+                        onValueChange = { if (it.length <= 300) revertReason = it },
+                        label = { Text("Reason for reverting (required)") },
+                        placeholder = { Text("e.g. Closed accidentally before adding electricity bill") },
+                        minLines = 2,
+                        maxLines = 4,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("revert_close_month_reason_input")
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        onRequestRevertCloseMonth(latestClosedCycleForRevert, revertReason.trim())
+                        showRevertCloseMonthDialog = false
+                    },
+                    enabled = revertReason.trim().isNotEmpty(),
+                    modifier = Modifier.testTag("submit_revert_close_month_button")
+                ) {
+                    Text("Send Request")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showRevertCloseMonthDialog = false }) { Text("Cancel") }
+            }
+        )
+    }
+
     // Add Member Dialog
     if (showAddMemberDialog) {
         var newName by remember { mutableStateOf("") }
@@ -885,6 +950,8 @@ fun GroupDetailScreen(
 @Composable
 private fun GroupOverviewTab(
     detail: GroupDetailState,
+    currentUserId: String,
+    groupFestivalTheme: com.example.ui.theme.SeasonalThemeSpec,
     membersById: Map<String, GroupMember>,
     isViewingActiveCycle: Boolean,
     onSettleDebt: (PairwiseDebt) -> Unit,
@@ -893,6 +960,9 @@ private fun GroupOverviewTab(
     onEditSettlement: (PanguSettlement) -> Unit,
     onCancelSettlement: (String) -> Unit,
     onOpenCloseMonth: () -> Unit,
+    onOpenRevertCloseMonth: () -> Unit,
+    onApproveRevertCloseMonth: () -> Unit,
+    onCancelOrRejectRevertCloseMonth: (isReject: Boolean) -> Unit,
     onEditExpense: (PanguExpense) -> Unit,
     onDeleteExpense: (PanguExpense) -> Unit,
     onSendSettlementReminder: () -> Unit,
@@ -908,12 +978,142 @@ private fun GroupOverviewTab(
         .flatMap { listOf(it.fromMemberId, it.toMemberId) }
         .distinct()
         .size
+    val pendingRevert = detail.group.pendingRolloverRevert
+    val latestClosedCycle = detail.group.closedCycles.lastOrNull()
+    val activeCycleHasEntries = remember(detail.expenses, detail.settlements, detail.adjustments, detail.group.activeCycleId) {
+        val active = detail.group.activeCycleId
+        detail.expenses.any { !it.deleted && it.cycleId == active } ||
+            detail.settlements.any { it.parsedStatus() != SettlementStatus.CANCELLED && it.cycleId == active } ||
+            detail.adjustments.any { it.cycleId == active }
+    }
+    val linkedActiveMembersCount = remember(detail.group.members) {
+        detail.group.parsedMembers().count { it.active && it.uid.isNotBlank() }
+    }
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(layout.itemSpacing)
     ) {
+        // Currency-Aware Global Festival Banner (with Christmas bells, stars, Santa sleigh & reindeer)
+        item(key = "group_festival_banner") {
+            com.example.ui.theme.SeasonalHeroSurface(
+                theme = groupFestivalTheme,
+                shape = RoundedCornerShape(18.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 14.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Surface(
+                            shape = RoundedCornerShape(50),
+                            color = groupFestivalTheme.accentPrimary.copy(alpha = 0.24f),
+                            border = BorderStroke(1.dp, groupFestivalTheme.accentPrimary.copy(alpha = 0.55f))
+                        ) {
+                            Text(
+                                text = "${detail.group.currency.ifBlank { "INR" }} • ${groupFestivalTheme.badgeLabel}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = groupFestivalTheme.greetingColor,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                            )
+                        }
+                    }
+                    Text(
+                        text = groupFestivalTheme.greetingText,
+                        style = MaterialTheme.typography.titleSmall,
+                        color = Color.White,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Text(
+                        text = groupFestivalTheme.tamilGreeting,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = groupFestivalTheme.greetingColor.copy(alpha = 0.9f)
+                    )
+                }
+            }
+        }
+
+        // Pending Two-Person Revert Close Month Banner
+        if (pendingRevert != null) {
+            item(key = "pending_rollover_revert_banner") {
+                val isRequester = pendingRevert.requestedByUid == currentUserId
+                val fromLbl = MonthlyRolloverManager.formatCycleLabel(pendingRevert.fromActiveCycleId)
+                val targetLbl = MonthlyRolloverManager.formatCycleLabel(pendingRevert.targetCycleId)
+                PanguCard(
+                    containerColor = panguWarningBg(),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(
+                            text = "Revert Close Month Pending: $fromLbl ↩ $targetLbl",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = panguWarningFg()
+                        )
+                        Text(
+                            text = "Requested by ${pendingRevert.requestedByName}: \"${pendingRevert.reason}\"",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        if (isRequester) {
+                            Text(
+                                text = "Waiting for another active group member to confirm this revert.",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = panguWarningFg(),
+                                fontWeight = FontWeight.Medium
+                            )
+                            OutlinedButton(
+                                onClick = { onCancelOrRejectRevertCloseMonth(false) },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("cancel_revert_close_month_button")
+                            ) {
+                                Text("Cancel Revert Request")
+                            }
+                        } else {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Button(
+                                    onClick = onApproveRevertCloseMonth,
+                                    enabled = !activeCycleHasEntries,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .testTag("approve_revert_close_month_button")
+                                ) {
+                                    Text("Approve & Revert")
+                                }
+                                OutlinedButton(
+                                    onClick = { onCancelOrRejectRevertCloseMonth(true) },
+                                    modifier = Modifier
+                                        .weight(0.7f)
+                                        .testTag("reject_revert_close_month_button")
+                                ) {
+                                    Text("Reject")
+                                }
+                            }
+                            if (activeCycleHasEntries) {
+                                Text(
+                                    text = "Blocked: $fromLbl already has active entries. Delete/cancel them first before approving.",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = panguDeficitFg()
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
         if (detail.orphanedLateAdjustments.isNotEmpty() && isViewingActiveCycle) {
             items(detail.orphanedLateAdjustments, key = { (_, adj) -> "orphan_${adj.id}" }) { (expense, adj) ->
                 PanguCard(
@@ -1116,6 +1316,20 @@ private fun GroupOverviewTab(
                     }
 
                     if (isViewingActiveCycle) {
+                        if (detail.group.autoRolloverPausedCycle == detail.group.activeCycleId) {
+                            Surface(
+                                shape = RoundedCornerShape(10.dp),
+                                color = panguWarningBg(),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text(
+                                    text = "Auto-rollover is paused after reverting a mistaken month close. Close this month manually whenever you are ready.",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = panguWarningFg(),
+                                    modifier = Modifier.padding(10.dp)
+                                )
+                            }
+                        }
                         Button(
                             onClick = onOpenCloseMonth,
                             shape = RoundedCornerShape(12.dp),
@@ -1126,6 +1340,35 @@ private fun GroupOverviewTab(
                             Icon(Icons.Rounded.Autorenew, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(Modifier.width(8.dp))
                             Text("Close Month & Carry Forward")
+                        }
+                    }
+
+                    if (pendingRevert == null && latestClosedCycle != null && (isViewingActiveCycle || detail.viewingCycleId == latestClosedCycle)) {
+                        val canRequestRevert = linkedActiveMembersCount >= 2 && !activeCycleHasEntries
+                        OutlinedButton(
+                            onClick = onOpenRevertCloseMonth,
+                            enabled = canRequestRevert,
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("request_revert_close_month_button")
+                        ) {
+                            Icon(Icons.Rounded.Schedule, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(8.dp))
+                            Text("Revert Close Month (${MonthlyRolloverManager.formatCycleLabel(latestClosedCycle)})")
+                        }
+                        if (linkedActiveMembersCount < 2) {
+                            Text(
+                                text = "Two-person confirmation requires at least 2 linked active members to revert a closed month.",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        } else if (activeCycleHasEntries) {
+                            Text(
+                                text = "Revert blocked: ${MonthlyRolloverManager.formatCycleLabel(detail.group.activeCycleId)} already has active entries.",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
                         }
                     }
                 }

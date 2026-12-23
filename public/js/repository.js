@@ -1609,6 +1609,8 @@ export async function closeMonthAndCarryForward(groupId, cycleId) {
       closedCycles: [...new Set([...(group.closedCycles || []), cycleId])],
       openingBalancesByCycle: { ...(group.openingBalancesByCycle || {}), [summary.nextCycleId]: summary.carryForwardBalancesPaise },
       memberBalancesPaise: nextSummary.closingBalancesPaise,
+      pendingRolloverRevert: null,
+      autoRolloverPausedCycle: null,
       updatedAt: serverTimestamp()
     });
     tx.set(msgRef, {
@@ -1627,6 +1629,169 @@ export async function closeMonthAndCarryForward(groupId, cycleId) {
       memberUids: group.memberUids
     }));
     return summary;
+  });
+}
+
+// --- Two-Person Revert Close Month (Dual-Control Safety) ---
+
+function hasActiveEntriesInCycle(cycleId, expenses, settlements, adjustments) {
+  const hasExp = expenses.some((e) => !e.deleted && e.cycleId === cycleId);
+  const hasStl = settlements.some((s) => s.status !== "CANCELLED" && s.cycleId === cycleId);
+  const hasAdj = adjustments.some((a) => a.cycleId === cycleId);
+  return hasExp || hasStl || hasAdj;
+}
+
+export async function requestRevertCloseMonth(groupId, targetCycleId, reason) {
+  const user = auth.currentUser;
+  if (!user) throw new Error("Not signed in.");
+  const cleanReason = String(reason || "").trim().slice(0, 300);
+  if (!cleanReason) throw new Error("Please enter a reason to revert this closed month.");
+
+  const groupRef = doc(db, "groups", groupId);
+  const [expSnap, setSnap, adjSnap] = await Promise.all([
+    getDocs(collection(db, "groups", groupId, "expenses")),
+    getDocs(collection(db, "groups", groupId, "settlements")),
+    getDocs(collection(db, "groups", groupId, "adjustments"))
+  ]);
+  const expenses = expSnap.docs.map((d) => ({ id: d.id, ...d.data() }));
+  const settlements = setSnap.docs.map((d) => ({ id: d.id, ...d.data() }));
+  const adjustments = adjSnap.docs.map((d) => ({ id: d.id, ...d.data() }));
+
+  return await runTransaction(db, async (tx) => {
+    const snap = await tx.get(groupRef);
+    if (!snap.exists()) throw new Error("Group not found.");
+    const group = snap.data();
+    const linkedCount = parsedMembers(group).filter((m) => m.active && m.uid).length;
+    if (linkedCount < 2) {
+      throw new Error("Revert Close Month requires at least 2 linked active members for confirmation.");
+    }
+    const closed = group.closedCycles || [];
+    if (closed[closed.length - 1] !== targetCycleId) {
+      throw new Error("Only the most recently closed month can be reverted.");
+    }
+    const fromActive = group.activeCycleId;
+    if (hasActiveEntriesInCycle(fromActive, expenses, settlements, adjustments)) {
+      throw new Error(`Cannot revert because ${formatCycleLabel(fromActive)} already has active expenses, settlements, or adjustments.`);
+    }
+    tx.update(groupRef, {
+      pendingRolloverRevert: {
+        targetCycleId,
+        fromActiveCycleId: fromActive,
+        reason: cleanReason,
+        requestedByUid: user.uid,
+        requestedByName: String(actorName(user) || "Member").slice(0, 80),
+        requestedAtMillis: Date.now()
+      },
+      updatedAt: serverTimestamp()
+    });
+  });
+}
+
+export async function cancelOrRejectRevertCloseMonth(groupId) {
+  const user = auth.currentUser;
+  if (!user) throw new Error("Not signed in.");
+  const groupRef = doc(db, "groups", groupId);
+  return await runTransaction(db, async (tx) => {
+    const snap = await tx.get(groupRef);
+    if (!snap.exists()) throw new Error("Group not found.");
+    const group = snap.data();
+    if (group.pendingRolloverRevert) {
+      tx.update(groupRef, {
+        pendingRolloverRevert: null,
+        updatedAt: serverTimestamp()
+      });
+    }
+  });
+}
+
+export async function approveRevertCloseMonth(groupId) {
+  const user = auth.currentUser;
+  if (!user) throw new Error("Not signed in.");
+  const groupRef = doc(db, "groups", groupId);
+  const auditRef = doc(collection(db, "groups", groupId, "audit_logs"));
+  const msgRef = doc(collection(db, "groups", groupId, "messages"));
+  const approver = String(actorName(user) || "Member").slice(0, 80);
+
+  const [expSnap, setSnap, adjSnap] = await Promise.all([
+    getDocs(collection(db, "groups", groupId, "expenses")),
+    getDocs(collection(db, "groups", groupId, "settlements")),
+    getDocs(collection(db, "groups", groupId, "adjustments"))
+  ]);
+  const expenses = expSnap.docs.map((d) => ({ id: d.id, ...d.data() }));
+  const settlements = setSnap.docs.map((d) => ({ id: d.id, ...d.data() }));
+  const adjustments = adjSnap.docs.map((d) => ({ id: d.id, ...d.data() }));
+
+  return await runTransaction(db, async (tx) => {
+    const snap = await tx.get(groupRef);
+    if (!snap.exists()) throw new Error("Group not found.");
+    const group = snap.data();
+    const req = group.pendingRolloverRevert;
+    if (!req) throw new Error("No pending revert request found.");
+    if (req.requestedByUid === user.uid) {
+      throw new Error("Dual-control required: a different active member must confirm this revert.");
+    }
+    const closed = group.closedCycles || [];
+    if (closed[closed.length - 1] !== req.targetCycleId || group.activeCycleId !== req.fromActiveCycleId) {
+      throw new Error("Cycle state changed since this request was created. Please cancel and retry.");
+    }
+    if (hasActiveEntriesInCycle(req.fromActiveCycleId, expenses, settlements, adjustments)) {
+      throw new Error(`Blocked: ${formatCycleLabel(req.fromActiveCycleId)} now has active entries. Remove them first.`);
+    }
+
+    const memberIds = Object.keys(group.members || {});
+    const reopenedSummary = computeCycleSummary({
+      cycleId: req.targetCycleId,
+      memberIds,
+      openingBalancesPaise: group.openingBalancesByCycle?.[req.targetCycleId] || {},
+      expenses,
+      settlements,
+      adjustments
+    });
+    const nextClosed = closed.slice(0, -1);
+    const nextOpenings = { ...(group.openingBalancesByCycle || {}) };
+    delete nextOpenings[req.fromActiveCycleId];
+    const fromLabel = formatCycleLabel(req.fromActiveCycleId);
+    const targetLabel = formatCycleLabel(req.targetCycleId);
+
+    tx.update(groupRef, {
+      activeCycleId: req.targetCycleId,
+      closedCycles: nextClosed,
+      openingBalancesByCycle: nextOpenings,
+      memberBalancesPaise: reopenedSummary.closingBalancesPaise,
+      pendingRolloverRevert: null,
+      autoRolloverPausedCycle: req.targetCycleId,
+      updatedAt: serverTimestamp()
+    });
+    tx.set(msgRef, {
+      groupId,
+      cycleId: req.targetCycleId,
+      type: "CARRY_FORWARD",
+      senderId: user.uid,
+      senderName: approver,
+      body: `Month close reverted: ${fromLabel} → ${targetLabel} (Requested by ${req.requestedByName}, confirmed by ${approver}). Reason: ${req.reason}. Auto-rollover is paused until you manually close ${targetLabel} again.`,
+      metadata: {
+        revertedFromCycle: req.fromActiveCycleId,
+        reopenedCycle: req.targetCycleId,
+        requestedBy: req.requestedByName,
+        approvedBy: approver
+      },
+      memberUids: group.memberUids,
+      createdAt: serverTimestamp()
+    });
+    tx.set(auditRef, buildAuditPayload({
+      groupId,
+      cycleId: req.targetCycleId,
+      actionType: "MONTHLY_ROLLOVER_REVERTED",
+      targetId: req.targetCycleId,
+      targetLabel: `${fromLabel} ↩ ${targetLabel}`,
+      actorId: user.uid,
+      actorNameStr: approver,
+      reason: `Reverted by ${req.requestedByName} & ${approver}: ${req.reason}`.slice(0, 300),
+      beforeState: { activeCycleId: req.fromActiveCycleId, closedCycle: req.targetCycleId, requestedBy: req.requestedByName },
+      afterState: { activeCycleId: req.targetCycleId, approvedBy: approver, autoRolloverPaused: "true" },
+      memberUids: group.memberUids
+    }));
+    return req.targetCycleId;
   });
 }
 

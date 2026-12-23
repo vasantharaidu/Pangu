@@ -53,13 +53,20 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.graphicsLayer
+import kotlin.math.PI
+import kotlin.math.cos
+import kotlin.math.sin
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
@@ -245,10 +252,10 @@ fun SystemUpgradeScreen(
 
                     Spacer(Modifier.height(22.dp))
 
-                    // Concentric animated glowing arc rings + app icon
+                    // Concentric animated glowing arc rings + Chai, Snacks & Share hero animation
                     Box(
                         modifier = Modifier
-                            .size(196.dp)
+                            .size(204.dp)
                             .graphicsLayer {
                                 scaleX = heroScale
                                 scaleY = heroScale
@@ -257,22 +264,33 @@ fun SystemUpgradeScreen(
                     ) {
                         ConcentricUpgradeRings(modifier = Modifier.fillMaxSize())
                         Surface(
-                            shape = RoundedCornerShape(22.dp),
-                            color = Color(0xFF0E1117),
-                            border = BorderStroke(1.5.dp, Color.White.copy(alpha = 0.22f)),
-                            shadowElevation = 12.dp,
-                            modifier = Modifier.size(84.dp)
+                            shape = CircleShape,
+                            color = Color(0xFF121016),
+                            border = BorderStroke(1.5.dp, Color(0xFFF59E0B).copy(alpha = 0.45f)),
+                            shadowElevation = 14.dp,
+                            modifier = Modifier.size(104.dp)
                         ) {
-                            Image(
-                                painter = painterResource(R.drawable.img_pangu_tamil_logo_1797183135101),
-                                contentDescription = "Pangu App Icon",
-                                contentScale = ContentScale.Crop,
-                                modifier = Modifier.fillMaxSize()
-                            )
+                            ChaiSnacksShareHero(modifier = Modifier.fillMaxSize())
                         }
                     }
 
-                    Spacer(Modifier.height(20.dp))
+                    Spacer(Modifier.height(10.dp))
+                    Surface(
+                        shape = RoundedCornerShape(999.dp),
+                        color = Color(0xFF1E1914),
+                        border = BorderStroke(1.dp, Color(0xFFF59E0B).copy(alpha = 0.35f))
+                    ) {
+                        Text(
+                            text = "Chai • Snacks • Share",
+                            color = Color(0xFFFDE68A),
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            letterSpacing = 0.8.sp,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp)
+                        )
+                    }
+
+                    Spacer(Modifier.height(16.dp))
 
                     Text(
                         text = headline,
@@ -637,6 +655,206 @@ fun ConcentricUpgradeRings(
                 topLeft = topLeft,
                 size = arcSize,
                 style = Stroke(width = ring.strokeWidth, cap = StrokeCap.Round)
+            )
+        }
+    }
+}
+
+@Composable
+private fun ChaiSnacksShareHero(
+    modifier: Modifier = Modifier
+) {
+    val transition = rememberInfiniteTransition(label = "chai_snacks_share")
+    val steamPhase by transition.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(tween(2400, easing = LinearEasing), RepeatMode.Restart),
+        label = "steam"
+    )
+    val bobPhase by transition.animateFloat(
+        initialValue = -1f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(tween(1800, easing = LinearEasing), RepeatMode.Reverse),
+        label = "bob"
+    )
+    val orbitAngle by transition.animateFloat(
+        initialValue = 0f,
+        targetValue = 360f,
+        animationSpec = infiniteRepeatable(tween(6500, easing = LinearEasing), RepeatMode.Restart),
+        label = "share_orbit"
+    )
+
+    Canvas(modifier = modifier) {
+        val w = size.width
+        val h = size.height
+        val cx = w / 2f
+        val cy = h / 2f
+
+        // Warm chai glow aura
+        drawCircle(
+            brush = Brush.radialGradient(
+                colors = listOf(Color(0x55F59E0B), Color(0x18EA580C), Color.Transparent),
+                center = Offset(cx, cy + h * 0.04f),
+                radius = w * 0.48f
+            ),
+            radius = w * 0.48f,
+            center = Offset(cx, cy + h * 0.04f)
+        )
+
+        // Subtle wooden saucer / plate rim
+        drawOval(
+            color = Color(0xFF3B2820),
+            topLeft = Offset(w * 0.16f, h * 0.67f),
+            size = Size(w * 0.68f, h * 0.13f)
+        )
+        drawOval(
+            color = Color(0xFFF59E0B).copy(alpha = 0.35f),
+            topLeft = Offset(w * 0.16f, h * 0.67f),
+            size = Size(w * 0.68f, h * 0.13f),
+            style = Stroke(width = 1.2.dp.toPx())
+        )
+
+        // Rising masala chai steam wisps (3 looping curls)
+        val glassCenterX = w * 0.42f
+        val steamBaseY = h * 0.38f
+        for (i in 0..2) {
+            val offsetPhase = (steamPhase + i * 0.33f) % 1f
+            val alpha = sin(offsetPhase * PI).toFloat().coerceIn(0f, 1f) * 0.8f
+            val rise = offsetPhase * h * 0.24f
+            val sway = sin((offsetPhase * 2f + i) * PI).toFloat() * w * 0.035f
+            val startX = glassCenterX + (i - 1) * w * 0.065f
+            val path = Path().apply {
+                moveTo(startX, steamBaseY - rise * 0.15f)
+                cubicTo(
+                    startX + sway, steamBaseY - rise * 0.45f,
+                    startX - sway, steamBaseY - rise * 0.78f,
+                    startX + sway * 0.5f, steamBaseY - rise
+                )
+            }
+            drawPath(
+                path = path,
+                color = Color(0xFFFFF7ED).copy(alpha = alpha),
+                style = Stroke(width = 2.dp.toPx(), cap = StrokeCap.Round)
+            )
+        }
+
+        // Masala Chai Cutting Glass (left-center)
+        val cupTopY = h * 0.40f + bobPhase * 1.4.dp.toPx()
+        val cupBottomY = h * 0.71f + bobPhase * 1.4.dp.toPx()
+        val glassPath = Path().apply {
+            moveTo(glassCenterX - w * 0.14f, cupTopY)
+            lineTo(glassCenterX + w * 0.14f, cupTopY)
+            lineTo(glassCenterX + w * 0.105f, cupBottomY)
+            lineTo(glassCenterX - w * 0.105f, cupBottomY)
+            close()
+        }
+        val teaPath = Path().apply {
+            val topTea = cupTopY + h * 0.055f
+            moveTo(glassCenterX - w * 0.132f, topTea)
+            lineTo(glassCenterX + w * 0.132f, topTea)
+            lineTo(glassCenterX + w * 0.10f, cupBottomY - h * 0.015f)
+            lineTo(glassCenterX - w * 0.10f, cupBottomY - h * 0.015f)
+            close()
+        }
+        drawPath(
+            path = glassPath,
+            color = Color(0x33FFFFFF)
+        )
+        drawPath(
+            path = teaPath,
+            brush = Brush.verticalGradient(
+                colors = listOf(Color(0xFFE08A3C), Color(0xFFB45309), Color(0xFF78350F)),
+                startY = cupTopY,
+                endY = cupBottomY
+            )
+        )
+        // Creamy chai top foam rim
+        drawOval(
+            color = Color(0xFFFDE68A),
+            topLeft = Offset(glassCenterX - w * 0.13f, cupTopY + h * 0.036f),
+            size = Size(w * 0.26f, h * 0.042f)
+        )
+        drawPath(
+            path = glassPath,
+            color = Color(0xFFE2E8F0).copy(alpha = 0.72f),
+            style = Stroke(width = 1.6.dp.toPx(), join = StrokeJoin.Round)
+        )
+        // Small glass rim highlight
+        drawLine(
+            color = Color.White.copy(alpha = 0.55f),
+            start = Offset(glassCenterX - w * 0.085f, cupTopY + h * 0.09f),
+            end = Offset(glassCenterX - w * 0.068f, cupBottomY - h * 0.06f),
+            strokeWidth = 1.5.dp.toPx(),
+            cap = StrokeCap.Round
+        )
+
+        // Golden Crispy Samosa Snack (right side, gently rocking)
+        val samosaCx = w * 0.67f
+        val samosaCy = h * 0.61f - bobPhase * 2.dp.toPx()
+        rotate(degrees = bobPhase * 4.5f, pivot = Offset(samosaCx, samosaCy)) {
+            val samosa = Path().apply {
+                moveTo(samosaCx, samosaCy - h * 0.11f)
+                lineTo(samosaCx + w * 0.125f, samosaCy + h * 0.09f)
+                quadraticTo(samosaCx, samosaCy + h * 0.13f, samosaCx - w * 0.115f, samosaCy + h * 0.085f)
+                close()
+            }
+            drawPath(
+                path = samosa,
+                brush = Brush.linearGradient(
+                    colors = listOf(Color(0xFFFBBF24), Color(0xFFD97706), Color(0xFF92400E)),
+                    start = Offset(samosaCx - w * 0.1f, samosaCy - h * 0.1f),
+                    end = Offset(samosaCx + w * 0.12f, samosaCy + h * 0.12f)
+                )
+            )
+            // Samosa folded crust ridge
+            drawLine(
+                color = Color(0xFFFEF3C7).copy(alpha = 0.72f),
+                start = Offset(samosaCx - w * 0.08f, samosaCy + h * 0.06f),
+                end = Offset(samosaCx + w * 0.09f, samosaCy + h * 0.065f),
+                strokeWidth = 1.4.dp.toPx(),
+                cap = StrokeCap.Round
+            )
+            drawPath(
+                path = samosa,
+                color = Color(0xFFFDE68A).copy(alpha = 0.5f),
+                style = Stroke(width = 1.dp.toPx(), join = StrokeJoin.Round)
+            )
+        }
+
+        // Orbiting Share Coins & Curved Split Links (representing friends sharing bills)
+        val orbitRx = w * 0.41f
+        val orbitRy = h * 0.38f
+        val coinColors = listOf(Color(0xFF34D399), Color(0xFFFBBF24), Color(0xFF38BDF8))
+        val points = List(3) { idx ->
+            val rad = ((orbitAngle + idx * 120f) * PI / 180.0)
+            Offset(
+                x = cx + (cos(rad) * orbitRx).toFloat(),
+                y = cy + (sin(rad) * orbitRy).toFloat()
+            )
+        }
+        // Subtle dashed-like orbiting share arc
+        drawOval(
+            color = Color(0xFFFDE68A).copy(alpha = 0.2f),
+            topLeft = Offset(cx - orbitRx, cy - orbitRy),
+            size = Size(orbitRx * 2f, orbitRy * 2f),
+            style = Stroke(width = 1.dp.toPx())
+        )
+        // Small share coin dots
+        points.forEachIndexed { i, pt ->
+            drawCircle(
+                color = coinColors[i].copy(alpha = 0.32f),
+                radius = 5.5.dp.toPx(),
+                center = pt
+            )
+            drawCircle(
+                color = coinColors[i],
+                radius = 3.2.dp.toPx(),
+                center = pt
+            )
+            drawCircle(
+                color = Color.White.copy(alpha = 0.7f),
+                radius = 1.1.dp.toPx(),
+                center = Offset(pt.x - 1.dp.toPx(), pt.y - 1.dp.toPx())
             )
         }
     }
