@@ -1,4 +1,4 @@
 {
-  "version": "1.0.45",
-  "notes": "Two-person Revert Close Month, currency-aware worldwide festivals with Christmas bells/stars/sleigh, and Chai Snacks & Share update showcase."
+  "version": "1.0.46",
+  "notes": "Cycle-close reliability fixes, early-close notice, unblocked Revert Close Month on net-zero adjustments, accurate Monthly Wrap percentages, and auto balance sync."
 }

@@ -276,6 +276,16 @@ private data class ReleaseNoteEntry(
 
 private val WHATS_NEW_ENTRIES = listOf(
     ReleaseNoteEntry(
+        version = "v1.0.46",
+        tag = "FIX",
+        items = listOf(
+            "Added Early Close Notice when closing a cycle before the calendar month ends",
+            "Unblocked Revert Close Month when deleted late entries net out to zero",
+            "Fixed Monthly Wrap to scope to the selected cycle with exact category percentages and regular/late/reversal breakdown",
+            "Added Reversed badges on closed-cycle expenses and automatic + manual Sync Stored Balances"
+        )
+    ),
+    ReleaseNoteEntry(
         version = "v1.0.45",
         tag = "NEW",
         items = listOf(

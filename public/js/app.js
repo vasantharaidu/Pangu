@@ -1381,6 +1381,13 @@ function renderProfileTab() {
     ) : null,
     sec === "WHATS_NEW" ? h("div", { className: "col", style: { gap: "12px" } },
       h("div", { className: "card col" },
+        h("div", { className: "row-between" }, h("h2", null, "v1.0.46"), h("span", { className: "badge" }, "FIX")),
+        h("span", { className: "body-sm" }, "• Added Early Close Notice when closing a cycle before the calendar month ends"),
+        h("span", { className: "body-sm" }, "• Unblocked Revert Close Month when deleted late entries net out to zero"),
+        h("span", { className: "body-sm" }, "• Scoped Monthly Wrap to the active cycle with exact percentages and regular/late/reversal breakdown"),
+        h("span", { className: "body-sm" }, "• Added Reversed badges on closed-cycle expenses and automatic + manual Sync Stored Balances")
+      ),
+      h("div", { className: "card col" },
         h("div", { className: "row-between" }, h("h2", null, "v1.0.45"), h("span", { className: "badge" }, "NEW")),
         h("span", { className: "body-sm" }, "• Two-person Revert Close Month with mandatory reason, auto-rollover pause & zero-sum verification"),
         h("span", { className: "body-sm" }, "• Currency-aware worldwide festivals across all 12 currencies with Christmas bells, stars, Santa sleigh & reindeer"),
