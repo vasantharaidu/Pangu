@@ -1381,12 +1381,17 @@ function renderProfileTab() {
     ) : null,
     sec === "WHATS_NEW" ? h("div", { className: "col", style: { gap: "12px" } },
       h("div", { className: "card col" },
-        h("div", { className: "row-between" }, h("h2", null, "v1.0.44"), h("span", { className: "badge" }, "NEW")),
+        h("div", { className: "row-between" }, h("h2", null, "v1.0.45"), h("span", { className: "badge" }, "NEW")),
         h("span", { className: "body-sm" }, "• Two-person Revert Close Month with mandatory reason, auto-rollover pause & zero-sum verification"),
         h("span", { className: "body-sm" }, "• Currency-aware worldwide festivals across all 12 currencies with Christmas bells, stars, Santa sleigh & reindeer"),
-        h("span", { className: "body-sm" }, "• Chai, Snacks & Share animated update showcase (pure vector/Canvas — 0 KB extra APK size)"),
-        h("span", { className: "body-sm" }, "• Fixed Web PWA startup SyntaxError & added network-first Service Worker headers"),
-        h("span", { className: "body-sm" }, "• Synced Android & Web version numbers to v1.0.44 (APK well under 20 MB)")
+        h("span", { className: "body-sm" }, "• Chai, Snacks & Share animated update showcase (pure SVG/Canvas — 0 KB extra APK size)"),
+        h("span", { className: "body-sm" }, "• Synced Android & Web version numbers to v1.0.45 (APK well under 20 MB)")
+      ),
+      h("div", { className: "card col" },
+        h("div", { className: "row-between" }, h("h2", null, "v1.0.44"), h("span", { className: "badge" }, "FIX")),
+        h("span", { className: "body-sm" }, "• Fixed Web PWA startup SyntaxError in Profile view that blocked the app from opening"),
+        h("span", { className: "body-sm" }, "• Network-first Service Worker for JS/CSS with strict MIME-type guards & no-cache CDN headers"),
+        h("span", { className: "body-sm" }, "• Non-blocking auth boot & preserved Follow Phone theme mode on reload")
       ),
       h("div", { className: "card col" },
         h("div", { className: "row-between" }, h("h2", null, "v1.0.43"), h("span", { className: "badge" }, "NEW")),
