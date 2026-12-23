@@ -1414,6 +1414,13 @@ function renderProfileTab() {
     ) : null,
     sec === "WHATS_NEW" ? h("div", { className: "col", style: { gap: "12px" } },
       h("div", { className: "card col" },
+        h("div", { className: "row-between" }, h("h2", null, "v1.0.48"), h("span", { className: "badge" }, "NEW")),
+        h("span", { className: "body-sm" }, "• Owner Group Reset controls: Archive & Start Fresh (₹0.00) or double-confirm Erase & Reset"),
+        h("span", { className: "body-sm" }, "• Unblocked Revert Close Month even with active entries, with direct Owner revert, active member confirmation & email notices"),
+        h("span", { className: "body-sm" }, "• Monthly Wrap now captures close-cycle reversals, carry-forward opening & confirmed settlements + one-tap Reconcile Carry-Forward"),
+        h("span", { className: "body-sm" }, "• Transaction popup animations, tactile button springs, December Christmas bells/stars/Santa FX & natural character voices")
+      ),
+      h("div", { className: "card col" },
         h("div", { className: "row-between" }, h("h2", null, "v1.0.47"), h("span", { className: "badge" }, "NEW")),
         h("span", { className: "body-sm" }, "• Tea Master pouring meter-tea & nearby chatting friends animated upgrade scene (plus hidden 5-tap Easter egg!)"),
         h("span", { className: "body-sm" }, "• Theme Pack applies now harmonize dark/light switches and clear dynamic wallpaper overrides cleanly"),
@@ -1432,12 +1439,7 @@ function renderProfileTab() {
         h("span", { className: "body-sm" }, "• Currency-aware worldwide festivals across all 12 currencies with Christmas bells, stars & Santa sleigh")
       ),
       h("div", { className: "card col" },
-        h("div", { className: "row-between" }, h("h2", null, "v1.0.44"), h("span", { className: "badge" }, "FIX")),
-        h("span", { className: "body-sm" }, "• Fixed Web PWA startup SyntaxError and hardened Service Worker asset caching"),
-        h("span", { className: "body-sm" }, "• Non-blocking auth boot & preserved Follow Phone theme mode on reload")
-      ),
-      h("div", { className: "card col" },
-        h("strong", { className: "body-sm" }, "Full Version Archive (v1.0.0 – v1.0.47)"),
+        h("strong", { className: "body-sm" }, "Full Version Archive (v1.0.0 – v1.0.48)"),
         h("span", { className: "small muted" }, "Older release notes from v1.0.0 onward are stored cleanly in changelog/README.md inside the Pangu repository.")
       )
     ) : null,
@@ -2189,7 +2191,13 @@ function render() {
         onBack: () => { state.selectedGroupId = null; render(); },
         onTab: (t) => { state.detailTab = t; render(); },
         onCycle: (c) => { state.viewingCycleId = c; render(); },
-        onOpenGroupStyle: (grp) => openGroupStyleModal(grp)
+        onOpenGroupStyle: (grp) => openGroupStyleModal(grp),
+        onSelectGroup: (gid) => {
+          state.selectedGroupId = gid;
+          state.detailTab = "overview";
+          state.viewingCycleId = null;
+          render();
+        }
       }
     })
     : state.activeTab === "groups" ? renderGroupsTab()

@@ -264,17 +264,29 @@ export function shouldAutoRollover(activeCycleId, calendarCycleId, closedCycles 
   return compareCycles(activeCycleId, calendarCycleId) < 0;
 }
 
-export function hasActiveCycleEntries(cycleId, expenses = [], settlements = [], adjustments = []) {
-  if (expenses.some((e) => !e.deleted && e.cycleId === cycleId)) return true;
-  if (settlements.some((s) => s.status !== "CANCELLED" && s.cycleId === cycleId)) return true;
+export function countActiveCycleEntries(cycleId, expenses = [], settlements = [], adjustments = []) {
+  const activeExpenses = expenses.filter((e) => !e.deleted && e.cycleId === cycleId).length;
+  const activeSettlements = settlements.filter((s) => s.status !== "CANCELLED" && s.cycleId === cycleId).length;
+  const cycleAdjs = adjustments.filter((a) => a.cycleId === cycleId);
   const netDeltas = {};
-  for (const adj of adjustments) {
-    if (adj.cycleId !== cycleId) continue;
+  for (const adj of cycleAdjs) {
     Object.entries(adj.memberDeltasPaise || {}).forEach(([m, delta]) => {
       netDeltas[m] = (netDeltas[m] || 0) + Math.round(Number(delta) || 0);
     });
   }
-  return Object.values(netDeltas).some((v) => v !== 0);
+  const hasNetAdjustment = Object.values(netDeltas).some((v) => v !== 0);
+  const nonZeroAdjs = hasNetAdjustment ? cycleAdjs.filter((a) => Math.round(Number(a.amountPaise) || 0) !== 0).length : 0;
+  return {
+    expenses: activeExpenses,
+    settlements: activeSettlements,
+    adjustments: nonZeroAdjs,
+    totalCount: activeExpenses + activeSettlements + nonZeroAdjs,
+    hasEntries: activeExpenses > 0 || activeSettlements > 0 || hasNetAdjustment
+  };
+}
+
+export function hasActiveCycleEntries(cycleId, expenses = [], settlements = [], adjustments = []) {
+  return countActiveCycleEntries(cycleId, expenses, settlements, adjustments).hasEntries;
 }
 
 export function computeCycleSummary({

@@ -73,6 +73,48 @@ service cloud.firestore {
              );
     }
 
+    function canApproveGroupRevert(beforeGrp, afterGrp) {
+      return (beforeGrp.memberUids is list && beforeGrp.memberUids.size() <= 1) ||
+             beforeGrp.createdBy == request.auth.uid ||
+             (
+               ('pendingRolloverRevert' in beforeGrp) &&
+               beforeGrp.pendingRolloverRevert != null &&
+               beforeGrp.pendingRolloverRevert.requestedByUid != request.auth.uid &&
+               (!('pendingRolloverRevert' in afterGrp) || afterGrp.pendingRolloverRevert == null)
+             );
+    }
+
+    function isRolloverRevertingGroup(groupId) {
+      let beforeGrp = get(/databases/$(database)/documents/groups/$(groupId)).data;
+      let afterGrp = getAfter(/databases/$(database)/documents/groups/$(groupId)).data;
+      return isSignedIn() &&
+             (!('archived' in beforeGrp) || beforeGrp.archived == false) &&
+             (
+               (beforeGrp.memberUids is list && request.auth.uid in beforeGrp.memberUids) ||
+               beforeGrp.createdBy == request.auth.uid
+             ) &&
+             afterGrp.activeCycleId != beforeGrp.activeCycleId &&
+             afterGrp.closedCycles is list &&
+             beforeGrp.closedCycles is list &&
+             afterGrp.closedCycles.size() < beforeGrp.closedCycles.size() &&
+             canApproveGroupRevert(beforeGrp, afterGrp);
+    }
+
+    function isOwnerResettingGroup(groupId) {
+      let beforeGrp = get(/databases/$(database)/documents/groups/$(groupId)).data;
+      let afterGrp = getAfter(/databases/$(database)/documents/groups/$(groupId)).data;
+      let prevCount = ('resetCount' in beforeGrp && beforeGrp.resetCount is int) ? beforeGrp.resetCount : 0;
+      return isSignedIn() &&
+             (!('archived' in beforeGrp) || beforeGrp.archived == false) &&
+             beforeGrp.createdBy == request.auth.uid &&
+             afterGrp.createdBy == beforeGrp.createdBy &&
+             afterGrp.closedCycles is list && afterGrp.closedCycles.size() == 0 &&
+             afterGrp.openingBalancesByCycle is map && afterGrp.openingBalancesByCycle.size() == 0 &&
+             afterGrp.processedTransactions is list && afterGrp.processedTransactions.size() == 0 &&
+             (!('pendingRolloverRevert' in afterGrp) || afterGrp.pendingRolloverRevert == null) &&
+             ('resetCount' in afterGrp) && afterGrp.resetCount is int && afterGrp.resetCount > prevCount;
+    }
+
     function isSelfLeftMember(groupData) {
       return isSignedIn() &&
              (!('archived' in groupData) || groupData.archived == false) &&
@@ -288,6 +330,9 @@ service cloud.firestore {
                 isBoundedString(data.pendingRolloverRevert.requestedByName, 1, 80) &&
                 data.pendingRolloverRevert.requestedAtMillis is int)) &&
              (!('autoRolloverPausedCycle' in data) || data.autoRolloverPausedCycle == null || isCycleId(data.autoRolloverPausedCycle)) &&
+             (!('resetCount' in data) || (data.resetCount is int && data.resetCount >= 0)) &&
+             (!('lastResetAt' in data) || data.lastResetAt == null || data.lastResetAt is timestamp) &&
+             isOptionalString(data, 'lastResetBy', 128) &&
              isValidTimestamp(data.createdAt) &&
              isValidTimestamp(data.updatedAt);
     }
@@ -385,7 +430,8 @@ service cloud.firestore {
                'SETTLEMENT_CONFIRMED',
                'SETTLEMENT_UPDATED',
                'MONTHLY_ROLLOVER',
-               'MONTHLY_ROLLOVER_REVERTED'
+               'MONTHLY_ROLLOVER_REVERTED',
+               'GROUP_RESET'
              ] &&
              isBoundedString(data.targetId, 1, 128) &&
              isBoundedString(data.targetLabel, 1, 160) &&
@@ -541,10 +587,10 @@ service cloud.firestore {
                          'activeCycleId', 'closedCycles', 'processedTransactions',
                          'openingBalancesByCycle', 'memberBalancesPaise', 'createdAt', 'updatedAt'
                        ]) &&
-                        incoming().keys().hasOnly([
+                       incoming().keys().hasOnly([
                          'name', 'description', 'photoDataUrl', 'currency', 'createdBy', 'memberUids', 'activeMemberIds', 'memberEmails', 'memberIdentityByEmail', 'archived', 'members',
                          'activeCycleId', 'closedCycles', 'processedTransactions',
-                         'openingBalancesByCycle', 'memberBalancesPaise', 'createdAt', 'updatedAt'
+                         'openingBalancesByCycle', 'memberBalancesPaise', 'resetCount', 'createdAt', 'updatedAt'
                        ]) &&
                        incoming().createdBy == request.auth.uid &&
                        (request.auth.uid in incoming().memberUids) &&
@@ -566,13 +612,24 @@ service cloud.firestore {
                              ]) && (
                                // Normal rollover / balance update when closedCycles does not shrink
                                incoming().closedCycles.size() >= existing().closedCycles.size() ||
-                               // Revert close month MUST be approved by a DIFFERENT member than the requester
-                               (
-                                 ('pendingRolloverRevert' in existing()) &&
-                                 existing().pendingRolloverRevert != null &&
-                                 existing().pendingRolloverRevert.requestedByUid != request.auth.uid &&
-                                 (!('pendingRolloverRevert' in incoming()) || incoming().pendingRolloverRevert == null)
-                               )
+                               // Revert close month: allowed by sole linked member, group owner, or another active member confirming
+                               canApproveGroupRevert(existing(), incoming())
+                             ) ||
+                             (
+                               // Owner full reset of the same group to ₹0.00 fresh ledger
+                               existing().createdBy == request.auth.uid &&
+                               incoming().diff(existing()).affectedKeys().hasOnly([
+                                 'activeCycleId', 'closedCycles', 'openingBalancesByCycle',
+                                 'memberBalancesPaise', 'processedTransactions', 'pendingRolloverRevert',
+                                 'autoRolloverPausedCycle', 'resetCount', 'lastResetAt', 'lastResetBy', 'updatedAt'
+                               ]) &&
+                               incoming().closedCycles.size() == 0 &&
+                               incoming().openingBalancesByCycle.size() == 0 &&
+                               incoming().processedTransactions.size() == 0 &&
+                               (!('pendingRolloverRevert' in incoming()) || incoming().pendingRolloverRevert == null) &&
+                               incoming().resetCount is int &&
+                               incoming().resetCount > (('resetCount' in existing() && existing().resetCount is int) ? existing().resetCount : 0) &&
+                               incoming().lastResetBy == request.auth.uid
                              ) ||
                              (
                                incoming().diff(existing()).affectedKeys().hasOnly([
@@ -628,6 +685,16 @@ service cloud.firestore {
                                existing().memberUids is list &&
                                existing().memberUids.size() == 1 &&
                                request.auth.uid in existing().memberUids
+                             ) ||
+                             (
+                               // Group owner archiving a multi-member group (with explicit reason, leaving activeMemberIds untouched)
+                               incoming().diff(existing()).affectedKeys().hasOnly([
+                                 'archived', 'archivedAt', 'archivedBy', 'ownerArchiveReason', 'updatedAt'
+                               ]) &&
+                               incoming().archived == true &&
+                               incoming().archivedBy == request.auth.uid &&
+                               existing().createdBy == request.auth.uid &&
+                               isBoundedString(incoming().ownerArchiveReason, 1, 300)
                              )
                            )
                          ) ||
@@ -683,21 +750,36 @@ service cloud.firestore {
                          isValidExpense(incoming(), groupId) &&
                          isGroupMember(groupId) &&
                          incoming().groupId == existing().groupId &&
-                         existing().cycleId == get(/databases/$(database)/documents/groups/$(groupId)).data.activeCycleId &&
-                         incoming().cycleId == existing().cycleId &&
                          incoming().createdBy == existing().createdBy &&
                          incoming().createdAt == existing().createdAt &&
                          incoming().updatedBy == request.auth.uid &&
                          (request.auth.uid in incoming().memberUids) &&
-                         incoming().diff(existing()).affectedKeys().hasOnly([
-                           'title', 'category', 'amountPaise', 'paidByMemberId',
-                           'splitType', 'splitsPaise', 'notes', 'deleted',
-                           'updatedBy', 'updatedAt', 'memberUids',
-                           'cycleId', 'originalCycleId', 'expenseDateMillis', 'isLateEntry'
-                         ]) &&
+                         (
+                           (
+                             existing().cycleId == get(/databases/$(database)/documents/groups/$(groupId)).data.activeCycleId &&
+                             incoming().cycleId == existing().cycleId &&
+                             incoming().diff(existing()).affectedKeys().hasOnly([
+                               'title', 'category', 'amountPaise', 'paidByMemberId',
+                               'splitType', 'splitsPaise', 'notes', 'deleted',
+                               'updatedBy', 'updatedAt', 'memberUids',
+                               'cycleId', 'originalCycleId', 'expenseDateMillis', 'isLateEntry'
+                             ])
+                           ) ||
+                           (
+                             isRolloverRevertingGroup(groupId) &&
+                             (
+                               existing().cycleId == get(/databases/$(database)/documents/groups/$(groupId)).data.activeCycleId ||
+                               existing().cycleId == getAfter(/databases/$(database)/documents/groups/$(groupId)).data.activeCycleId
+                             ) &&
+                             incoming().cycleId == getAfter(/databases/$(database)/documents/groups/$(groupId)).data.activeCycleId &&
+                             incoming().diff(existing()).affectedKeys().hasOnly([
+                               'cycleId', 'originalCycleId', 'isLateEntry', 'deleted', 'updatedBy', 'updatedAt'
+                             ])
+                           )
+                         ) &&
                          isGroupMemberAfter(groupId);
 
-        allow delete: if false;
+        allow delete: if isValidId(groupId) && isOwnerResettingGroup(groupId);
       }
 
       // 2b. Settlements Subcollection (Strict PENDING_CONFIRMATION vs CONFIRMED separation)
@@ -729,38 +811,51 @@ service cloud.firestore {
                          ) &&
                          isGroupMemberAfter(groupId);
 
-        // Confirmed settlements are permanently immutable.
+        // Confirmed settlements are immutable except when migrating back into a reverted cycle.
         allow update: if isSignedIn() &&
                          isValidId(groupId) && isValidId(settlementId) &&
                          isValidSettlement(incoming(), groupId) &&
                          isGroupMember(groupId) &&
                          incoming().groupId == existing().groupId &&
-                         incoming().cycleId == existing().cycleId &&
                          incoming().fromMemberId == existing().fromMemberId &&
                          incoming().toMemberId == existing().toMemberId &&
                          incoming().expectedAmountPaise == existing().expectedAmountPaise &&
                          incoming().upiTxnId == existing().upiTxnId &&
                          incoming().initiatedBy == existing().initiatedBy &&
                          incoming().createdAt == existing().createdAt &&
-                         existing().status == 'PENDING_CONFIRMATION' &&
                          (
                            (
-                             incoming().status == 'CONFIRMED' &&
-                             incoming().confirmedBy == request.auth.uid &&
-                             incoming().diff(existing()).affectedKeys().hasOnly([
-                               'status', 'confirmedBy', 'actualPaidPaise', 'variancePaise',
-                               'varianceType', 'note', 'updatedAt'
-                             ])
+                             incoming().cycleId == existing().cycleId &&
+                             existing().status == 'PENDING_CONFIRMATION' &&
+                             (
+                               (
+                                 incoming().status == 'CONFIRMED' &&
+                                 incoming().confirmedBy == request.auth.uid &&
+                                 incoming().diff(existing()).affectedKeys().hasOnly([
+                                   'status', 'confirmedBy', 'actualPaidPaise', 'variancePaise',
+                                   'varianceType', 'note', 'updatedAt'
+                                 ])
+                               ) ||
+                               (
+                                 incoming().status == 'CANCELLED' &&
+                                 incoming().diff(existing()).affectedKeys().hasOnly([
+                                   'status', 'note', 'updatedAt'
+                                 ])
+                               )
+                             )
                            ) ||
                            (
-                             incoming().status == 'CANCELLED' &&
+                             isRolloverRevertingGroup(groupId) &&
+                             existing().cycleId == get(/databases/$(database)/documents/groups/$(groupId)).data.activeCycleId &&
+                             incoming().cycleId == getAfter(/databases/$(database)/documents/groups/$(groupId)).data.activeCycleId &&
+                             incoming().status == existing().status &&
                              incoming().diff(existing()).affectedKeys().hasOnly([
-                               'status', 'note', 'updatedAt'
+                               'cycleId', 'updatedAt'
                              ])
                            )
                          ) &&
                          isGroupMemberAfter(groupId);
-        allow delete: if false;
+        allow delete: if isValidId(groupId) && isOwnerResettingGroup(groupId);
       }
 
       match /adjustments/{adjustmentId} {
@@ -796,7 +891,16 @@ service cloud.firestore {
                          request.auth.uid in incoming().memberUids &&
                          incoming().memberUids == get(/databases/$(database)/documents/groups/$(groupId)).data.memberUids &&
                          isGroupMemberAfter(groupId);
-        allow update, delete: if false;
+        allow update: if isValidId(groupId) &&
+                         isRolloverRevertingGroup(groupId) &&
+                         existing().cycleId == get(/databases/$(database)/documents/groups/$(groupId)).data.activeCycleId &&
+                         incoming().cycleId == getAfter(/databases/$(database)/documents/groups/$(groupId)).data.activeCycleId &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['cycleId']);
+        allow delete: if isValidId(groupId) &&
+                         (
+                           (isRolloverRevertingGroup(groupId) && existing().cycleId == get(/databases/$(database)/documents/groups/$(groupId)).data.activeCycleId) ||
+                           isOwnerResettingGroup(groupId)
+                         );
       }
 
       // 2c. Group Chat & CARRY_FORWARD System Cards (Immutable append-only)
@@ -820,7 +924,8 @@ service cloud.firestore {
                          (request.auth.uid in incoming().memberUids) &&
                          isGroupMemberAfter(groupId);
 
-        allow update, delete: if false;
+        allow update: if false;
+        allow delete: if isValidId(groupId) && isOwnerResettingGroup(groupId);
       }
 
       // 2d. Immutable Activity Audit Logs (Append-only, strictly non-modifiable)

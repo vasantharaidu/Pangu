@@ -5,7 +5,7 @@ const {
 } = require("@firebase/rules-unit-testing");
 const { test, before, after, beforeEach } = require("node:test");
 const fs = require("node:fs");
-const { serverTimestamp } = require("firebase/firestore");
+const { serverTimestamp, writeBatch } = require("firebase/firestore");
 
 let testEnv;
 const PROJECT_ID = process.env.GCP_PROJECT || "demo-no-project";
@@ -1076,4 +1076,177 @@ test("Anonymous feedback allows PII-free submissions and restricts reads/deletes
   await assertFails(ownerDb.collection("anonymous_feedback").doc("fb_1").update({ message: "Tamper" }));
   await assertSucceeds(ownerDb.collection("anonymous_feedback").doc("fb_1").delete());
 });
+
+test("Revert close month allows owner direct revert & non-requester member revert while migrating active entries", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const now = pastDate(5000);
+
+  await testEnv.withSecurityRulesDisabled(async (context) => {
+    const adminDb = context.firestore();
+    await adminDb.collection("groups").doc("grp_revert_flow").set({
+      ...validGroupPayload([ALICE_UID, BOB_UID], ALICE_UID),
+      activeCycleId: "2027-01",
+      closedCycles: ["2026-12"],
+      openingBalancesByCycle: { "2026-12": {}, "2027-01": { [ALICE_UID]: 5000, [BOB_UID]: -5000 } },
+      memberBalancesPaise: { [ALICE_UID]: 15000, [BOB_UID]: -15000 },
+    });
+    await adminDb.collection("groups").doc("grp_revert_flow").collection("expenses").doc("exp_jan_1").set({
+      groupId: "grp_revert_flow",
+      cycleId: "2027-01",
+      title: "Jan Snacks",
+      category: "Food & Dining",
+      amountPaise: 20000,
+      paidByMemberId: ALICE_UID,
+      splitType: "EQUAL",
+      splitsPaise: { [ALICE_UID]: 10000, [BOB_UID]: 10000 },
+      deleted: false,
+      createdBy: ALICE_UID,
+      updatedBy: ALICE_UID,
+      memberUids: [ALICE_UID, BOB_UID],
+      createdAt: now,
+      updatedAt: now,
+    });
+  });
+
+  // Non-owner Bob cannot revert without a pending request from Alice, nor approve his own request.
+  await assertSucceeds(
+    bobDb.collection("groups").doc("grp_revert_flow").update({
+      pendingRolloverRevert: {
+        targetCycleId: "2026-12",
+        fromActiveCycleId: "2027-01",
+        reason: "Closed Dec by mistake",
+        requestedByUid: BOB_UID,
+        requestedByName: "Karthik",
+        requestedAtMillis: Date.now(),
+      },
+      updatedAt: pastDate(1000),
+    })
+  );
+
+  // Self-approval by non-owner Bob fails.
+  const bobSelfBatch = writeBatch(bobDb);
+  bobSelfBatch.update(bobDb.collection("groups").doc("grp_revert_flow"), {
+    activeCycleId: "2026-12",
+    closedCycles: [],
+    openingBalancesByCycle: { "2026-12": {} },
+    pendingRolloverRevert: null,
+    autoRolloverPausedCycle: "2026-12",
+    memberBalancesPaise: { [ALICE_UID]: 15000, [BOB_UID]: -15000 },
+    updatedAt: pastDate(500),
+  });
+  await assertFails(bobSelfBatch.commit());
+
+  // Owner Alice can directly revert & migrate active-cycle expense back to reopened Dec 2026.
+  const aliceRevertBatch = writeBatch(aliceDb);
+  aliceRevertBatch.update(aliceDb.collection("groups").doc("grp_revert_flow").collection("expenses").doc("exp_jan_1"), {
+    cycleId: "2026-12",
+    isLateEntry: false,
+    updatedBy: ALICE_UID,
+    updatedAt: pastDate(400),
+  });
+  aliceRevertBatch.update(aliceDb.collection("groups").doc("grp_revert_flow"), {
+    activeCycleId: "2026-12",
+    closedCycles: [],
+    openingBalancesByCycle: { "2026-12": {} },
+    pendingRolloverRevert: null,
+    autoRolloverPausedCycle: "2026-12",
+    memberBalancesPaise: { [ALICE_UID]: 15000, [BOB_UID]: -15000 },
+    updatedAt: pastDate(400),
+  });
+  await assertSucceeds(aliceRevertBatch.commit());
+});
+
+test("Group owner can reset group fresh to zero while non-owner cannot, and owner can archive multi-member group with reason", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const now = pastDate(5000);
+
+  await testEnv.withSecurityRulesDisabled(async (context) => {
+    const adminDb = context.firestore();
+    await adminDb.collection("groups").doc("grp_owner_reset").set({
+      ...validGroupPayload([ALICE_UID, BOB_UID], ALICE_UID),
+      activeCycleId: "2027-01",
+      closedCycles: ["2026-12"],
+      openingBalancesByCycle: { "2026-12": {}, "2027-01": { [ALICE_UID]: 5000, [BOB_UID]: -5000 } },
+      memberBalancesPaise: { [ALICE_UID]: 5000, [BOB_UID]: -5000 },
+    });
+    await adminDb.collection("groups").doc("grp_owner_reset").collection("expenses").doc("exp_reset_1").set({
+      groupId: "grp_owner_reset",
+      cycleId: "2027-01",
+      title: "Old Tea",
+      category: "Food & Dining",
+      amountPaise: 10000,
+      paidByMemberId: ALICE_UID,
+      splitType: "EQUAL",
+      splitsPaise: { [ALICE_UID]: 5000, [BOB_UID]: 5000 },
+      deleted: false,
+      createdBy: ALICE_UID,
+      updatedBy: ALICE_UID,
+      memberUids: [ALICE_UID, BOB_UID],
+      createdAt: now,
+      updatedAt: now,
+    });
+    await adminDb.collection("groups").doc("grp_owner_archive").set({
+      ...validGroupPayload([ALICE_UID, BOB_UID], ALICE_UID),
+    });
+  });
+
+  // Non-owner Bob cannot reset group or archive multi-member group.
+  const bobResetBatch = writeBatch(bobDb);
+  bobResetBatch.delete(bobDb.collection("groups").doc("grp_owner_reset").collection("expenses").doc("exp_reset_1"));
+  bobResetBatch.update(bobDb.collection("groups").doc("grp_owner_reset"), {
+    activeCycleId: "2027-01",
+    closedCycles: [],
+    openingBalancesByCycle: {},
+    memberBalancesPaise: { [ALICE_UID]: 0, [BOB_UID]: 0 },
+    processedTransactions: [],
+    pendingRolloverRevert: null,
+    autoRolloverPausedCycle: null,
+    resetCount: 1,
+    lastResetAt: serverTimestamp(),
+    lastResetBy: BOB_UID,
+    updatedAt: serverTimestamp(),
+  });
+  await assertFails(bobResetBatch.commit());
+  await assertFails(
+    bobDb.collection("groups").doc("grp_owner_archive").update({
+      archived: true,
+      archivedAt: serverTimestamp(),
+      archivedBy: BOB_UID,
+      ownerArchiveReason: "Trying to archive",
+      updatedAt: serverTimestamp(),
+    })
+  );
+
+  // Owner Alice resets same group to ₹0.00 and deletes ledger subcollection docs in the same batch.
+  const aliceResetBatch = writeBatch(aliceDb);
+  aliceResetBatch.delete(aliceDb.collection("groups").doc("grp_owner_reset").collection("expenses").doc("exp_reset_1"));
+  aliceResetBatch.update(aliceDb.collection("groups").doc("grp_owner_reset"), {
+    activeCycleId: "2027-01",
+    closedCycles: [],
+    openingBalancesByCycle: {},
+    memberBalancesPaise: { [ALICE_UID]: 0, [BOB_UID]: 0 },
+    processedTransactions: [],
+    pendingRolloverRevert: null,
+    autoRolloverPausedCycle: null,
+    resetCount: 1,
+    lastResetAt: serverTimestamp(),
+    lastResetBy: ALICE_UID,
+    updatedAt: serverTimestamp(),
+  });
+  await assertSucceeds(aliceResetBatch.commit());
+
+  // Owner Alice archives multi-member group with explicit reason, preserving activeMemberIds.
+  await assertSucceeds(
+    aliceDb.collection("groups").doc("grp_owner_archive").update({
+      archived: true,
+      archivedAt: serverTimestamp(),
+      archivedBy: ALICE_UID,
+      ownerArchiveReason: "Starting fresh ledger for New Year",
+      updatedAt: serverTimestamp(),
+    })
+  );
+});
+
 

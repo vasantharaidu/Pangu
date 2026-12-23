@@ -4,6 +4,12 @@ From the initial Pangu expense-splitting foundation to the latest release. Insid
 
 ---
 
+## v1.0.48 — Owner Reset, Full Cycle Revert, Transaction Popups & Character Voices
+- **Owner Group Reset & Archive Controls**: Group owners can either archive an old group & start a fresh ₹0.00 copy (keeping members & currency) or double-confirm resetting the current group back to ₹0.00 (`resetCount` tracked in ledger).
+- **Unblocked Revert Close Month**: Allowed reverting the most recently closed cycle even when the active month already has expenses, settlements, or adjustments (migrating entries back and folding same-cycle reversals). Supports direct Owner revert, active member confirmation, and one-tap owner/member email notices.
+- **Monthly Wrap & Carry-Forward Reconciliation**: Captured close-cycle reversals, carry-forward opening balances, confirmed settlements, and stored-summary mismatch warnings in Monthly Wrap, plus one-tap **Reconcile Carry-Forward** & unblocked **Sync Stored Balances**.
+- **Theme Animations, Transaction Popups & Character Voices**: Animated transaction popup cards (`Transaction Added`, `Transaction Updated`, `Transaction Removed`, `Settlement Confirmed`, `Cycle Reverted`, `Group Reset Complete`), crisp button press springs, December Christmas bells/stars/snow/Santa animations, and natural character voice lines (Jarvis, Thor, Hulk, Madras Coffee, Santa).
+
 ## v1.0.47 — Polish, Tea Kadai Upgrade, Anonymous Feedback & DP
 - Replaced concentric ring upgrade visual with an animated South Indian **Tea Master pouring meter-tea & friends chatting** scene with a hidden 5-tap Easter egg.
 - Fixed theme-apply override so picking a Theme Pack (e.g. Stormbreaker) turns off Match Phone Wallpaper and harmonizes all Material 3 surface/switch colors.

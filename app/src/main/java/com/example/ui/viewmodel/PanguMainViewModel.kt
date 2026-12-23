@@ -71,6 +71,12 @@ data class GroupDetailState(
     val orphanedLateAdjustments: List<Pair<PanguExpense, PanguLedgerAdjustment>> = emptyList()
 )
 
+data class PanguActionFeedback(
+    val event: PanguSoundEvent,
+    val label: String,
+    val subtitle: String = ""
+)
+
 class PanguMainViewModel(
     private val repository: PanguRepository,
     private val preferencesRepository: PanguPreferencesRepository,
@@ -85,8 +91,8 @@ class PanguMainViewModel(
     private val _snackbarMessages = MutableSharedFlow<String>(extraBufferCapacity = 8)
     val snackbarMessages: SharedFlow<String> = _snackbarMessages.asSharedFlow()
 
-    private val _soundEvents = MutableSharedFlow<PanguSoundEvent>(extraBufferCapacity = 8)
-    val soundEvents: SharedFlow<PanguSoundEvent> = _soundEvents.asSharedFlow()
+    private val _soundEvents = MutableSharedFlow<PanguActionFeedback>(extraBufferCapacity = 8)
+    val soundEvents: SharedFlow<PanguActionFeedback> = _soundEvents.asSharedFlow()
 
     private val _isBusy = MutableStateFlow(false)
     val isBusy: StateFlow<Boolean> = _isBusy.asStateFlow()
@@ -262,16 +268,25 @@ class PanguMainViewModel(
                     )
 
                     val deletedExpensesById = expenses.filter { it.deleted }.associateBy { it.id }
-                    val reversalsBySource = adjustments
-                        .filter { it.cycleId == viewingCycle && it.type == "EXPENSE_REVERSAL" && it.sourceExpenseId.isNotBlank() }
+                    val netDeltasBySource = adjustments
+                        .filter { it.cycleId == viewingCycle && it.sourceExpenseId.isNotBlank() }
                         .groupBy { it.sourceExpenseId }
+                        .mapValues { (_, list) ->
+                            val totals = mutableMapOf<String, Long>()
+                            list.forEach { adj ->
+                                adj.parsedMemberDeltasPaise().forEach { (mId, delta) ->
+                                    totals[mId] = (totals[mId] ?: 0L) + delta
+                                }
+                            }
+                            totals.values.any { it != 0L }
+                        }
                     val orphanedLateAdjustments = adjustments
                         .filter { adj ->
                             adj.cycleId == viewingCycle &&
                                 adj.type == "LATE_EXPENSE" &&
                                 adj.sourceExpenseId.isNotBlank() &&
                                 adj.sourceExpenseId in deletedExpensesById &&
-                                reversalsBySource[adj.sourceExpenseId].isNullOrEmpty()
+                                (netDeltasBySource[adj.sourceExpenseId] == true)
                         }
                         .mapNotNull { adj -> deletedExpensesById[adj.sourceExpenseId]?.let { it to adj } }
 
@@ -436,9 +451,39 @@ class PanguMainViewModel(
         }
     }
 
-    fun requestRevertCloseMonth(groupId: String, targetCycleId: String, reason: String) {
-        runMutation("Revert request sent — waiting for another member to confirm.") {
-            repository.requestRevertCloseMonth(groupId, targetCycleId, reason)
+    fun requestRevertCloseMonth(
+        groupId: String,
+        targetCycleId: String,
+        reason: String,
+        directOwnerRevert: Boolean = false
+    ) {
+        viewModelScope.launch {
+            _isBusy.value = true
+            val result = repository.requestRevertCloseMonth(
+                groupId = groupId,
+                targetCycleId = targetCycleId,
+                reason = reason,
+                directOwnerRevert = directOwnerRevert
+            )
+            _isBusy.value = false
+            result.onSuccess { executedImmediately ->
+                if (executedImmediately) {
+                    _selectedCycleOverride.value = targetCycleId
+                    autoRolloverAttempted.remove("$groupId:$targetCycleId")
+                    _soundEvents.tryEmit(
+                        PanguActionFeedback(
+                            event = PanguSoundEvent.MONTH_REVERTED,
+                            label = "Cycle Reverted",
+                            subtitle = "${MonthlyRolloverManager.formatCycleLabel(targetCycleId)} reopened"
+                        )
+                    )
+                    emitMessage("Month close reverted & balances restored!")
+                } else {
+                    emitMessage("Revert request sent — waiting for owner or another active member.")
+                }
+            }.onFailure { err ->
+                emitMessage(err.message ?: "Operation failed")
+            }
         }
     }
 
@@ -449,13 +494,73 @@ class PanguMainViewModel(
     }
 
     fun approveRevertCloseMonth(groupId: String) {
-        runMutation("Month close reverted & balances restored!") {
+        viewModelScope.launch {
+            _isBusy.value = true
             val res = repository.approveRevertCloseMonth(groupId)
+            _isBusy.value = false
             res.onSuccess { reopenedCycle ->
                 _selectedCycleOverride.value = reopenedCycle
                 autoRolloverAttempted.remove("$groupId:$reopenedCycle")
+                _soundEvents.tryEmit(
+                    PanguActionFeedback(
+                        event = PanguSoundEvent.MONTH_REVERTED,
+                        label = "Cycle Reverted",
+                        subtitle = "${MonthlyRolloverManager.formatCycleLabel(reopenedCycle)} reopened cleanly"
+                    )
+                )
+                emitMessage("Month close reverted & balances restored!")
+            }.onFailure { err ->
+                emitMessage(err.message ?: "Operation failed")
             }
-            res.map { }
+        }
+    }
+
+    fun ownerArchiveAndCreateFreshGroup(
+        groupId: String,
+        reason: String,
+        onCreated: (String) -> Unit = {}
+    ) {
+        viewModelScope.launch {
+            _isBusy.value = true
+            val res = repository.ownerArchiveAndCreateFreshGroup(groupId, reason)
+            _isBusy.value = false
+            res.onSuccess { newGroupId ->
+                _soundEvents.tryEmit(
+                    PanguActionFeedback(
+                        event = PanguSoundEvent.GROUP_RESET,
+                        label = "Fresh Group Created",
+                        subtitle = "Old group archived & new copy at ₹0.00"
+                    )
+                )
+                emitMessage("Archived old group & opened fresh ₹0.00 group!")
+                openGroup(newGroupId)
+                onCreated(newGroupId)
+            }.onFailure { err ->
+                emitMessage(err.message ?: "Could not archive & recreate group")
+            }
+        }
+    }
+
+    fun ownerResetGroupFresh(groupId: String, reason: String) {
+        viewModelScope.launch {
+            _isBusy.value = true
+            val res = repository.ownerResetGroupFresh(groupId, reason)
+            _isBusy.value = false
+            res.onSuccess {
+                _selectedCycleOverride.value = MonthlyRolloverManager.currentCycleId()
+                autoRolloverAttempted.clear()
+                autoBalanceSyncAttempted.clear()
+                _soundEvents.tryEmit(
+                    PanguActionFeedback(
+                        event = PanguSoundEvent.GROUP_RESET,
+                        label = "Group Reset Complete",
+                        subtitle = "Ledger erased & balances set cleanly to ₹0.00"
+                    )
+                )
+                emitMessage("Group erased & reset cleanly to ₹0.00!")
+            }.onFailure { err ->
+                emitMessage(err.message ?: "Could not reset group")
+            }
         }
     }
 
@@ -534,9 +639,15 @@ class PanguMainViewModel(
         notes: String,
         expenseDateMillis: Long? = null
     ) {
+        val currency = (groupDetailState.value as? UiState.Success)?.data?.group?.currency ?: "INR"
+        val amtText = com.example.domain.accounting.PanguCurrency.format(amountPaise, currency)
         runMutation(
             successMessage = "Added expense \"$title\"",
-            soundEvent = PanguSoundEvent.EXPENSE_ADDED
+            feedback = PanguActionFeedback(
+                event = PanguSoundEvent.EXPENSE_ADDED,
+                label = "Transaction Added",
+                subtitle = "$title • $amtText"
+            )
         ) {
             repository.createExpense(
                 groupId = groupId,
@@ -564,7 +675,16 @@ class PanguMainViewModel(
         newNotes: String,
         reason: String
     ) {
-        runMutation("Correction saved to audit log") {
+        val currency = (groupDetailState.value as? UiState.Success)?.data?.group?.currency ?: "INR"
+        val amtText = com.example.domain.accounting.PanguCurrency.format(newAmountPaise, currency)
+        runMutation(
+            successMessage = "Correction saved to audit log",
+            feedback = PanguActionFeedback(
+                event = PanguSoundEvent.EXPENSE_UPDATED,
+                label = "Transaction Updated",
+                subtitle = "$newTitle • $amtText"
+            )
+        ) {
             repository.correctExpense(
                 groupId = groupId,
                 expenseId = expenseId,
@@ -581,18 +701,53 @@ class PanguMainViewModel(
     }
 
     fun deleteExpense(groupId: String, expenseId: String, reason: String) {
-        runMutation("Expense removed & logged") {
+        val existing = (groupDetailState.value as? UiState.Success)?.data?.expenses?.firstOrNull { it.id == expenseId }
+        val currency = (groupDetailState.value as? UiState.Success)?.data?.group?.currency ?: "INR"
+        val detailLine = existing?.let {
+            "${it.title} • ${com.example.domain.accounting.PanguCurrency.format(it.amountPaise, currency)}"
+        }.orEmpty()
+        runMutation(
+            successMessage = "Expense removed & logged",
+            feedback = PanguActionFeedback(
+                event = PanguSoundEvent.EXPENSE_DELETED,
+                label = "Transaction Removed",
+                subtitle = detailLine.ifBlank { reason }
+            )
+        ) {
             repository.deleteExpense(groupId, expenseId, reason)
         }
     }
 
     fun reconcileOrphanedLateExpense(groupId: String, expenseId: String, title: String) {
-        runMutation("Reversed \"$title\" & synced balances") {
+        runMutation(
+            successMessage = "Reversed \"$title\" & synced balances",
+            feedback = PanguActionFeedback(
+                event = PanguSoundEvent.EXPENSE_DELETED,
+                label = "Adjustment Reversed",
+                subtitle = title
+            )
+        ) {
             repository.reconcileOrphanedLateExpenseReversal(
                 groupId = groupId,
                 expenseId = expenseId,
                 reason = "Posted missing reversal for deleted late expense \"$title\""
             )
+        }
+    }
+
+    fun reconcileCarryForwardAndBalances(groupId: String) {
+        viewModelScope.launch {
+            _isBusy.value = true
+            val result = repository.reconcileCarryForwardAndBalances(groupId)
+            _isBusy.value = false
+            result.onSuccess { changed ->
+                emitMessage(
+                    if (changed) "Carry-forward openings & stored balances reconciled cleanly."
+                    else "Carry-forward openings & balances are already in sync."
+                )
+            }.onFailure { err ->
+                emitMessage(err.message ?: "Unable to reconcile carry-forward balances right now.")
+            }
         }
     }
 
@@ -660,7 +815,11 @@ class PanguMainViewModel(
     ) {
         runMutation(
             successMessage = "Settlement CONFIRMED & ledger updated!",
-            soundEvent = PanguSoundEvent.SETTLEMENT_CONFIRMED
+            feedback = PanguActionFeedback(
+                event = PanguSoundEvent.SETTLEMENT_CONFIRMED,
+                label = "Settlement Confirmed",
+                subtitle = note.ifBlank { "Balances squared up cleanly" }
+            )
         ) {
             repository.confirmSettlement(groupId, settlementId, confirmedActualPaidPaise, note)
         }
@@ -750,7 +909,13 @@ class PanguMainViewModel(
             preferencesRepository.setTheme(theme)
             preferencesRepository.setLayoutPreset(layout)
             syncPreferencesToProfile()
-            _soundEvents.tryEmit(PanguSoundEvent.PACK_APPLIED)
+            _soundEvents.tryEmit(
+                PanguActionFeedback(
+                    event = PanguSoundEvent.PACK_APPLIED,
+                    label = "${packName.uppercase()} ACTIVE",
+                    subtitle = "Voice & theme animations enabled"
+                )
+            )
             emitMessage("Applied $packName pack")
         }
     }
@@ -1003,7 +1168,7 @@ class PanguMainViewModel(
 
     private fun runMutation(
         successMessage: String,
-        soundEvent: PanguSoundEvent? = null,
+        feedback: PanguActionFeedback? = null,
         block: suspend () -> Result<Unit>
     ) {
         viewModelScope.launch {
@@ -1011,7 +1176,7 @@ class PanguMainViewModel(
             val result = block()
             _isBusy.value = false
             result.onSuccess {
-                if (soundEvent != null) _soundEvents.tryEmit(soundEvent)
+                if (feedback != null) _soundEvents.tryEmit(feedback)
                 emitMessage(successMessage)
             }.onFailure { err ->
                 emitMessage(err.message ?: "Operation failed")

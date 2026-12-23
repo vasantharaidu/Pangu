@@ -116,6 +116,38 @@ object MonthlyRolloverManager {
         return if (ay != by) ay.compareTo(by) else am.compareTo(bm)
     }
 
+    data class ActiveCycleEntryCounts(
+        val expenseCount: Int,
+        val settlementCount: Int,
+        val netAdjustmentCount: Int
+    ) {
+        val totalCount: Int get() = expenseCount + settlementCount + netAdjustmentCount
+        val hasEntries: Boolean get() = totalCount > 0
+    }
+
+    fun countActiveCycleEntries(
+        cycleId: String,
+        expenses: List<ExpenseLedgerEntry>,
+        settlements: List<SettlementLedgerEntry>,
+        adjustments: List<LedgerAdjustmentEntry>
+    ): ActiveCycleEntryCounts {
+        val expenseCount = expenses.count { !it.deleted && it.cycleId == cycleId }
+        val settlementCount = settlements.count { it.status != SettlementStatus.CANCELLED && it.cycleId == cycleId }
+        val cycleAdj = adjustments.filter { it.cycleId == cycleId }
+        val netDeltasByMember = mutableMapOf<String, Long>()
+        cycleAdj.forEach { adj ->
+            adj.memberDeltasPaise.forEach { (memberId, delta) ->
+                netDeltasByMember[memberId] = (netDeltasByMember[memberId] ?: 0L) + delta
+            }
+        }
+        val netAdjustmentCount = if (netDeltasByMember.values.any { it != 0L }) cycleAdj.size else 0
+        return ActiveCycleEntryCounts(
+            expenseCount = expenseCount,
+            settlementCount = settlementCount,
+            netAdjustmentCount = netAdjustmentCount
+        )
+    }
+
     /**
      * Returns true when `cycleId` has any non-deleted expense, non-cancelled settlement, or
      * adjustments whose net member deltas are non-zero. Cleanly cancelled late-entry pairs
@@ -127,17 +159,7 @@ object MonthlyRolloverManager {
         settlements: List<SettlementLedgerEntry>,
         adjustments: List<LedgerAdjustmentEntry>
     ): Boolean {
-        if (expenses.any { !it.deleted && it.cycleId == cycleId }) return true
-        if (settlements.any { it.status != SettlementStatus.CANCELLED && it.cycleId == cycleId }) return true
-        val netDeltasByMember = mutableMapOf<String, Long>()
-        adjustments.asSequence()
-            .filter { it.cycleId == cycleId }
-            .forEach { adj ->
-                adj.memberDeltasPaise.forEach { (memberId, delta) ->
-                    netDeltasByMember[memberId] = (netDeltasByMember[memberId] ?: 0L) + delta
-                }
-            }
-        return netDeltasByMember.values.any { it != 0L }
+        return countActiveCycleEntries(cycleId, expenses, settlements, adjustments).totalCount > 0
     }
 
     /**

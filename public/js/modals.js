@@ -2,6 +2,7 @@ import { EXPENSE_CATEGORIES, PANGU_CURRENCIES } from "./firebase-config.js";
 import { triggerPackFeedback } from "./sound-engine.js";
 import {
   formatInr,
+  formatMoney,
   toEditableRupees,
   parseRupeesToPaise,
   splitEqually,
@@ -10,7 +11,8 @@ import {
   formatCycleLabel,
   buildCarryForwardSummaryBody,
   currentCycleId,
-  compareCycles
+  compareCycles,
+  countActiveCycleEntries
 } from "./accounting.js";
 import {
   h,
@@ -29,6 +31,7 @@ import {
   scanUpiFromImageFile
 } from "./upi-qr.js";
 import {
+  auth,
   createGroup,
   claimInvitedGroup,
   createExpense,
@@ -40,6 +43,8 @@ import {
   updateGroupMember,
   closeMonthAndCarryForward,
   requestRevertCloseMonth,
+  ownerArchiveAndCreateFreshGroup,
+  ownerResetGroupFresh,
   parsedMembers
 } from "./repository.js";
 
@@ -389,6 +394,7 @@ export function openExpenseModal({ group, existing = null, currentMemberId }) {
         notes: notesInput.value,
         reason: reasonInput.value
       });
+      triggerPackFeedback("EXPENSE_UPDATED", null, false, `${titleInput.value.trim()} • ${formatMoney(res.amt, group.currency)}`);
       showToast("Expense corrected & audited!", "success");
     } else {
       const parsedDate = new Date(`${dateInput.value}T12:00:00`).getTime();
@@ -402,7 +408,7 @@ export function openExpenseModal({ group, existing = null, currentMemberId }) {
         notes: notesInput.value,
         expenseDateMillis: Number.isNaN(parsedDate) ? Date.now() : parsedDate
       });
-      triggerPackFeedback("EXPENSE_ADDED");
+      triggerPackFeedback("EXPENSE_ADDED", null, false, `${titleInput.value.trim()} • ${formatMoney(res.amt, group.currency)}`);
       showToast("Expense added!", "success");
     }
     close();
@@ -698,7 +704,7 @@ export function openConfirmSettlementModal({ group, settlement, fromName, toName
     const val = parseRupeesToPaise(paidInput.value);
     if (!val || val <= 0) throw new Error("Enter a positive confirmed amount.");
     await confirmSettlement(group.id, settlement.id, { actualPaidPaise: val, note: noteInput.value });
-    triggerPackFeedback("SETTLEMENT_CONFIRMED");
+    triggerPackFeedback("SETTLEMENT_CONFIRMED", null, false, `${fromName} → ${toName} • ${formatMoney(val, group.currency)}`);
     showToast("Settlement confirmed!", "success");
     close();
   }));
@@ -792,29 +798,126 @@ export function openCloseMonthModal({ group, summary, memberNames }) {
   });
 }
 
-export function openRevertCloseMonthModal({ group, targetCycleId }) {
+export function openRevertCloseMonthModal({ group, targetCycleId, expenses = [], settlements = [], adjustments = [] }) {
   const targetLabel = formatCycleLabel(targetCycleId);
   const activeLabel = formatCycleLabel(group.activeCycleId);
+  const isOwner = group.createdBy === auth.currentUser?.uid;
+  const linkedCount = parsedMembers(group).filter((m) => m.active && m.uid).length;
+  const counts = countActiveCycleEntries(group.activeCycleId, expenses, settlements, adjustments);
+
   const reasonInput = h("textarea", {
     className: "input",
     rows: 3,
     maxlength: 300,
-    placeholder: "e.g. Closed accidentally before adding electricity bill"
+    placeholder: "e.g. Closed accidentally before adding electricity bill or removing wrong Dec entry"
   });
-  const btn = h("button", { type: "button", className: "btn btn-primary btn-full" }, "Send Revert Request");
+  let close = () => {};
+
+  const migrationSummaryParts = [];
+  if (counts.expenses > 0) migrationSummaryParts.push(`${counts.expenses} expense(s)`);
+  if (counts.settlements > 0) migrationSummaryParts.push(`${counts.settlements} settlement(s)`);
+  if (counts.adjustments > 0) migrationSummaryParts.push(`${counts.adjustments} adjustment(s)`);
+
+  const runRevert = (directOwnerRevert) => async () => {
+    const executedNow = await requestRevertCloseMonth(group.id, targetCycleId, reasonInput.value, directOwnerRevert);
+    if (executedNow) {
+      triggerPackFeedback("MONTH_REVERTED", null, false, `${activeLabel} ↩ ${targetLabel}`);
+      showToast(`Reopened ${targetLabel} & restored carry-forward balances!`, "success", 4200);
+    } else {
+      showToast("Revert request sent — posted in Group Chat for owner/member confirmation.", "success", 4200);
+    }
+    close();
+  };
+
+  let actionsBlock;
+  if (isOwner && linkedCount > 1) {
+    const ownerNowBtn = h("button", { type: "button", className: "btn btn-primary btn-full" }, `Revert Now (Owner)`);
+    const sendReqBtn = h("button", { type: "button", className: "btn btn-outline btn-full" }, "Send Request to Members");
+    ownerNowBtn.addEventListener("click", withBusy(ownerNowBtn, runRevert(true)));
+    sendReqBtn.addEventListener("click", withBusy(sendReqBtn, runRevert(false)));
+    actionsBlock = h("div", { className: "col", style: { gap: "8px" } }, ownerNowBtn, sendReqBtn);
+  } else {
+    const btn = h("button", { type: "button", className: "btn btn-primary btn-full" },
+      linkedCount <= 1 ? `Revert Close Month (${targetLabel})` : "Send Revert Request");
+    btn.addEventListener("click", withBusy(btn, runRevert(false)));
+    actionsBlock = btn;
+  }
+
+  close = openModal({
+    title: `Revert Close Month: ${targetLabel}`,
+    subtitle: `${activeLabel} ↩ ${targetLabel}${isOwner ? " (Owner / Member Approval)" : " (Owner or Member Approval)"}`,
+    content: h("div", { className: "col-lg" },
+      migrationSummaryParts.length > 0
+        ? h("div", { className: "inline-banner banner-amber" },
+            `${activeLabel} currently has ${migrationSummaryParts.join(", ")}. Reverting will cleanly move them back into ${targetLabel} and fold any same-cycle reversals without losing data.`)
+        : h("p", { className: "small muted", style: { margin: "0" } },
+            `Reopens ${targetLabel} and removes the empty ${activeLabel} rollover snapshot so balances return strictly to ${targetLabel}.`),
+      h("div", { className: "field" }, h("label", null, "Reason for reverting *"), reasonInput),
+      actionsBlock
+    )
+  });
+}
+
+export function openOwnerArchiveFreshModal({ group, onArchived }) {
+  const reasonInput = h("textarea", {
+    className: "input",
+    rows: 3,
+    maxlength: 240,
+    placeholder: "e.g. Settled old cycles & starting fresh 2027 clean slate"
+  });
+  const btn = h("button", { type: "button", className: "btn btn-primary btn-full" }, "Archive Old & Start Fresh (₹0.00)");
   let close = () => {};
   btn.addEventListener("click", withBusy(btn, async () => {
-    await requestRevertCloseMonth(group.id, targetCycleId, reasonInput.value);
-    showToast("Revert request sent — waiting for another member to confirm.", "success");
+    const newGroupId = await ownerArchiveAndCreateFreshGroup(group.id, reasonInput.value);
+    triggerPackFeedback("GROUP_RESET", null, false, `${group.name} • Fresh Copy`);
+    showToast("Old group archived! Opened fresh ₹0.00 group.", "success", 4200);
     close();
+    if (onArchived) onArchived(newGroupId);
   }));
   close = openModal({
-    title: `Request Revert: ${targetLabel}`,
-    subtitle: `${activeLabel} ↩ ${targetLabel} (Two-person confirmation)`,
+    title: "Archive & Start Fresh Copy",
+    subtitle: `${group.name} · Keeps old data archived safely`,
     content: h("div", { className: "col-lg" },
-      h("p", { className: "small muted", style: { margin: "0" } },
-        `Reopens ${targetLabel} and removes the empty ${activeLabel} rollover snapshot so balances return strictly to ${targetLabel}. Another active member must approve before any ledger change occurs.`),
-      h("div", { className: "field" }, h("label", null, "Reason for reverting *"), reasonInput),
+      h("div", { className: "inline-banner banner-info" },
+        "Archives this group in read-only history and creates a brand-new ₹0.00 group keeping the same name, currency, and active members."),
+      h("div", { className: "field" }, h("label", null, "Reason *"), reasonInput),
+      btn
+    )
+  });
+}
+
+export function openOwnerResetFreshModal({ group, onResetDone }) {
+  const reasonInput = h("textarea", {
+    className: "input",
+    rows: 2,
+    maxlength: 300,
+    placeholder: "e.g. Clear test entries and start accurate balances"
+  });
+  const confirmInput = h("input", {
+    className: "input",
+    placeholder: "Type RESET to confirm erasing all entries",
+    maxlength: 20
+  });
+  const btn = h("button", { type: "button", className: "btn btn-danger btn-full" }, "Erase & Reset to ₹0.00");
+  let close = () => {};
+  btn.addEventListener("click", withBusy(btn, async () => {
+    if (String(confirmInput.value || "").trim().toUpperCase() !== "RESET") {
+      throw new Error("Type RESET exactly to confirm erasing this group's entries.");
+    }
+    await ownerResetGroupFresh(group.id, reasonInput.value);
+    triggerPackFeedback("GROUP_RESET", null, false, `${group.name} • ₹0.00`);
+    showToast("Group reset cleanly to ₹0.00!", "success", 4200);
+    close();
+    if (onResetDone) onResetDone();
+  }));
+  close = openModal({
+    title: "Erase & Reset Same Group",
+    subtitle: `${group.name} · Resets cycles & balances to ₹0.00`,
+    content: h("div", { className: "col-lg" },
+      h("div", { className: "inline-banner banner-deficit" },
+        "Warning: Permanently deletes all expenses, settlements, adjustments, and chat messages in this group, resets closed cycles, and sets every member's balance to ₹0.00 (Audit Log keeps a permanent GROUP_RESET entry)."),
+      h("div", { className: "field" }, h("label", null, "Reason *"), reasonInput),
+      h("div", { className: "field" }, h("label", null, "Confirmation (type RESET) *"), confirmInput),
       btn
     )
   });

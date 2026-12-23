@@ -24,7 +24,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Share
-import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -57,10 +56,13 @@ import com.example.domain.accounting.MonthlyRolloverManager
 import com.example.domain.accounting.PanguCurrency
 import com.example.ui.theme.LocalPanguTheme
 import com.example.ui.theme.PanguAmountText
+import com.example.ui.theme.PanguAnimatedButton
+import kotlin.math.abs
 import kotlin.math.roundToInt
 
 /**
- * Animated, shareable Monthly Wrap summary card for a group's selected billing cycle.
+ * Animated, shareable Monthly Wrap summary card capturing expenses, late entries, close-cycle
+ * reversals, carry-forward openings, settlements, and verified member closing balances.
  */
 @Composable
 fun MonthlyWrapDialog(
@@ -72,6 +74,9 @@ fun MonthlyWrapDialog(
     currentUserNetPaise: Long,
     cycleSummary: MonthlyCycleSummary? = null,
     cycleAdjustments: List<PanguLedgerAdjustment> = emptyList(),
+    allAdjustments: List<PanguLedgerAdjustment> = emptyList(),
+    storedMemberBalances: Map<String, Long> = emptyMap(),
+    isActiveCycle: Boolean = true,
     onDismiss: () -> Unit
 ) {
     val context = LocalContext.current
@@ -90,8 +95,28 @@ fun MonthlyWrapDialog(
     val totalPaise = remember(activeExpenses, cycleSummary) {
         cycleSummary?.totalSpendPaise ?: activeExpenses.sumOf { it.amountPaise }
     }
-    val reversalCount = remember(cycleAdjustments) {
-        cycleAdjustments.count { it.type == "EXPENSE_REVERSAL" || it.type == "SETTLEMENT_CORRECTION" }
+    val inCycleReversals = remember(cycleAdjustments) {
+        cycleAdjustments.filter { it.type == "EXPENSE_REVERSAL" || it.type == "SETTLEMENT_CORRECTION" }
+    }
+    val laterCycleReversalsForThisCycle = remember(allAdjustments, cycleId) {
+        allAdjustments.filter {
+            it.type == "EXPENSE_REVERSAL" &&
+                it.cycleId != cycleId &&
+                it.originalCycleId == cycleId
+        }
+    }
+    val reversalTotalPaise = remember(inCycleReversals) {
+        inCycleReversals.sumOf { abs(it.amountPaise) }
+    }
+    val openingCarryNetMax = remember(cycleSummary) {
+        cycleSummary?.openingBalancesPaise?.values?.filter { it > 0L }?.sum() ?: 0L
+    }
+    val hasStoredMismatch = remember(isActiveCycle, cycleSummary, storedMemberBalances) {
+        if (!isActiveCycle || cycleSummary == null || storedMemberBalances.isEmpty()) false
+        else {
+            storedMemberBalances.filterValues { it != 0L } !=
+                cycleSummary.closingBalancesPaise.filterValues { it != 0L }
+        }
     }
     val membersById = remember(members) { members.associateBy { it.memberId } }
 
@@ -113,6 +138,7 @@ fun MonthlyWrapDialog(
     }
     val cycleLabel = remember(cycleId) { MonthlyRolloverManager.formatCycleLabel(cycleId) }
     val fmt = { amount: Long -> PanguCurrency.format(amount, currencyCode) }
+    val fmtSigned = { amount: Long -> PanguCurrency.format(amount, currencyCode, showPlusSign = true) }
 
     val netLabel = when {
         currentUserNetPaise > 0L -> "You get back ${fmt(currentUserNetPaise)}"
@@ -120,15 +146,35 @@ fun MonthlyWrapDialog(
         else -> "All settled up!"
     }
 
-    val shareText = remember(groupName, cycleLabel, totalPaise, topCategory, topPayer, biggestExpense, netLabel, cycleSummary, reversalCount) {
+    val memberClosingRows = remember(cycleSummary, membersById) {
+        cycleSummary?.closingBalancesPaise?.entries
+            ?.sortedByDescending { abs(it.value) }
+            ?.map { (mId, bal) -> (membersById[mId]?.name ?: mId) to bal }
+            .orEmpty()
+    }
+
+    val shareText = remember(
+        groupName, cycleLabel, totalPaise, topCategory, topPayer, biggestExpense,
+        netLabel, cycleSummary, inCycleReversals, laterCycleReversalsForThisCycle,
+        memberClosingRows, openingCarryNetMax, reversalTotalPaise
+    ) {
         buildString {
             appendLine("✨ Pangu Monthly Wrap — $groupName ($cycleLabel)")
             appendLine("💰 Total Spend: ${fmt(totalPaise)} across ${activeExpenses.size} expenses")
+            if (openingCarryNetMax > 0L) {
+                appendLine("↪ Opening Carry-Forward Volume: ${fmt(openingCarryNetMax)}")
+            }
             if (cycleSummary != null && cycleSummary.lateSpendPaise > 0L) {
                 appendLine("   (${fmt(cycleSummary.regularSpendPaise)} in-month + ${fmt(cycleSummary.lateSpendPaise)} late entries)")
             }
-            if (reversalCount > 0) {
-                appendLine("↩ Includes $reversalCount prior-month reversal/correction adjustment(s)")
+            if (cycleSummary != null && cycleSummary.totalConfirmedSettlementsPaise > 0L) {
+                appendLine("✅ Confirmed Settlements: ${fmt(cycleSummary.totalConfirmedSettlementsPaise)}")
+            }
+            if (inCycleReversals.isNotEmpty()) {
+                appendLine("↩ Applied ${inCycleReversals.size} reversal/correction (${fmt(reversalTotalPaise)})")
+            }
+            if (laterCycleReversalsForThisCycle.isNotEmpty()) {
+                appendLine("↩ ${laterCycleReversalsForThisCycle.size} closed-cycle expense(s) reversed in later months")
             }
             if (topCategory != null) {
                 val pct = if (totalPaise > 0L) ((topCategory.value.toDouble() * 100.0) / totalPaise.toDouble()).roundToInt() else 0
@@ -140,7 +186,13 @@ fun MonthlyWrapDialog(
             if (biggestExpense != null) {
                 appendLine("⚡ Biggest Expense: ${biggestExpense.title} (${fmt(biggestExpense.amountPaise)})")
             }
-            appendLine("📊 Cycle Net Closing: $netLabel")
+            appendLine("📊 Your Cycle Net Closing: $netLabel")
+            if (memberClosingRows.isNotEmpty()) {
+                appendLine("👥 Verified Member Closing Balances:")
+                memberClosingRows.forEach { (name, bal) ->
+                    appendLine("   • $name: ${fmtSigned(bal)}")
+                }
+            }
             append("Tracked with Pangu • Split fair. Settle fast.")
         }
     }
@@ -230,13 +282,12 @@ fun MonthlyWrapDialog(
                         border = BorderStroke(1.dp, Color.White.copy(alpha = 0.14f)),
                         modifier = Modifier.fillMaxWidth()
                     ) {
-                        Column(modifier = Modifier.padding(16.dp)) {
+                        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                             Text(
                                 text = "Cycle Spend ($cycleLabel)",
                                 color = Color.White.copy(alpha = 0.7f),
                                 fontSize = 12.sp
                             )
-                            Spacer(Modifier.height(2.dp))
                             PanguAmountText(
                                 text = fmt(totalPaise),
                                 style = MaterialTheme.typography.headlineMedium,
@@ -244,24 +295,54 @@ fun MonthlyWrapDialog(
                                 color = Color.White
                             )
                             if (cycleSummary != null && cycleSummary.lateSpendPaise > 0L) {
-                                Spacer(Modifier.height(2.dp))
                                 Text(
                                     text = "${fmt(cycleSummary.regularSpendPaise)} current + ${fmt(cycleSummary.lateSpendPaise)} late entries",
                                     color = Color(0xFFFBBF24),
                                     fontSize = 11.5.sp
                                 )
                             }
-                            if (reversalCount > 0) {
-                                Spacer(Modifier.height(2.dp))
+                            if (openingCarryNetMax > 0L) {
                                 Text(
-                                    text = "Includes $reversalCount prior-month reversal/adjustment(s)",
-                                    color = Color.White.copy(alpha = 0.7f),
+                                    text = "Opening carry-forward volume: ${fmt(openingCarryNetMax)}",
+                                    color = Color(0xFF93C5FD),
                                     fontSize = 11.5.sp
                                 )
                             }
-                            Spacer(Modifier.height(6.dp))
+                            if (cycleSummary != null && cycleSummary.totalConfirmedSettlementsPaise > 0L) {
+                                Text(
+                                    text = "Confirmed settlements: ${fmt(cycleSummary.totalConfirmedSettlementsPaise)}",
+                                    color = Color(0xFF34D399),
+                                    fontSize = 11.5.sp
+                                )
+                            }
+                            if (inCycleReversals.isNotEmpty()) {
+                                Text(
+                                    text = "Close-cycle reversals / corrections: ${inCycleReversals.size} (${fmt(reversalTotalPaise)})",
+                                    color = Color(0xFFFCA5A5),
+                                    fontSize = 11.5.sp
+                                )
+                            }
+                            if (laterCycleReversalsForThisCycle.isNotEmpty()) {
+                                val nextCyclesText = laterCycleReversalsForThisCycle
+                                    .map { MonthlyRolloverManager.formatCycleLabel(it.cycleId) }
+                                    .distinct()
+                                    .joinToString(", ")
+                                Text(
+                                    text = "${laterCycleReversalsForThisCycle.size} entry reversed later in $nextCyclesText",
+                                    color = Color(0xFFFBBF24),
+                                    fontSize = 11.5.sp
+                                )
+                            }
+                            if (hasStoredMismatch) {
+                                Text(
+                                    text = "Note: stored summary balance differs — verified double-entry figures shown below.",
+                                    color = Color(0xFFFBBF24),
+                                    fontSize = 11.sp
+                                )
+                            }
+                            Spacer(Modifier.height(4.dp))
                             Text(
-                                text = "Cycle Net Closing (incl. carry-forward): $netLabel",
+                                text = "Your Net Closing (incl. carry-forward): $netLabel",
                                 color = when {
                                     currentUserNetPaise > 0L -> Color(0xFF34D399)
                                     currentUserNetPaise < 0L -> Color(0xFFF87171)
@@ -298,6 +379,45 @@ fun MonthlyWrapDialog(
                             sub = fmt(biggestExpense.amountPaise),
                             modifier = Modifier.fillMaxWidth()
                         )
+                    }
+
+                    if (memberClosingRows.isNotEmpty()) {
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = Color.White.copy(alpha = 0.06f),
+                            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.10f)),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(12.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Text(
+                                    text = "Member Closing Balances ($cycleLabel)",
+                                    color = Color.White.copy(alpha = 0.85f),
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                memberClosingRows.forEach { (name, bal) ->
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween
+                                    ) {
+                                        Text(name, color = Color.White.copy(alpha = 0.88f), fontSize = 12.sp)
+                                        PanguAmountText(
+                                            text = if (bal == 0L) "Settled" else fmtSigned(bal),
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = when {
+                                                bal > 0L -> Color(0xFF34D399)
+                                                bal < 0L -> Color(0xFFF87171)
+                                                else -> Color(0xFF93C5FD)
+                                            },
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                    }
+                                }
+                            }
+                        }
                     }
 
                     if (topCategories.isNotEmpty() && totalPaise > 0L) {
@@ -349,7 +469,7 @@ fun MonthlyWrapDialog(
                         }
                     }
 
-                    Button(
+                    PanguAnimatedButton(
                         onClick = {
                             val sendIntent = Intent(Intent.ACTION_SEND).apply {
                                 type = "text/plain"

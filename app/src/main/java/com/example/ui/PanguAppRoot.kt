@@ -432,19 +432,29 @@ private fun AuthenticatedPanguShell(
     }
 
     val latestPreferences by androidx.compose.runtime.rememberUpdatedState(preferences)
+    val latestGroupsState by androidx.compose.runtime.rememberUpdatedState(groupsState)
     var celebrationTrigger by remember { mutableStateOf<com.example.ui.components.CelebrationTrigger?>(null) }
     LaunchedEffect(viewModel) {
-        viewModel.soundEvents.collect { event ->
+        viewModel.soundEvents.collect { feedback ->
             val prefs = latestPreferences
+            val event = feedback.event
             val currentHour = java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY)
             val quietNow = prefs.isWithinQuietHours(currentHour)
             val activePack = com.example.ui.theme.PanguThemePack.findMatching(prefs.theme, prefs.layoutPreset)
+            val seasonalCfg = com.example.ui.theme.SeasonalAdminConfig.fromJsonString(prefs.seasonalAdminConfigJson)
+            val activeCurrency = (latestGroupsState as? UiState.Success)?.data?.firstOrNull()?.currency ?: "INR"
+            val seasonalTheme = com.example.ui.theme.GlobalFestivalEngine.resolveForCurrency(
+                currencyCode = activeCurrency,
+                date = java.util.Date(),
+                config = seasonalCfg
+            )
+            val isChristmasNow = seasonalTheme.overlayEffect == com.example.ui.theme.SeasonalOverlayEffect.CHRISTMAS_BELLS_SLEIGH
             if (prefs.packSoundsEnabled && !quietNow) {
                 val profile = com.example.util.PanguSoundProfile.forSelection(
                     prefs.theme,
                     prefs.layoutPreset
                 )
-                com.example.util.PanguSoundEngine.play(context, profile, event)
+                com.example.util.PanguSoundEngine.play(context, profile, event, isChristmasSeason = isChristmasNow)
             }
             if (prefs.packVoiceEnabled && !quietNow) {
                 com.example.util.PanguVoiceEngine.speak(
@@ -452,23 +462,33 @@ private fun AuthenticatedPanguShell(
                     pack = activePack,
                     event = event,
                     language = com.example.util.PanguVoiceLanguage.fromCode(prefs.packVoiceLanguage),
-                    style = com.example.util.PanguVoiceStyle.fromCode(prefs.packVoiceStyle)
+                    style = com.example.util.PanguVoiceStyle.fromCode(prefs.packVoiceStyle),
+                    detail = feedback.subtitle,
+                    isChristmas = isChristmasNow
                 )
             }
             if (prefs.packEffectsEnabled) {
-                val badge = when (event) {
-                    com.example.util.PanguSoundEvent.EXPENSE_ADDED -> "EXPENSE ADDED!"
-                    com.example.util.PanguSoundEvent.SETTLEMENT_CONFIRMED -> "SETTLED!"
-                    com.example.util.PanguSoundEvent.PACK_APPLIED -> "${activePack?.displayName?.uppercase() ?: "THEME"} ACTIVE"
-                    com.example.util.PanguSoundEvent.TOGGLE_ON -> "SOUND ON"
-                    com.example.util.PanguSoundEvent.TOGGLE_OFF -> "SOUND OFF"
+                val badge = feedback.label.ifBlank {
+                    when (event) {
+                        com.example.util.PanguSoundEvent.EXPENSE_ADDED -> "Transaction Added"
+                        com.example.util.PanguSoundEvent.EXPENSE_UPDATED -> "Transaction Updated"
+                        com.example.util.PanguSoundEvent.EXPENSE_DELETED -> "Transaction Removed"
+                        com.example.util.PanguSoundEvent.SETTLEMENT_CONFIRMED -> "Settlement Confirmed"
+                        com.example.util.PanguSoundEvent.MONTH_REVERTED -> "Cycle Reverted"
+                        com.example.util.PanguSoundEvent.GROUP_RESET -> "Group Reset"
+                        com.example.util.PanguSoundEvent.PACK_APPLIED -> "${activePack?.displayName ?: "Theme"} Active"
+                        com.example.util.PanguSoundEvent.TOGGLE_ON -> "Sound On"
+                        com.example.util.PanguSoundEvent.TOGGLE_OFF -> "Sound Off"
+                    }
                 }
                 celebrationTrigger = com.example.ui.components.CelebrationTrigger(
                     id = System.nanoTime(),
                     event = event,
                     label = badge,
+                    subtitle = feedback.subtitle,
                     theme = prefs.theme,
-                    layout = prefs.layoutPreset
+                    layout = prefs.layoutPreset,
+                    isChristmasSeason = isChristmasNow
                 )
             }
         }
@@ -660,8 +680,8 @@ private fun AuthenticatedPanguShell(
                                     seasonalConfig = remember(preferences.seasonalAdminConfigJson) {
                                         com.example.ui.theme.SeasonalAdminConfig.fromJsonString(preferences.seasonalAdminConfigJson)
                                     },
-                                    onRequestRevertCloseMonth = { targetCycleId, reason ->
-                                        viewModel.requestRevertCloseMonth(detail.group.id, targetCycleId, reason)
+                                    onRequestRevertCloseMonth = { targetCycleId, reason, directOwnerRevert ->
+                                        viewModel.requestRevertCloseMonth(detail.group.id, targetCycleId, reason, directOwnerRevert)
                                     },
                                     onApproveRevertCloseMonth = {
                                         viewModel.approveRevertCloseMonth(detail.group.id)
@@ -675,6 +695,15 @@ private fun AuthenticatedPanguShell(
                                             activeCycleId = detail.group.activeCycleId,
                                             silent = silent
                                         )
+                                    },
+                                    onReconcileCarryForwardAndBalances = {
+                                        viewModel.reconcileCarryForwardAndBalances(detail.group.id)
+                                    },
+                                    onOwnerArchiveAndStartFresh = { reason ->
+                                        viewModel.ownerArchiveAndCreateFreshGroup(detail.group.id, reason)
+                                    },
+                                    onOwnerResetGroupFresh = { reason ->
+                                        viewModel.ownerResetGroupFresh(detail.group.id, reason)
                                     }
                                 )
                             }
@@ -872,10 +901,18 @@ private fun AuthenticatedPanguShell(
                             viewModel.updatePackVoiceStyle(code)
                         },
                         onPreviewPack = { pack ->
+                            val seasonalCfg = com.example.ui.theme.SeasonalAdminConfig.fromJsonString(latestPreferences.seasonalAdminConfigJson)
+                            val primaryCurr = (latestGroupsState as? UiState.Success)?.data?.firstOrNull()?.currency ?: "INR"
+                            val isChristmasNow = com.example.ui.theme.GlobalFestivalEngine.resolveForCurrency(
+                                currencyCode = primaryCurr,
+                                date = java.util.Date(),
+                                config = seasonalCfg
+                            ).overlayEffect == com.example.ui.theme.SeasonalOverlayEffect.CHRISTMAS_BELLS_SLEIGH
                             com.example.util.PanguSoundEngine.play(
-                                context,
-                                pack.soundProfile,
-                                com.example.util.PanguSoundEvent.EXPENSE_ADDED
+                                context = context,
+                                profile = pack.soundProfile,
+                                event = com.example.util.PanguSoundEvent.EXPENSE_ADDED,
+                                isChristmasSeason = isChristmasNow
                             )
                             if (latestPreferences.packVoiceEnabled) {
                                 com.example.util.PanguVoiceEngine.speak(
@@ -884,15 +921,18 @@ private fun AuthenticatedPanguShell(
                                     event = com.example.util.PanguSoundEvent.EXPENSE_ADDED,
                                     language = com.example.util.PanguVoiceLanguage.fromCode(latestPreferences.packVoiceLanguage),
                                     style = com.example.util.PanguVoiceStyle.fromCode(latestPreferences.packVoiceStyle),
+                                    isChristmas = isChristmasNow,
                                     respectRingerMode = false
                                 )
                             }
                             celebrationTrigger = com.example.ui.components.CelebrationTrigger(
                                 id = System.nanoTime(),
                                 event = com.example.util.PanguSoundEvent.EXPENSE_ADDED,
-                                label = if (pack.layout == com.example.ui.theme.PanguLayoutPreset.COMIC_PANEL) "BOOM! ADDED!" else "${pack.displayName.uppercase()} FX",
+                                label = if (pack.layout == com.example.ui.theme.PanguLayoutPreset.COMIC_PANEL) "BOOM! ADDED!" else "${pack.displayName} FX",
+                                subtitle = "Theme pack voice & animation preview",
                                 theme = pack.theme,
-                                layout = pack.layout
+                                layout = pack.layout,
+                                isChristmasSeason = isChristmasNow
                             )
                         },
                         onUpdateReminders = { enabled, quiet, start, end ->

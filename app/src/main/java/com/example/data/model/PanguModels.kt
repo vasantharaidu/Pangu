@@ -162,6 +162,9 @@ data class PanguGroup(
     val memberBalancesPaise: Map<String, Any> = emptyMap(),
     val pendingRolloverRevert: RolloverRevertRequest? = null,
     val autoRolloverPausedCycle: String? = null,
+    val ownerArchiveReason: String? = null,
+    val resetCount: Int = 0,
+    val lastResetBy: String? = null,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 ) {
@@ -337,6 +340,7 @@ object AuditActionType {
     const val SETTLEMENT_UPDATED = "SETTLEMENT_UPDATED"
     const val MONTHLY_ROLLOVER = "MONTHLY_ROLLOVER"
     const val MONTHLY_ROLLOVER_REVERTED = "MONTHLY_ROLLOVER_REVERTED"
+    const val GROUP_RESET = "GROUP_RESET"
 }
 
 val EXPENSE_CATEGORIES = listOf(

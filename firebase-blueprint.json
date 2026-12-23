@@ -39,6 +39,9 @@
         "processedTransactions": { "type": "array" },
         "openingBalancesByCycle": { "type": "object" },
         "memberBalancesPaise": { "type": "object" },
+        "resetCount": { "type": "integer" },
+        "lastResetAt": { "type": "string", "format": "date-time" },
+        "lastResetBy": { "type": "string" },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
@@ -277,6 +280,8 @@
             "SETTLEMENT_CONFIRMED",
             "SETTLEMENT_UPDATED",
             "MONTHLY_ROLLOVER",
+            "MONTHLY_ROLLOVER_REVERTED",
+            "GROUP_RESET",
             "MEMBER_LINKED"
           ]
         },

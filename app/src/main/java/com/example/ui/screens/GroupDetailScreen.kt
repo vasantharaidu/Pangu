@@ -94,11 +94,15 @@ import com.example.ui.components.GroupStyleDialog
 import com.example.ui.components.PanguCard
 import com.example.ui.components.VariableSettlementSheet
 import com.example.ui.components.WhatsAppPreviewDialog
+import androidx.compose.material.icons.rounded.RestartAlt
 import com.example.ui.theme.LocalPanguLayout
 import com.example.ui.theme.LocalPanguTheme
 import com.example.ui.theme.LiquidGlassPill
 import com.example.ui.theme.LiquidGlassSurface
 import com.example.ui.theme.PanguAmountText
+import com.example.ui.theme.PanguAnimatedButton
+import com.example.ui.theme.PanguAnimatedOutlinedButton
+import com.example.ui.theme.PanguAnimatedTonalButton
 import com.example.ui.theme.PanguColorTheme
 import com.example.ui.theme.PanguLayoutPreset
 import com.example.ui.theme.panguCreditBg
@@ -150,10 +154,13 @@ fun GroupDetailScreen(
     onUpdateGroupCurrency: (String) -> Unit = {},
     onUpdateGroupPhoto: (String) -> Unit = {},
     seasonalConfig: com.example.ui.theme.SeasonalAdminConfig = com.example.ui.theme.SeasonalAdminConfig(),
-    onRequestRevertCloseMonth: (targetCycleId: String, reason: String) -> Unit = { _, _ -> },
+    onRequestRevertCloseMonth: (targetCycleId: String, reason: String, directOwnerRevert: Boolean) -> Unit = { _, _, _ -> },
     onApproveRevertCloseMonth: () -> Unit = {},
     onCancelOrRejectRevertCloseMonth: (isReject: Boolean) -> Unit = {},
-    onReconcileBalances: (silent: Boolean) -> Unit = {}
+    onReconcileBalances: (silent: Boolean) -> Unit = {},
+    onReconcileCarryForwardAndBalances: () -> Unit = {},
+    onOwnerArchiveAndStartFresh: (reason: String) -> Unit = {},
+    onOwnerResetGroupFresh: (reason: String) -> Unit = {}
 ) {
     BackHandler(onBack = onBack)
     val context = LocalContext.current
@@ -205,6 +212,9 @@ fun GroupDetailScreen(
             currentUserNetPaise = myNetForWrap,
             cycleSummary = detail.cycleSummary,
             cycleAdjustments = detail.cycleAdjustments,
+            allAdjustments = detail.adjustments,
+            storedMemberBalances = detail.group.parsedMemberBalances(),
+            isActiveCycle = detail.viewingCycleId == detail.group.activeCycleId,
             onDismiss = { showMonthlyWrapDialog = false }
         )
     }
@@ -232,6 +242,8 @@ fun GroupDetailScreen(
     var whatsAppNudgeTarget by remember { mutableStateOf<PairwiseDebt?>(null) }
     var showCloseMonthDialog by remember { mutableStateOf(false) }
     var showRevertCloseMonthDialog by remember { mutableStateOf(false) }
+    var showOwnerArchiveFreshDialog by remember { mutableStateOf(false) }
+    var showOwnerResetFreshDialog by remember { mutableStateOf(false) }
     var showAddMemberDialog by remember { mutableStateOf(false) }
     var removingMember by remember { mutableStateOf<GroupMember?>(null) }
     val groupFestivalTheme = remember(groupCurrency, seasonalConfig) {
@@ -492,7 +504,10 @@ fun GroupDetailScreen(
                     onDeleteExpense = { deletingExpense = it },
                     onSendSettlementReminder = onSendSettlementReminder,
                     onReconcileOrphanedLateExpense = onReconcileOrphanedLateExpense,
-                    onReconcileBalances = { onReconcileBalances(false) }
+                    onReconcileBalances = { onReconcileBalances(false) },
+                    onReconcileCarryForwardAndBalances = onReconcileCarryForwardAndBalances,
+                    onOpenOwnerArchiveFresh = { showOwnerArchiveFreshDialog = true },
+                    onOpenOwnerResetFresh = { showOwnerResetFreshDialog = true }
                 )
                 1 -> GroupActivityTab(detail = detail)
                 2 -> GroupMembersTab(
@@ -795,19 +810,41 @@ fun GroupDetailScreen(
         )
     }
 
-    // Two-Person Revert Close Month Request Dialog
+    // Two-Person & Owner Revert Close Month Request Dialog
     val latestClosedCycleForRevert = detail.group.closedCycles.lastOrNull()
     if (showRevertCloseMonthDialog && latestClosedCycleForRevert != null) {
         var revertReason by remember(latestClosedCycleForRevert) { mutableStateOf("") }
         val targetLabel = MonthlyRolloverManager.formatCycleLabel(latestClosedCycleForRevert)
         val activeLabel = MonthlyRolloverManager.formatCycleLabel(detail.group.activeCycleId)
+        val isOwner = detail.group.createdBy == currentUserId
+        val activeCounts = remember(detail.expenses, detail.settlements, detail.adjustments, detail.group.activeCycleId) {
+            MonthlyRolloverManager.countActiveCycleEntries(
+                cycleId = detail.group.activeCycleId,
+                expenses = detail.expenses.map { it.toLedgerEntry() },
+                settlements = detail.settlements.map { it.toLedgerEntry() },
+                adjustments = detail.adjustments.map { it.toLedgerEntry() }
+            )
+        }
+        val activeLinkedMembersCount = remember(detail.group.members) {
+            detail.group.parsedMembers().count { it.active && it.uid.isNotBlank() }
+        }
         AlertDialog(
             onDismissRequest = { showRevertCloseMonthDialog = false },
-            title = { Text("Request Revert: $targetLabel") },
+            title = { Text("Revert Close Month: $targetLabel") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text(
-                        text = "Reopens $targetLabel and removes the empty $activeLabel rollover snapshot so balances return strictly to $targetLabel. Another active member must confirm before any ledger change occurs.",
+                        text = buildString {
+                            append("Reopens $targetLabel cleanly so balances revert strictly to $targetLabel.")
+                            if (activeCounts.totalCount > 0) {
+                                append(" ${activeCounts.totalCount} entry/reversal item(s) in $activeLabel will move back into $targetLabel automatically (and same-cycle reversals will fold cleanly).")
+                            }
+                            if (isOwner) {
+                                append(" As group owner, you can revert right away or send a confirmation request for another active member.")
+                            } else {
+                                append(" Approval from the group owner or another active member completes the revert.")
+                            }
+                        },
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -825,19 +862,145 @@ fun GroupDetailScreen(
                 }
             },
             confirmButton = {
-                Button(
+                PanguAnimatedButton(
                     onClick = {
-                        onRequestRevertCloseMonth(latestClosedCycleForRevert, revertReason.trim())
+                        onRequestRevertCloseMonth(
+                            latestClosedCycleForRevert,
+                            revertReason.trim(),
+                            isOwner || activeLinkedMembersCount <= 1
+                        )
                         showRevertCloseMonthDialog = false
                     },
                     enabled = revertReason.trim().isNotEmpty(),
                     modifier = Modifier.testTag("submit_revert_close_month_button")
                 ) {
-                    Text("Send Request")
+                    Text(
+                        if (isOwner) "Revert Now (Owner)"
+                        else if (activeLinkedMembersCount <= 1) "Revert Now"
+                        else "Send Request"
+                    )
                 }
             },
             dismissButton = {
-                TextButton(onClick = { showRevertCloseMonthDialog = false }) { Text("Cancel") }
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    if (isOwner && activeLinkedMembersCount >= 2) {
+                        TextButton(
+                            onClick = {
+                                onRequestRevertCloseMonth(
+                                    latestClosedCycleForRevert,
+                                    revertReason.trim(),
+                                    false
+                                )
+                                showRevertCloseMonthDialog = false
+                            },
+                            enabled = revertReason.trim().isNotEmpty()
+                        ) {
+                            Text("Request Member")
+                        }
+                    }
+                    TextButton(onClick = { showRevertCloseMonthDialog = false }) { Text("Cancel") }
+                }
+            }
+        )
+    }
+
+    // Owner Mode (a): Archive Old Group & Create Fresh Copy at ₹0.00
+    if (showOwnerArchiveFreshDialog) {
+        var archiveReason by remember { mutableStateOf("Restarting clean ledger cycle") }
+        AlertDialog(
+            onDismissRequest = { showOwnerArchiveFreshDialog = false },
+            title = { Text("Archive & Start Fresh Copy") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        text = "Archives \"${detail.group.name}\" (preserving historical expenses, wrap & audit logs read-only) and opens a fresh group copy with the same active members & currency at ₹0.00.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    OutlinedTextField(
+                        value = archiveReason,
+                        onValueChange = { if (it.length <= 240) archiveReason = it },
+                        label = { Text("Archive reason (required)") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            },
+            confirmButton = {
+                PanguAnimatedButton(
+                    onClick = {
+                        onOwnerArchiveAndStartFresh(archiveReason.trim())
+                        showOwnerArchiveFreshDialog = false
+                    },
+                    enabled = archiveReason.trim().isNotEmpty(),
+                    modifier = Modifier.testTag("confirm_owner_archive_fresh_button")
+                ) {
+                    Text("Archive & Create Fresh")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showOwnerArchiveFreshDialog = false }) { Text("Cancel") }
+            }
+        )
+    }
+
+    // Owner Mode (b): Erase & Reset Same Group to ₹0.00
+    if (showOwnerResetFreshDialog) {
+        var resetReason by remember { mutableStateOf("") }
+        var confirmKeyword by remember { mutableStateOf("") }
+        val isConfirmed = resetReason.trim().isNotEmpty() && confirmKeyword.trim().equals("RESET", ignoreCase = true)
+        AlertDialog(
+            onDismissRequest = { showOwnerResetFreshDialog = false },
+            title = { Text("Erase & Reset Same Group") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = panguDeficitBg(),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = "Permanent action: permanently erases all expenses, settlements, adjustments, closed cycles, and chat cards inside \"${detail.group.name}\" and resets every member to ₹0.00 for ${MonthlyRolloverManager.formatCycleLabel(MonthlyRolloverManager.currentCycleId())}. Member list stays intact.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = panguDeficitFg(),
+                            modifier = Modifier.padding(10.dp)
+                        )
+                    }
+                    OutlinedTextField(
+                        value = resetReason,
+                        onValueChange = { if (it.length <= 240) resetReason = it },
+                        label = { Text("Reason for reset (required)") },
+                        placeholder = { Text("e.g. Cleared test/mistaken entries") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    OutlinedTextField(
+                        value = confirmKeyword,
+                        onValueChange = { confirmKeyword = it },
+                        label = { Text("Type RESET to confirm") },
+                        placeholder = { Text("RESET") },
+                        singleLine = true,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("owner_reset_confirm_keyword")
+                    )
+                }
+            },
+            confirmButton = {
+                PanguAnimatedButton(
+                    onClick = {
+                        onOwnerResetGroupFresh(resetReason.trim())
+                        showOwnerResetFreshDialog = false
+                    },
+                    enabled = isConfirmed,
+                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
+                    modifier = Modifier.testTag("confirm_owner_reset_fresh_button")
+                ) {
+                    Text("Erase & Reset to ₹0.00")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showOwnerResetFreshDialog = false }) { Text("Cancel") }
             }
         )
     }
@@ -994,7 +1157,10 @@ private fun GroupOverviewTab(
     onDeleteExpense: (PanguExpense) -> Unit,
     onSendSettlementReminder: () -> Unit,
     onReconcileOrphanedLateExpense: (expenseId: String, title: String) -> Unit,
-    onReconcileBalances: () -> Unit = {}
+    onReconcileBalances: () -> Unit = {},
+    onReconcileCarryForwardAndBalances: () -> Unit = {},
+    onOpenOwnerArchiveFresh: () -> Unit = {},
+    onOpenOwnerResetFresh: () -> Unit = {}
 ) {
     val layout = LocalPanguLayout.current
     val context = LocalContext.current
@@ -1008,14 +1174,16 @@ private fun GroupOverviewTab(
         .size
     val pendingRevert = detail.group.pendingRolloverRevert
     val latestClosedCycle = detail.group.closedCycles.lastOrNull()
-    val activeCycleHasEntries = remember(detail.expenses, detail.settlements, detail.adjustments, detail.group.activeCycleId) {
-        MonthlyRolloverManager.hasActiveCycleEntries(
+    val isOwner = detail.group.createdBy == currentUserId
+    val activeEntryCounts = remember(detail.expenses, detail.settlements, detail.adjustments, detail.group.activeCycleId) {
+        MonthlyRolloverManager.countActiveCycleEntries(
             cycleId = detail.group.activeCycleId,
             expenses = detail.expenses.map { it.toLedgerEntry() },
             settlements = detail.settlements.map { it.toLedgerEntry() },
             adjustments = detail.adjustments.map { it.toLedgerEntry() }
         )
     }
+    val activeCycleHasEntries = activeEntryCounts.hasEntries
     val linkedActiveMembersCount = remember(detail.group.members) {
         detail.group.parsedMembers().count { it.active && it.uid.isNotBlank() }
     }
@@ -1071,12 +1239,19 @@ private fun GroupOverviewTab(
             }
         }
 
-        // Pending Two-Person Revert Close Month Banner
+        // Pending Revert Close Month Banner (Owner or Another Active Member Confirmation + Email Request)
         if (pendingRevert != null) {
             item(key = "pending_rollover_revert_banner") {
                 val isRequester = pendingRevert.requestedByUid == currentUserId
+                val canApproveHere = isOwner || !isRequester || linkedActiveMembersCount <= 1
                 val fromLbl = MonthlyRolloverManager.formatCycleLabel(pendingRevert.fromActiveCycleId)
                 val targetLbl = MonthlyRolloverManager.formatCycleLabel(pendingRevert.targetCycleId)
+                val ownerOrMemberEmails = remember(detail.group.members, detail.group.createdBy) {
+                    val activeList = detail.group.parsedMembers().filter { it.active && it.email.isNotBlank() }
+                    val ownerEmail = activeList.firstOrNull { it.uid == detail.group.createdBy }?.email?.trim()
+                    val otherEmails = activeList.filter { it.uid != currentUserId }.map { it.email.trim() }
+                    (listOfNotNull(ownerEmail) + otherEmails).filter { it.isNotBlank() }.distinct()
+                }
                 PanguCard(
                     containerColor = panguWarningBg(),
                     modifier = Modifier.fillMaxWidth()
@@ -1093,14 +1268,43 @@ private fun GroupOverviewTab(
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurface
                         )
-                        if (isRequester) {
+                        if (activeCycleHasEntries) {
                             Text(
-                                text = "Waiting for another active group member to confirm this revert.",
+                                text = "Includes ${activeEntryCounts.totalCount} active entry/reversal(s) in $fromLbl — approving cleanly moves them back into $targetLbl.",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = panguWarningFg()
+                            )
+                        }
+                        if (canApproveHere) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                PanguAnimatedButton(
+                                    onClick = onApproveRevertCloseMonth,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .testTag("approve_revert_close_month_button")
+                                ) {
+                                    Text(if (isOwner && isRequester) "Approve (Owner)" else "Approve & Revert")
+                                }
+                                PanguAnimatedOutlinedButton(
+                                    onClick = { onCancelOrRejectRevertCloseMonth(!isRequester) },
+                                    modifier = Modifier
+                                        .weight(0.7f)
+                                        .testTag("reject_revert_close_month_button")
+                                ) {
+                                    Text(if (isRequester) "Cancel" else "Reject")
+                                }
+                            }
+                        } else {
+                            Text(
+                                text = "Waiting for group owner or another active member to approve (notification sent to Group Chat).",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = panguWarningFg(),
                                 fontWeight = FontWeight.Medium
                             )
-                            OutlinedButton(
+                            PanguAnimatedOutlinedButton(
                                 onClick = { onCancelOrRejectRevertCloseMonth(false) },
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -1108,35 +1312,37 @@ private fun GroupOverviewTab(
                             ) {
                                 Text("Cancel Revert Request")
                             }
-                        } else {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        }
+                        if (ownerOrMemberEmails.isNotEmpty()) {
+                            PanguAnimatedOutlinedButton(
+                                onClick = {
+                                    val opened = PanguIntentHelper.launchEmail(
+                                        context = context,
+                                        recipients = ownerOrMemberEmails,
+                                        subject = "Pangu Revert Request — ${detail.group.name} ($fromLbl ↩ $targetLbl)",
+                                        body = buildString {
+                                            appendLine("Hi Group Owner / Members,")
+                                            appendLine()
+                                            appendLine("${pendingRevert.requestedByName} requested to revert closing $targetLbl in \"${detail.group.name}\".")
+                                            appendLine("Reason: ${pendingRevert.reason}")
+                                            if (activeCycleHasEntries) {
+                                                appendLine("Note: ${activeEntryCounts.totalCount} active entry/reversal(s) in $fromLbl will migrate back into $targetLbl cleanly.")
+                                            }
+                                            appendLine()
+                                            appendLine("Open Pangu → ${detail.group.name} → Overview → Approve & Revert.")
+                                        }
+                                    )
+                                    if (!opened) {
+                                        Toast.makeText(context, "No compatible email app found.", Toast.LENGTH_SHORT).show()
+                                    }
+                                },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("email_revert_request_button")
                             ) {
-                                Button(
-                                    onClick = onApproveRevertCloseMonth,
-                                    enabled = !activeCycleHasEntries,
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .testTag("approve_revert_close_month_button")
-                                ) {
-                                    Text("Approve & Revert")
-                                }
-                                OutlinedButton(
-                                    onClick = { onCancelOrRejectRevertCloseMonth(true) },
-                                    modifier = Modifier
-                                        .weight(0.7f)
-                                        .testTag("reject_revert_close_month_button")
-                                ) {
-                                    Text("Reject")
-                                }
-                            }
-                            if (activeCycleHasEntries) {
-                                Text(
-                                    text = "Blocked: $fromLbl already has active entries. Delete/cancel them first before approving.",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = panguDeficitFg()
-                                )
+                                Icon(Icons.AutoMirrored.Rounded.Send, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("Email Request to Owner / Members (${ownerOrMemberEmails.size})")
                             }
                         }
                     }
@@ -1162,7 +1368,7 @@ private fun GroupOverviewTab(
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurface
                         )
-                        Button(
+                        PanguAnimatedButton(
                             onClick = { onReconcileOrphanedLateExpense(expense.id, expense.title) },
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -1177,7 +1383,7 @@ private fun GroupOverviewTab(
 
         if (outstandingDebts.isNotEmpty()) {
             item {
-                OutlinedButton(
+                PanguAnimatedOutlinedButton(
                     onClick = onSendSettlementReminder,
                     modifier = Modifier.fillMaxWidth()
                 ) {
@@ -1302,8 +1508,19 @@ private fun GroupOverviewTab(
                                     style = MaterialTheme.typography.labelSmall,
                                     color = panguWarningFg()
                                 )
-                                if (detail.hasBalanceMismatch && !detail.hasCarryForwardDrift) {
-                                    Button(
+                                if (detail.hasCarryForwardDrift) {
+                                    PanguAnimatedButton(
+                                        onClick = onReconcileCarryForwardAndBalances,
+                                        shape = RoundedCornerShape(10.dp),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .testTag("reconcile_carry_forward_button")
+                                    ) {
+                                        Text("Reconcile Carry-Forward & Balances")
+                                    }
+                                }
+                                if (detail.hasBalanceMismatch) {
+                                    PanguAnimatedOutlinedButton(
                                         onClick = onReconcileBalances,
                                         shape = RoundedCornerShape(10.dp),
                                         modifier = Modifier
@@ -1321,7 +1538,7 @@ private fun GroupOverviewTab(
                         .filter { it.active && it.email.isNotBlank() }
                         .map { it.email.trim() }
                         .distinct()
-                    OutlinedButton(
+                    PanguAnimatedOutlinedButton(
                         onClick = {
                             try {
                                 val excelUri = PanguReportExporter.exportExcelXlsx(context, detail)
@@ -1375,7 +1592,7 @@ private fun GroupOverviewTab(
                                 )
                             }
                         }
-                        Button(
+                        PanguAnimatedButton(
                             onClick = onOpenCloseMonth,
                             shape = RoundedCornerShape(12.dp),
                             modifier = Modifier
@@ -1389,10 +1606,10 @@ private fun GroupOverviewTab(
                     }
 
                     if (pendingRevert == null && latestClosedCycle != null && (isViewingActiveCycle || detail.viewingCycleId == latestClosedCycle)) {
-                        val canRequestRevert = linkedActiveMembersCount >= 2 && !activeCycleHasEntries
-                        OutlinedButton(
+                        val canTriggerRevert = isOwner || linkedActiveMembersCount <= 1 || linkedActiveMembersCount >= 2
+                        PanguAnimatedOutlinedButton(
                             onClick = onOpenRevertCloseMonth,
-                            enabled = canRequestRevert,
+                            enabled = canTriggerRevert,
                             shape = RoundedCornerShape(12.dp),
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -1402,15 +1619,15 @@ private fun GroupOverviewTab(
                             Spacer(Modifier.width(8.dp))
                             Text("Revert Close Month (${MonthlyRolloverManager.formatCycleLabel(latestClosedCycle)})")
                         }
-                        if (linkedActiveMembersCount < 2) {
+                        if (activeCycleHasEntries) {
                             Text(
-                                text = "Two-person confirmation requires at least 2 linked active members to revert a closed month.",
+                                text = "${activeEntryCounts.totalCount} entry/reversal(s) in ${MonthlyRolloverManager.formatCycleLabel(detail.group.activeCycleId)} will move back cleanly into ${MonthlyRolloverManager.formatCycleLabel(latestClosedCycle)} on revert.",
                                 style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                color = MaterialTheme.colorScheme.primary
                             )
-                        } else if (activeCycleHasEntries) {
+                        } else if (!isOwner && linkedActiveMembersCount >= 2) {
                             Text(
-                                text = "Revert blocked: ${MonthlyRolloverManager.formatCycleLabel(detail.group.activeCycleId)} already has active entries.",
+                                text = "Requires group owner approval or another active member's confirmation.",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -1471,7 +1688,7 @@ private fun GroupOverviewTab(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
-                                Button(
+                                PanguAnimatedButton(
                                     onClick = { onSettleDebt(debt) },
                                     modifier = Modifier
                                         .weight(1f)
@@ -1481,7 +1698,7 @@ private fun GroupOverviewTab(
                                     Spacer(Modifier.width(6.dp))
                                     Text("Settle (UPI)")
                                 }
-                                FilledTonalButton(
+                                PanguAnimatedTonalButton(
                                     onClick = { onWhatsAppNudge(debt) },
                                     colors = ButtonDefaults.filledTonalButtonColors(
                                         containerColor = PanguWhatsAppGreen.copy(alpha = 0.16f),
@@ -1544,7 +1761,7 @@ private fun GroupOverviewTab(
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Button(
+                            PanguAnimatedButton(
                                 onClick = { onConfirmSettlement(stl.id) },
                                 modifier = Modifier
                                     .weight(1f)
@@ -1732,6 +1949,57 @@ private fun GroupOverviewTab(
                 }
             }
         }
+        if (isOwner) {
+            item(key = "owner_group_controls_card") {
+                PanguCard(
+                    containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(
+                            text = "Owner Group Reset Controls",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            text = "Reset this group either by archiving old cycles into a clean ₹0.00 copy, or permanently erasing this group's entries back to ₹0.00.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        PanguAnimatedOutlinedButton(
+                            onClick = onOpenOwnerArchiveFresh,
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("owner_archive_fresh_button")
+                        ) {
+                            Icon(Icons.Rounded.Autorenew, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(8.dp))
+                            Text("Archive Old & Start Fresh (₹0.00 Copy)")
+                        }
+                        PanguAnimatedOutlinedButton(
+                            onClick = onOpenOwnerResetFresh,
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("owner_reset_fresh_button")
+                        ) {
+                            Icon(
+                                Icons.Rounded.RestartAlt,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.error,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            Text(
+                                text = "Erase & Reset Same Group to ₹0.00",
+                                color = MaterialTheme.colorScheme.error
+                            )
+                        }
+                    }
+                }
+            }
+        }
         item { Spacer(Modifier.height(72.dp)) }
     }
 }
@@ -1903,7 +2171,7 @@ private fun GroupMembersTab(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    FilledTonalButton(
+                    PanguAnimatedTonalButton(
                         onClick = onAddMemberClick,
                         modifier = Modifier
                             .weight(1f)
@@ -1913,7 +2181,7 @@ private fun GroupMembersTab(
                         Spacer(Modifier.width(6.dp))
                         Text("Add Member")
                     }
-                    OutlinedButton(
+                    PanguAnimatedOutlinedButton(
                         onClick = onCreateInvite,
                         modifier = Modifier
                             .weight(1f)

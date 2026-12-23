@@ -24,12 +24,14 @@ import com.google.firebase.Timestamp
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.FirebaseUser
 import com.google.firebase.auth.auth
+import com.google.firebase.firestore.DocumentReference
 import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.FieldPath
 import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.FirebaseFirestoreException
 import com.google.firebase.firestore.Source
+import com.google.firebase.firestore.Transaction
 import com.google.firebase.firestore.snapshots
 import com.google.firebase.functions.FirebaseFunctions
 import java.util.concurrent.ConcurrentHashMap
@@ -306,7 +308,7 @@ class PanguRepository(
             "category" to cleanCategory,
             "message" to cleanMessage,
             "platform" to "ANDROID",
-            "appVersion" to appVersion.ifBlank { "1.0.47" }.take(40),
+            "appVersion" to appVersion.ifBlank { "1.0.48" }.take(40),
             "createdAt" to FieldValue.serverTimestamp()
         )
         if (rating != null && rating in 1..5) {
@@ -1383,6 +1385,211 @@ class PanguRepository(
         }
     }
 
+    /**
+     * Owner-only: Archives a multi-member or single-member group with an audit reason and creates a
+     * fresh clean copy at ₹0.00 on the current calendar cycle preserving active members and currency.
+     */
+    suspend fun ownerArchiveAndCreateFreshGroup(
+        groupId: String,
+        reason: String
+    ): Result<String> {
+        val cleanReason = reason.trim().take(240)
+        if (cleanReason.isBlank()) {
+            return Result.failure(IllegalArgumentException("Please enter a reason to archive and start fresh."))
+        }
+        val oldGroupRef = db.collection("groups").document(groupId)
+        val newGroupRef = db.collection("groups").document()
+        return try {
+            val uid = requireUserId()
+            val newId = trackWrite("TX_OWNER_ARCHIVE_FRESH", oldGroupRef.path, newGroupRef.id) {
+                db.runTransaction { tx ->
+                    val oldGroup = tx.get(oldGroupRef).toObject(PanguGroup::class.java)
+                        ?: throw IllegalStateException("Group not found.")
+                    require(oldGroup.createdBy == uid && uid in oldGroup.memberUids) {
+                        "Only the group owner can archive and recreate this group."
+                    }
+
+                    val activeMembers = oldGroup.parsedMembers().filter { it.active }
+                    val newMembersMap = linkedMapOf<String, Map<String, Any>>()
+                    val newBalancesMap = linkedMapOf<String, Long>()
+                    activeMembers.forEach { member ->
+                        newMembersMap[member.memberId] = member.toMap()
+                        newBalancesMap[member.memberId] = 0L
+                    }
+                    val identityIndex = buildMemberIdentityIndex(newMembersMap)
+                    val activeIds = newMembersMap.keys.toList()
+                    val linkedUids = activeMembers.mapNotNull { it.uid.takeIf(String::isNotBlank) }
+                        .plus(uid)
+                        .distinct()
+                    val currentCycle = MonthlyRolloverManager.currentCycleId()
+                    val currency = com.example.domain.accounting.PanguCurrency.fromCode(oldGroup.currency).code
+
+                    tx.update(
+                        oldGroupRef,
+                        mapOf(
+                            "archived" to true,
+                            "archivedAt" to FieldValue.serverTimestamp(),
+                            "archivedBy" to uid,
+                            "ownerArchiveReason" to cleanReason,
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    )
+
+                    val freshPayload = mapOf(
+                        "name" to oldGroup.name.trim().ifBlank { "New Group" }.take(80),
+                        "description" to oldGroup.description.trim().take(240),
+                        "currency" to currency,
+                        "createdBy" to uid,
+                        "memberUids" to linkedUids,
+                        "activeMemberIds" to activeIds,
+                        "memberEmails" to identityIndex.keys.sorted(),
+                        "memberIdentityByEmail" to identityIndex,
+                        "archived" to false,
+                        "members" to newMembersMap,
+                        "activeCycleId" to currentCycle,
+                        "closedCycles" to emptyList<String>(),
+                        "processedTransactions" to emptyList<String>(),
+                        "openingBalancesByCycle" to mapOf(currentCycle to emptyMap<String, Long>()),
+                        "memberBalancesPaise" to newBalancesMap,
+                        "createdAt" to FieldValue.serverTimestamp(),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                    tx.set(newGroupRef, freshPayload)
+                    newGroupRef.id
+                }.await()
+            }
+            Result.success(newId)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, oldGroupRef.path)
+            Result.failure(e)
+        }
+    }
+
+    /**
+     * Owner-only: Erases all ledger entries (expenses, settlements, adjustments, messages) inside
+     * the existing group and resets all cycles and member balances cleanly to ₹0.00 while logging a
+     * permanent GROUP_RESET audit entry.
+     */
+    suspend fun ownerResetGroupFresh(
+        groupId: String,
+        reason: String
+    ): Result<Unit> {
+        val cleanReason = reason.trim().take(300)
+        if (cleanReason.isBlank()) {
+            return Result.failure(IllegalArgumentException("Please enter a reason to reset this group."))
+        }
+        val groupRef = db.collection("groups").document(groupId)
+        return try {
+            val uid = requireUserId()
+            val actorName = currentActorName().take(80).ifBlank { "Owner" }
+            val preGroup = groupRef.get(Source.SERVER).await().toObject(PanguGroup::class.java)
+                ?: throw IllegalStateException("Group not found.")
+            require(preGroup.createdBy == uid && uid in preGroup.memberUids) {
+                "Only the group owner can reset this group."
+            }
+
+            val expRefs = groupRef.collection("expenses").get(Source.SERVER).await().documents.map { it.reference }
+            val setRefs = groupRef.collection("settlements").get(Source.SERVER).await().documents.map { it.reference }
+            val adjRefs = groupRef.collection("adjustments").get(Source.SERVER).await().documents.map { it.reference }
+            val msgRefs = groupRef.collection("messages").get(Source.SERVER).await().documents.map { it.reference }
+            val allDeleteRefs = expRefs + setRefs + adjRefs + msgRefs
+
+            // Chunk deletes safely under Firestore 500 writes/batch limit if needed.
+            val chunked = allDeleteRefs.chunked(400)
+            if (chunked.size > 1) {
+                for (chunk in chunked.dropLast(1)) {
+                    val batch = db.batch()
+                    chunk.forEach { batch.delete(it) }
+                    batch.commit().await()
+                }
+            }
+            val finalDeleteChunk = chunked.lastOrNull().orEmpty()
+            val resetAuditRef = groupRef.collection("audit_logs").document()
+            val resetMsgRef = groupRef.collection("messages").document()
+            val currentCycle = MonthlyRolloverManager.currentCycleId()
+
+            trackWrite("TX_OWNER_RESET_GROUP", groupRef.path, uid) {
+                db.runTransaction { tx ->
+                    val group = tx.get(groupRef).toObject(PanguGroup::class.java)
+                        ?: throw IllegalStateException("Group not found.")
+                    require(group.createdBy == uid && uid in group.memberUids) {
+                        "Only the group owner can reset this group."
+                    }
+
+                    finalDeleteChunk.forEach { tx.delete(it) }
+
+                    val zeroBalances = group.members.keys.associateWith { 0L }
+                    val nextResetCount = group.resetCount + 1
+                    tx.update(
+                        groupRef,
+                        mapOf(
+                            "activeCycleId" to currentCycle,
+                            "closedCycles" to emptyList<String>(),
+                            "processedTransactions" to emptyList<String>(),
+                            "openingBalancesByCycle" to emptyMap<String, Any>(),
+                            "memberBalancesPaise" to zeroBalances,
+                            "pendingRolloverRevert" to null,
+                            "autoRolloverPausedCycle" to null,
+                            "resetCount" to nextResetCount,
+                            "lastResetAt" to FieldValue.serverTimestamp(),
+                            "lastResetBy" to uid,
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    )
+                    tx.set(
+                        resetAuditRef,
+                        buildAuditPayload(
+                            groupId = groupId,
+                            cycleId = currentCycle,
+                            actionType = AuditActionType.GROUP_RESET,
+                            targetId = groupId,
+                            targetLabel = "${group.name} • Reset #$nextResetCount",
+                            actorId = uid,
+                            actorName = actorName,
+                            reason = cleanReason,
+                            beforeState = mapOf(
+                                "activeCycleId" to group.activeCycleId,
+                                "closedCycles" to group.closedCycles.size.toString(),
+                                "deletedDocs" to allDeleteRefs.size.toString()
+                            ),
+                            afterState = mapOf(
+                                "activeCycleId" to currentCycle,
+                                "closedCycles" to "0",
+                                "balances" to "₹0.00"
+                            ),
+                            memberUids = group.memberUids
+                        )
+                    )
+                    tx.set(
+                        resetMsgRef,
+                        mapOf(
+                            "groupId" to groupId,
+                            "cycleId" to currentCycle,
+                            "type" to "CARRY_FORWARD",
+                            "senderId" to uid,
+                            "senderName" to actorName,
+                            "body" to "Group reset to ₹0.00 by owner $actorName (Reset #$nextResetCount). Cleared ${expRefs.size} expense(s), ${setRefs.size} settlement(s), ${adjRefs.size} adjustment(s). Reason: $cleanReason",
+                            "metadata" to mapOf(
+                                "resetCount" to nextResetCount.toString(),
+                                "clearedDocs" to allDeleteRefs.size.toString()
+                            ),
+                            "memberUids" to group.memberUids,
+                            "createdAt" to FieldValue.serverTimestamp()
+                        )
+                    )
+                }.await()
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, groupRef.path)
+            Result.failure(e)
+        }
+    }
+
     suspend fun restoreGroupMember(groupId: String, memberId: String): Result<Unit> {
         val groupRef = db.collection("groups").document(groupId)
         return try {
@@ -2432,6 +2639,110 @@ class PanguRepository(
         }
     }
 
+    /**
+     * Reconstructs the carry-forward chain across every closed cycle -> active cycle and heals both
+     * `openingBalancesByCycle` and `memberBalancesPaise` atomically.
+     */
+    suspend fun reconcileCarryForwardAndBalances(groupId: String): Result<Boolean> {
+        val groupRef = db.collection("groups").document(groupId)
+        return try {
+            requireUserId()
+            val freshExpenses = runCatching {
+                groupRef.collection("expenses").get(Source.SERVER).await()
+            }.getOrElse { groupRef.collection("expenses").get().await() }
+                .toObjects(PanguExpense::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+            val freshSettlements = runCatching {
+                groupRef.collection("settlements").get(Source.SERVER).await()
+            }.getOrElse { groupRef.collection("settlements").get().await() }
+                .toObjects(PanguSettlement::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+            val freshAdjustments = runCatching {
+                groupRef.collection("adjustments").get(Source.SERVER).await()
+            }.getOrElse { groupRef.collection("adjustments").get().await() }
+                .toObjects(PanguLedgerAdjustment::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+
+            val ledgerExpenses = freshExpenses.map { it.toLedgerEntry() }
+            val ledgerSettlements = freshSettlements.map { it.toLedgerEntry() }
+            val ledgerAdjustments = freshAdjustments.map { it.toLedgerEntry() }
+
+            val changed = trackWrite("TX_RECONCILE_CARRY_FORWARD", groupRef.path, "openingBalancesByCycle") {
+                db.runTransaction { tx ->
+                    val group = tx.get(groupRef).toObject(PanguGroup::class.java)
+                        ?: throw IllegalStateException("Group not found")
+
+                    val sortedClosed = group.closedCycles
+                        .distinct()
+                        .sortedWith { a, b -> MonthlyRolloverManager.compareCycles(a, b) }
+                    val storedOpenings = group.openingBalancesByCycle.mapValues { (cycle, _) ->
+                        group.parsedOpeningBalances(cycle)
+                    }
+                    val rebuiltOpenings = linkedMapOf<String, Map<String, Long>>()
+                    if (sortedClosed.isNotEmpty()) {
+                        var carry = storedOpenings[sortedClosed.first()]?.filterValues { it != 0L }.orEmpty()
+                        rebuiltOpenings[sortedClosed.first()] = carry
+                        for (cycle in sortedClosed) {
+                            val summary = MonthlyRolloverManager.computeCycleSummary(
+                                cycleId = cycle,
+                                memberIds = group.members.keys,
+                                openingBalancesPaise = carry,
+                                expenses = ledgerExpenses,
+                                settlements = ledgerSettlements,
+                                adjustments = ledgerAdjustments
+                            )
+                            carry = summary.carryForwardBalancesPaise
+                            rebuiltOpenings[summary.nextCycleId] = carry
+                        }
+                        rebuiltOpenings[group.activeCycleId] = MonthlyRolloverManager.computeExpectedOpeningBalances(
+                            targetCycleId = group.activeCycleId,
+                            closedCycles = sortedClosed,
+                            storedOpeningsByCycle = storedOpenings,
+                            memberIds = group.members.keys,
+                            expenses = ledgerExpenses,
+                            settlements = ledgerSettlements,
+                            adjustments = ledgerAdjustments
+                        )
+                    } else {
+                        rebuiltOpenings[group.activeCycleId] = storedOpenings[group.activeCycleId]?.filterValues { it != 0L }.orEmpty()
+                    }
+
+                    val activeOpening = rebuiltOpenings[group.activeCycleId].orEmpty()
+                    val activeSummary = MonthlyRolloverManager.computeCycleSummary(
+                        cycleId = group.activeCycleId,
+                        memberIds = group.members.keys,
+                        openingBalancesPaise = activeOpening,
+                        expenses = ledgerExpenses,
+                        settlements = ledgerSettlements,
+                        adjustments = ledgerAdjustments
+                    )
+
+                    val storedNonZero = group.parsedMemberBalances().filterValues { it != 0L }
+                    val computedNonZero = activeSummary.closingBalancesPaise.filterValues { it != 0L }
+                    val cleanStoredOpenings = storedOpenings.mapValues { (_, m) -> m.filterValues { it != 0L } }
+                    val cleanRebuiltOpenings = rebuiltOpenings.mapValues { (_, m) -> m.filterValues { it != 0L } }
+
+                    if (storedNonZero == computedNonZero && cleanStoredOpenings == cleanRebuiltOpenings) {
+                        false
+                    } else {
+                        tx.update(
+                            groupRef,
+                            mapOf(
+                                "openingBalancesByCycle" to rebuiltOpenings,
+                                "memberBalancesPaise" to activeSummary.closingBalancesPaise,
+                                "updatedAt" to FieldValue.serverTimestamp()
+                            )
+                        )
+                        true
+                    }
+                }.await()
+            }
+            Result.success(changed)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, groupRef.path)
+            Result.failure(e)
+        }
+    }
+
     // --- Variable UPI Settlements & Duplicate Guard ---
 
     /**
@@ -3016,13 +3327,14 @@ class PanguRepository(
         }
     }
 
-    // --- Two-Person Revert Close Month (Dual-Control Safety) ---
+    // --- Reversible Close Month (Owner Direct / Owner Approval / 2-Member Approval) ---
 
     suspend fun requestRevertCloseMonth(
         groupId: String,
         targetCycleId: String,
-        reason: String
-    ): Result<Unit> {
+        reason: String,
+        directOwnerRevert: Boolean = false
+    ): Result<Boolean> {
         val trimmedReason = reason.trim().take(300)
         if (trimmedReason.isBlank()) {
             return Result.failure(IllegalArgumentException("Please enter a reason to revert this closed month."))
@@ -3031,8 +3343,9 @@ class PanguRepository(
         return try {
             val uid = requireUserId()
             val actorName = currentActorName().take(80).ifBlank { "Member" }
+            val auditRef = groupRef.collection("audit_logs").document()
+            val msgRef = groupRef.collection("messages").document()
 
-            // Pre-flight check on server entries so we block early when the new cycle already has activity.
             val freshExpenses = runCatching {
                 groupRef.collection("expenses").get(Source.SERVER).await()
             }.getOrElse { groupRef.collection("expenses").get().await() }
@@ -3046,47 +3359,83 @@ class PanguRepository(
             }.getOrElse { groupRef.collection("adjustments").get().await() }
                 .toObjects(PanguLedgerAdjustment::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
 
-            trackWrite("TX_REQUEST_ROLLOVER_REVERT", groupRef.path, targetCycleId) {
+            val executedImmediately = trackWrite("TX_REQUEST_ROLLOVER_REVERT", groupRef.path, targetCycleId) {
                 db.runTransaction { tx ->
                     val group = tx.get(groupRef).toObject(PanguGroup::class.java)
                         ?: throw IllegalStateException("Group not found.")
-                    val activeMembersCount = group.parsedMembers().count { it.active && it.uid.isNotBlank() }
-                    require(activeMembersCount >= 2) {
-                        "Revert Close Month requires at least 2 linked active members for confirmation."
-                    }
                     val latestClosed = group.closedCycles.lastOrNull()
                     require(latestClosed == targetCycleId) {
                         "Only the most recently closed month can be reverted."
                     }
-                    val fromActive = group.activeCycleId
-                    val hasActiveEntries = MonthlyRolloverManager.hasActiveCycleEntries(
-                        cycleId = fromActive,
-                        expenses = freshExpenses.map { it.toLedgerEntry() },
-                        settlements = freshSettlements.map { it.toLedgerEntry() },
-                        adjustments = freshAdjustments.map { it.toLedgerEntry() }
-                    )
-                    require(!hasActiveEntries) {
-                        "Cannot revert because ${MonthlyRolloverManager.formatCycleLabel(fromActive)} already has active expenses, settlements, or net adjustments."
-                    }
+                    val activeLinkedCount = group.parsedMembers().count { it.active && it.uid.isNotBlank() }
+                    val isOwner = group.createdBy == uid
+                    val canExecuteImmediately = activeLinkedCount <= 1 || (directOwnerRevert && isOwner)
 
-                    val request = RolloverRevertRequest(
-                        targetCycleId = targetCycleId,
-                        fromActiveCycleId = fromActive,
-                        reason = trimmedReason,
-                        requestedByUid = uid,
-                        requestedByName = actorName,
-                        requestedAtMillis = System.currentTimeMillis()
-                    )
-                    tx.update(
-                        groupRef,
-                        mapOf(
-                            "pendingRolloverRevert" to request.toMap(),
-                            "updatedAt" to FieldValue.serverTimestamp()
+                    if (canExecuteImmediately) {
+                        val syntheticReq = RolloverRevertRequest(
+                            targetCycleId = targetCycleId,
+                            fromActiveCycleId = group.activeCycleId,
+                            reason = trimmedReason,
+                            requestedByUid = uid,
+                            requestedByName = actorName,
+                            requestedAtMillis = System.currentTimeMillis()
                         )
-                    )
+                        executeRevertCloseMonthTransaction(
+                            tx = tx,
+                            groupRef = groupRef,
+                            group = group,
+                            req = syntheticReq,
+                            approverUid = uid,
+                            approverName = actorName,
+                            freshExpenses = freshExpenses,
+                            freshSettlements = freshSettlements,
+                            freshAdjustments = freshAdjustments,
+                            auditRef = auditRef,
+                            msgRef = msgRef
+                        )
+                        true
+                    } else {
+                        val fromActive = group.activeCycleId
+                        val request = RolloverRevertRequest(
+                            targetCycleId = targetCycleId,
+                            fromActiveCycleId = fromActive,
+                            reason = trimmedReason,
+                            requestedByUid = uid,
+                            requestedByName = actorName,
+                            requestedAtMillis = System.currentTimeMillis()
+                        )
+                        tx.update(
+                            groupRef,
+                            mapOf(
+                                "pendingRolloverRevert" to request.toMap(),
+                                "updatedAt" to FieldValue.serverTimestamp()
+                            )
+                        )
+                        val fromLabel = MonthlyRolloverManager.formatCycleLabel(fromActive)
+                        val targetLabel = MonthlyRolloverManager.formatCycleLabel(targetCycleId)
+                        tx.set(
+                            msgRef,
+                            mapOf(
+                                "groupId" to groupId,
+                                "cycleId" to fromActive,
+                                "type" to "CARRY_FORWARD",
+                                "senderId" to uid,
+                                "senderName" to actorName,
+                                "body" to "Revert Close Month requested by $actorName: $fromLabel ↩ $targetLabel. Reason: \"$trimmedReason\". Owner or another active member can approve to reopen $targetLabel.",
+                                "metadata" to mapOf(
+                                    "revertRequestTarget" to targetCycleId,
+                                    "revertRequestFrom" to fromActive,
+                                    "requestedBy" to actorName
+                                ),
+                                "memberUids" to group.memberUids,
+                                "createdAt" to FieldValue.serverTimestamp()
+                            )
+                        )
+                        false
+                    }
                 }.await()
             }
-            Result.success(Unit)
+            Result.success(executedImmediately)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -3151,113 +3500,30 @@ class PanguRepository(
             }.getOrElse { groupRef.collection("adjustments").get().await() }
                 .toObjects(PanguLedgerAdjustment::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
 
-            val ledgerExpenses = freshExpenses.map { it.toLedgerEntry() }
-            val ledgerSettlements = freshSettlements.map { it.toLedgerEntry() }
-            val ledgerAdjustments = freshAdjustments.map { it.toLedgerEntry() }
-
             val reopenedCycle = trackWrite("TX_APPROVE_ROLLOVER_REVERT", groupRef.path, uid) {
                 db.runTransaction { tx ->
                     val group = tx.get(groupRef).toObject(PanguGroup::class.java)
                         ?: throw IllegalStateException("Group not found.")
                     val req = group.pendingRolloverRevert
                         ?: throw IllegalStateException("No pending revert request found.")
-                    require(req.requestedByUid != uid) {
-                        "Dual-control required: a different active member must confirm this revert."
+                    val activeLinkedCount = group.parsedMembers().count { it.active && it.uid.isNotBlank() }
+                    val isOwner = group.createdBy == uid
+                    require(isOwner || activeLinkedCount <= 1 || req.requestedByUid != uid) {
+                        "Approval required from the group owner or another active member."
                     }
-                    val latestClosed = group.closedCycles.lastOrNull()
-                    require(latestClosed == req.targetCycleId && group.activeCycleId == req.fromActiveCycleId) {
-                        "Cycle state changed since this request was created. Please cancel and retry."
-                    }
-                    val fromActive = req.fromActiveCycleId
-                    val hasActiveEntries = MonthlyRolloverManager.hasActiveCycleEntries(
-                        cycleId = fromActive,
-                        expenses = ledgerExpenses,
-                        settlements = ledgerSettlements,
-                        adjustments = ledgerAdjustments
+                    executeRevertCloseMonthTransaction(
+                        tx = tx,
+                        groupRef = groupRef,
+                        group = group,
+                        req = req,
+                        approverUid = uid,
+                        approverName = approverName,
+                        freshExpenses = freshExpenses,
+                        freshSettlements = freshSettlements,
+                        freshAdjustments = freshAdjustments,
+                        auditRef = auditRef,
+                        msgRef = msgRef
                     )
-                    require(!hasActiveEntries) {
-                        "Blocked: ${MonthlyRolloverManager.formatCycleLabel(fromActive)} now has active entries. Delete/cancel them first."
-                    }
-
-                    val reopenedSummary = MonthlyRolloverManager.computeCycleSummary(
-                        cycleId = req.targetCycleId,
-                        memberIds = group.members.keys,
-                        openingBalancesPaise = group.parsedOpeningBalances(req.targetCycleId),
-                        expenses = ledgerExpenses,
-                        settlements = ledgerSettlements,
-                        adjustments = ledgerAdjustments
-                    )
-
-                    val updatedClosedCycles = group.closedCycles.dropLast(1)
-                    val updatedOpeningsByCycle = group.openingBalancesByCycle
-                        .mapValues { (_, map) -> map.mapValues { (_, v) -> (v as? Number)?.toLong() ?: 0L } }
-                        .toMutableMap()
-                    updatedOpeningsByCycle.remove(fromActive)
-
-                    val fromLabel = MonthlyRolloverManager.formatCycleLabel(fromActive)
-                    val targetLabel = MonthlyRolloverManager.formatCycleLabel(req.targetCycleId)
-                    val currencyCode = group.currency.ifBlank { "INR" }
-
-                    tx.update(
-                        groupRef,
-                        mapOf(
-                            "activeCycleId" to req.targetCycleId,
-                            "closedCycles" to updatedClosedCycles,
-                            "openingBalancesByCycle" to updatedOpeningsByCycle,
-                            "memberBalancesPaise" to reopenedSummary.closingBalancesPaise,
-                            "pendingRolloverRevert" to null,
-                            "autoRolloverPausedCycle" to req.targetCycleId,
-                            "updatedAt" to FieldValue.serverTimestamp()
-                        )
-                    )
-                    tx.set(
-                        msgRef,
-                        mapOf(
-                            "groupId" to groupId,
-                            "cycleId" to req.targetCycleId,
-                            "type" to "CARRY_FORWARD",
-                            "senderId" to uid,
-                            "senderName" to approverName,
-                            "body" to "Month close reverted: $fromLabel → $targetLabel (Requested by ${req.requestedByName}, confirmed by $approverName). Reason: ${req.reason}. Auto-rollover is paused until you manually close $targetLabel again.",
-                            "metadata" to mapOf(
-                                "revertedFromCycle" to fromActive,
-                                "reopenedCycle" to req.targetCycleId,
-                                "requestedBy" to req.requestedByName,
-                                "approvedBy" to approverName
-                            ),
-                            "memberUids" to group.memberUids,
-                            "createdAt" to FieldValue.serverTimestamp()
-                        )
-                    )
-                    tx.set(
-                        auditRef,
-                        buildAuditPayload(
-                            groupId = groupId,
-                            cycleId = req.targetCycleId,
-                            actionType = AuditActionType.MONTHLY_ROLLOVER_REVERTED,
-                            targetId = req.targetCycleId,
-                            targetLabel = "$fromLabel ↩ $targetLabel",
-                            actorId = uid,
-                            actorName = approverName,
-                            reason = "Reverted by ${req.requestedByName} & $approverName: ${req.reason}".take(300),
-                            beforeState = mapOf(
-                                "activeCycleId" to fromActive,
-                                "closedCycle" to req.targetCycleId,
-                                "requestedBy" to req.requestedByName
-                            ),
-                            afterState = mapOf(
-                                "activeCycleId" to req.targetCycleId,
-                                "reopenedSum" to com.example.domain.accounting.PanguCurrency.format(
-                                    reopenedSummary.closingZeroSumPaise,
-                                    currencyCode
-                                ),
-                                "approvedBy" to approverName,
-                                "autoRolloverPaused" to "true"
-                            ),
-                            memberUids = group.memberUids
-                        )
-                    )
-                    req.targetCycleId
                 }.await()
             }
             Result.success(reopenedCycle)
@@ -3267,6 +3533,206 @@ class PanguRepository(
             handleFirestoreError(e, OperationType.UPDATE, groupRef.path)
             Result.failure(e)
         }
+    }
+
+    private fun executeRevertCloseMonthTransaction(
+        tx: Transaction,
+        groupRef: DocumentReference,
+        group: PanguGroup,
+        req: RolloverRevertRequest,
+        approverUid: String,
+        approverName: String,
+        freshExpenses: List<PanguExpense>,
+        freshSettlements: List<PanguSettlement>,
+        freshAdjustments: List<PanguLedgerAdjustment>,
+        auditRef: DocumentReference,
+        msgRef: DocumentReference
+    ): String {
+        val latestClosed = group.closedCycles.lastOrNull()
+        require(latestClosed == req.targetCycleId && group.activeCycleId == req.fromActiveCycleId) {
+            "Cycle state changed since this request was created. Please cancel and retry."
+        }
+        val fromActive = req.fromActiveCycleId
+        val targetCycle = req.targetCycleId
+
+        val updatedExpenseById = freshExpenses.associateBy { it.id }.toMutableMap()
+        val migratedExpenseIds = mutableSetOf<String>()
+        var migratedExpensesCount = 0
+        var migratedSettlementsCount = 0
+        var migratedAdjustmentsCount = 0
+        var foldedReversalsCount = 0
+
+        // 1) Migrate active-cycle expenses back into reopened targetCycle
+        freshExpenses.filter { !it.deleted && it.cycleId == fromActive }.forEach { exp ->
+            val staysLate = exp.originalCycleId.isNotBlank() && exp.originalCycleId != targetCycle
+            tx.update(
+                groupRef.collection("expenses").document(exp.id),
+                mapOf(
+                    "cycleId" to targetCycle,
+                    "isLateEntry" to staysLate,
+                    "updatedBy" to approverUid,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            )
+            updatedExpenseById[exp.id] = exp.copy(cycleId = targetCycle, isLateEntry = staysLate)
+            migratedExpenseIds.add(exp.id)
+            migratedExpensesCount++
+        }
+
+        // 2) Migrate active-cycle settlements back into reopened targetCycle
+        val updatedSettlements = freshSettlements.map { stl ->
+            if (stl.cycleId == fromActive) {
+                tx.update(
+                    groupRef.collection("settlements").document(stl.id),
+                    mapOf(
+                        "cycleId" to targetCycle,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+                migratedSettlementsCount++
+                stl.copy(cycleId = targetCycle)
+            } else {
+                stl
+            }
+        }
+
+        // 3) Migrate or fold active-cycle adjustments & close-cycle reversals cleanly
+        val updatedAdjustments = mutableListOf<PanguLedgerAdjustment>()
+        val deletedExpenseIdsMarked = mutableSetOf<String>()
+        freshAdjustments.forEach { adj ->
+            if (adj.cycleId != fromActive) {
+                updatedAdjustments.add(adj)
+                return@forEach
+            }
+            val adjRef = groupRef.collection("adjustments").document(adj.id)
+            val srcExp = adj.sourceExpenseId.takeIf { it.isNotBlank() }?.let { updatedExpenseById[it] }
+            when {
+                // Late-entry adjustment for an expense that just returned into its own targetCycle
+                adj.type == "LATE_EXPENSE" && adj.sourceExpenseId in migratedExpenseIds && srcExp?.originalCycleId == targetCycle -> {
+                    tx.delete(adjRef)
+                    migratedAdjustmentsCount++
+                }
+                // Reversal of a deleted expense whose cycle is the reopened targetCycle (fold directly)
+                adj.type == "EXPENSE_REVERSAL" && srcExp != null && srcExp.cycleId == targetCycle -> {
+                    tx.delete(adjRef)
+                    if (!srcExp.deleted && deletedExpenseIdsMarked.add(srcExp.id)) {
+                        tx.update(
+                            groupRef.collection("expenses").document(srcExp.id),
+                            mapOf(
+                                "deleted" to true,
+                                "updatedBy" to approverUid,
+                                "updatedAt" to FieldValue.serverTimestamp()
+                            )
+                        )
+                        updatedExpenseById[srcExp.id] = srcExp.copy(deleted = true)
+                    }
+                    foldedReversalsCount++
+                }
+                else -> {
+                    // Preserve adjustments / reversals from even earlier closed cycles (e.g., Dec reversal in Jan)
+                    tx.update(
+                        adjRef,
+                        mapOf("cycleId" to targetCycle)
+                    )
+                    updatedAdjustments.add(adj.copy(cycleId = targetCycle))
+                    migratedAdjustmentsCount++
+                }
+            }
+        }
+
+        val finalExpensesList = updatedExpenseById.values.map { it.toLedgerEntry() }
+        val finalSettlementsList = updatedSettlements.map { it.toLedgerEntry() }
+        val finalAdjustmentsList = updatedAdjustments.map { it.toLedgerEntry() }
+
+        val reopenedSummary = MonthlyRolloverManager.computeCycleSummary(
+            cycleId = targetCycle,
+            memberIds = group.members.keys,
+            openingBalancesPaise = group.parsedOpeningBalances(targetCycle),
+            expenses = finalExpensesList,
+            settlements = finalSettlementsList,
+            adjustments = finalAdjustmentsList
+        )
+
+        val updatedClosedCycles = group.closedCycles.dropLast(1)
+        val updatedOpeningsByCycle = group.openingBalancesByCycle
+            .mapValues { (_, map) -> map.mapValues { (_, v) -> (v as? Number)?.toLong() ?: 0L } }
+            .toMutableMap()
+        updatedOpeningsByCycle.remove(fromActive)
+
+        val fromLabel = MonthlyRolloverManager.formatCycleLabel(fromActive)
+        val targetLabel = MonthlyRolloverManager.formatCycleLabel(targetCycle)
+        val currencyCode = group.currency.ifBlank { "INR" }
+        val migratedNote = buildString {
+            val parts = mutableListOf<String>()
+            if (migratedExpensesCount > 0) parts += "$migratedExpensesCount expense(s)"
+            if (migratedSettlementsCount > 0) parts += "$migratedSettlementsCount settlement(s)"
+            if (migratedAdjustmentsCount > 0) parts += "$migratedAdjustmentsCount adjustment(s)"
+            if (foldedReversalsCount > 0) parts += "$foldedReversalsCount folded reversal(s)"
+            if (parts.isNotEmpty()) append(" Moved/folded ${parts.joinToString(", ")} into $targetLabel.")
+        }
+
+        tx.update(
+            groupRef,
+            mapOf(
+                "activeCycleId" to targetCycle,
+                "closedCycles" to updatedClosedCycles,
+                "openingBalancesByCycle" to updatedOpeningsByCycle,
+                "memberBalancesPaise" to reopenedSummary.closingBalancesPaise,
+                "pendingRolloverRevert" to null,
+                "autoRolloverPausedCycle" to targetCycle,
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+        )
+        tx.set(
+            msgRef,
+            mapOf(
+                "groupId" to group.id,
+                "cycleId" to targetCycle,
+                "type" to "CARRY_FORWARD",
+                "senderId" to approverUid,
+                "senderName" to approverName,
+                "body" to "Month close reverted: $fromLabel → $targetLabel (Requested by ${req.requestedByName}, confirmed by $approverName). Reason: ${req.reason}.$migratedNote Auto-rollover paused until you manually close $targetLabel again.",
+                "metadata" to mapOf(
+                    "revertedFromCycle" to fromActive,
+                    "reopenedCycle" to targetCycle,
+                    "requestedBy" to req.requestedByName,
+                    "approvedBy" to approverName,
+                    "migratedCount" to (migratedExpensesCount + migratedSettlementsCount + migratedAdjustmentsCount + foldedReversalsCount).toString()
+                ),
+                "memberUids" to group.memberUids,
+                "createdAt" to FieldValue.serverTimestamp()
+            )
+        )
+        tx.set(
+            auditRef,
+            buildAuditPayload(
+                groupId = group.id,
+                cycleId = targetCycle,
+                actionType = AuditActionType.MONTHLY_ROLLOVER_REVERTED,
+                targetId = targetCycle,
+                targetLabel = "$fromLabel ↩ $targetLabel",
+                actorId = approverUid,
+                actorName = approverName,
+                reason = "Reverted by ${req.requestedByName} & $approverName: ${req.reason}".take(300),
+                beforeState = mapOf(
+                    "activeCycleId" to fromActive,
+                    "closedCycle" to targetCycle,
+                    "requestedBy" to req.requestedByName
+                ),
+                afterState = mapOf(
+                    "activeCycleId" to targetCycle,
+                    "reopenedSum" to com.example.domain.accounting.PanguCurrency.format(
+                        reopenedSummary.closingZeroSumPaise,
+                        currencyCode
+                    ),
+                    "migratedEntries" to (migratedExpensesCount + migratedSettlementsCount + migratedAdjustmentsCount).toString(),
+                    "foldedReversals" to foldedReversalsCount.toString(),
+                    "approvedBy" to approverName
+                ),
+                memberUids = group.memberUids
+            )
+        )
+        return targetCycle
     }
 
     // --- Group Chat ---

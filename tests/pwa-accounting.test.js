@@ -10,6 +10,7 @@ import {
   computeCycleSummary,
   buildCarryForwardSummaryBody,
   nextCycleId,
+  countActiveCycleEntries,
   hasActiveCycleEntries
 } from "../public/js/accounting.js";
 import { parseUpiQrPayload, suggestUpiCategory } from "../public/js/upi-qr.js";
@@ -131,4 +132,69 @@ test("deleting closed-cycle expense reverses carry-forward balance in active cyc
   });
   assert.deepEqual(janSummary.closingBalancesPaise, { a: 0, b: 0 });
   assert.deepEqual(janSummary.carryForwardBalancesPaise, {});
+});
+
+test("countActiveCycleEntries counts active expenses, settlements and non-zero adjustments", () => {
+  const counts = countActiveCycleEntries(
+    "2027-01",
+    [
+      { id: "e1", cycleId: "2027-01", deleted: false },
+      { id: "e2", cycleId: "2027-01", deleted: true }
+    ],
+    [
+      { id: "s1", cycleId: "2027-01", status: "CONFIRMED" },
+      { id: "s2", cycleId: "2027-01", status: "CANCELLED" }
+    ],
+    [
+      { id: "adj1", cycleId: "2027-01", amountPaise: 300000, memberDeltasPaise: { a: -150000, b: 150000 } }
+    ]
+  );
+  assert.equal(counts.expenses, 1);
+  assert.equal(counts.settlements, 1);
+  assert.equal(counts.adjustments, 1);
+  assert.equal(counts.totalCount, 3);
+  assert.equal(counts.hasEntries, true);
+});
+
+test("Dec -> Jan -> Feb carry-forward stays balanced when Dec expense is reversed in Jan", () => {
+  const decExp = {
+    id: "e_dec",
+    cycleId: "2026-12",
+    amountPaise: 300000,
+    paidByMemberId: "a",
+    splitsPaise: { a: 150000, b: 150000 },
+    deleted: false
+  };
+  const decSummary = computeCycleSummary({
+    cycleId: "2026-12",
+    memberIds: ["a", "b"],
+    openingBalancesPaise: {},
+    expenses: [decExp],
+    settlements: []
+  });
+  const janReversal = {
+    id: "adj_rev",
+    cycleId: "2027-01",
+    type: "EXPENSE_REVERSAL",
+    memberDeltasPaise: { a: -150000, b: 150000 }
+  };
+  const janSummary = computeCycleSummary({
+    cycleId: "2027-01",
+    memberIds: ["a", "b"],
+    openingBalancesPaise: decSummary.carryForwardBalancesPaise,
+    expenses: [decExp],
+    settlements: [],
+    adjustments: [janReversal]
+  });
+  const febSummary = computeCycleSummary({
+    cycleId: "2027-02",
+    memberIds: ["a", "b"],
+    openingBalancesPaise: janSummary.carryForwardBalancesPaise,
+    expenses: [decExp],
+    settlements: [],
+    adjustments: [janReversal]
+  });
+  assert.deepEqual(janSummary.carryForwardBalancesPaise, {});
+  assert.deepEqual(febSummary.closingBalancesPaise, { a: 0, b: 0 });
+  assert.equal(febSummary.closingZeroSumPaise, 0);
 });

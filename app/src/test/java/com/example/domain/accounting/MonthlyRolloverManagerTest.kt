@@ -629,4 +629,97 @@ class MonthlyRolloverManagerTest {
         assertEquals(0L, janSummary.closingBalancesPaise["bob"])
         assertTrue(janSummary.carryForwardBalancesPaise.isEmpty())
     }
+
+    @Test
+    fun `countActiveCycleEntries reports exact active expense settlement and net adjustment counts`() {
+        val expenses = listOf(
+            ExpenseLedgerEntry(
+                id = "e1",
+                cycleId = "2027-01",
+                amountPaise = 20_000L,
+                paidByMemberId = "alice",
+                splitsPaise = mapOf("alice" to 10_000L, "bob" to 10_000L),
+                deleted = false
+            ),
+            ExpenseLedgerEntry(
+                id = "e_deleted",
+                cycleId = "2027-01",
+                amountPaise = 5_000L,
+                paidByMemberId = "alice",
+                splitsPaise = mapOf("alice" to 2_500L, "bob" to 2_500L),
+                deleted = true
+            )
+        )
+        val settlements = listOf(
+            SettlementLedgerEntry(
+                id = "s1",
+                cycleId = "2027-01",
+                fromMemberId = "bob",
+                toMemberId = "alice",
+                expectedAmountPaise = 10_000L,
+                actualPaidPaise = 10_000L,
+                status = SettlementStatus.CONFIRMED,
+                upiTxnId = "TXN-1"
+            ),
+            SettlementLedgerEntry(
+                id = "s_cancelled",
+                cycleId = "2027-01",
+                fromMemberId = "bob",
+                toMemberId = "alice",
+                expectedAmountPaise = 5_000L,
+                actualPaidPaise = 5_000L,
+                status = SettlementStatus.CANCELLED,
+                upiTxnId = "TXN-CANCEL"
+            )
+        )
+        val adjustments = listOf(
+            LedgerAdjustmentEntry(
+                id = "adj1",
+                cycleId = "2027-01",
+                originalCycleId = "2026-12",
+                type = "EXPENSE_REVERSAL",
+                memberDeltasPaise = mapOf("alice" to -30_000L, "bob" to 30_000L),
+                idempotencyKey = "rev:dec:1"
+            )
+        )
+        val counts = MonthlyRolloverManager.countActiveCycleEntries(
+            cycleId = "2027-01",
+            expenses = expenses,
+            settlements = settlements,
+            adjustments = adjustments
+        )
+        assertEquals(1, counts.expenseCount)
+        assertEquals(1, counts.settlementCount)
+        assertEquals(1, counts.netAdjustmentCount)
+        assertEquals(3, counts.totalCount)
+    }
+
+    @Test
+    fun `computeExpectedOpeningBalances recovers multi-month reversal chain cleanly into Feb`() {
+        val decExp = ExpenseLedgerEntry(
+            id = "e_dec_wrong",
+            cycleId = "2026-12",
+            amountPaise = 300_000L,
+            paidByMemberId = "alice",
+            splitsPaise = mapOf("alice" to 150_000L, "bob" to 150_000L)
+        )
+        val janReversal = LedgerAdjustmentEntry(
+            id = "adj_jan_rev",
+            cycleId = "2027-01",
+            originalCycleId = "2026-12",
+            type = "EXPENSE_REVERSAL",
+            memberDeltasPaise = mapOf("alice" to -150_000L, "bob" to 150_000L),
+            idempotencyKey = "rev:e_dec_wrong"
+        )
+        val expectedFebOpening = MonthlyRolloverManager.computeExpectedOpeningBalances(
+            targetCycleId = "2027-02",
+            closedCycles = listOf("2026-12", "2027-01"),
+            storedOpeningsByCycle = emptyMap(),
+            memberIds = listOf("alice", "bob"),
+            expenses = listOf(decExp),
+            settlements = emptyList(),
+            adjustments = listOf(janReversal)
+        )
+        assertTrue(expectedFebOpening.isEmpty())
+    }
 }
