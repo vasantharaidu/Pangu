@@ -32,6 +32,7 @@ data class UserProfile(
     val planStatus: String = "ACTIVE",
     val planSource: String = "",
     val isFounder: Boolean = false,
+    val planStartsAt: Timestamp? = null,
     val planExpiresAt: Timestamp? = null,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
@@ -40,9 +41,20 @@ data class UserProfile(
         if (!billingEnforced) return true
         if (isFounder || planStatus == "LIFETIME") return true
         if (planTier != "PREMIUM") return false
+        val now = System.currentTimeMillis()
+        val startsMs = planStartsAt?.toDate()?.time
+        if (startsMs != null && now < startsMs) return false
         val expiresMs = planExpiresAt?.toDate()?.time ?: return false
         return (planStatus == "ACTIVE" || planStatus == "GRACE_PERIOD") &&
-            expiresMs > System.currentTimeMillis()
+            expiresMs > now
+    }
+
+    /** Returns whole days until expiry (negative if already expired), or null for Free/Lifetime. */
+    fun daysUntilPlanExpiry(nowMs: Long = System.currentTimeMillis()): Int? {
+        if (isFounder || planStatus == "LIFETIME" || planTier != "PREMIUM") return null
+        val expiresMs = planExpiresAt?.toDate()?.time ?: return null
+        val diff = expiresMs - nowMs
+        return kotlin.math.ceil(diff / 86_400_000.0).toInt()
     }
 
     companion object {

@@ -372,7 +372,11 @@ export function observeAllUsersForOwner(onData, onError) {
   );
 }
 
-export async function reviewPremiumRequest(targetUserId, status, { approveDays = 90, isFounder = false, adminNote = "" } = {}) {
+export async function reviewPremiumRequest(
+  targetUserId,
+  status,
+  { approveDays = 90, isFounder = false, adminNote = "", startsAtMs = null, expiresAtMs = null } = {}
+) {
   const user = auth.currentUser;
   if (!user || !isAppOwnerEmail(resolveUserEmail(user))) {
     throw new Error("Owner access required.");
@@ -385,14 +389,20 @@ export async function reviewPremiumRequest(targetUserId, status, { approveDays =
     updatedAt: serverTimestamp()
   });
   if (status === "APPROVED") {
-    const expiresAt = isFounder || approveDays == null
+    const startMs = isFounder ? null : (typeof startsAtMs === "number" ? startsAtMs : Date.now());
+    const expiresAt = isFounder
       ? null
-      : Timestamp.fromMillis(Date.now() + approveDays * 86400000);
+      : typeof expiresAtMs === "number"
+        ? Timestamp.fromMillis(expiresAtMs)
+        : approveDays == null
+          ? null
+          : Timestamp.fromMillis((startMs || Date.now()) + approveDays * 86400000);
     batch.update(doc(db, "users", targetUserId), {
       planTier: "PREMIUM",
-      planStatus: isFounder || approveDays == null ? "LIFETIME" : "ACTIVE",
+      planStatus: isFounder || !expiresAt ? "LIFETIME" : "ACTIVE",
       planSource: isFounder ? "OWNER_FOUNDER" : "OWNER_BETA",
       isFounder: Boolean(isFounder),
+      planStartsAt: startMs != null ? Timestamp.fromMillis(startMs) : null,
       planExpiresAt: expiresAt,
       updatedAt: serverTimestamp()
     });
@@ -402,6 +412,7 @@ export async function reviewPremiumRequest(targetUserId, status, { approveDays =
       planStatus: "ACTIVE",
       planSource: "OWNER_REVOKED",
       isFounder: false,
+      planStartsAt: null,
       planExpiresAt: null,
       updatedAt: serverTimestamp()
     });
@@ -409,19 +420,29 @@ export async function reviewPremiumRequest(targetUserId, status, { approveDays =
   await batch.commit();
 }
 
-export async function updateUserPlanByOwner(targetUserId, { tier, isFounder = false, days = 90 }) {
+export async function updateUserPlanByOwner(
+  targetUserId,
+  { tier, isFounder = false, days = 90, startsAtMs = null, expiresAtMs = null }
+) {
   const user = auth.currentUser;
   if (!user || !isAppOwnerEmail(resolveUserEmail(user))) {
     throw new Error("Owner access required.");
   }
-  const expiresAt = tier !== "PREMIUM" || isFounder || days == null
+  const isPro = tier === "PREMIUM";
+  const startMs = !isPro || isFounder ? null : (typeof startsAtMs === "number" ? startsAtMs : Date.now());
+  const expiresAt = !isPro || isFounder
     ? null
-    : Timestamp.fromMillis(Date.now() + days * 86400000);
+    : typeof expiresAtMs === "number"
+      ? Timestamp.fromMillis(expiresAtMs)
+      : days == null
+        ? null
+        : Timestamp.fromMillis((startMs || Date.now()) + days * 86400000);
   await updateDoc(doc(db, "users", targetUserId), {
     planTier: tier,
-    planStatus: tier !== "PREMIUM" ? "ACTIVE" : (isFounder || days == null ? "LIFETIME" : "ACTIVE"),
-    planSource: tier !== "PREMIUM" ? "OWNER_REVOKED" : (isFounder ? "OWNER_FOUNDER" : "OWNER_BETA"),
-    isFounder: tier === "PREMIUM" && Boolean(isFounder),
+    planStatus: !isPro ? "ACTIVE" : (isFounder || !expiresAt ? "LIFETIME" : "ACTIVE"),
+    planSource: !isPro ? "OWNER_REVOKED" : (isFounder ? "OWNER_FOUNDER" : "OWNER_BETA"),
+    isFounder: isPro && Boolean(isFounder),
+    planStartsAt: startMs != null ? Timestamp.fromMillis(startMs) : null,
     planExpiresAt: expiresAt,
     updatedAt: serverTimestamp()
   });

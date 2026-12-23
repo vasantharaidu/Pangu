@@ -243,6 +243,7 @@ service cloud.firestore {
              isOptionalString(data, 'planStatus', 24) &&
              isOptionalString(data, 'planSource', 40) &&
              (!('isFounder' in data) || data.isFounder is bool) &&
+             (!('planStartsAt' in data) || data.planStartsAt == null || data.planStartsAt is timestamp) &&
              (!('planExpiresAt' in data) || data.planExpiresAt == null || data.planExpiresAt is timestamp) &&
              isValidTimestamp(data.createdAt) &&
              isValidTimestamp(data.updatedAt);
@@ -422,12 +423,13 @@ service cloud.firestore {
                          incoming().userId == existing().userId &&
                          incoming().createdAt == existing().createdAt &&
                          incoming().diff(existing()).affectedKeys().hasOnly([
-                           'planTier', 'planStatus', 'planSource', 'isFounder', 'planExpiresAt', 'updatedAt'
+                           'planTier', 'planStatus', 'planSource', 'isFounder', 'planStartsAt', 'planExpiresAt', 'updatedAt'
                          ]) &&
                          isOptionalString(incoming(), 'planTier', 24) &&
                          isOptionalString(incoming(), 'planStatus', 24) &&
                          isOptionalString(incoming(), 'planSource', 40) &&
                          (!('isFounder' in incoming()) || incoming().isFounder is bool) &&
+                         (!('planStartsAt' in incoming()) || incoming().planStartsAt == null || incoming().planStartsAt is timestamp) &&
                          (!('planExpiresAt' in incoming()) || incoming().planExpiresAt == null || incoming().planExpiresAt is timestamp) &&
                          isValidTimestamp(incoming().updatedAt)
                        );

@@ -94,6 +94,7 @@ fun ThemePacksCard(
     modifier: Modifier = Modifier
 ) {
     var selectedCategory by remember { mutableStateOf<PanguPackCategory?>(null) }
+    var pendingPreviewPack by remember { mutableStateOf<PanguThemePack?>(null) }
     val visiblePacks = remember(selectedCategory) {
         if (selectedCategory == null) PanguThemePack.entries
         else PanguThemePack.entries.filter { it.category == selectedCategory }
@@ -262,12 +263,201 @@ fun ThemePacksCard(
                         pack = pack,
                         active = pack.isActive(currentTheme, currentLayout),
                         onPreview = { onPreviewPack(pack) },
-                        onClick = { onApplyPack(pack) }
+                        onClick = { pendingPreviewPack = pack }
                     )
                 }
             }
         }
     }
+
+    pendingPreviewPack?.let { pack ->
+        ThemePackPreviewDialog(
+            pack = pack,
+            isCurrentlyActive = pack.isActive(currentTheme, currentLayout),
+            onDismiss = { pendingPreviewPack = null },
+            onTestFxAndSound = { onPreviewPack(pack) },
+            onConfirmApply = {
+                onApplyPack(pack)
+                pendingPreviewPack = null
+            }
+        )
+    }
+}
+
+@Composable
+private fun ThemePackPreviewDialog(
+    pack: PanguThemePack,
+    isCurrentlyActive: Boolean,
+    onDismiss: () -> Unit,
+    onTestFxAndSound: () -> Unit,
+    onConfirmApply: () -> Unit
+) {
+    val scheme = remember(pack.theme) { pack.theme.toColorScheme() }
+    val cardShape = RoundedCornerShape(pack.layout.cardCornerRadius.coerceAtMost(22.dp))
+    val borderColor = when (pack.layout) {
+        PanguLayoutPreset.COMIC_PANEL -> scheme.onSurface
+        PanguLayoutPreset.STARK_HUD -> scheme.primary.copy(alpha = 0.85f)
+        PanguLayoutPreset.COMMAND_GRID -> scheme.primary.copy(alpha = 0.65f)
+        else -> scheme.outline.copy(alpha = 0.55f)
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = {
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                    text = "Preview: ${pack.displayName}",
+                    fontWeight = FontWeight.ExtraBold
+                )
+                Text(
+                    text = "${pack.tamilSubtitle} • ${pack.layout.displayName}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                // Simulated mini home screen in the candidate pack's exact theme/font/border/artwork
+                Surface(
+                    shape = RoundedCornerShape(18.dp),
+                    color = scheme.background,
+                    border = BorderStroke(1.dp, borderColor.copy(alpha = 0.45f)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(104.dp)
+                                .clip(cardShape)
+                                .background(
+                                    Brush.linearGradient(listOf(scheme.primary, scheme.secondary))
+                                )
+                        ) {
+                            if (pack.bannerRes != null) {
+                                Image(
+                                    painter = painterResource(id = pack.bannerRes),
+                                    contentDescription = "${pack.displayName} preview artwork",
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier.fillMaxSize()
+                                )
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .background(
+                                            Brush.verticalGradient(
+                                                listOf(Color.Black.copy(0.62f), Color.Black.copy(0.76f))
+                                            )
+                                        )
+                                )
+                            }
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .padding(12.dp),
+                                verticalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text(
+                                    text = "NET BALANCE PREVIEW",
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = if (pack.bannerRes != null) Color.White.copy(0.85f) else scheme.onPrimary.copy(0.85f)
+                                )
+                                Text(
+                                    text = "+₹4,820.00",
+                                    fontFamily = pack.layout.displayFontFamily(),
+                                    fontSize = 24.sp,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    color = if (pack.bannerRes != null) pack.theme.swatchAccent else scheme.onPrimary
+                                )
+                                Text(
+                                    text = "${pack.layout.fontLabel} • ${pack.fxLabel}",
+                                    fontFamily = pack.layout.bodyFontFamily(),
+                                    fontSize = 10.sp,
+                                    color = if (pack.bannerRes != null) Color.White.copy(0.82f) else scheme.onPrimary.copy(0.82f)
+                                )
+                            }
+                        }
+
+                        // Sample expense card preview
+                        Surface(
+                            shape = cardShape,
+                            color = scheme.surface,
+                            border = BorderStroke(pack.layout.borderWidth.coerceAtMost(2.dp), borderColor),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 12.dp, vertical = 9.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Column {
+                                    Text(
+                                        text = "Team Dinner",
+                                        fontFamily = pack.layout.displayFontFamily(),
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 13.sp,
+                                        color = scheme.onSurface
+                                    )
+                                    Text(
+                                        text = "Paid by you • Split 4 ways",
+                                        fontFamily = pack.layout.bodyFontFamily(),
+                                        fontSize = 10.sp,
+                                        color = scheme.onSurfaceVariant
+                                    )
+                                }
+                                Text(
+                                    text = "₹1,200",
+                                    fontFamily = pack.layout.displayFontFamily(),
+                                    fontWeight = FontWeight.ExtraBold,
+                                    fontSize = 13.sp,
+                                    color = scheme.primary
+                                )
+                            }
+                        }
+                    }
+                }
+
+                Text(
+                    text = pack.tagline,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+
+                OutlinedButton(
+                    onClick = onTestFxAndSound,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("preview_dialog_test_fx")
+                ) {
+                    Icon(Icons.Rounded.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Test Sound, Voice & ${pack.fxLabel}")
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = onConfirmApply,
+                modifier = Modifier.testTag("confirm_apply_theme_pack")
+            ) {
+                Icon(Icons.Rounded.Check, contentDescription = null, modifier = Modifier.size(16.dp))
+                Spacer(Modifier.width(6.dp))
+                Text(if (isCurrentlyActive) "Re-apply Pack" else "Confirm & Apply")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Cancel")
+            }
+        }
+    )
 }
 
 @Composable
@@ -590,6 +780,39 @@ fun PanguPlanCard(
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
+            if (isProActive && !isFounder && (userProfile?.planStartsAt != null || userProfile?.planExpiresAt != null)) {
+                val fmt = remember { java.text.SimpleDateFormat("dd MMM yyyy", java.util.Locale.getDefault()) }
+                val fromStr = userProfile?.planStartsAt?.toDate()?.let { fmt.format(it) } ?: "Active"
+                val toStr = userProfile?.planExpiresAt?.toDate()?.let { fmt.format(it) } ?: "∞"
+                val daysLeft = userProfile?.daysUntilPlanExpiry()
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = if (daysLeft != null && daysLeft <= 7) {
+                        com.example.ui.theme.panguWarningBg()
+                    } else {
+                        com.example.ui.theme.panguCreditBg()
+                    },
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        text = "Valid: $fromStr → $toStr" +
+                            when {
+                                daysLeft == null -> ""
+                                daysLeft <= 0 -> " (Expired)"
+                                daysLeft == 1 -> " (Expires tomorrow)"
+                                else -> " ($daysLeft days left)"
+                            },
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = if (daysLeft != null && daysLeft <= 7) {
+                            com.example.ui.theme.panguWarningFg()
+                        } else {
+                            com.example.ui.theme.panguCreditFg()
+                        },
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp)
+                    )
+                }
+            }
             if (myRequest != null && !isOwner) {
                 val statusColor = when (myRequest.status) {
                     "APPROVED" -> com.example.ui.theme.panguCreditFg()

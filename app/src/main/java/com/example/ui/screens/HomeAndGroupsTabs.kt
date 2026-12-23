@@ -90,7 +90,10 @@ fun HomeTabScreen(
     onJoinGroupClick: () -> Unit = {},
     onConfirmPendingSettlement: (groupId: String, settlementId: String) -> Unit,
     onOpenProfile: () -> Unit = {},
-    userPhotoDataUrl: String? = null
+    userPhotoDataUrl: String? = null,
+    seasonalTheme: com.example.ui.theme.SeasonalThemeSpec = com.example.ui.theme.PanguSeasonalThemes.resolveActive(),
+    planDaysLeft: Int? = null,
+    planExpiryLabel: String? = null
 ) {
     val layout = LocalPanguLayout.current
     val theme = LocalPanguTheme.current
@@ -159,6 +162,11 @@ fun HomeTabScreen(
                 )
             }
             Spacer(Modifier.height(8.dp))
+            com.example.ui.theme.SeasonalGreetingPill(
+                theme = seasonalTheme,
+                modifier = Modifier.fillMaxWidth()
+            )
+            Spacer(Modifier.height(6.dp))
             if (isGlass) {
                 LiquidGlassPill {
                     Text(
@@ -183,114 +191,96 @@ fun HomeTabScreen(
             }
         }
 
-        // Hero Net Balance Card (luminous refractive glass card)
-        item {
-            val heroShape = RoundedCornerShape(layout.cardCornerRadius + 4.dp)
-            val heroPrimary = MaterialTheme.colorScheme.primary
-            val heroSecondary = MaterialTheme.colorScheme.secondary
-            val heroGradient = if (isGlass) {
-                Brush.linearGradient(
-                    colors = listOf(
-                        heroPrimary.copy(alpha = 0.92f),
-                        heroSecondary.copy(alpha = 0.84f),
-                        heroPrimary.copy(alpha = 0.78f)
-                    )
-                )
-            } else {
-                Brush.linearGradient(
-                    colors = listOf(
-                        heroPrimary,
-                        heroPrimary.copy(alpha = 0.84f)
-                    )
-                )
-            }
-            val heroBorder = if (isGlass) {
-                BorderStroke(
-                    width = 1.4.dp,
-                    brush = Brush.linearGradient(
-                        listOf(
-                            Color.White.copy(alpha = 0.80f),
-                            Color.White.copy(alpha = 0.25f),
-                            Color.White.copy(alpha = 0.55f)
+        // Auto Premium Expiry Alert Banner (<=7 days left or expired)
+        if (planDaysLeft != null && planDaysLeft <= 7) {
+            item(key = "plan_expiry_banner") {
+                val isExpired = planDaysLeft <= 0
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = if (isExpired) panguDeficitBg() else panguWarningBg(),
+                    border = BorderStroke(1.dp, (if (isExpired) panguDeficitFg() else panguWarningFg()).copy(alpha = 0.45f)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Schedule,
+                            contentDescription = null,
+                            tint = if (isExpired) panguDeficitFg() else panguWarningFg(),
+                            modifier = Modifier.size(22.dp)
                         )
-                    )
-                )
-            } else null
-
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .then(
-                        if (isGlass) {
-                            Modifier.shadow(
-                                elevation = 16.dp,
-                                shape = heroShape,
-                                ambientColor = heroPrimary.copy(alpha = 0.36f),
-                                spotColor = heroPrimary.copy(alpha = 0.36f)
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = when {
+                                    isExpired -> "Pangu Pro expired"
+                                    planDaysLeft == 1 -> "Pangu Pro expires tomorrow"
+                                    else -> "Pangu Pro expires in $planDaysLeft days"
+                                },
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = if (isExpired) panguDeficitFg() else panguWarningFg()
                             )
-                        } else Modifier
-                    )
-                    .clip(heroShape)
-                    .background(heroGradient)
-                    .drawBehind {
-                        if (isGlass) {
-                            // Top-left luminous caustic specular highlight
-                            drawCircle(
-                                brush = Brush.radialGradient(
-                                    colors = listOf(Color.White.copy(alpha = 0.26f), Color.Transparent),
-                                    center = Offset(size.width * 0.16f, size.height * 0.08f),
-                                    radius = size.width * 0.58f
-                                ),
-                                radius = size.width * 0.58f,
-                                center = Offset(size.width * 0.16f, size.height * 0.08f)
-                            )
-                            // Bottom-right subtle refraction highlight
-                            drawCircle(
-                                brush = Brush.radialGradient(
-                                    colors = listOf(Color(0x3893E6FF), Color.Transparent),
-                                    center = Offset(size.width * 0.88f, size.height * 0.92f),
-                                    radius = size.width * 0.45f
-                                ),
-                                radius = size.width * 0.45f,
-                                center = Offset(size.width * 0.88f, size.height * 0.92f)
+                            Text(
+                                text = planExpiryLabel?.let { "Plan end date: $it • Open Profile to renew" }
+                                    ?: "Open Profile → Plan to request renewal.",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
+                        FilledTonalButton(onClick = onOpenProfile) {
+                            Text("Renew")
+                        }
                     }
-                    .then(
-                        if (heroBorder != null) Modifier.border(heroBorder, heroShape) else Modifier
-                    )
-                    .padding(20.dp)
+                }
+            }
+        }
+
+        // Hero Net Balance Card wrapped in Seasonal / Doomsday symbol-only artwork + readability scrim
+        item(key = "hero_net_balance") {
+            val heroShape = RoundedCornerShape(layout.cardCornerRadius + 4.dp)
+            com.example.ui.theme.SeasonalHeroSurface(
+                theme = seasonalTheme,
+                shape = heroShape,
+                modifier = Modifier.fillMaxWidth()
             ) {
-                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(20.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
                     Text(
                         text = "NET LEDGER POSITION (INR)",
                         style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.84f)
+                        color = seasonalTheme.greetingColor.copy(alpha = 0.85f),
+                        fontWeight = FontWeight.Bold
                     )
                     PanguAmountText(
                         text = PaiseFormatter.formatInr(netPositionPaise, showPlusSign = true),
                         style = MaterialTheme.typography.displayLarge,
-                        color = MaterialTheme.colorScheme.onPrimary,
+                        color = Color.White,
                         fontWeight = FontWeight.Bold
                     )
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
-                        val subPillBorder = if (isGlass) {
-                            BorderStroke(1.dp, Color.White.copy(alpha = 0.32f))
-                        } else null
                         Surface(
                             shape = RoundedCornerShape(16.dp),
-                            color = MaterialTheme.colorScheme.onPrimary.copy(alpha = if (isGlass) 0.18f else 0.14f),
-                            border = subPillBorder,
+                            color = Color.White.copy(alpha = 0.11f),
+                            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.22f)),
                             modifier = Modifier.weight(1f)
                         ) {
                             Column(modifier = Modifier.padding(12.dp)) {
                                 Text(
                                     text = "You are owed",
                                     style = MaterialTheme.typography.labelMedium,
-                                    color = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.86f)
+                                    color = Color(0xFFE2E8F0)
                                 )
                                 PanguAmountText(
                                     text = PaiseFormatter.formatInr(totalOwedToYouPaise),
@@ -302,15 +292,15 @@ fun HomeTabScreen(
                         }
                         Surface(
                             shape = RoundedCornerShape(16.dp),
-                            color = MaterialTheme.colorScheme.onPrimary.copy(alpha = if (isGlass) 0.18f else 0.14f),
-                            border = subPillBorder,
+                            color = Color.White.copy(alpha = 0.11f),
+                            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.22f)),
                             modifier = Modifier.weight(1f)
                         ) {
                             Column(modifier = Modifier.padding(12.dp)) {
                                 Text(
                                     text = "You owe",
                                     style = MaterialTheme.typography.labelMedium,
-                                    color = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.86f)
+                                    color = Color(0xFFE2E8F0)
                                 )
                                 PanguAmountText(
                                     text = PaiseFormatter.formatInr(totalYouOwePaise),

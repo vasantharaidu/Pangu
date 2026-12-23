@@ -783,16 +783,28 @@ class PanguMainViewModel(
         status: String,
         approveDays: Int? = 90,
         isFounder: Boolean = false,
-        adminNote: String = ""
+        adminNote: String = "",
+        startsAtMs: Long? = null,
+        expiresAtMs: Long? = null
     ) {
+        val startsTs = startsAtMs?.let { com.google.firebase.Timestamp(java.util.Date(it)) }
+        val expiresTs = expiresAtMs?.let { com.google.firebase.Timestamp(java.util.Date(it)) }
         val msg = when {
             status == "APPROVED" && isFounder -> "Granted Lifetime Founder access"
-            status == "APPROVED" -> "Approved 90-day Premium access"
+            status == "APPROVED" -> "Approved Premium access"
             status == "REJECTED" -> "Request rejected"
             else -> "Access reverted to Free"
         }
         runMutation(msg) {
-            repository.reviewPremiumRequest(targetUserId, status, approveDays, isFounder, adminNote)
+            repository.reviewPremiumRequest(
+                targetUserId = targetUserId,
+                status = status,
+                approveDays = approveDays,
+                isFounder = isFounder,
+                adminNote = adminNote,
+                startsAt = startsTs,
+                customExpiresAt = expiresTs
+            )
         }
     }
 
@@ -800,23 +812,39 @@ class PanguMainViewModel(
         targetUserId: String,
         tier: String,
         isFounder: Boolean,
-        days: Int? = 90
+        days: Int? = 90,
+        startsAtMs: Long? = null,
+        expiresAtMs: Long? = null
     ) {
-        val expiresAt = if (tier != "PREMIUM" || isFounder || days == null) null else {
-            com.google.firebase.Timestamp(java.util.Date(System.currentTimeMillis() + days.toLong() * 86_400_000L))
+        val effectiveStartMs = if (tier != "PREMIUM" || isFounder) null else (startsAtMs ?: System.currentTimeMillis())
+        val effectiveStartTs = effectiveStartMs?.let { com.google.firebase.Timestamp(java.util.Date(it)) }
+        val expiresAt = when {
+            tier != "PREMIUM" || isFounder -> null
+            expiresAtMs != null -> com.google.firebase.Timestamp(java.util.Date(expiresAtMs))
+            days == null -> null
+            else -> com.google.firebase.Timestamp(
+                java.util.Date((effectiveStartMs ?: System.currentTimeMillis()) + days.toLong() * 86_400_000L)
+            )
         }
         val status = when {
             tier != "PREMIUM" -> "ACTIVE"
-            isFounder || days == null -> "LIFETIME"
+            isFounder || expiresAt == null -> "LIFETIME"
             else -> "ACTIVE"
         }
         val msg = when {
             tier != "PREMIUM" -> "User reverted to Free plan"
             isFounder -> "Granted Lifetime Founder access"
-            else -> "Granted 90-day Premium access"
+            else -> "Updated Premium access dates"
         }
         runMutation(msg) {
-            repository.updateUserPlanByOwner(targetUserId, tier, status, isFounder, expiresAt)
+            repository.updateUserPlanByOwner(targetUserId, tier, status, isFounder, expiresAt, effectiveStartTs)
+        }
+    }
+
+    fun updateSeasonalAdminConfig(json: String, feedbackMessage: String = "Seasonal theme updated") {
+        viewModelScope.launch {
+            preferencesRepository.setSeasonalAdminConfigJson(json)
+            emitMessage(feedbackMessage)
         }
     }
 

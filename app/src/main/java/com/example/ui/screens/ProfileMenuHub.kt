@@ -276,6 +276,16 @@ private data class ReleaseNoteEntry(
 
 private val WHATS_NEW_ENTRIES = listOf(
     ReleaseNoteEntry(
+        version = "v1.0.43",
+        tag = "NEW",
+        items = listOf(
+            "Overhauled Owner Admin console fixing overlapping cards with a clean KPI grid, approval workflow, From/To Premium date pickers & Theme Engine panel",
+            "Automatic Premium expiry notifications (7 days, 1 day & expired) plus in-app renewal warning banner",
+            "Dynamic Seasonal & Heroic Theme Engine with symbol-only Doomsday (arc reactor + Mjolnir), Christmas, New Year, Pongal & Diwali artwork and ambient overlays",
+            "Fixed Theme Pack screen shift on selection and added live Preview-Before-Confirm dialog with sound, voice & FX testing"
+        )
+    ),
+    ReleaseNoteEntry(
         version = "v1.0.42",
         tag = "FIX",
         items = listOf(

@@ -740,20 +740,35 @@ private fun AuthenticatedPanguShell(
                     label = "main_tab_transition"
                 ) { tabIndex ->
                     when (tabIndex) {
-                    0 -> HomeTabScreen(
-                        currentUserId = currentUserId,
-                        userDisplayName = resolvedDisplayName,
-                        groupsState = groupsState,
-                        pendingSettlementsState = pendingSettlementsState,
-                        onOpenGroup = { viewModel.openGroup(it) },
-                        onCreateGroupClick = { showCreateGroupDialog = true },
-                        onJoinGroupClick = { showJoinGroupDialog = true },
-                        onConfirmPendingSettlement = { gId, sId ->
-                            viewModel.confirmSettlement(gId, sId)
-                        },
-                        onOpenProfile = openProfileTab,
-                        userPhotoDataUrl = userProfile?.photoDataUrl
-                    )
+                    0 -> {
+                        val seasonalConfig = remember(preferences.seasonalAdminConfigJson) {
+                            com.example.ui.theme.SeasonalAdminConfig.fromJsonString(preferences.seasonalAdminConfigJson)
+                        }
+                        val activeSeasonalTheme = remember(seasonalConfig) {
+                            com.example.ui.theme.PanguSeasonalThemes.resolveActive(java.util.Date(), seasonalConfig)
+                        }
+                        val expiryFmt = remember { java.text.SimpleDateFormat("dd MMM yyyy", java.util.Locale.getDefault()) }
+                        LaunchedEffect(userProfile?.planExpiresAt, userProfile?.planTier, userProfile?.isFounder) {
+                            com.example.util.PremiumExpiryNotifier.checkAndNotify(context, userProfile)
+                        }
+                        HomeTabScreen(
+                            currentUserId = currentUserId,
+                            userDisplayName = resolvedDisplayName,
+                            groupsState = groupsState,
+                            pendingSettlementsState = pendingSettlementsState,
+                            onOpenGroup = { viewModel.openGroup(it) },
+                            onCreateGroupClick = { showCreateGroupDialog = true },
+                            onJoinGroupClick = { showJoinGroupDialog = true },
+                            onConfirmPendingSettlement = { gId, sId ->
+                                viewModel.confirmSettlement(gId, sId)
+                            },
+                            onOpenProfile = openProfileTab,
+                            userPhotoDataUrl = userProfile?.photoDataUrl,
+                            seasonalTheme = activeSeasonalTheme,
+                            planDaysLeft = userProfile?.daysUntilPlanExpiry(),
+                            planExpiryLabel = userProfile?.planExpiresAt?.toDate()?.let { expiryFmt.format(it) }
+                        )
+                    }
                     1 -> GroupsTabScreen(
                         currentUserId = currentUserId,
                         groupsState = groupsState,
@@ -877,11 +892,17 @@ private fun AuthenticatedPanguShell(
                         isBusy = isBusy,
                         onUpdateUserPhoto = { viewModel.updateUserPhoto(it) },
                         onRequestPremium = { viewModel.submitPremiumRequest(it) },
-                        onReviewPremiumRequest = { uid, status, days, founder, note ->
-                            viewModel.reviewPremiumRequest(uid, status, days, founder, note)
+                        onReviewPremiumRequest = { uid, status, days, founder, note, startsMs, expiresMs ->
+                            viewModel.reviewPremiumRequest(uid, status, days, founder, note, startsMs, expiresMs)
                         },
-                        onUpdateUserPlanByOwner = { uid, tier, founder, days ->
-                            viewModel.updateUserPlanByOwner(uid, tier, founder, days)
+                        onUpdateUserPlanByOwner = { uid, tier, founder, days, startsMs, expiresMs ->
+                            viewModel.updateUserPlanByOwner(uid, tier, founder, days, startsMs, expiresMs)
+                        },
+                        seasonalConfig = remember(preferences.seasonalAdminConfigJson) {
+                            com.example.ui.theme.SeasonalAdminConfig.fromJsonString(preferences.seasonalAdminConfigJson)
+                        },
+                        onUpdateSeasonalConfig = { cfg ->
+                            viewModel.updateSeasonalAdminConfig(cfg.toJsonString())
                         },
                         onSelectThemeMode = { viewModel.updateThemeMode(it) },
                         onToggleDynamicColor = { viewModel.updateUseDynamicColor(it) },

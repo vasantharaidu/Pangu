@@ -31,7 +31,8 @@ data class PanguUserPreferences(
     val packVoiceLanguage: String = "EN",
     val packVoiceStyle: String = "FRIENDLY",
     val groupThemeOverrides: Map<String, String> = emptyMap(),
-    val groupLayoutOverrides: Map<String, String> = emptyMap()
+    val groupLayoutOverrides: Map<String, String> = emptyMap(),
+    val seasonalAdminConfigJson: String = ""
 ) {
     fun isWithinQuietHours(hourOfDay24: Int): Boolean {
         if (!quietHoursEnabled) return false
@@ -72,7 +73,8 @@ class PanguPreferencesRepository(context: Context) {
             packVoiceLanguage = prefs[KEY_PACK_VOICE_LANG] ?: "EN",
             packVoiceStyle = prefs[KEY_PACK_VOICE_STYLE] ?: "FRIENDLY",
             groupThemeOverrides = decodeOverrideMap(prefs[KEY_GROUP_THEMES]),
-            groupLayoutOverrides = decodeOverrideMap(prefs[KEY_GROUP_LAYOUTS])
+            groupLayoutOverrides = decodeOverrideMap(prefs[KEY_GROUP_LAYOUTS]),
+            seasonalAdminConfigJson = prefs[KEY_SEASONAL_ADMIN_CONFIG].orEmpty()
         )
     }
 
@@ -157,6 +159,10 @@ class PanguPreferencesRepository(context: Context) {
         }
     }
 
+    suspend fun setSeasonalAdminConfigJson(json: String) {
+        dataStore.edit { it[KEY_SEASONAL_ADMIN_CONFIG] = json }
+    }
+
     private fun decodeOverrideMap(raw: String?): Map<String, String> {
         if (raw.isNullOrBlank()) return emptyMap()
         return raw.split(';')
@@ -187,5 +193,6 @@ class PanguPreferencesRepository(context: Context) {
         val KEY_PACK_VOICE_STYLE = stringPreferencesKey("pack_voice_style")
         val KEY_GROUP_THEMES = stringPreferencesKey("pangu_group_themes")
         val KEY_GROUP_LAYOUTS = stringPreferencesKey("pangu_group_layouts")
+        val KEY_SEASONAL_ADMIN_CONFIG = stringPreferencesKey("pangu_seasonal_admin_config")
     }
 }

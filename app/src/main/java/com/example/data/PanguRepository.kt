@@ -400,7 +400,9 @@ class PanguRepository(
         status: String,
         approveDays: Int? = 90,
         isFounder: Boolean = false,
-        adminNote: String = ""
+        adminNote: String = "",
+        startsAt: Timestamp? = null,
+        customExpiresAt: Timestamp? = null
     ): Result<Unit> {
         val user = auth.currentUser ?: return Result.failure(IllegalStateException("Not signed in"))
         if (!UserProfile.isOwnerEmail(resolveAuthEmail(user))) {
@@ -421,16 +423,26 @@ class PanguRepository(
             )
             when (status) {
                 "APPROVED" -> {
-                    val expiresAt = if (isFounder || approveDays == null) null else {
-                        Timestamp(java.util.Date(System.currentTimeMillis() + approveDays.toLong() * 86_400_000L))
+                    val effectiveStart = if (isFounder) null else (startsAt ?: Timestamp.now())
+                    val expiresAt = when {
+                        isFounder -> null
+                        customExpiresAt != null -> customExpiresAt
+                        approveDays == null -> null
+                        else -> Timestamp(
+                            java.util.Date(
+                                (effectiveStart?.toDate()?.time ?: System.currentTimeMillis()) +
+                                    approveDays.toLong() * 86_400_000L
+                            )
+                        )
                     }
                     batch.update(
                         userRef,
                         mapOf(
                             "planTier" to "PREMIUM",
-                            "planStatus" to if (isFounder || approveDays == null) "LIFETIME" else "ACTIVE",
+                            "planStatus" to if (isFounder || expiresAt == null) "LIFETIME" else "ACTIVE",
                             "planSource" to if (isFounder) "OWNER_FOUNDER" else "OWNER_BETA",
                             "isFounder" to isFounder,
+                            "planStartsAt" to effectiveStart,
                             "planExpiresAt" to expiresAt,
                             "updatedAt" to FieldValue.serverTimestamp()
                         )
@@ -444,6 +456,7 @@ class PanguRepository(
                             "planStatus" to "ACTIVE",
                             "planSource" to "OWNER_REVOKED",
                             "isFounder" to false,
+                            "planStartsAt" to null,
                             "planExpiresAt" to null,
                             "updatedAt" to FieldValue.serverTimestamp()
                         )
@@ -465,7 +478,8 @@ class PanguRepository(
         tier: String,
         status: String,
         isFounder: Boolean,
-        expiresAt: Timestamp?
+        expiresAt: Timestamp?,
+        startsAt: Timestamp? = null
     ): Result<Unit> {
         val user = auth.currentUser ?: return Result.failure(IllegalStateException("Not signed in"))
         if (!UserProfile.isOwnerEmail(resolveAuthEmail(user))) {
@@ -484,6 +498,7 @@ class PanguRepository(
                     "planStatus" to status,
                     "planSource" to source,
                     "isFounder" to isFounder,
+                    "planStartsAt" to if (tier != "PREMIUM" || isFounder) null else startsAt,
                     "planExpiresAt" to expiresAt,
                     "updatedAt" to FieldValue.serverTimestamp()
                 )

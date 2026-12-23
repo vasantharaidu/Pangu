@@ -79,6 +79,14 @@ import {
   parseAndValidateCsv,
   importParsedCsvToFirestore
 } from "./csv-importer.js";
+import {
+  PANGU_SEASONAL_THEMES,
+  resolveActiveTheme,
+  applyThemeCssVars,
+  loadThemeAdminConfig,
+  saveThemeAdminConfig,
+  formatDateWindow
+} from "./themes.js";
 
 const appRoot = document.getElementById("app");
 
@@ -121,8 +129,9 @@ const state = {
   myPremiumRequest: null,
   ownerRequests: [],
   ownerUsers: [],
-  ownerTab: "REQUESTS",
-  ownerSearch: ""
+  ownerTab: "overview",
+  ownerSearch: "",
+  seasonalConfig: loadThemeAdminConfig()
 };
 
 let unsubProfile = null;
@@ -493,8 +502,21 @@ function renderProfileCornerButton() {
   );
 }
 
+function getProfileDaysLeft(profile) {
+  if (!profile || profile.isFounder || profile.planStatus === "LIFETIME" || profile.planTier !== "PREMIUM") return null;
+  const ms = profile.planExpiresAt?.toMillis?.() || (profile.planExpiresAt?.seconds ? profile.planExpiresAt.seconds * 1000 : null);
+  if (!ms) return null;
+  return Math.ceil((ms - Date.now()) / 86400000);
+}
+
 function renderHomeTab() {
   const { owed, owe, net, pendingItems } = computeUserNetBalance();
+  const activeSeasonal = resolveActiveTheme(new Date(), state.seasonalConfig);
+  applyThemeCssVars(activeSeasonal);
+  const daysLeft = getProfileDaysLeft(state.profile);
+  const expiryMs = state.profile?.planExpiresAt?.toMillis?.() || (state.profile?.planExpiresAt?.seconds ? state.profile.planExpiresAt.seconds * 1000 : null);
+  const expiryDateStr = expiryMs ? new Date(expiryMs).toLocaleDateString("en-IN", { day: "2-digit", month: "short", year: "numeric" }) : "";
+
   return h("div", { className: "col-lg" },
     renderInstallBanner(),
     h("div", { className: "row-between" },
@@ -507,12 +529,36 @@ function renderHomeTab() {
         renderProfileCornerButton()
       )
     ),
-    h("div", { className: "card card-primary col" },
-      h("span", { className: "small", style: { opacity: "0.9", fontWeight: "700" } }, "NET BALANCE ACROSS GROUPS"),
-      h("div", { className: "amount-lg" }, formatInr(net, true)),
-      h("div", { className: "grid-2", style: { marginTop: "6px" } },
-        h("div", null, h("div", { className: "small", style: { opacity: "0.8" } }, "You're owed"), h("strong", { className: "amount" }, formatInr(owed))),
-        h("div", null, h("div", { className: "small", style: { opacity: "0.8" } }, "You owe"), h("strong", { className: "amount" }, formatInr(owe)))
+    h("div", { className: "seasonal-greeting-pill" },
+      h("span", { className: "seasonal-dot" }),
+      h("div", { className: "col", style: { gap: "1px", minWidth: "0" } },
+        h("span", { className: "small", style: { color: "var(--accent-primary)", fontWeight: "800", letterSpacing: "0.06em", textTransform: "uppercase" } }, activeSeasonal.badgeLabel),
+        h("span", { className: "body-sm", style: { fontWeight: "600", color: "var(--greeting-text)" } }, activeSeasonal.greetingText),
+        activeSeasonal.tamilGreeting && activeSeasonal.id !== "doomsday"
+          ? h("span", { className: "small", style: { opacity: "0.8", color: "var(--greeting-text)" } }, activeSeasonal.tamilGreeting)
+          : null
+      )
+    ),
+    daysLeft !== null && daysLeft <= 7 ? h("div", { className: `card ${daysLeft <= 0 ? "card-deficit" : "card-warn"} row-between`, style: { gap: "10px", alignItems: "center" } },
+      h("div", { className: "col", style: { gap: "2px" } },
+        h("strong", null, daysLeft <= 0 ? "Pangu Pro expired" : (daysLeft === 1 ? "Pangu Pro expires tomorrow" : `Pangu Pro expires in ${daysLeft} days`)),
+        h("span", { className: "small muted" }, expiryDateStr ? `Plan end date: ${expiryDateStr} · Open Profile to renew` : "Open Profile → Plan to renew.")
+      ),
+      h("button", { type: "button", className: "btn btn-tonal btn-sm", onClick: () => { state.activeTab = "profile"; state.profileSection = "PERSONAL_INFO"; render(); } }, "Renew")
+    ) : null,
+    h("div", { className: "seasonal-hero col" },
+      h("div", { className: `seasonal-overlay ${activeSeasonal.overlayEffect || "none"}` }),
+      h("span", { className: "small", style: { opacity: "0.88", fontWeight: "700", letterSpacing: "0.04em" } }, "NET BALANCE ACROSS GROUPS"),
+      h("div", { className: "amount-lg", style: { color: "#ffffff" } }, formatInr(net, true)),
+      h("div", { className: "grid-2", style: { marginTop: "8px", gap: "10px" } },
+        h("div", { className: "seasonal-stat-box" },
+          h("div", { className: "small", style: { color: "#e2e8f0" } }, "You're owed"),
+          h("strong", { className: "amount", style: { color: "#6ee7b7" } }, formatInr(owed))
+        ),
+        h("div", { className: "seasonal-stat-box" },
+          h("div", { className: "small", style: { color: "#e2e8f0" } }, "You owe"),
+          h("strong", { className: "amount", style: { color: "#fde68a" } }, formatInr(owe))
+        )
       )
     ),
     h("div", { className: "grid-2" },
@@ -858,132 +904,399 @@ function renderProfileTab() {
     });
   };
 
+  const openGrantDateModal = ({ userId, displayName, email, isFromRequest = false, initialFromMs = Date.now(), initialToMs = Date.now() + 90 * 86400000 }) => {
+    const toIso = (ms) => new Date(ms).toISOString().slice(0, 10);
+    const fromInp = h("input", { type: "date", className: "input", value: toIso(initialFromMs) });
+    const toInp = h("input", { type: "date", className: "input", value: toIso(initialToMs) });
+    let close = () => {};
+    const saveBtn = h("button", {
+      type: "button",
+      className: "btn btn-primary btn-full",
+      onClick: async () => {
+        const startsAtMs = new Date(`${fromInp.value}T12:00:00`).getTime();
+        const expiresAtMs = new Date(`${toInp.value}T12:00:00`).getTime();
+        if (!Number.isFinite(startsAtMs) || !Number.isFinite(expiresAtMs) || expiresAtMs <= startsAtMs) {
+          showToast("End date must be after start date.", "error");
+          return;
+        }
+        saveBtn.disabled = true;
+        try {
+          if (isFromRequest) {
+            await reviewPremiumRequest(userId, "APPROVED", {
+              isFounder: false,
+              startsAtMs,
+              expiresAtMs,
+              adminNote: `Approved ${fromInp.value} → ${toInp.value}`
+            });
+          } else {
+            await updateUserPlanByOwner(userId, {
+              tier: "PREMIUM",
+              isFounder: false,
+              startsAtMs,
+              expiresAtMs
+            });
+          }
+          showToast(`Saved Premium window (${fromInp.value} → ${toInp.value})`, "success");
+          close();
+        } catch (err) {
+          showToast(err?.message || "Could not update plan.", "error");
+          saveBtn.disabled = false;
+        }
+      }
+    }, "Confirm & Save Dates");
+    close = openModal({
+      title: isFromRequest ? "Approve Premium Access" : "Edit Premium Dates",
+      subtitle: `${displayName || "Member"} • ${email || ""}`,
+      content: h("div", { className: "col", style: { gap: "10px" } },
+        h("div", { className: "row", style: { gap: "6px", flexWrap: "wrap" } },
+          [30, 90, 180, 365].map((d) => h("button", {
+            type: "button",
+            className: "chip",
+            onClick: () => {
+              const s = new Date(`${fromInp.value}T12:00:00`).getTime() || Date.now();
+              toInp.value = toIso(s + d * 86400000);
+            }
+          }, `${d === 365 ? "1 Year" : `${d}d`}`))
+        ),
+        h("label", { className: "small muted" }, "From Date"),
+        fromInp,
+        h("label", { className: "small muted" }, "To Date (Auto expiry alert at 7d, 1d & expiry)"),
+        toInp,
+        saveBtn
+      )
+    });
+  };
+
   const renderOwnerAdminPanel = () => {
     const reqs = state.ownerRequests || [];
     const users = state.ownerUsers || [];
+    const groups = state.groups || [];
     const q = state.ownerSearch.trim().toLowerCase();
     const filteredUsers = !q ? users : users.filter((u) =>
       String(u.displayName || "").toLowerCase().includes(q) ||
       String(u.email || "").toLowerCase().includes(q) ||
       String(u.userId || u.id || "").toLowerCase().includes(q)
     );
-    const manualInp = h("input", { className: "input", placeholder: "Exact email or UID to grant" });
-    return h("div", { className: "col", style: { gap: "12px" } },
-      h("div", { className: "card col", style: { gap: "8px" } },
-        h("strong", null, "Owner Access Console (Testing Mode)"),
-        h("span", { className: "small muted" }, `Pending: ${pendingReqCount} · Pro/Founder: ${users.filter((u) => u.planTier === "PREMIUM" || u.isFounder).length} · Total Users: ${users.length}`),
-        manualInp,
-        h("div", { className: "row", style: { gap: "8px", flexWrap: "wrap" } },
+    const activeSeasonal = resolveActiveTheme(new Date(), state.seasonalConfig);
+    applyThemeCssVars(activeSeasonal);
+    const proCount = users.filter((u) => u.planTier === "PREMIUM" || u.isFounder).length;
+    const totalPendingSettlements = Object.values(state.settlementsByGroup || {}).flat().filter((s) => s.status === "PENDING_CONFIRMATION").length;
+    const totalVolumePaise = Object.values(state.expensesByGroup || {}).flat().reduce((acc, e) => acc + (Number(e.amountPaise) || 0), 0);
+    const allAudits = Object.values(state.auditsByGroup || {}).flat().sort((a, b) => (b.timestamp?.toMillis?.() || 0) - (a.timestamp?.toMillis?.() || 0));
+
+    const navItems = [
+      ["overview", "Overview"],
+      ["users", `Users (${users.length})`],
+      ["groups", `Groups (${groups.length})`],
+      ["themes", "Theme & Seasonal Engine"],
+      ["analytics", "Analytics"],
+      ["audit", "Audit Logs"],
+      ["settings", "Settings"]
+    ];
+    const currentNav = navItems.some(([id]) => id === state.ownerTab) ? state.ownerTab : "overview";
+    const fmtDate = (ts) => {
+      const ms = ts?.toMillis?.() || (ts?.seconds ? ts.seconds * 1000 : null);
+      return ms ? new Date(ms).toLocaleDateString("en-IN", { day: "2-digit", month: "short", year: "numeric" }) : null;
+    };
+
+    const renderSidebar = () => h("nav", { className: "admin-sidebar" },
+      navItems.map(([id, label]) => h("button", {
+        type: "button",
+        className: `admin-nav-btn${currentNav === id ? " active" : ""}`,
+        onClick: () => { state.ownerTab = id; render(); }
+      }, label))
+    );
+
+    const renderTopbar = () => h("div", { className: "admin-topbar" },
+      h("input", {
+        className: "input",
+        style: { maxWidth: "280px", background: "rgba(255,255,255,0.06)", color: "#f8fafc", borderColor: "rgba(255,255,255,0.14)" },
+        value: state.ownerSearch,
+        placeholder: "Search users, email, or UID…",
+        onInput: (e) => { state.ownerSearch = e.target.value; render(); }
+      }),
+      h("div", { className: "row", style: { gap: "8px", flexWrap: "wrap" } },
+        h("span", { className: "badge", style: { background: "var(--accent-glow)", color: "var(--accent-primary)", border: "1px solid var(--card-border)" } },
+          `${activeSeasonal.badgeLabel} (${state.seasonalConfig.mode === "manual" ? "Manual" : "Auto"})`),
+        h("span", { className: "small", style: { color: "#cbd5e1", fontWeight: "700" } }, PANGU_CREATOR_EMAIL)
+      )
+    );
+
+    const renderKpiGrid = () => h("div", { className: "admin-kpi-grid" },
+      h("div", { className: "admin-kpi-card" },
+        h("span", { className: "small", style: { color: "#94a3b8" } }, "Active Groups"),
+        h("span", { className: "admin-kpi-val" }, String(groups.length)),
+        h("span", { className: "small", style: { color: "#38bdf8" } }, `${proCount} Pro / Founder`)
+      ),
+      h("div", { className: "admin-kpi-card" },
+        h("span", { className: "small", style: { color: "#94a3b8" } }, "Total Volume"),
+        h("span", { className: "admin-kpi-val" }, formatInr(totalVolumePaise)),
+        h("span", { className: "small", style: { color: "#10b981" } }, `${users.length} users`)
+      ),
+      h("div", { className: "admin-kpi-card" },
+        h("span", { className: "small", style: { color: "#94a3b8" } }, "Pending Settlements"),
+        h("span", { className: "admin-kpi-val" }, String(totalPendingSettlements + pendingReqCount)),
+        h("span", { className: "small", style: { color: "#f59e0b" } }, `${pendingReqCount} Pro requests`)
+      ),
+      h("div", { className: "admin-kpi-card" },
+        h("span", { className: "small", style: { color: "#94a3b8" } }, "Active Theme"),
+        h("span", { className: "admin-kpi-val", style: { fontSize: "15px" } }, activeSeasonal.badgeLabel),
+        h("span", { className: "small", style: { color: "var(--accent-primary)" } }, state.seasonalConfig.mode === "manual" ? "Manual override" : "Date calendar")
+      )
+    );
+
+    const renderRequestsList = () => reqs.length === 0
+      ? h("div", { className: "admin-glass-card" }, h("span", { className: "small", style: { color: "#94a3b8" } }, "No pending approval requests right now."))
+      : h("div", { className: "col", style: { gap: "10px" } }, reqs.map((req) => {
+        const uid = req.userId || req.id;
+        return h("div", { className: "admin-glass-card col", style: { gap: "8px" } },
+          h("div", { className: "row-between" },
+            h("div", { className: "col", style: { gap: "2px", minWidth: "0" } },
+              h("strong", { style: { color: "#f8fafc" } }, req.displayName || "Member"),
+              h("span", { className: "small", style: { color: "#94a3b8" } }, req.email || "")
+            ),
+            h("span", { className: "badge" }, req.status || "PENDING")
+          ),
+          req.note ? h("span", { className: "body-sm", style: { color: "#e2e8f0" } }, `"${req.note}"`) : null,
+          h("div", { className: "row", style: { gap: "6px", flexWrap: "wrap" } },
+            h("button", {
+              type: "button",
+              className: "btn btn-primary btn-sm",
+              onClick: () => openGrantDateModal({ userId: uid, displayName: req.displayName, email: req.email, isFromRequest: true })
+            }, "Approve (From/To)"),
+            h("button", {
+              type: "button",
+              className: "btn btn-outline btn-sm",
+              style: { color: "#f8fafc", borderColor: "rgba(255,255,255,0.25)" },
+              onClick: async () => { await reviewPremiumRequest(uid, "APPROVED", { approveDays: null, isFounder: true, adminNote: "Lifetime Founder" }); showToast("Granted Founder!", "success"); }
+            }, "Founder"),
+            req.status === "PENDING" ? h("button", {
+              type: "button",
+              className: "btn btn-outline btn-sm",
+              style: { color: "#fca5a5", borderColor: "rgba(248,113,113,0.4)" },
+              onClick: async () => { await reviewPremiumRequest(uid, "REJECTED", { adminNote: "Not approved right now" }); showToast("Rejected request."); }
+            }, "Reject") : null,
+            req.status === "APPROVED" ? h("button", {
+              type: "button",
+              className: "btn btn-outline btn-sm",
+              style: { color: "#fca5a5", borderColor: "rgba(248,113,113,0.4)" },
+              onClick: async () => { await reviewPremiumRequest(uid, "REVOKED", { adminNote: "Reverted to Free" }); showToast("Revoked to Free plan."); }
+            }, "Revoke") : null
+          )
+        );
+      }));
+
+    const renderUsersList = () => h("div", { className: "col", style: { gap: "10px" } },
+      filteredUsers.map((u) => {
+        const uid = u.userId || u.id;
+        const isFounderUser = u.isFounder || u.planStatus === "LIFETIME";
+        const isProUser = u.planTier === "PREMIUM" || isFounderUser;
+        const fromStr = fmtDate(u.planStartsAt);
+        const toStr = fmtDate(u.planExpiresAt);
+        const dLeft = getProfileDaysLeft(u);
+        return h("div", { className: "admin-glass-card col", style: { gap: "8px" } },
+          h("div", { className: "row-between" },
+            h("div", { className: "row", style: { gap: "10px", minWidth: "0" } },
+              isSafeAvatarDataUrl(u.photoDataUrl)
+                ? h("div", { className: "group-avatar-sm" }, h("img", { src: u.photoDataUrl, alt: u.displayName || "User", className: "avatar-img" }))
+                : h("div", { className: "group-avatar-sm" }, initials(u.displayName || "P")),
+              h("div", { className: "col", style: { minWidth: "0", gap: "1px" } },
+                h("strong", { style: { color: "#f8fafc" } }, u.displayName || "Pangu Member"),
+                h("span", { className: "small", style: { color: "#94a3b8" } }, u.email || "")
+              )
+            ),
+            h("span", { className: "badge" }, isFounderUser ? "FOUNDER" : (isProUser ? (dLeft !== null && dLeft <= 0 ? "EXPIRED" : "PRO") : "FREE"))
+          ),
+          isProUser && !isFounderUser && (fromStr || toStr)
+            ? h("span", { className: "small", style: { color: dLeft !== null && dLeft <= 7 ? "#fbbf24" : "#6ee7b7" } },
+              `From ${fromStr || "Active"} → To ${toStr || "∞"}${dLeft !== null ? (dLeft <= 0 ? " (Expired)" : ` (${dLeft}d left)`) : ""}`)
+            : null,
+          h("div", { className: "row", style: { gap: "6px", flexWrap: "wrap" } },
+            h("button", {
+              type: "button",
+              className: "btn btn-primary btn-sm",
+              onClick: () => openGrantDateModal({
+                userId: uid,
+                displayName: u.displayName,
+                email: u.email,
+                isFromRequest: false,
+                initialFromMs: u.planStartsAt?.toMillis?.() || Date.now(),
+                initialToMs: u.planExpiresAt?.toMillis?.() || (Date.now() + 90 * 86400000)
+              })
+            }, isProUser ? "Edit Dates" : "Grant Pro"),
+            h("button", {
+              type: "button",
+              className: "btn btn-outline btn-sm",
+              style: { color: "#f8fafc", borderColor: "rgba(255,255,255,0.25)" },
+              onClick: async () => { await updateUserPlanByOwner(uid, { tier: "PREMIUM", isFounder: true, days: null }); showToast("Granted Founder!", "success"); }
+            }, "Founder"),
+            isProUser ? h("button", {
+              type: "button",
+              className: "btn btn-outline btn-sm",
+              style: { color: "#fca5a5", borderColor: "rgba(248,113,113,0.4)" },
+              onClick: async () => { await updateUserPlanByOwner(uid, { tier: "FREE", isFounder: false, days: null }); showToast("Reverted to Free."); }
+            }, "Set Free") : null
+          )
+        );
+      })
+    );
+
+    const renderThemeEngine = () => h("div", { className: "admin-glass-card col", style: { gap: "12px" } },
+      h("div", { className: "row-between", style: { flexWrap: "wrap", gap: "8px" } },
+        h("div", { className: "col", style: { gap: "2px" } },
+          h("strong", { style: { fontSize: "15px", color: "#f8fafc" } }, "Theme & Seasonal Control Panel"),
+          h("span", { className: "small", style: { color: "#94a3b8" } }, "Symbol-only heroic & festive backgrounds (strictly no faces). Auto-switches by date.")
+        ),
+        h("div", { className: "row", style: { gap: "6px" } },
           h("button", {
             type: "button",
-            className: "btn btn-primary btn-sm",
-            onClick: async () => {
-              const target = manualInp.value.trim().toLowerCase();
-              const found = users.find((u) => String(u.email || "").toLowerCase() === target || String(u.userId || u.id || "").toLowerCase() === target);
-              if (!found) { showToast("No signed-in user matches that email/UID.", "error"); return; }
-              await updateUserPlanByOwner(found.userId || found.id, { tier: "PREMIUM", isFounder: false, days: 90 });
-              showToast(`Granted 90d Pro to ${found.displayName || found.email}`, "success");
-              manualInp.value = "";
+            className: `chip${state.seasonalConfig.mode === "auto" ? " active" : ""}`,
+            onClick: () => {
+              state.seasonalConfig = { ...state.seasonalConfig, mode: "auto" };
+              saveThemeAdminConfig(state.seasonalConfig);
+              applyThemeCssVars(resolveActiveTheme(new Date(), state.seasonalConfig));
+              showToast("Auto seasonal theme enabled", "success");
+              render();
             }
-          }, "Grant 90d Pro"),
+          }, "Auto (Date/Region)"),
           h("button", {
             type: "button",
-            className: "btn btn-outline btn-sm",
-            onClick: async () => {
-              const target = manualInp.value.trim().toLowerCase();
-              const found = users.find((u) => String(u.email || "").toLowerCase() === target || String(u.userId || u.id || "").toLowerCase() === target);
-              if (!found) { showToast("No signed-in user matches that email/UID.", "error"); return; }
-              await updateUserPlanByOwner(found.userId || found.id, { tier: "PREMIUM", isFounder: true, days: null });
-              showToast(`Granted Founder to ${found.displayName || found.email}`, "success");
-              manualInp.value = "";
+            className: `chip${state.seasonalConfig.mode === "manual" ? " active" : ""}`,
+            onClick: () => {
+              state.seasonalConfig = { ...state.seasonalConfig, mode: "manual", overrideThemeId: activeSeasonal.id };
+              saveThemeAdminConfig(state.seasonalConfig);
+              render();
             }
-          }, "Grant Founder")
+          }, "Manual Override")
         )
       ),
-      h("div", { className: "row", style: { gap: "8px" } },
-        h("button", {
-          type: "button",
-          className: `chip${state.ownerTab === "REQUESTS" ? " active" : ""}`,
-          onClick: () => { state.ownerTab = "REQUESTS"; render(); }
-        }, `Requests (${pendingReqCount})`),
-        h("button", {
-          type: "button",
-          className: `chip${state.ownerTab === "USERS" ? " active" : ""}`,
-          onClick: () => { state.ownerTab = "USERS"; render(); }
-        }, `All Users (${users.length})`)
-      ),
-      state.ownerTab === "REQUESTS"
-        ? (reqs.length === 0
-          ? h("div", { className: "card" }, h("span", { className: "small muted" }, "No premium access requests yet."))
-          : reqs.map((req) => {
-            const uid = req.userId || req.id;
-            return h("div", { className: "card admin-req-card col", style: { gap: "8px" } },
-              h("div", { className: "row-between" },
-                h("div", { className: "col", style: { gap: "2px", minWidth: "0" } },
-                  h("strong", null, req.displayName || "Member"),
-                  h("span", { className: "small muted" }, req.email || "")
-                ),
-                h("span", { className: "badge" }, req.status || "PENDING")
-              ),
-              req.note ? h("span", { className: "body-sm" }, `"${req.note}"`) : null,
-              h("div", { className: "row", style: { gap: "6px", flexWrap: "wrap" } },
-                h("button", {
-                  type: "button",
-                  className: "btn btn-primary btn-sm",
-                  onClick: async () => { await reviewPremiumRequest(uid, "APPROVED", { approveDays: 90, isFounder: false, adminNote: "Approved 90d beta" }); showToast("Approved 90-day Pro!", "success"); }
-                }, "90d Pro"),
-                h("button", {
-                  type: "button",
-                  className: "btn btn-outline btn-sm",
-                  onClick: async () => { await reviewPremiumRequest(uid, "APPROVED", { approveDays: null, isFounder: true, adminNote: "Lifetime Founder" }); showToast("Granted Founder!", "success"); }
-                }, "Founder"),
-                req.status === "PENDING" ? h("button", {
-                  type: "button",
-                  className: "btn btn-outline btn-sm",
-                  style: { color: "var(--deficit)" },
-                  onClick: async () => { await reviewPremiumRequest(uid, "REJECTED", { adminNote: "Not approved right now" }); showToast("Rejected request."); }
-                }, "Reject") : null,
-                req.status === "APPROVED" ? h("button", {
-                  type: "button",
-                  className: "btn btn-outline btn-sm",
-                  style: { color: "var(--deficit)" },
-                  onClick: async () => { await reviewPremiumRequest(uid, "REVOKED", { adminNote: "Reverted to Free" }); showToast("Revoked to Free plan."); }
-                }, "Revoke") : null
-              )
-            );
-          }))
-        : h("div", { className: "col", style: { gap: "8px" } },
-            h("input", {
-              className: "input",
-              value: state.ownerSearch,
-              placeholder: "Search users by name, email or UID",
-              onInput: (e) => { state.ownerSearch = e.target.value; render(); }
-            }),
-            filteredUsers.map((u) => {
-              const uid = u.userId || u.id;
-              const isFounderUser = u.isFounder || u.planStatus === "LIFETIME";
-              const isProUser = u.planTier === "PREMIUM" || isFounderUser;
-              return h("div", { className: "card col", style: { gap: "8px" } },
-                h("div", { className: "row-between" },
-                  h("div", { className: "row", style: { gap: "10px", minWidth: "0" } },
-                    isSafeAvatarDataUrl(u.photoDataUrl)
-                      ? h("div", { className: "group-avatar-sm" }, h("img", { src: u.photoDataUrl, alt: u.displayName || "User", className: "avatar-img" }))
-                      : h("div", { className: "group-avatar-sm" }, initials(u.displayName || "P")),
-                    h("div", { className: "col", style: { minWidth: "0", gap: "1px" } },
-                      h("strong", null, u.displayName || "Pangu Member"),
-                      h("span", { className: "small muted" }, u.email || "")
-                    )
-                  ),
-                  h("span", { className: "badge" }, isFounderUser ? "FOUNDER" : (isProUser ? "PRO" : "FREE"))
-                ),
-                h("div", { className: "row", style: { gap: "6px", flexWrap: "wrap" } },
-                  h("button", { type: "button", className: "btn btn-outline btn-sm", onClick: async () => { await updateUserPlanByOwner(uid, { tier: "PREMIUM", isFounder: false, days: 90 }); showToast("Granted 90d Pro!", "success"); } }, "90d Pro"),
-                  h("button", { type: "button", className: "btn btn-outline btn-sm", onClick: async () => { await updateUserPlanByOwner(uid, { tier: "PREMIUM", isFounder: true, days: null }); showToast("Granted Founder!", "success"); } }, "Founder"),
-                  isProUser ? h("button", { type: "button", className: "btn btn-outline btn-sm", style: { color: "var(--deficit)" }, onClick: async () => { await updateUserPlanByOwner(uid, { tier: "FREE", isFounder: false, days: null }); showToast("Reverted to Free."); } }, "Set Free") : null
+      Object.values(PANGU_SEASONAL_THEMES).map((t) => {
+        const isCurrent = activeSeasonal.id === t.id;
+        const win = state.seasonalConfig.customWindows?.[t.id] || t.dateWindow;
+        return h("div", {
+          className: `admin-theme-tile${isCurrent ? " active" : ""}`,
+          style: { backgroundImage: `url('${t.backgroundImage}')` },
+          onClick: () => {
+            state.seasonalConfig = { ...state.seasonalConfig, mode: "manual", overrideThemeId: t.id };
+            saveThemeAdminConfig(state.seasonalConfig);
+            applyThemeCssVars(t);
+            showToast(`Switched theme to ${t.name}`, "success");
+            render();
+          }
+        },
+          h("div", { className: "col", style: { gap: "2px" } },
+            h("strong", { style: { color: "#ffffff" } }, t.name),
+            h("span", { className: "small", style: { color: "#cbd5e1" } }, formatDateWindow(win)),
+            h("span", { className: "small", style: { color: isCurrent ? t.cssVars["--accent-primary"] : "#94a3b8", fontWeight: "800" } },
+              isCurrent ? "ACTIVE NOW" : "Click to preview & activate")
+          ),
+          t.dateWindow ? h("button", {
+            type: "button",
+            className: "btn btn-outline btn-sm",
+            style: { color: "#fff", borderColor: "rgba(255,255,255,0.4)" },
+            onClick: (e) => {
+              e.stopPropagation();
+              const cur = win || t.dateWindow;
+              const sm = h("input", { type: "number", className: "input", min: 1, max: 12, value: cur.startMonth });
+              const sd = h("input", { type: "number", className: "input", min: 1, max: 31, value: cur.startDay });
+              const em = h("input", { type: "number", className: "input", min: 1, max: 12, value: cur.endMonth });
+              const ed = h("input", { type: "number", className: "input", min: 1, max: 31, value: cur.endDay });
+              let close = () => {};
+              close = openModal({
+                title: `Edit Window: ${t.badgeLabel}`,
+                content: h("div", { className: "col", style: { gap: "10px" } },
+                  h("span", { className: "small muted" }, "Start Month / Day"),
+                  h("div", { className: "grid-2" }, sm, sd),
+                  h("span", { className: "small muted" }, "End Month / Day"),
+                  h("div", { className: "grid-2" }, em, ed),
+                  h("button", {
+                    type: "button",
+                    className: "btn btn-primary btn-full",
+                    onClick: () => {
+                      state.seasonalConfig = {
+                        ...state.seasonalConfig,
+                        customWindows: {
+                          ...(state.seasonalConfig.customWindows || {}),
+                          [t.id]: {
+                            startMonth: Math.max(1, Math.min(12, Number(sm.value) || cur.startMonth)),
+                            startDay: Math.max(1, Math.min(31, Number(sd.value) || cur.startDay)),
+                            endMonth: Math.max(1, Math.min(12, Number(em.value) || cur.endMonth)),
+                            endDay: Math.max(1, Math.min(31, Number(ed.value) || cur.endDay))
+                          }
+                        }
+                      };
+                      saveThemeAdminConfig(state.seasonalConfig);
+                      showToast(`Saved ${t.badgeLabel} dates`, "success");
+                      close();
+                      render();
+                    }
+                  }, "Save Window")
                 )
-              );
-            })
+              });
+            }
+          }, "Dates") : null
+        );
+      })
+    );
+
+    const renderBody = () => {
+      if (currentNav === "users") return renderUsersList();
+      if (currentNav === "groups") {
+        return h("div", { className: "col", style: { gap: "8px" } },
+          groups.length === 0 ? h("div", { className: "admin-glass-card" }, "No groups loaded.") : groups.map((g) =>
+            h("div", { className: "admin-glass-card row-between" },
+              h("div", { className: "col", style: { gap: "2px" } },
+                h("strong", { style: { color: "#f8fafc" } }, g.name),
+                h("span", { className: "small", style: { color: "#94a3b8" } }, `${g.currency || "INR"} · ${(g.memberUids || []).length} members`)
+              ),
+              h("button", { type: "button", className: "btn btn-outline btn-sm", style: { color: "#f8fafc" }, onClick: () => { state.selectedGroupId = g.id; render(); } }, "Open")
+            )
           )
+        );
+      }
+      if (currentNav === "themes") return renderThemeEngine();
+      if (currentNav === "analytics") {
+        return h("div", { className: "admin-glass-card col", style: { gap: "8px" } },
+          h("strong", { style: { color: "#f8fafc" } }, "Platform Snapshot"),
+          h("span", { className: "small", style: { color: "#cbd5e1" } }, `Total signed-in users: ${users.length}`),
+          h("span", { className: "small", style: { color: "#cbd5e1" } }, `Pro / Founder accounts: ${proCount}`),
+          h("span", { className: "small", style: { color: "#cbd5e1" } }, `Tracked expense volume: ${formatInr(totalVolumePaise)}`),
+          h("span", { className: "small", style: { color: "#cbd5e1" } }, `Pending approval queue: ${pendingReqCount}`)
+        );
+      }
+      if (currentNav === "audit") {
+        return h("div", { className: "col", style: { gap: "8px" } },
+          allAudits.length === 0
+            ? h("div", { className: "admin-glass-card" }, "No recent audit entries.")
+            : allAudits.slice(0, 15).map((a) => h("div", { className: "admin-glass-card col", style: { gap: "2px" } },
+              h("strong", { style: { color: "#f8fafc", fontSize: "13px" } }, a.summary || a.actionType || "Activity"),
+              h("span", { className: "small", style: { color: "#94a3b8" } }, `${a.actorName || "Member"} · ${formatTimestamp(a.timestamp)}`)
+            ))
+        );
+      }
+      if (currentNav === "settings") {
+        return h("div", { className: "admin-glass-card col", style: { gap: "8px" } },
+          h("strong", { style: { color: "#f8fafc" } }, "Owner Settings (Testing Mode)"),
+          h("span", { className: "small", style: { color: "#cbd5e1" } }, `Billing enforced: ${PANGU_BILLING_ENFORCED ? "YES" : "NO (manual approval testing mode)"}`),
+          h("span", { className: "small", style: { color: "#cbd5e1" } }, `Active version: v${PANGU_WEB_VERSION}`),
+          h("span", { className: "small", style: { color: "#cbd5e1" } }, "Users automatically see renewal warnings at 7 days, 1 day & expiry.")
+        );
+      }
+      // overview
+      return h("div", { className: "col", style: { gap: "12px" } },
+        h("strong", { style: { color: "#f8fafc" } }, `Approval Requests (${pendingReqCount} pending)`),
+        renderRequestsList(),
+        renderThemeEngine()
+      );
+    };
+
+    return h("div", { className: "admin-shell" },
+      renderSidebar(),
+      h("div", { className: "admin-main" },
+        renderTopbar(),
+        renderKpiGrid(),
+        renderBody()
+      )
     );
   };
 
@@ -1067,6 +1380,13 @@ function renderProfileTab() {
       }, "Clear Cache & Reload")
     ) : null,
     sec === "WHATS_NEW" ? h("div", { className: "col", style: { gap: "12px" } },
+      h("div", { className: "card col" },
+        h("div", { className: "row-between" }, h("h2", null, "v1.0.43"), h("span", { className: "badge" }, "NEW")),
+        h("span", { className: "body-sm" }, "• Overhauled SaaS-style Owner Admin Console with sidebar, KPI grid, From/To Premium dates & Theme Engine"),
+        h("span", { className: "body-sm" }, "• Symbol-only Doomsday (arc reactor + Mjolnir), Christmas, New Year, Pongal & Diwali backgrounds + ambient overlays"),
+        h("span", { className: "body-sm" }, "• Automatic Premium expiry warnings (7d, 1d & expired) + in-app renewal banner"),
+        h("span", { className: "body-sm" }, "• Theme Pack live Preview-Before-Confirm modal & fixed scroll shift on selection")
+      ),
       h("div", { className: "card col" },
         h("div", { className: "row-between" }, h("h2", null, "v1.0.42"), h("span", { className: "badge" }, "FIX")),
         h("span", { className: "body-sm" }, "• Fixed immediate Android startup crash from v1.0.41 (adaptive-icon rendering in launch splash & System Upgrade screen)"),
@@ -1266,14 +1586,50 @@ function renderProfileTab() {
               className: `theme-swatch pack-card${active ? " active" : ""}`,
               role: "button",
               tabIndex: 0,
-              onClick: async () => {
-                applyThemeAndLayout(p.themeId, p.layoutId);
-                triggerPackFeedback("PACK_APPLIED", p);
-                showToast(`Applied ${p.name} pack`, "success");
-                render();
-                try {
-                  await updateUserProfile(state.user.uid, { selectedTheme: p.themeId, selectedLayout: p.layoutId });
-                } catch {}
+              onClick: () => {
+                let close = () => {};
+                close = openModal({
+                  title: `Preview: ${p.name}`,
+                  subtitle: `${p.tamil} • ${layoutDef.name}`,
+                  content: h("div", { className: "col", style: { gap: "12px" } },
+                    h("div", {
+                      style: {
+                        borderRadius: p.radius || "16px",
+                        padding: "14px",
+                        background: p.banner ? `linear-gradient(180deg, rgba(0,0,0,0.62), rgba(0,0,0,0.78)), url('${p.banner}') center/cover` : `linear-gradient(135deg, ${p.primary}, ${p.accent})`,
+                        color: "#fff",
+                        border: `${p.borderW || "1px"} solid ${p.border || "rgba(255,255,255,0.28)"}`
+                      }
+                    },
+                      h("div", { className: "small", style: { opacity: "0.85", fontWeight: "700" } }, "NET BALANCE PREVIEW"),
+                      h("div", { style: { fontSize: "24px", fontWeight: "800", margin: "4px 0" } }, "+₹4,820.00"),
+                      h("div", { className: "small", style: { opacity: "0.85" } }, `${layoutDef.fontLabel} • ${p.fxLabel}`)
+                    ),
+                    h("span", { className: "body-sm muted" }, p.tagline || ""),
+                    h("button", {
+                      type: "button",
+                      className: "btn btn-outline btn-full",
+                      onClick: () => triggerPackFeedback("EXPENSE_ADDED", p, true)
+                    }, `▶ Test Sound, Voice & ${p.fxLabel}`),
+                    h("div", { className: "grid-2", style: { gap: "8px" } },
+                      h("button", { type: "button", className: "btn btn-outline", onClick: () => close() }, "Cancel"),
+                      h("button", {
+                        type: "button",
+                        className: "btn btn-primary",
+                        onClick: async () => {
+                          applyThemeAndLayout(p.themeId, p.layoutId);
+                          triggerPackFeedback("PACK_APPLIED", p);
+                          showToast(`Applied ${p.name} pack`, "success");
+                          close();
+                          render();
+                          try {
+                            await updateUserProfile(state.user.uid, { selectedTheme: p.themeId, selectedLayout: p.layoutId });
+                          } catch {}
+                        }
+                      }, "Confirm & Apply")
+                    )
+                  )
+                });
               },
               onKeyDown: (e) => {
                 if (e.key === "Enter" || e.key === " ") {

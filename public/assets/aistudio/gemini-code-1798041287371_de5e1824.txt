@@ -1,0 +1,33 @@
+You are refactoring the **Pangu (பங்கு)** group expense-splitting and settlement app to fix the flimsy Owner Admin layout, add heroic symbol-based backgrounds (strictly NO public figures, faces, or character portraits), and implement an automatic seasonal & local celebration theme engine.
+
+Implement the following upgrades while preserving all existing expense-splitting, group chat, UPI, WhatsApp reminder, and Firebase/Supabase logic:
+
+### 1. Owner Admin Dashboard Overhaul
+- Replace the current loose layout with a crisp, structured SaaS-style dark-mode dashboard.
+- **Navigation Shell:** Fixed left sidebar (`Overview`, `Users`, `Groups`, `Theme & Seasonal Engine`, `Analytics`, `Audit Logs`, `Settings`) + slim top header bar showing global search, active theme badge, and owner profile.
+- **KPI Grid:** Responsive 4-column glassmorphism card grid (`backdrop-blur-md`, `bg-white/5`, `border border-white/10`, `rounded-xl`, `p-6`, `gap-6`) for core metrics (Active Groups, Total Volume, Pending Settlements, Active Theme).
+- **Theme & Celebration Control Panel:** Build a dedicated card where the Owner Admin can:
+  - Toggle between **Auto (Date/Region)** and **Manual Override**.
+  - Preview and switch active themes instantly.
+  - Configure or override date windows for seasonal celebrations.
+- **Typography & Contrast:** Enforce consistent spacing, clear hierarchy between labels and tabular numeric figures, and crisp hover/active states.
+
+### 2. Symbol-Focused Heroic & "Doomsday" Homepage Visuals
+- Support full-bleed background imagery behind the homepage hero/dashboard using iconic **symbols only** (Iron Man arc reactor emblem, Thor Mjolnir hammer with subtle lightning, Avengers/Doomsday cosmic green-and-gold energy clouds). **Strict constraint: NO people, NO faces, NO public figures, NO character portraits.**
+- **Readability Scrim:** Always place a dark radial/linear gradient overlay (`bg-gradient-to-b from-black/65 via-black/45 to-black/90`) over background artwork so foreground text, cards, and buttons stay legible.
+- **Subtle Polish:** Use frosted Apple Liquid Glass-style cards on top of the artwork, subtle CSS glow pulses on accent elements, and smooth transitions when switching themes.
+
+### 3. Dynamic Seasonal & Local Celebration Theme Engine (`themes.ts`)
+- Create a centralized config (`themes.ts`) using CSS custom properties (`--bg-image`, `--accent-primary`, `--accent-glow`, `--card-border`, `--greeting-text`).
+- Auto-select the active theme based on the current date and local celebration calendar:
+  1. **Christmas / Winter** (Dec 15 – Dec 31): Warm glowing fairy lights, subtle falling snow overlay, deep pine & gold accents, festive greeting.
+  2. **New Year** (Jan 1 – Jan 7): Midnight navy, crisp silver/gold sparks, celebration badge.
+  3. **Pongal / Harvest** (Mid-January): Warm terracotta, sugarcane & sunrise gold accents, subtle kolam motif.
+  4. **Diwali / Festival of Lights** (Oct/Nov, configurable dates): Deep indigo, glowing diya amber, subtle bokeh lights.
+  5. **Doomsday / Heroic Default** (Rest of the year): Sleek dark slate with Iron Man arc reactor & Thor Mjolnir symbol accents and cosmic green-gold energy glow.
+- Ensure every theme is responsive across desktop and mobile viewports and never blocks or slows down core expense actions.
+
+### Deliverables
+1. Updated `themes.ts` config and date-based theme resolver hook (`useActiveTheme`).
+2. Refactored Owner Admin layout component with sidebar, top bar, KPI grid, and live Theme & Seasonal Control switcher.
+3. Updated Homepage wrapper applying the active background artwork, dark gradient scrim, subtle seasonal overlay (e.g., snow/sparks), and greeting banner.

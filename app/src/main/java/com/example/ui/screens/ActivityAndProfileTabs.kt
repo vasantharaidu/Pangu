@@ -284,8 +284,25 @@ fun ProfileTabScreen(
     isBusy: Boolean = false,
     onUpdateUserPhoto: (String) -> Unit = {},
     onRequestPremium: (String) -> Unit = {},
-    onReviewPremiumRequest: (targetUserId: String, status: String, approveDays: Int?, isFounder: Boolean, adminNote: String) -> Unit = { _, _, _, _, _ -> },
-    onUpdateUserPlanByOwner: (targetUserId: String, tier: String, isFounder: Boolean, days: Int?) -> Unit = { _, _, _, _ -> },
+    onReviewPremiumRequest: (
+        targetUserId: String,
+        status: String,
+        approveDays: Int?,
+        isFounder: Boolean,
+        adminNote: String,
+        startsAtMs: Long?,
+        expiresAtMs: Long?
+    ) -> Unit = { _, _, _, _, _, _, _ -> },
+    onUpdateUserPlanByOwner: (
+        targetUserId: String,
+        tier: String,
+        isFounder: Boolean,
+        days: Int?,
+        startsAtMs: Long?,
+        expiresAtMs: Long?
+    ) -> Unit = { _, _, _, _, _, _ -> },
+    seasonalConfig: com.example.ui.theme.SeasonalAdminConfig = com.example.ui.theme.SeasonalAdminConfig(),
+    onUpdateSeasonalConfig: (com.example.ui.theme.SeasonalAdminConfig) -> Unit = {},
     onSelectThemeMode: (com.example.ui.theme.PanguThemeMode) -> Unit = {},
     onToggleDynamicColor: (Boolean) -> Unit = {},
     onResetDefaultTheme: () -> Unit = {},
@@ -386,10 +403,12 @@ fun ProfileTabScreen(
         )
     }
 
+    val profileListState = androidx.compose.foundation.lazy.rememberLazyListState()
     LazyColumn(
+        state = profileListState,
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(16.dp),
-        verticalArrangement = Arrangement.spacedBy(layout.itemSpacing)
+        verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         if (activeSection == ProfileSection.MENU) {
             item {
@@ -622,18 +641,20 @@ fun ProfileTabScreen(
         }
 
         // Verified Owner Admin Console (only visible & functional for vasantharaidu@gmail.com)
-        if (activeSection == ProfileSection.OWNER_ADMIN && isOwner) item {
+        if (activeSection == ProfileSection.OWNER_ADMIN && isOwner) item(key = "profile_owner_admin") {
             OwnerAdminSection(
                 requests = ownerRequests,
                 users = ownerUsers,
                 isBusy = isBusy,
+                seasonalConfig = seasonalConfig,
+                onUpdateSeasonalConfig = onUpdateSeasonalConfig,
                 onReviewRequest = onReviewPremiumRequest,
                 onUpdateUserPlan = onUpdateUserPlanByOwner
             )
         }
 
         // Default Theme Settings (Follow Phone Light/Dark + Material You + 1-Tap Reset)
-        if (activeSection == ProfileSection.THEME_PACKS || activeSection == ProfileSection.SETTINGS) item {
+        if (activeSection == ProfileSection.THEME_PACKS || activeSection == ProfileSection.SETTINGS) item(key = "profile_default_theme_settings") {
             PanguCard(modifier = Modifier.fillMaxWidth()) {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Row(
@@ -703,7 +724,7 @@ fun ProfileTabScreen(
         }
 
         // Curated 1-Tap Theme Packs (Artwork + Colors + Font + Layout + FX + Sound + Voice)
-        if (activeSection == ProfileSection.THEME_PACKS) item {
+        if (activeSection == ProfileSection.THEME_PACKS) item(key = "profile_theme_packs") {
             ThemePacksCard(
                 currentTheme = preferences.theme,
                 currentLayout = preferences.layoutPreset,
@@ -723,7 +744,7 @@ fun ProfileTabScreen(
         }
 
         // 24-Theme PanguTheme System (Animated Glass + Classic + Heroic Palettes)
-        if (activeSection == ProfileSection.THEME_PACKS) item {
+        if (activeSection == ProfileSection.THEME_PACKS) item(key = "profile_theme_swatches") {
             PanguCard(modifier = Modifier.fillMaxWidth()) {
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
