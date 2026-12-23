@@ -343,7 +343,7 @@ fun ProfileTabScreen(
             }
         }
 
-        // 18-Theme PanguTheme System (Animated Glass + Classic Palettes)
+        // 24-Theme PanguTheme System (Animated Glass + Classic + Heroic Palettes)
         item {
             PanguCard(modifier = Modifier.fillMaxWidth()) {
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -440,7 +440,7 @@ fun ProfileTabScreen(
             }
         }
 
-        // 9-Layout Font & Design System with live samples
+        // 12-Layout Font & Design System with live samples
         item {
             PanguCard(modifier = Modifier.fillMaxWidth()) {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -503,12 +503,18 @@ fun ProfileTabScreen(
                                     }
                                 }
                                 // Live mini sample preview rendered in this layout's actual font, radius & border
+                                val sampleBorderColor = when (preset) {
+                                    PanguLayoutPreset.STARK_HUD -> MaterialTheme.colorScheme.primary.copy(alpha = 0.85f)
+                                    PanguLayoutPreset.COMIC_PANEL -> MaterialTheme.colorScheme.onSurface
+                                    PanguLayoutPreset.COMMAND_GRID -> MaterialTheme.colorScheme.primary.copy(alpha = 0.5f)
+                                    else -> MaterialTheme.colorScheme.outline.copy(alpha = 0.7f)
+                                }
                                 Surface(
                                     shape = RoundedCornerShape(preset.cardCornerRadius.coerceAtMost(22.dp)),
                                     color = MaterialTheme.colorScheme.surface,
                                     tonalElevation = preset.cardElevation,
                                     shadowElevation = preset.cardElevation.coerceAtMost(4.dp),
-                                    border = BorderStroke(preset.borderWidth, MaterialTheme.colorScheme.outline.copy(alpha = 0.7f)),
+                                    border = BorderStroke(preset.borderWidth, sampleBorderColor),
                                     modifier = Modifier.fillMaxWidth()
                                 ) {
                                     Row(

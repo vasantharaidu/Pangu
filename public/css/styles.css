@@ -38,7 +38,7 @@
   --safe-right: env(safe-area-inset-right, 0px);
 }
 
-/* 12 Pangu Color Themes */
+/* 24 Pangu Color Themes */
 body[data-theme="AURORA_GLASS"] {
   --bg: #070d17; --fg: #f0f6ff; --surface: rgba(17, 28, 45, 0.78); --surface-solid: #111c2d;
   --surface-var: rgba(26, 41, 64, 0.78); --muted: #9db4d0; --primary: #38bdf8; --primary-fg: #022233;
@@ -143,8 +143,53 @@ body[data-theme="CORAL_REEF"] {
   --muted: #3e616d; --primary: #0e7490; --primary-fg: #ffffff; --primary-soft: #cffafe; --primary-soft-fg: #164e63;
   --secondary: #f97316; --outline: #b6d7e1; --orb-1: #06b6d4; --orb-2: #fb923c; --orb-3: #2dd4bf;
 }
+body[data-theme="ARMORED_CRIMSON"] {
+  --bg: #0c090b; --fg: #faf3f3; --surface: rgba(24, 17, 19, 0.82); --surface-solid: #181113;
+  --surface-var: rgba(42, 27, 30, 0.82); --muted: #d1b3b6; --primary: #ef4444; --primary-fg: #ffffff;
+  --primary-soft: #5c1111; --primary-soft-fg: #fecaca; --secondary: #fbbf24; --outline: rgba(90, 43, 47, 0.92);
+  --orb-1: #dc2626; --orb-2: #f59e0b; --orb-3: #38bdf8;
+  --credit-bg: rgba(14, 159, 110, 0.22); --deficit-bg: rgba(239, 68, 68, 0.24); --amber-bg: rgba(251, 191, 36, 0.2);
+  --excess-bg: rgba(56, 189, 248, 0.22); --shadow: 0 14px 38px rgba(239, 68, 68, 0.16);
+}
+body[data-theme="SHIELD_COBALT"] {
+  --bg: #f3f6fc; --fg: #0f172a; --surface: #ffffff; --surface-solid: #ffffff; --surface-var: #e2e8f5;
+  --muted: #3e4c66; --primary: #1d4ed8; --primary-fg: #ffffff; --primary-soft: #dbeafe; --primary-soft-fg: #1e3a8a;
+  --secondary: #dc2626; --outline: #9fb2d4; --orb-1: #2563eb; --orb-2: #ef4444; --orb-3: #93c5fd;
+  --shadow: 0 10px 26px rgba(29, 78, 216, 0.10);
+}
+body[data-theme="THUNDER_STORM"] {
+  --bg: #070b16; --fg: #edf6ff; --surface: rgba(16, 25, 43, 0.80); --surface-solid: #10192b;
+  --surface-var: rgba(27, 40, 66, 0.80); --muted: #99b2d1; --primary: #38bdf8; --primary-fg: #021e2f;
+  --primary-soft: #0d3a59; --primary-soft-fg: #bae6fd; --secondary: #facc15; --outline: rgba(51, 82, 122, 0.92);
+  --orb-1: #0ea5e9; --orb-2: #6366f1; --orb-3: #facc15;
+  --credit-bg: rgba(14, 159, 110, 0.2); --deficit-bg: rgba(248, 113, 113, 0.22); --amber-bg: rgba(250, 204, 21, 0.2);
+  --excess-bg: rgba(129, 140, 248, 0.24); --shadow: 0 14px 38px rgba(56, 189, 248, 0.18);
+}
+body[data-theme="GAMMA_TITAN"] {
+  --bg: #070f0a; --fg: #ecfaf0; --surface: #101d15; --surface-solid: #101d15; --surface-var: #1b2e22;
+  --muted: #95bea2; --primary: #22c55e; --primary-fg: #03210e; --primary-soft: #0b4622; --primary-soft-fg: #bbf7d0;
+  --secondary: #a855f7; --outline: #2e543b; --orb-1: #16a34a; --orb-2: #9333ea; --orb-3: #84cc16;
+  --credit-bg: rgba(34, 197, 94, 0.2); --deficit-bg: rgba(248, 113, 113, 0.22); --amber-bg: rgba(217, 119, 6, 0.2);
+  --excess-bg: rgba(168, 85, 247, 0.22); --shadow: 0 12px 30px rgba(34, 197, 94, 0.14);
+}
+body[data-theme="VIBRANIUM_ROYAL"] {
+  --bg: #090611; --fg: #f5f0ff; --surface: rgba(20, 14, 33, 0.80); --surface-solid: #140e21;
+  --surface-var: rgba(35, 25, 56, 0.80); --muted: #bca8d6; --primary: #a855f7; --primary-fg: #ffffff;
+  --primary-soft: #3f1a63; --primary-soft-fg: #e9d5ff; --secondary: #f59e0b; --outline: rgba(76, 51, 117, 0.92);
+  --orb-1: #9333ea; --orb-2: #4f46e5; --orb-3: #fbbf24;
+  --credit-bg: rgba(14, 159, 110, 0.2); --deficit-bg: rgba(251, 113, 133, 0.22); --amber-bg: rgba(245, 158, 11, 0.2);
+  --excess-bg: rgba(99, 102, 241, 0.24); --shadow: 0 14px 38px rgba(168, 85, 247, 0.18);
+}
+body[data-theme="QUANTUM_NEXUS"] {
+  --bg: #090710; --fg: #fff5ee; --surface: rgba(20, 16, 31, 0.80); --surface-solid: #14101f;
+  --surface-var: rgba(36, 27, 53, 0.80); --muted: #cbb8ce; --primary: #f97316; --primary-fg: #240f00;
+  --primary-soft: #542204; --primary-soft-fg: #fed7aa; --secondary: #06b6d4; --outline: rgba(82, 56, 77, 0.92);
+  --orb-1: #f97316; --orb-2: #06b6d4; --orb-3: #ec4899;
+  --credit-bg: rgba(14, 159, 110, 0.2); --deficit-bg: rgba(251, 113, 133, 0.22); --amber-bg: rgba(249, 115, 22, 0.2);
+  --excess-bg: rgba(6, 182, 212, 0.22); --shadow: 0 14px 38px rgba(249, 115, 22, 0.16);
+}
 
-/* 9 Font-Paired Layout Presets */
+/* 12 Font-Paired Layout Presets */
 body[data-layout="PILL_MODERN"] { --radius: 26px; --card-pad: 16px; --gap: 12px; --border-w: 1.2px; --font-display: 'Space Grotesk', system-ui, sans-serif; --font-body: 'Plus Jakarta Sans', system-ui, "Noto Sans Tamil", sans-serif; --font-mono: 'JetBrains Mono', monospace; }
 body[data-layout="CLASSIC_LEDGER"] { --radius: 18px; --card-pad: 16px; --gap: 12px; --border-w: 1px; --shadow: 0 2px 10px rgba(15, 23, 42, 0.05); --blur: none; --font-display: 'Plus Jakarta Sans', system-ui, sans-serif; --font-body: 'Plus Jakarta Sans', system-ui, "Noto Sans Tamil", sans-serif; --font-mono: 'JetBrains Mono', monospace; }
 body[data-layout="COMPACT_FINTECH"] { --radius: 12px; --card-pad: 12px; --gap: 8px; --border-w: 1px; --shadow: none; --blur: none; --font-display: 'Space Grotesk', system-ui, sans-serif; --font-body: 'Plus Jakarta Sans', system-ui, "Noto Sans Tamil", sans-serif; --font-mono: 'JetBrains Mono', monospace; }
@@ -154,6 +199,15 @@ body[data-layout="SERIF_LUXE"] { --radius: 20px; --card-pad: 18px; --gap: 14px; 
 body[data-layout="SOFT_BUBBLE"] { --radius: 30px; --card-pad: 18px; --gap: 14px; --border-w: 0.5px; --shadow: 0 12px 28px rgba(15, 23, 42, 0.10); --blur: none; --font-display: 'Outfit', system-ui, sans-serif; --font-body: 'Outfit', system-ui, "Noto Sans Tamil", sans-serif; --font-mono: 'JetBrains Mono', monospace; }
 body[data-layout="TERMINAL_MONO"] { --radius: 8px; --card-pad: 14px; --gap: 9px; --border-w: 1.25px; --shadow: none; --blur: none; --font-display: 'JetBrains Mono', monospace; --font-body: 'Roboto Mono', monospace; --font-mono: 'Roboto Mono', monospace; }
 body[data-layout="WARM_JOURNAL"] { --radius: 16px; --card-pad: 17px; --gap: 13px; --border-w: 0.9px; --shadow: 0 4px 14px rgba(15, 23, 42, 0.05); --blur: none; --font-display: 'Lora', Georgia, serif; --font-body: 'Plus Jakarta Sans', system-ui, "Noto Sans Tamil", sans-serif; --font-mono: 'JetBrains Mono', monospace; }
+body[data-layout="STARK_HUD"] { --radius: 10px; --card-pad: 15px; --gap: 11px; --border-w: 1.6px; --shadow: 0 0 18px color-mix(in srgb, var(--primary) 22%, transparent); --blur: blur(24px); --font-display: 'Chakra Petch', system-ui, sans-serif; --font-body: 'Chakra Petch', system-ui, "Noto Sans Tamil", sans-serif; --font-mono: 'JetBrains Mono', monospace; }
+body[data-layout="COMIC_PANEL"] { --radius: 4px; --card-pad: 15px; --gap: 12px; --border-w: 2.4px; --shadow: 4px 4px 0 rgba(15, 23, 42, 0.85); --blur: none; --font-display: 'Oswald', system-ui, sans-serif; --font-body: 'Plus Jakarta Sans', system-ui, "Noto Sans Tamil", sans-serif; --font-mono: 'JetBrains Mono', monospace; }
+body[data-layout="COMMAND_GRID"] { --radius: 14px; --card-pad: 15px; --gap: 10px; --border-w: 1.5px; --shadow: 0 6px 16px rgba(15, 23, 42, 0.14); --blur: none; --font-display: 'Rajdhani', system-ui, sans-serif; --font-body: 'Rajdhani', system-ui, "Noto Sans Tamil", sans-serif; --font-mono: 'Roboto Mono', monospace; }
+body[data-layout="COMIC_PANEL"] .card,
+body[data-layout="COMIC_PANEL"] .auth-card { border-color: var(--fg); }
+body[data-layout="STARK_HUD"] .card,
+body[data-layout="STARK_HUD"] .auth-card { border-color: color-mix(in srgb, var(--primary) 55%, var(--outline)); }
+body[data-layout="COMMAND_GRID"] .card,
+body[data-layout="COMMAND_GRID"] .auth-card { border-color: color-mix(in srgb, var(--primary) 35%, var(--outline)); }
 
 * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
 html, body {
@@ -189,7 +243,12 @@ body[data-theme="AURORA_GLASS"] .orb,
 body[data-theme="DECCAN_SLATE"] .orb,
 body[data-theme="MIDNIGHT_JADE"] .orb,
 body[data-theme="OBSIDIAN_GOLD"] .orb,
-body[data-theme="NEON_CYBER"] .orb { opacity: 0.24; }
+body[data-theme="NEON_CYBER"] .orb,
+body[data-theme="ARMORED_CRIMSON"] .orb,
+body[data-theme="THUNDER_STORM"] .orb,
+body[data-theme="GAMMA_TITAN"] .orb,
+body[data-theme="VIBRANIUM_ROYAL"] .orb,
+body[data-theme="QUANTUM_NEXUS"] .orb { opacity: 0.24; }
 body[data-theme="SUNSET_GLASS"] .orb,
 body[data-theme="EMERALD_PRISM"] .orb,
 body[data-theme="LAVENDER_MIST"] .orb { opacity: 0.34; }

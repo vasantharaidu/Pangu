@@ -48,7 +48,13 @@ export const PANGU_THEMES = [
   { id: "OBSIDIAN_GOLD", name: "Obsidian Gold", tamil: "தங்க இருள்", primary: "#F59E0B", accent: "#FDE68A", isDark: true, isGlass: true },
   { id: "NEON_CYBER", name: "Neon Cyber", tamil: "ஒளி நகரம்", primary: "#22D3EE", accent: "#EC4899", isDark: true, isGlass: true },
   { id: "LAVENDER_MIST", name: "Lavender Mist", tamil: "வாடாமல்லி", primary: "#7C3AED", accent: "#EC4899", isDark: false, isGlass: true },
-  { id: "CORAL_REEF", name: "Coral Reef", tamil: "பவளப் பாறை", primary: "#0E7490", accent: "#F97316", isDark: false, isGlass: false }
+  { id: "CORAL_REEF", name: "Coral Reef", tamil: "பவளப் பாறை", primary: "#0E7490", accent: "#F97316", isDark: false, isGlass: false },
+  { id: "ARMORED_CRIMSON", name: "Armored Crimson", tamil: "கவசச் சிவப்பு", primary: "#EF4444", accent: "#FBBF24", isDark: true, isGlass: true },
+  { id: "SHIELD_COBALT", name: "Shield Cobalt", tamil: "கேடய நீலம்", primary: "#1D4ED8", accent: "#DC2626", isDark: false, isGlass: false },
+  { id: "THUNDER_STORM", name: "Thunder Storm", tamil: "இடி மின்னல்", primary: "#38BDF8", accent: "#FACC15", isDark: true, isGlass: true },
+  { id: "GAMMA_TITAN", name: "Gamma Titan", tamil: "பச்சை சக்தி", primary: "#22C55E", accent: "#A855F7", isDark: true, isGlass: false },
+  { id: "VIBRANIUM_ROYAL", name: "Vibranium Royal", tamil: "வைப்ரேனியம்", primary: "#A855F7", accent: "#F59E0B", isDark: true, isGlass: true },
+  { id: "QUANTUM_NEXUS", name: "Quantum Nexus", tamil: "குவாண்டம் ஒளி", primary: "#F97316", accent: "#06B6D4", isDark: true, isGlass: true }
 ];
 
 export const PANGU_LAYOUTS = [
@@ -60,5 +66,8 @@ export const PANGU_LAYOUTS = [
   { id: "SERIF_LUXE", name: "Serif Luxe", desc: "Refined serif figures & airy hairline cards", fontLabel: "Playfair Display + Plus Jakarta", displayFont: "'Playfair Display', Georgia, serif", bodyFont: "'Plus Jakarta Sans', system-ui, sans-serif", radius: "20px", borderW: "0.8px", shadow: "0 4px 14px rgba(15,23,42,0.05)" },
   { id: "SOFT_BUBBLE", name: "Soft Bubble", desc: "Ultra-rounded pill cards with friendly modern type", fontLabel: "Outfit Geometric Sans", displayFont: "'Outfit', system-ui, sans-serif", bodyFont: "'Outfit', system-ui, sans-serif", radius: "30px", borderW: "0.5px", shadow: "0 10px 26px rgba(15,23,42,0.10)" },
   { id: "TERMINAL_MONO", name: "Terminal Mono", desc: "Receipt-style monospace grid & razor alignment", fontLabel: "JetBrains Mono + Roboto Mono", displayFont: "'JetBrains Mono', monospace", bodyFont: "'Roboto Mono', monospace", radius: "8px", borderW: "1.25px", shadow: "none" },
-  { id: "WARM_JOURNAL", name: "Warm Journal", desc: "Calm bookish notebook rhythm & soft borders", fontLabel: "Lora Serif + Plus Jakarta", displayFont: "'Lora', Georgia, serif", bodyFont: "'Plus Jakarta Sans', system-ui, sans-serif", radius: "16px", borderW: "0.9px", shadow: "0 4px 12px rgba(15,23,42,0.05)" }
+  { id: "WARM_JOURNAL", name: "Warm Journal", desc: "Calm bookish notebook rhythm & soft borders", fontLabel: "Lora Serif + Plus Jakarta", displayFont: "'Lora', Georgia, serif", bodyFont: "'Plus Jakarta Sans', system-ui, sans-serif", radius: "16px", borderW: "0.9px", shadow: "0 4px 12px rgba(15,23,42,0.05)" },
+  { id: "STARK_HUD", name: "Stark HUD", desc: "Tactical glass visor cards & sharp armor-tech type", fontLabel: "Chakra Petch + JetBrains Mono", displayFont: "'Chakra Petch', system-ui, sans-serif", bodyFont: "'Chakra Petch', system-ui, sans-serif", radius: "10px", borderW: "1.6px", shadow: "0 0 18px rgba(56,189,248,0.18)" },
+  { id: "COMIC_PANEL", name: "Comic Panel", desc: "Bold graphic-novel borders & punchy condensed titles", fontLabel: "Oswald + Plus Jakarta", displayFont: "'Oswald', system-ui, sans-serif", bodyFont: "'Plus Jakarta Sans', system-ui, sans-serif", radius: "4px", borderW: "2.4px", shadow: "4px 4px 0 rgba(15,23,42,0.85)" },
+  { id: "COMMAND_GRID", name: "Command Grid", desc: "Heroic mission-brief cards & sleek wide geometry", fontLabel: "Rajdhani + Roboto Mono", displayFont: "'Rajdhani', system-ui, sans-serif", bodyFont: "'Rajdhani', system-ui, sans-serif", radius: "14px", borderW: "1.5px", shadow: "0 6px 16px rgba(15,23,42,0.14)" }
 ];

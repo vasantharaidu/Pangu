@@ -87,8 +87,14 @@ fun PanguCard(
         return
     }
 
+    val borderColor = when (layout) {
+        com.example.ui.theme.PanguLayoutPreset.COMIC_PANEL -> MaterialTheme.colorScheme.onSurface
+        com.example.ui.theme.PanguLayoutPreset.STARK_HUD -> MaterialTheme.colorScheme.primary.copy(alpha = 0.75f)
+        com.example.ui.theme.PanguLayoutPreset.COMMAND_GRID -> MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)
+        else -> MaterialTheme.colorScheme.outline.copy(alpha = 0.45f)
+    }
     val border = if (layout.borderWidth > 0.dp) {
-        BorderStroke(layout.borderWidth, MaterialTheme.colorScheme.outline.copy(alpha = 0.45f))
+        BorderStroke(layout.borderWidth, borderColor)
     } else null
 
     Surface(

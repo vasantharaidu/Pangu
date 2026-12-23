@@ -124,6 +124,37 @@ enum class PanguLayoutPreset(
         itemSpacing = 13.dp,
         cardElevation = 2.dp,
         borderWidth = 0.9.dp
+    ),
+    STARK_HUD(
+        displayName = "Stark HUD",
+        description = "Tactical glass visor cards & sharp armor-tech type",
+        fontLabel = "Chakra Petch + JetBrains Mono",
+        cardCornerRadius = 10.dp,
+        cardPadding = 15.dp,
+        itemSpacing = 11.dp,
+        cardElevation = 6.dp,
+        borderWidth = 1.6.dp,
+        isGlassStyle = true
+    ),
+    COMIC_PANEL(
+        displayName = "Comic Panel",
+        description = "Bold graphic-novel borders & punchy condensed titles",
+        fontLabel = "Oswald + Plus Jakarta",
+        cardCornerRadius = 4.dp,
+        cardPadding = 15.dp,
+        itemSpacing = 12.dp,
+        cardElevation = 0.dp,
+        borderWidth = 2.4.dp
+    ),
+    COMMAND_GRID(
+        displayName = "Command Grid",
+        description = "Heroic mission-brief cards & sleek wide geometry",
+        fontLabel = "Rajdhani + Roboto Mono",
+        cardCornerRadius = 14.dp,
+        cardPadding = 15.dp,
+        itemSpacing = 10.dp,
+        cardElevation = 4.dp,
+        borderWidth = 1.5.dp
     );
 
     fun displayFontFamily(): FontFamily = when (this) {
@@ -133,17 +164,22 @@ enum class PanguLayoutPreset(
         SOFT_BUBBLE -> OutfitFamily
         TERMINAL_MONO -> JetBrainsMonoFamily
         WARM_JOURNAL -> LoraFamily
+        STARK_HUD -> ChakraPetchFamily
+        COMIC_PANEL -> OswaldFamily
+        COMMAND_GRID -> RajdhaniFamily
     }
 
     fun bodyFontFamily(): FontFamily = when (this) {
         EDITORIAL_CARDS -> LoraFamily
         SOFT_BUBBLE -> OutfitFamily
         TERMINAL_MONO -> RobotoMonoFamily
+        STARK_HUD -> ChakraPetchFamily
+        COMMAND_GRID -> RajdhaniFamily
         else -> PlusJakartaSansFamily
     }
 
     fun monoFontFamily(): FontFamily = when (this) {
-        SWISS_GRID, TERMINAL_MONO -> RobotoMonoFamily
+        SWISS_GRID, TERMINAL_MONO, COMMAND_GRID -> RobotoMonoFamily
         else -> JetBrainsMonoFamily
     }
 

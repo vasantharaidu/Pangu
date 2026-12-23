@@ -55,6 +55,27 @@ val RobotoMonoFamily = FontFamily(
     Font(R.font.roboto_mono, FontWeight.Bold)
 )
 
+val ChakraPetchFamily = FontFamily(
+    Font(R.font.chakra_petch, FontWeight.Normal),
+    Font(R.font.chakra_petch, FontWeight.Medium),
+    Font(R.font.chakra_petch, FontWeight.SemiBold),
+    Font(R.font.chakra_petch, FontWeight.Bold)
+)
+
+val RajdhaniFamily = FontFamily(
+    Font(R.font.rajdhani, FontWeight.Normal),
+    Font(R.font.rajdhani, FontWeight.Medium),
+    Font(R.font.rajdhani, FontWeight.SemiBold),
+    Font(R.font.rajdhani, FontWeight.Bold)
+)
+
+val OswaldFamily = FontFamily(
+    Font(R.font.oswald, FontWeight.Normal),
+    Font(R.font.oswald, FontWeight.Medium),
+    Font(R.font.oswald, FontWeight.SemiBold),
+    Font(R.font.oswald, FontWeight.Bold)
+)
+
 fun panguTypographyFor(
     displayFamily: FontFamily = SpaceGroteskFamily,
     bodyFamily: FontFamily = PlusJakartaSansFamily,

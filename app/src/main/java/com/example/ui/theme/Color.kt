@@ -186,6 +186,60 @@ enum class PanguColorTheme(
         isDark = false,
         isGlassTheme = false,
         glassOrbColors = Triple(Color(0xFF06B6D4), Color(0xFFFB923C), Color(0xFF2DD4BF))
+    ),
+    ARMORED_CRIMSON(
+        displayName = "Armored Crimson",
+        tamilSubtitle = "கவசச் சிவப்பு",
+        swatchPrimary = Color(0xFFDC2626),
+        swatchAccent = Color(0xFFFBBF24),
+        isDark = true,
+        isGlassTheme = true,
+        glassOrbColors = Triple(Color(0xFFDC2626), Color(0xFFF59E0B), Color(0xFF38BDF8))
+    ),
+    SHIELD_COBALT(
+        displayName = "Shield Cobalt",
+        tamilSubtitle = "கேடய நீலம்",
+        swatchPrimary = Color(0xFF1D4ED8),
+        swatchAccent = Color(0xFFDC2626),
+        isDark = false,
+        isGlassTheme = false,
+        glassOrbColors = Triple(Color(0xFF2563EB), Color(0xFFEF4444), Color(0xFF93C5FD))
+    ),
+    THUNDER_STORM(
+        displayName = "Thunder Storm",
+        tamilSubtitle = "இடி மின்னல்",
+        swatchPrimary = Color(0xFF38BDF8),
+        swatchAccent = Color(0xFFEAB308),
+        isDark = true,
+        isGlassTheme = true,
+        glassOrbColors = Triple(Color(0xFF0EA5E9), Color(0xFF6366F1), Color(0xFFFACC15))
+    ),
+    GAMMA_TITAN(
+        displayName = "Gamma Titan",
+        tamilSubtitle = "பச்சை சக்தி",
+        swatchPrimary = Color(0xFF22C55E),
+        swatchAccent = Color(0xFFA855F7),
+        isDark = true,
+        isGlassTheme = false,
+        glassOrbColors = Triple(Color(0xFF16A34A), Color(0xFF9333EA), Color(0xFF84CC16))
+    ),
+    VIBRANIUM_ROYAL(
+        displayName = "Vibranium Royal",
+        tamilSubtitle = "வைப்ரேனியம்",
+        swatchPrimary = Color(0xFFA855F7),
+        swatchAccent = Color(0xFFF59E0B),
+        isDark = true,
+        isGlassTheme = true,
+        glassOrbColors = Triple(Color(0xFF9333EA), Color(0xFF4F46E5), Color(0xFFFBBF24))
+    ),
+    QUANTUM_NEXUS(
+        displayName = "Quantum Nexus",
+        tamilSubtitle = "குவாண்டம் ஒளி",
+        swatchPrimary = Color(0xFFF97316),
+        swatchAccent = Color(0xFF06B6D4),
+        isDark = true,
+        isGlassTheme = true,
+        glassOrbColors = Triple(Color(0xFFF97316), Color(0xFF06B6D4), Color(0xFFEC4899))
     );
 
     fun toColorScheme(): ColorScheme = when (this) {
@@ -530,6 +584,132 @@ enum class PanguColorTheme(
             outline = Color(0xFFB6D7E1),
             error = PanguDeficitCoral,
             errorContainer = PanguDeficitCoralContainer
+        )
+        ARMORED_CRIMSON -> darkColorScheme(
+            primary = Color(0xFFEF4444),
+            onPrimary = Color(0xFFFFFFFF),
+            primaryContainer = Color(0xFF5C1111),
+            onPrimaryContainer = Color(0xFFFECACA),
+            secondary = Color(0xFFFBBF24),
+            onSecondary = Color(0xFF2B1A00),
+            secondaryContainer = Color(0xFF4D3404),
+            onSecondaryContainer = Color(0xFFFEF08A),
+            tertiary = Color(0xFF38BDF8),
+            onTertiary = Color(0xFF002133),
+            background = Color(0xFF0C090B),
+            onBackground = Color(0xFFFAF3F3),
+            surface = Color(0xFF181113),
+            onSurface = Color(0xFFFAF3F3),
+            surfaceVariant = Color(0xFF2A1B1E),
+            onSurfaceVariant = Color(0xFFD1B3B6),
+            outline = Color(0xFF5A2B2F),
+            error = Color(0xFFF87171),
+            errorContainer = Color(0xFF5B1B1B)
+        )
+        SHIELD_COBALT -> lightColorScheme(
+            primary = Color(0xFF1D4ED8),
+            onPrimary = Color(0xFFFFFFFF),
+            primaryContainer = Color(0xFFDBEAFE),
+            onPrimaryContainer = Color(0xFF1E3A8A),
+            secondary = Color(0xFFDC2626),
+            onSecondary = Color(0xFFFFFFFF),
+            secondaryContainer = Color(0xFFFEE2E2),
+            onSecondaryContainer = Color(0xFF7F1D1D),
+            tertiary = Color(0xFF475569),
+            onTertiary = Color(0xFFFFFFFF),
+            background = Color(0xFFF3F6FC),
+            onBackground = Color(0xFF0F172A),
+            surface = Color(0xFFFFFFFF),
+            onSurface = Color(0xFF0F172A),
+            surfaceVariant = Color(0xFFE2E8F5),
+            onSurfaceVariant = Color(0xFF3E4C66),
+            outline = Color(0xFF9FB2D4),
+            error = PanguDeficitCoral,
+            errorContainer = PanguDeficitCoralContainer
+        )
+        THUNDER_STORM -> darkColorScheme(
+            primary = Color(0xFF38BDF8),
+            onPrimary = Color(0xFF021E2F),
+            primaryContainer = Color(0xFF0D3A59),
+            onPrimaryContainer = Color(0xFFBAE6FD),
+            secondary = Color(0xFFFACC15),
+            onSecondary = Color(0xFF2A2100),
+            secondaryContainer = Color(0xFF483A04),
+            onSecondaryContainer = Color(0xFFFEF08A),
+            tertiary = Color(0xFF818CF8),
+            onTertiary = Color(0xFF12153E),
+            background = Color(0xFF070B16),
+            onBackground = Color(0xFFEDF6FF),
+            surface = Color(0xFF10192B),
+            onSurface = Color(0xFFEDF6FF),
+            surfaceVariant = Color(0xFF1B2842),
+            onSurfaceVariant = Color(0xFF99B2D1),
+            outline = Color(0xFF33527A),
+            error = Color(0xFFF87171),
+            errorContainer = Color(0xFF5B1B1B)
+        )
+        GAMMA_TITAN -> darkColorScheme(
+            primary = Color(0xFF22C55E),
+            onPrimary = Color(0xFF03210E),
+            primaryContainer = Color(0xFF0B4622),
+            onPrimaryContainer = Color(0xFFBBF7D0),
+            secondary = Color(0xFFA855F7),
+            onSecondary = Color(0xFFFFFFFF),
+            secondaryContainer = Color(0xFF3B155E),
+            onSecondaryContainer = Color(0xFFE9D5FF),
+            tertiary = Color(0xFF84CC16),
+            onTertiary = Color(0xFF142402),
+            background = Color(0xFF070F0A),
+            onBackground = Color(0xFFECFAF0),
+            surface = Color(0xFF101D15),
+            onSurface = Color(0xFFECFAF0),
+            surfaceVariant = Color(0xFF1B2E22),
+            onSurfaceVariant = Color(0xFF95BEA2),
+            outline = Color(0xFF2E543B),
+            error = Color(0xFFF87171),
+            errorContainer = Color(0xFF5B1B1B)
+        )
+        VIBRANIUM_ROYAL -> darkColorScheme(
+            primary = Color(0xFFA855F7),
+            onPrimary = Color(0xFFFFFFFF),
+            primaryContainer = Color(0xFF3F1A63),
+            onPrimaryContainer = Color(0xFFE9D5FF),
+            secondary = Color(0xFFF59E0B),
+            onSecondary = Color(0xFF291700),
+            secondaryContainer = Color(0xFF472C04),
+            onSecondaryContainer = Color(0xFFFDE68A),
+            tertiary = Color(0xFF6366F1),
+            onTertiary = Color(0xFFFFFFFF),
+            background = Color(0xFF090611),
+            onBackground = Color(0xFFF5F0FF),
+            surface = Color(0xFF140E21),
+            onSurface = Color(0xFFF5F0FF),
+            surfaceVariant = Color(0xFF231938),
+            onSurfaceVariant = Color(0xFFBCA8D6),
+            outline = Color(0xFF4C3375),
+            error = Color(0xFFFB7185),
+            errorContainer = Color(0xFF5F1426)
+        )
+        QUANTUM_NEXUS -> darkColorScheme(
+            primary = Color(0xFFF97316),
+            onPrimary = Color(0xFF240F00),
+            primaryContainer = Color(0xFF542204),
+            onPrimaryContainer = Color(0xFFFED7AA),
+            secondary = Color(0xFF06B6D4),
+            onSecondary = Color(0xFF002129),
+            secondaryContainer = Color(0xFF06424F),
+            onSecondaryContainer = Color(0xFFA5F3FC),
+            tertiary = Color(0xFFEC4899),
+            onTertiary = Color(0xFFFFFFFF),
+            background = Color(0xFF090710),
+            onBackground = Color(0xFFFFF5EE),
+            surface = Color(0xFF14101F),
+            onSurface = Color(0xFFFFF5EE),
+            surfaceVariant = Color(0xFF241B35),
+            onSurfaceVariant = Color(0xFFCBB8CE),
+            outline = Color(0xFF52384D),
+            error = Color(0xFFFB7185),
+            errorContainer = Color(0xFF5F1426)
         )
     }
 

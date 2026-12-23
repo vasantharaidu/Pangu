@@ -514,6 +514,13 @@ function renderProfileTab() {
           style: {
             borderRadius: l.radius,
             borderWidth: l.borderW,
+            borderColor: l.id === "COMIC_PANEL"
+              ? "var(--fg)"
+              : l.id === "STARK_HUD"
+                ? "color-mix(in srgb, var(--primary) 75%, var(--outline))"
+                : l.id === "COMMAND_GRID"
+                  ? "color-mix(in srgb, var(--primary) 45%, var(--outline))"
+                  : undefined,
             boxShadow: l.shadow
           }
         },
