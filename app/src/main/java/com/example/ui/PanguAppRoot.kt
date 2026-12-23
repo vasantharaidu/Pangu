@@ -362,14 +362,41 @@ private fun AuthenticatedPanguShell(
     }
 
     val latestPreferences by androidx.compose.runtime.rememberUpdatedState(preferences)
+    var celebrationTrigger by remember { mutableStateOf<com.example.ui.components.CelebrationTrigger?>(null) }
     LaunchedEffect(viewModel) {
         viewModel.soundEvents.collect { event ->
-            if (latestPreferences.packSoundsEnabled) {
+            val prefs = latestPreferences
+            val currentHour = java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY)
+            val quietNow = prefs.isWithinQuietHours(currentHour)
+            val activePack = com.example.ui.theme.PanguThemePack.findMatching(prefs.theme, prefs.layoutPreset)
+            if (prefs.packSoundsEnabled && !quietNow) {
                 val profile = com.example.util.PanguSoundProfile.forSelection(
-                    latestPreferences.theme,
-                    latestPreferences.layoutPreset
+                    prefs.theme,
+                    prefs.layoutPreset
                 )
                 com.example.util.PanguSoundEngine.play(context, profile, event)
+            }
+            if (prefs.packVoiceEnabled && !quietNow) {
+                com.example.util.PanguVoiceEngine.speak(
+                    context = context,
+                    pack = activePack,
+                    event = event,
+                    language = com.example.util.PanguVoiceLanguage.fromCode(prefs.packVoiceLanguage)
+                )
+            }
+            if (prefs.packEffectsEnabled) {
+                val badge = when (event) {
+                    com.example.util.PanguSoundEvent.EXPENSE_ADDED -> "EXPENSE ADDED!"
+                    com.example.util.PanguSoundEvent.SETTLEMENT_CONFIRMED -> "SETTLED!"
+                    com.example.util.PanguSoundEvent.PACK_APPLIED -> "${activePack?.displayName?.uppercase() ?: "THEME"} ACTIVE"
+                }
+                celebrationTrigger = com.example.ui.components.CelebrationTrigger(
+                    id = System.nanoTime(),
+                    event = event,
+                    label = badge,
+                    theme = prefs.theme,
+                    layout = prefs.layoutPreset
+                )
             }
         }
     }
@@ -637,11 +664,36 @@ private fun AuthenticatedPanguShell(
                         onTogglePackSounds = { enabled ->
                             viewModel.updatePackSoundsEnabled(enabled)
                         },
-                        onPreviewPackSound = { pack ->
+                        onTogglePackVoice = { enabled ->
+                            viewModel.updatePackVoiceEnabled(enabled)
+                        },
+                        onTogglePackEffects = { enabled ->
+                            viewModel.updatePackEffectsEnabled(enabled)
+                        },
+                        onSelectVoiceLanguage = { code ->
+                            viewModel.updatePackVoiceLanguage(code)
+                        },
+                        onPreviewPack = { pack ->
                             com.example.util.PanguSoundEngine.play(
                                 context,
                                 pack.soundProfile,
                                 com.example.util.PanguSoundEvent.EXPENSE_ADDED
+                            )
+                            if (latestPreferences.packVoiceEnabled) {
+                                com.example.util.PanguVoiceEngine.speak(
+                                    context = context,
+                                    pack = pack,
+                                    event = com.example.util.PanguSoundEvent.EXPENSE_ADDED,
+                                    language = com.example.util.PanguVoiceLanguage.fromCode(latestPreferences.packVoiceLanguage),
+                                    respectRingerMode = false
+                                )
+                            }
+                            celebrationTrigger = com.example.ui.components.CelebrationTrigger(
+                                id = System.nanoTime(),
+                                event = com.example.util.PanguSoundEvent.EXPENSE_ADDED,
+                                label = if (pack.layout == com.example.ui.theme.PanguLayoutPreset.COMIC_PANEL) "BOOM! ADDED!" else "${pack.displayName.uppercase()} FX",
+                                theme = pack.theme,
+                                layout = pack.layout
                             )
                         },
                         onUpdateReminders = { enabled, quiet, start, end ->
@@ -760,4 +812,12 @@ private fun AuthenticatedPanguShell(
             }
         )
     }
+    com.example.ui.components.PackCelebrationOverlay(
+        trigger = celebrationTrigger,
+        onFinished = { finishedId ->
+            if (celebrationTrigger?.id == finishedId) {
+                celebrationTrigger = null
+            }
+        }
+    )
 }

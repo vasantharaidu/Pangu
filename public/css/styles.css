@@ -769,6 +769,100 @@ h3, .h3 { margin: 0; font-family: var(--font-display); font-size: 15px; font-wei
   gap: 10px;
   padding: 10px 12px;
 }
+.pack-banner-box {
+  position: relative;
+  height: 82px;
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 10px 14px;
+  background-size: cover;
+  background-position: center;
+}
+.pack-banner-scrim {
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(90deg, rgba(0,0,0,0.82) 0%, rgba(0,0,0,0.38) 58%, rgba(0,0,0,0.08) 100%);
+  pointer-events: none;
+}
+.pack-banner-content {
+  position: relative;
+  z-index: 1;
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+.pack-pro-pill {
+  font-size: 9px;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  padding: 2px 6px;
+  border-radius: 999px;
+  background: rgba(245, 158, 11, 0.22);
+  color: #b45309;
+}
+.pack-amt-chip {
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: rgba(0, 0, 0, 0.6);
+  font-weight: 800;
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.pangu-fx-overlay {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 120;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+}
+.pangu-fx-ring {
+  position: absolute;
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+  border-style: solid;
+  animation: fxRing 0.95s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+.pangu-fx-badge {
+  position: relative;
+  transform: translateY(-48px);
+  padding: 10px 20px;
+  font-size: 17px;
+  font-weight: 900;
+  letter-spacing: 0.05em;
+  box-shadow: 0 12px 28px rgba(0,0,0,0.32);
+  animation: fxPop 1.05s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+.pangu-fx-spark {
+  position: absolute;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  animation: fxSpark 0.95s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+@keyframes fxRing {
+  0% { transform: scale(0.4); opacity: 0.95; }
+  100% { transform: scale(8); opacity: 0; }
+}
+@keyframes fxSpark {
+  0% { transform: translate(0, 0) scale(1.1); opacity: 1; }
+  100% { transform: translate(var(--dx), calc(var(--dy) + 24px)) scale(0.2); opacity: 0; }
+}
+@keyframes fxPop {
+  0% { transform: translateY(-48px) scale(0.5); opacity: 0; }
+  18% { transform: translateY(-48px) scale(1.14); opacity: 1; }
+  30% { transform: translateY(-48px) scale(1); opacity: 1; }
+  75% { transform: translateY(-48px) scale(1); opacity: 1; }
+  100% { transform: translateY(-64px) scale(0.95); opacity: 0; }
+}
 
 /* Charts */
 .bar-row { display: flex; flex-direction: column; gap: 4px; }

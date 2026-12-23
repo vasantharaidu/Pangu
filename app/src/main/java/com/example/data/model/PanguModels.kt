@@ -26,9 +26,30 @@ data class UserProfile(
     val quietEndHour: Int = 8,
     val selectedTheme: String = "PEACOCK_TEAL",
     val selectedLayout: String = "CLASSIC_LEDGER",
+    // Read-only subscription fields — written ONLY by server-side Cloud Functions / Admin SDK.
+    val planTier: String = "FREE",
+    val planStatus: String = "ACTIVE",
+    val planSource: String = "",
+    val isFounder: Boolean = false,
+    val planExpiresAt: Timestamp? = null,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
-)
+) {
+    fun hasPremiumAccess(billingEnforced: Boolean = BILLING_ENFORCED): Boolean {
+        if (!billingEnforced) return true
+        if (isFounder || planStatus == "LIFETIME") return true
+        if (planTier != "PREMIUM") return false
+        val expiresMs = planExpiresAt?.toDate()?.time ?: return false
+        return (planStatus == "ACTIVE" || planStatus == "GRACE_PERIOD") &&
+            expiresMs > System.currentTimeMillis()
+    }
+
+    companion object {
+        // Flipped true only when Google Play Billing / Razorpay server verification launches.
+        const val BILLING_ENFORCED = false
+        const val PREMIUM_PRICE_LABEL = "₹99 / 3 months"
+    }
+}
 
 @Keep
 @IgnoreExtraProperties

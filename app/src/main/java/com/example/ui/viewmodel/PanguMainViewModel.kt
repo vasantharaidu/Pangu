@@ -657,6 +657,27 @@ class PanguMainViewModel(
         }
     }
 
+    fun updatePackVoiceEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            preferencesRepository.setPackVoiceEnabled(enabled)
+            emitMessage(if (enabled) "Voice cues enabled" else "Voice cues muted")
+        }
+    }
+
+    fun updatePackEffectsEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            preferencesRepository.setPackEffectsEnabled(enabled)
+            emitMessage(if (enabled) "Celebration FX enabled" else "Celebration FX turned off")
+        }
+    }
+
+    fun updatePackVoiceLanguage(code: String) {
+        viewModelScope.launch {
+            preferencesRepository.setPackVoiceLanguage(code)
+            emitMessage("Voice language updated")
+        }
+    }
+
     fun updateReminderSettings(
         enabled: Boolean,
         quietHoursEnabled: Boolean,

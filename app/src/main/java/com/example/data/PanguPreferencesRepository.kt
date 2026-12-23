@@ -23,7 +23,10 @@ data class PanguUserPreferences(
     val quietHoursEnabled: Boolean = true,
     val quietStartHour: Int = 22,
     val quietEndHour: Int = 8,
-    val packSoundsEnabled: Boolean = true
+    val packSoundsEnabled: Boolean = true,
+    val packVoiceEnabled: Boolean = true,
+    val packEffectsEnabled: Boolean = true,
+    val packVoiceLanguage: String = "EN"
 ) {
     fun isWithinQuietHours(hourOfDay24: Int): Boolean {
         if (!quietHoursEnabled) return false
@@ -46,7 +49,10 @@ class PanguPreferencesRepository(context: Context) {
             quietHoursEnabled = prefs[KEY_QUIET_HOURS_ENABLED] ?: true,
             quietStartHour = prefs[KEY_QUIET_START] ?: 22,
             quietEndHour = prefs[KEY_QUIET_END] ?: 8,
-            packSoundsEnabled = prefs[KEY_PACK_SOUNDS] ?: true
+            packSoundsEnabled = prefs[KEY_PACK_SOUNDS] ?: true,
+            packVoiceEnabled = prefs[KEY_PACK_VOICE] ?: true,
+            packEffectsEnabled = prefs[KEY_PACK_EFFECTS] ?: true,
+            packVoiceLanguage = prefs[KEY_PACK_VOICE_LANG] ?: "EN"
         )
     }
 
@@ -62,6 +68,18 @@ class PanguPreferencesRepository(context: Context) {
 
     suspend fun setPackSoundsEnabled(enabled: Boolean) {
         dataStore.edit { it[KEY_PACK_SOUNDS] = enabled }
+    }
+
+    suspend fun setPackVoiceEnabled(enabled: Boolean) {
+        dataStore.edit { it[KEY_PACK_VOICE] = enabled }
+    }
+
+    suspend fun setPackEffectsEnabled(enabled: Boolean) {
+        dataStore.edit { it[KEY_PACK_EFFECTS] = enabled }
+    }
+
+    suspend fun setPackVoiceLanguage(code: String) {
+        dataStore.edit { it[KEY_PACK_VOICE_LANG] = code }
     }
 
     suspend fun setReminderSettings(
@@ -86,5 +104,8 @@ class PanguPreferencesRepository(context: Context) {
         val KEY_QUIET_START = intPreferencesKey("quiet_start_hour")
         val KEY_QUIET_END = intPreferencesKey("quiet_end_hour")
         val KEY_PACK_SOUNDS = booleanPreferencesKey("pack_sounds_enabled")
+        val KEY_PACK_VOICE = booleanPreferencesKey("pack_voice_enabled")
+        val KEY_PACK_EFFECTS = booleanPreferencesKey("pack_effects_enabled")
+        val KEY_PACK_VOICE_LANG = stringPreferencesKey("pack_voice_lang")
     }
 }

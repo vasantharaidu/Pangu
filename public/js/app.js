@@ -2,6 +2,8 @@ import {
   PANGU_THEMES,
   PANGU_LAYOUTS,
   PANGU_THEME_PACKS,
+  PANGU_BILLING_ENFORCED,
+  PANGU_PREMIUM_PRICE_LABEL,
   PANGU_WEB_VERSION,
   PANGU_WEB_URL,
   PANGU_RELEASE_URL,
@@ -10,9 +12,16 @@ import {
 import {
   isPackSoundsEnabled,
   setPackSoundsEnabled,
+  isPackVoiceEnabled,
+  setPackVoiceEnabled,
+  isPackEffectsEnabled,
+  setPackEffectsEnabled,
+  getPackVoiceLanguage,
+  setPackVoiceLanguage,
   soundProfileFor,
   SOUND_PROFILE_LABELS,
-  playPanguSound
+  playPanguSound,
+  triggerPackFeedback
 } from "./sound-engine.js";
 import { formatInr, formatCycleLabel } from "./accounting.js";
 import {
@@ -78,7 +87,10 @@ const state = {
   feedbackDraft: "",
   csvImportProgress: null,
   packCategory: "ALL",
-  packSoundsEnabled: isPackSoundsEnabled()
+  packSoundsEnabled: isPackSoundsEnabled(),
+  packVoiceEnabled: isPackVoiceEnabled(),
+  packEffectsEnabled: isPackEffectsEnabled(),
+  packVoiceLanguage: getPackVoiceLanguage()
 };
 
 let unsubProfile = null;
@@ -478,25 +490,94 @@ function renderProfileTab() {
       saveBtn
     ),
     h("div", { className: "card col" },
+      h("div", { className: "row-between" },
+        h("h2", null, "Pangu Plan"),
+        h("span", { className: "badge" },
+          state.profile?.isFounder
+            ? "FOUNDER"
+            : (!PANGU_BILLING_ENFORCED ? "EARLY ACCESS · ALL UNLOCKED" : (state.profile?.planTier === "PREMIUM" ? "PRO ACTIVE" : "FREE PLAN"))
+        )
+      ),
+      h("span", { className: "small muted" },
+        `Core ledger, splits, UPI settlements, QR scan & audit logs stay free forever. Heroic Theme Packs with artwork, FX & voice cues are unlocked free during early access (planned Pro: ${PANGU_PREMIUM_PRICE_LABEL}).`
+      ),
+      h("div", { className: "diff-box" },
+        h("div", null, h("strong", null, "FREE (₹0): "), "Unlimited joins, splits, settlements, QR scan, up to 5 created groups & starter themes."),
+        h("div", null, h("strong", null, `PRO (${PANGU_PREMIUM_PRICE_LABEL}): `), "Heroic artwork packs, celebration FX, English/Tanglish/Tamil voice cues, unlimited created groups & future exports.")
+      )
+    ),
+    h("div", { className: "card col" },
       h("h2", null, `Theme Packs (${PANGU_THEME_PACKS.length} One-Tap)`),
-      h("span", { className: "small muted" }, "Colors, font, layout & expense sound effects together"),
-      h("div", { className: "switch-row pack-sound-bar" },
-        h("div", { className: "col", style: { gap: "1px" } },
-          h("strong", { className: "body-sm" }, "Pack Sound Effects"),
-          h("span", { className: "small muted" }, "Plays chime on expense add & settlement confirm")
+      h("span", { className: "small muted" }, "Artwork, fonts, layout, celebration FX & voice cues"),
+      h("div", { className: "col", style: { gap: "6px", background: "var(--surface-var)", borderRadius: "14px", padding: "8px 12px" } },
+        h("div", { className: "switch-row" },
+          h("div", { className: "col", style: { gap: "1px" } },
+            h("strong", { className: "body-sm" }, "Sound Effects"),
+            h("span", { className: "small muted" }, "Chime on expense add & settlement confirm")
+          ),
+          h("input", {
+            type: "checkbox",
+            checked: state.packSoundsEnabled,
+            "aria-label": "Enable pack sound effects",
+            onChange: (e) => {
+              state.packSoundsEnabled = e.target.checked;
+              setPackSoundsEnabled(e.target.checked);
+              if (e.target.checked) playPanguSound("PACK_APPLIED");
+              showToast(e.target.checked ? "Sound effects enabled" : "Sound effects muted");
+              render();
+            }
+          })
         ),
-        h("input", {
-          type: "checkbox",
-          checked: state.packSoundsEnabled,
-          "aria-label": "Enable pack sound effects",
-          onChange: (e) => {
-            state.packSoundsEnabled = e.target.checked;
-            setPackSoundsEnabled(e.target.checked);
-            if (e.target.checked) playPanguSound("PACK_APPLIED");
-            showToast(e.target.checked ? "Pack sound effects enabled" : "Pack sound effects muted");
-            render();
-          }
-        })
+        h("div", { className: "switch-row" },
+          h("div", { className: "col", style: { gap: "1px" } },
+            h("strong", { className: "body-sm" }, "Voice Acknowledgements"),
+            h("span", { className: "small muted" }, "Spoken e.g. \"Expense added — thank you!\"")
+          ),
+          h("input", {
+            type: "checkbox",
+            checked: state.packVoiceEnabled,
+            "aria-label": "Enable voice acknowledgements",
+            onChange: (e) => {
+              state.packVoiceEnabled = e.target.checked;
+              setPackVoiceEnabled(e.target.checked);
+              showToast(e.target.checked ? "Voice cues enabled" : "Voice cues muted");
+              render();
+            }
+          })
+        ),
+        state.packVoiceEnabled ? h("div", { className: "scroll-x", style: { paddingBottom: "4px" } },
+          [
+            ["EN", "English"],
+            ["TANGLISH", "Tanglish"],
+            ["TA", "தமிழ்"]
+          ].map(([code, label]) => h("button", {
+            type: "button",
+            className: `chip${state.packVoiceLanguage === code ? " active" : ""}`,
+            onClick: () => {
+              state.packVoiceLanguage = code;
+              setPackVoiceLanguage(code);
+              showToast(`Voice language: ${label}`);
+              render();
+            }
+          }, label))
+        ) : null,
+        h("div", { className: "switch-row" },
+          h("div", { className: "col", style: { gap: "1px" } },
+            h("strong", { className: "body-sm" }, "Special Celebration FX"),
+            h("span", { className: "small muted" }, "Energy ring, sparks & comic pop burst")
+          ),
+          h("input", {
+            type: "checkbox",
+            checked: state.packEffectsEnabled,
+            "aria-label": "Enable celebration effects",
+            onChange: (e) => {
+              state.packEffectsEnabled = e.target.checked;
+              setPackEffectsEnabled(e.target.checked);
+              showToast(e.target.checked ? "Celebration FX enabled" : "Celebration FX turned off");
+              render();
+            }
+          })
+        )
       ),
       h("div", { className: "scroll-x" },
         [
@@ -523,7 +604,7 @@ function renderProfileTab() {
               tabIndex: 0,
               onClick: async () => {
                 applyThemeAndLayout(p.themeId, p.layoutId);
-                playPanguSound("PACK_APPLIED", p.themeId, p.layoutId);
+                triggerPackFeedback("PACK_APPLIED", p);
                 showToast(`Applied ${p.name} pack`, "success");
                 render();
                 try {
@@ -546,54 +627,83 @@ function renderProfileTab() {
                   h("div", { className: "col", style: { gap: "1px", minWidth: "0", flex: "1" } },
                     h("div", { className: "row", style: { gap: "6px", flexWrap: "wrap" } },
                       h("strong", { className: "body-sm" }, p.name),
-                      h("span", { className: "pack-cat-pill" }, p.category),
+                      h("span", { className: p.isPremiumTier ? "pack-pro-pill" : "pack-cat-pill" },
+                        p.isPremiumTier ? "PRO · FREE BETA" : "FREE"),
                       active ? h("span", { className: "badge" }, "Active") : null
                     ),
                     h("span", { className: "small muted", style: { overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" } },
-                      `${p.tamil} · ${sfxLabel} SFX`)
+                      `${p.tamil} · ${p.fxLabel} · ${sfxLabel}`)
                   )
                 ),
                 h("button", {
                   type: "button",
                   className: "icon-btn pack-sound-btn",
-                  "aria-label": `Preview ${p.name} expense sound`,
-                  title: `Preview ${sfxLabel}`,
+                  "aria-label": `Preview ${p.name} sound, voice, and effect`,
+                  title: "Preview Sound + Voice + FX",
                   onClick: (e) => {
                     e.stopPropagation();
-                    playPanguSound("EXPENSE_ADDED", p.themeId, p.layoutId, true);
+                    triggerPackFeedback("EXPENSE_ADDED", p, true);
                   }
-                }, "🔊")
+                }, "▶")
               ),
-              h("div", {
-                className: "pack-preview-wrap",
-                style: { background: p.bg, borderRadius: p.radius }
-              },
-                h("div", {
-                  className: "pack-preview-inner",
-                  style: {
-                    background: p.card,
-                    color: p.fg,
-                    border: `${p.borderW} solid ${p.border}`,
-                    borderRadius: p.radius,
-                    boxShadow: p.shadow
-                  }
-                },
-                  h("div", { style: { minWidth: "0" } },
+              p.banner
+                ? h("div", {
+                    className: "pack-banner-box",
+                    style: {
+                      backgroundImage: `url(${p.banner})`,
+                      borderRadius: p.radius,
+                      border: `${p.borderW} solid ${p.border}`,
+                      boxShadow: p.shadow
+                    }
+                  },
+                    h("div", { className: "pack-banner-scrim" }),
+                    h("div", { className: "pack-banner-content" },
+                      h("div", { style: { minWidth: "0" } },
+                        h("div", {
+                          className: "layout-sample-title",
+                          style: { fontFamily: layoutDef.displayFont, color: "#ffffff" }
+                        }, layoutDef.name),
+                        h("div", {
+                          className: "layout-sample-sub",
+                          style: { fontFamily: layoutDef.bodyFont, color: "rgba(255,255,255,0.85)" }
+                        }, layoutDef.fontLabel)
+                      ),
+                      h("div", {
+                        className: "pack-amt-chip",
+                        style: { fontFamily: layoutDef.displayFont, color: p.accent }
+                      }, "₹2,450")
+                    )
+                  )
+                : h("div", {
+                    className: "pack-preview-wrap",
+                    style: { background: p.bg, borderRadius: p.radius }
+                  },
                     h("div", {
-                      className: "layout-sample-title",
-                      style: { fontFamily: layoutDef.displayFont, color: p.fg }
-                    }, layoutDef.name),
-                    h("div", {
-                      className: "layout-sample-sub",
-                      style: { fontFamily: layoutDef.bodyFont, color: p.fg, opacity: "0.7" }
-                    }, layoutDef.fontLabel)
-                  ),
-                  h("div", {
-                    className: "layout-sample-amt",
-                    style: { fontFamily: layoutDef.displayFont, color: p.primary }
-                  }, "₹2,450")
-                )
-              )
+                      className: "pack-preview-inner",
+                      style: {
+                        background: p.card,
+                        color: p.fg,
+                        border: `${p.borderW} solid ${p.border}`,
+                        borderRadius: p.radius,
+                        boxShadow: p.shadow
+                      }
+                    },
+                      h("div", { style: { minWidth: "0" } },
+                        h("div", {
+                          className: "layout-sample-title",
+                          style: { fontFamily: layoutDef.displayFont, color: p.fg }
+                        }, layoutDef.name),
+                        h("div", {
+                          className: "layout-sample-sub",
+                          style: { fontFamily: layoutDef.bodyFont, color: p.fg, opacity: "0.7" }
+                        }, layoutDef.fontLabel)
+                      ),
+                      h("div", {
+                        className: "layout-sample-amt",
+                        style: { fontFamily: layoutDef.displayFont, color: p.primary }
+                      }, "₹2,450")
+                    )
+                  )
             );
           })
       )

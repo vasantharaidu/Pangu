@@ -90,6 +90,7 @@ import com.example.data.model.PanguGroup
 import com.example.data.model.UserProfile
 import com.example.ui.components.AuditLogDiffCard
 import com.example.ui.components.PanguCard
+import com.example.ui.components.PanguPlanCard
 import com.example.ui.components.ThemePacksCard
 import com.example.ui.theme.LocalPanguLayout
 import com.example.ui.theme.PanguColorTheme
@@ -246,7 +247,10 @@ fun ProfileTabScreen(
         onSelectLayout(pack.layout)
     },
     onTogglePackSounds: (Boolean) -> Unit = {},
-    onPreviewPackSound: (PanguThemePack) -> Unit = {},
+    onTogglePackVoice: (Boolean) -> Unit = {},
+    onTogglePackEffects: (Boolean) -> Unit = {},
+    onSelectVoiceLanguage: (String) -> Unit = {},
+    onPreviewPack: (PanguThemePack) -> Unit = {},
     onUpdateReminders: (enabled: Boolean, quietEnabled: Boolean, quietStart: Int, quietEnd: Int) -> Unit,
     onRunReminderTestNow: () -> Unit,
     onOpenDiagnostics: () -> Unit,
@@ -351,14 +355,25 @@ fun ProfileTabScreen(
             }
         }
 
-        // Curated 1-Tap Theme Packs (Colors + Font + Layout + Sounds bundled together)
+        // Read-only Plan Tier Status (Free vs ₹99 / 3 months Pro roadmap)
+        item {
+            PanguPlanCard(userProfile = userProfile)
+        }
+
+        // Curated 1-Tap Theme Packs (Artwork + Colors + Font + Layout + FX + Sound + Voice)
         item {
             ThemePacksCard(
                 currentTheme = preferences.theme,
                 currentLayout = preferences.layoutPreset,
                 packSoundsEnabled = preferences.packSoundsEnabled,
+                packVoiceEnabled = preferences.packVoiceEnabled,
+                packEffectsEnabled = preferences.packEffectsEnabled,
+                packVoiceLanguage = preferences.packVoiceLanguage,
                 onTogglePackSounds = onTogglePackSounds,
-                onPreviewPackSound = onPreviewPackSound,
+                onTogglePackVoice = onTogglePackVoice,
+                onTogglePackEffects = onTogglePackEffects,
+                onSelectVoiceLanguage = onSelectVoiceLanguage,
+                onPreviewPack = onPreviewPack,
                 onApplyPack = onApplyThemePack
             )
         }

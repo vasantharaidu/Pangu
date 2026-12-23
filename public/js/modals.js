@@ -1,5 +1,5 @@
 import { EXPENSE_CATEGORIES } from "./firebase-config.js";
-import { playPanguSound } from "./sound-engine.js";
+import { triggerPackFeedback } from "./sound-engine.js";
 import {
   formatInr,
   toEditableRupees,
@@ -394,7 +394,7 @@ export function openExpenseModal({ group, existing = null, currentMemberId }) {
         notes: notesInput.value,
         expenseDateMillis: Number.isNaN(parsedDate) ? Date.now() : parsedDate
       });
-      playPanguSound("EXPENSE_ADDED");
+      triggerPackFeedback("EXPENSE_ADDED");
       showToast("Expense added!", "success");
     }
     close();
@@ -690,7 +690,7 @@ export function openConfirmSettlementModal({ group, settlement, fromName, toName
     const val = parseRupeesToPaise(paidInput.value);
     if (!val || val <= 0) throw new Error("Enter a positive confirmed amount.");
     await confirmSettlement(group.id, settlement.id, { actualPaidPaise: val, note: noteInput.value });
-    playPanguSound("SETTLEMENT_CONFIRMED");
+    triggerPackFeedback("SETTLEMENT_CONFIRMED");
     showToast("Settlement confirmed!", "success");
     close();
   }));

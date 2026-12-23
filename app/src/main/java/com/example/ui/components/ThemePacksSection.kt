@@ -1,11 +1,11 @@
 package com.example.ui.components
 
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -28,13 +29,19 @@ import androidx.compose.material.icons.automirrored.rounded.VolumeOff
 import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.RecordVoiceOver
+import androidx.compose.material.icons.rounded.WorkspacePremium
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -45,16 +52,21 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.data.model.UserProfile
 import com.example.ui.theme.PanguColorTheme
 import com.example.ui.theme.PanguLayoutPreset
 import com.example.ui.theme.PanguPackCategory
 import com.example.ui.theme.PanguThemePack
 import com.example.ui.theme.panguPressScale
+import com.example.util.PanguVoiceLanguage
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -62,8 +74,14 @@ fun ThemePacksCard(
     currentTheme: PanguColorTheme,
     currentLayout: PanguLayoutPreset,
     packSoundsEnabled: Boolean = true,
+    packVoiceEnabled: Boolean = true,
+    packEffectsEnabled: Boolean = true,
+    packVoiceLanguage: String = "EN",
     onTogglePackSounds: (Boolean) -> Unit = {},
-    onPreviewPackSound: (PanguThemePack) -> Unit = {},
+    onTogglePackVoice: (Boolean) -> Unit = {},
+    onTogglePackEffects: (Boolean) -> Unit = {},
+    onSelectVoiceLanguage: (String) -> Unit = {},
+    onPreviewPack: (PanguThemePack) -> Unit = {},
     onApplyPack: (PanguThemePack) -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -88,56 +106,86 @@ fun ThemePacksCard(
                         style = MaterialTheme.typography.titleMedium
                     )
                     Text(
-                        text = "Colors, font, layout & expense sound effects together",
+                        text = "Artwork, fonts, layout, celebration FX & voice cues",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
             }
 
+            // Sensory feedback controls: SFX, Voice ("Thank you"), Visual FX & language
             Surface(
                 shape = RoundedCornerShape(14.dp),
                 color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
                 modifier = Modifier.fillMaxWidth()
             ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 12.dp, vertical = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
+                Column(
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
-                    Row(
-                        modifier = Modifier.weight(1f),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Icon(
-                            imageVector = if (packSoundsEnabled) {
-                                Icons.AutoMirrored.Rounded.VolumeUp
-                            } else {
-                                Icons.AutoMirrored.Rounded.VolumeOff
-                            },
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(20.dp)
-                        )
-                        Spacer(Modifier.width(10.dp))
-                        Column {
-                            Text(
-                                text = "Pack Sound Effects",
-                                style = MaterialTheme.typography.titleSmall
+                    SensoryToggleRow(
+                        icon = {
+                            Icon(
+                                imageVector = if (packSoundsEnabled) {
+                                    Icons.AutoMirrored.Rounded.VolumeUp
+                                } else {
+                                    Icons.AutoMirrored.Rounded.VolumeOff
+                                },
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(20.dp)
                             )
-                            Text(
-                                text = "Plays chime on expense add & settlement confirm",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                    }
-                    Switch(
+                        },
+                        title = "Sound Effects",
+                        subtitle = "Chime on expense add & settlement confirm",
                         checked = packSoundsEnabled,
                         onCheckedChange = onTogglePackSounds,
-                        modifier = Modifier.testTag("toggle_pack_sounds")
+                        testTag = "toggle_pack_sounds"
+                    )
+                    SensoryToggleRow(
+                        icon = {
+                            Icon(
+                                imageVector = Icons.Rounded.RecordVoiceOver,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        },
+                        title = "Voice Acknowledgements",
+                        subtitle = "Offline speech e.g. \"Expense added — thank you!\"",
+                        checked = packVoiceEnabled,
+                        onCheckedChange = onTogglePackVoice,
+                        testTag = "toggle_pack_voice"
+                    )
+                    if (packVoiceEnabled) {
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            modifier = Modifier.padding(start = 30.dp, bottom = 4.dp)
+                        ) {
+                            PanguVoiceLanguage.entries.forEach { lang ->
+                                FilterChip(
+                                    selected = packVoiceLanguage == lang.code,
+                                    onClick = { onSelectVoiceLanguage(lang.code) },
+                                    label = { Text(lang.label, fontSize = 12.sp) },
+                                    modifier = Modifier.testTag("voice_lang_${lang.code}")
+                                )
+                            }
+                        }
+                    }
+                    SensoryToggleRow(
+                        icon = {
+                            Icon(
+                                imageVector = Icons.Rounded.AutoAwesome,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        },
+                        title = "Special Celebration FX",
+                        subtitle = "Arc sparks, comic pop burst & energy waves",
+                        checked = packEffectsEnabled,
+                        onCheckedChange = onTogglePackEffects,
+                        testTag = "toggle_pack_effects"
                     )
                 }
             }
@@ -162,12 +210,12 @@ fun ThemePacksCard(
                 }
             }
 
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 visiblePacks.forEach { pack ->
                     ThemePackPreviewRow(
                         pack = pack,
                         active = pack.isActive(currentTheme, currentLayout),
-                        onPreviewSound = { onPreviewPackSound(pack) },
+                        onPreview = { onPreviewPack(pack) },
                         onClick = { onApplyPack(pack) }
                     )
                 }
@@ -177,10 +225,47 @@ fun ThemePacksCard(
 }
 
 @Composable
+private fun SensoryToggleRow(
+    icon: @Composable () -> Unit,
+    title: String,
+    subtitle: String,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
+    testTag: String
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween
+    ) {
+        Row(
+            modifier = Modifier.weight(1f),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            icon()
+            Spacer(Modifier.width(10.dp))
+            Column {
+                Text(text = title, style = MaterialTheme.typography.titleSmall)
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
+        Switch(
+            checked = checked,
+            onCheckedChange = onCheckedChange,
+            modifier = Modifier.testTag(testTag)
+        )
+    }
+}
+
+@Composable
 private fun ThemePackPreviewRow(
     pack: PanguThemePack,
     active: Boolean,
-    onPreviewSound: () -> Unit,
+    onPreview: () -> Unit,
     onClick: () -> Unit
 ) {
     val scheme = remember(pack.theme) { pack.theme.toColorScheme() }
@@ -188,7 +273,7 @@ private fun ThemePackPreviewRow(
     val previewBorderColor = when (pack.layout) {
         PanguLayoutPreset.COMIC_PANEL -> scheme.onSurface
         PanguLayoutPreset.STARK_HUD -> scheme.primary.copy(alpha = 0.85f)
-        PanguLayoutPreset.COMMAND_GRID -> scheme.primary.copy(alpha = 0.6f)
+        PanguLayoutPreset.COMMAND_GRID -> scheme.primary.copy(alpha = 0.65f)
         else -> scheme.outline
     }
 
@@ -211,7 +296,7 @@ private fun ThemePackPreviewRow(
             .testTag("theme_pack_${pack.name}")
     ) {
         Column(
-            modifier = Modifier.padding(12.dp),
+            modifier = Modifier.padding(10.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             Row(
@@ -262,25 +347,29 @@ private fun ThemePackPreviewRow(
                             )
                             Surface(
                                 shape = RoundedCornerShape(99.dp),
-                                color = scheme.primary.copy(alpha = 0.16f)
+                                color = if (pack.isPremiumTier) {
+                                    Color(0xFFF59E0B).copy(alpha = 0.22f)
+                                } else {
+                                    MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)
+                                }
                             ) {
                                 Text(
-                                    text = pack.category.label.uppercase(),
+                                    text = if (pack.isPremiumTier) "PRO · FREE BETA" else "FREE",
                                     style = MaterialTheme.typography.labelSmall,
                                     fontSize = 9.sp,
                                     fontWeight = FontWeight.Bold,
-                                    color = if (pack.theme.isDark && !MaterialTheme.colorScheme.background.let { (it.red + it.green + it.blue) / 3f < 0.5f }) {
-                                        MaterialTheme.colorScheme.primary
+                                    color = if (pack.isPremiumTier) {
+                                        Color(0xFFB45309)
                                     } else {
-                                        scheme.primary
+                                        MaterialTheme.colorScheme.primary
                                     },
                                     modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                                 )
                             }
                         }
                         Text(
-                            text = "${pack.tamilSubtitle} · ${pack.soundProfile.label} SFX",
-                            style = MaterialTheme.typography.bodySmall,
+                            text = "${pack.tamilSubtitle} · ${pack.fxLabel} · ${pack.soundProfile.label}",
+                            style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
@@ -288,78 +377,212 @@ private fun ThemePackPreviewRow(
                     }
                 }
                 IconButton(
-                    onClick = onPreviewSound,
+                    onClick = onPreview,
                     modifier = Modifier.testTag("preview_pack_sound_${pack.name}")
                 ) {
                     Icon(
-                        imageVector = Icons.AutoMirrored.Rounded.VolumeUp,
-                        contentDescription = "Preview ${pack.displayName} expense sound",
+                        imageVector = Icons.Rounded.PlayArrow,
+                        contentDescription = "Preview ${pack.displayName} sound, voice, and effect",
                         tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(20.dp)
+                        modifier = Modifier.size(22.dp)
                     )
                 }
             }
 
-            // Live miniature preview rendered in the pack's own palette, border, radius & font
+            // Live miniature card with generated hero artwork banner when available
+            val bannerShape = RoundedCornerShape(pack.layout.cardCornerRadius.coerceAtMost(18.dp))
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(pack.layout.cardCornerRadius.coerceAtMost(20.dp)))
+                    .height(82.dp)
+                    .clip(bannerShape)
                     .background(
                         Brush.linearGradient(
                             listOf(
                                 scheme.background,
-                                scheme.surfaceVariant.copy(alpha = 0.9f)
+                                scheme.surfaceVariant.copy(alpha = 0.92f)
                             )
                         )
                     )
-                    .padding(8.dp)
             ) {
+                if (pack.bannerRes != null) {
+                    Image(
+                        painter = painterResource(id = pack.bannerRes),
+                        contentDescription = "${pack.displayName} artwork banner",
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                    // Left-to-right scrim for crisp readability over artwork
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(
+                                Brush.horizontalGradient(
+                                    colors = listOf(
+                                        Color.Black.copy(alpha = 0.78f),
+                                        Color.Black.copy(alpha = 0.36f),
+                                        Color.Transparent
+                                    )
+                                )
+                            )
+                    )
+                }
+
                 Surface(
-                    shape = RoundedCornerShape(pack.layout.cardCornerRadius.coerceAtMost(18.dp)),
-                    color = scheme.surface,
+                    shape = bannerShape,
+                    color = Color.Transparent,
                     border = BorderStroke(pack.layout.borderWidth, previewBorderColor),
-                    modifier = Modifier.fillMaxWidth()
+                    modifier = Modifier.fillMaxSize()
                 ) {
                     Row(
                         modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 12.dp, vertical = 9.dp),
+                            .fillMaxSize()
+                            .padding(horizontal = 14.dp, vertical = 10.dp),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
+                        val hasArt = pack.bannerRes != null
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = "${pack.layout.displayName} · ${pack.theme.displayName}",
+                                text = pack.layout.displayName,
                                 fontFamily = pack.layout.displayFontFamily(),
                                 fontWeight = FontWeight.Bold,
-                                fontSize = 14.sp,
-                                color = scheme.onSurface,
+                                fontSize = 15.sp,
+                                color = if (hasArt) Color.White else scheme.onSurface,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
-                            Spacer(Modifier.height(1.dp))
+                            Spacer(Modifier.height(2.dp))
                             Text(
                                 text = pack.layout.fontLabel,
                                 fontFamily = pack.layout.bodyFontFamily(),
                                 fontSize = 11.sp,
-                                color = scheme.onSurfaceVariant,
+                                color = if (hasArt) Color.White.copy(alpha = 0.85f) else scheme.onSurfaceVariant,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
                         }
                         Spacer(Modifier.width(8.dp))
-                        Text(
-                            text = "₹2,450",
-                            fontFamily = pack.layout.displayFontFamily(),
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 15.sp,
-                            style = MaterialTheme.typography.titleSmall.copy(fontFeatureSettings = "tnum"),
-                            color = scheme.primary
-                        )
+                        Surface(
+                            shape = RoundedCornerShape(99.dp),
+                            color = if (hasArt) Color.Black.copy(alpha = 0.6f) else scheme.primaryContainer
+                        ) {
+                            Text(
+                                text = "₹2,450",
+                                fontFamily = pack.layout.displayFontFamily(),
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 14.sp,
+                                style = MaterialTheme.typography.titleSmall.copy(fontFeatureSettings = "tnum"),
+                                color = if (hasArt) pack.theme.swatchAccent else scheme.primary,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                            )
+                        }
                     }
                 }
             }
         }
+    }
+}
+
+/**
+ * Read-only Pangu Free vs Pro (₹99 / 3 months) roadmap card.
+ * Billing stays disabled during early access so no user is charged or blocked.
+ */
+@Composable
+fun PanguPlanCard(
+    userProfile: UserProfile?,
+    modifier: Modifier = Modifier
+) {
+    var showPlanInfo by remember { mutableStateOf(false) }
+    val isFounder = userProfile?.isFounder == true
+    val isProActive = userProfile?.hasPremiumAccess(billingEnforced = true) == true
+    val badgeText = when {
+        isFounder -> "FOUNDER"
+        isProActive -> "PRO ACTIVE"
+        !UserProfile.BILLING_ENFORCED -> "EARLY ACCESS · ALL UNLOCKED"
+        else -> "FREE PLAN"
+    }
+
+    PanguCard(modifier = modifier.fillMaxWidth()) {
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(
+                        imageVector = Icons.Rounded.WorkspacePremium,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Text("Pangu Plan", style = MaterialTheme.typography.titleMedium)
+                }
+                Surface(
+                    shape = RoundedCornerShape(99.dp),
+                    color = MaterialTheme.colorScheme.primaryContainer
+                ) {
+                    Text(
+                        text = badgeText,
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onPrimaryContainer,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                    )
+                }
+            }
+            Text(
+                text = "Core group ledger, splits, UPI settlements, QR scan & audit trail stay free forever. Heroic Theme Packs with artwork, FX & voice cues are unlocked free during early access (planned Pro: ${UserProfile.PREMIUM_PRICE_LABEL}).",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            OutlinedButton(
+                onClick = { showPlanInfo = true },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("view_plan_details_button")
+            ) {
+                Text("Compare Free vs Pro (${UserProfile.PREMIUM_PRICE_LABEL})")
+            }
+        }
+    }
+
+    if (showPlanInfo) {
+        AlertDialog(
+            onDismissRequest = { showPlanInfo = false },
+            title = { Text("Free vs Pangu Pro") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        text = "FREE — Always ₹0",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Text(
+                        text = "• Unlimited joining, splits, UPI settlements & audit logs\n• Scan UPI QR & WhatsApp reminders\n• Up to 5 created groups & starter themes",
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                    Text(
+                        text = "PRO — Planned ${UserProfile.PREMIUM_PRICE_LABEL}",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                    Text(
+                        text = "• All Heroic Theme Packs with custom artwork banners\n• Special celebration FX (arc reticle, lightning, comic burst)\n• Spoken voice cues in English, Tanglish & Tamil\n• Unlimited created groups & future PDF/Excel exports",
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                    Text(
+                        text = "Early access: Everything is currently unlocked. Billing via Google Play / Razorpay is not active yet.",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showPlanInfo = false }) { Text("Got it") }
+            }
+        )
     }
 }
