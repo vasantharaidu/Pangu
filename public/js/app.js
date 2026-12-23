@@ -2010,6 +2010,8 @@ const NAV_ITEMS = [
 ];
 
 function render() {
+  window.__PANGU_BOOTED__ = true;
+  try { sessionStorage.removeItem("pangu_auto_repaired"); } catch {}
   clear(appRoot);
   if (!state.authReady) {
     appRoot.appendChild(h("div", { className: "boot-screen" },

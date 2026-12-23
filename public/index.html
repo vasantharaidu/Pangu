@@ -30,10 +30,13 @@
   </div>
 
   <div id="app" class="app-root">
-    <div class="boot-screen">
+    <div class="boot-screen" id="pangu-boot-screen">
       <img src="/icons/icon-192.png" alt="Pangu" class="boot-logo">
       <div class="boot-title">Pangu · பங்கு</div>
-      <div class="boot-sub">Loading shared expense ledger…</div>
+      <div class="boot-sub" id="pangu-boot-status">Loading shared expense ledger…</div>
+      <button type="button" id="pangu-repair-btn" style="display:none;margin-top:14px;padding:10px 18px;border-radius:12px;border:none;background:#0A66FF;color:#fff;font-weight:700;cursor:pointer;font-size:14px;">
+        Repair &amp; Reload
+      </button>
     </div>
   </div>
 
@@ -46,6 +49,61 @@
     </div>
   </noscript>
 
+  <script>
+    (function () {
+      window.__PANGU_BOOTED__ = false;
+      function repairAndReload() {
+        var tasks = [];
+        try {
+          if ("caches" in window) {
+            tasks.push(caches.keys().then(function (keys) {
+              return Promise.all(keys.map(function (k) { return caches.delete(k); }));
+            }));
+          }
+          if ("serviceWorker" in navigator) {
+            tasks.push(navigator.serviceWorker.getRegistrations().then(function (regs) {
+              return Promise.all(regs.map(function (r) { return r.unregister(); }));
+            }));
+          }
+        } catch (e) {}
+        Promise.allSettled(tasks).finally(function () {
+          var url = window.location.pathname + "?repair=" + Date.now() + window.location.hash;
+          window.location.replace(url);
+        });
+      }
+      function showRepairUi(msg) {
+        if (window.__PANGU_BOOTED__) return;
+        var st = document.getElementById("pangu-boot-status");
+        var btn = document.getElementById("pangu-repair-btn");
+        if (st && msg) st.textContent = msg;
+        if (btn) {
+          btn.style.display = "inline-block";
+          btn.onclick = repairAndReload;
+        }
+      }
+      window.addEventListener("error", function (ev) {
+        if (!window.__PANGU_BOOTED__) {
+          showRepairUi("Startup error detected. Tap below to clear stale cache and reload.");
+        }
+      });
+      window.addEventListener("unhandledrejection", function () {
+        if (!window.__PANGU_BOOTED__) {
+          showRepairUi("Connection or cache issue detected. Tap below to repair.");
+        }
+      });
+      setTimeout(function () {
+        if (window.__PANGU_BOOTED__) return;
+        var tried = false;
+        try { tried = sessionStorage.getItem("pangu_auto_repaired") === "1"; } catch (e) {}
+        if (!tried) {
+          try { sessionStorage.setItem("pangu_auto_repaired", "1"); } catch (e) {}
+          repairAndReload();
+        } else {
+          showRepairUi("Taking longer than expected. Tap below to refresh cache.");
+        }
+      }, 9000);
+    })();
+  </script>
   <script type="module" src="/js/app.js"></script>
 </body>
 </html>

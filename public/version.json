@@ -1,4 +1,4 @@
 {
-  "version": "1.0.43",
-  "notes": "Overhauled Owner Admin dashboard (KPI grid, Theme & Seasonal Engine, From/To Premium dates, expiry alerts), symbol-only Doomsday & Christmas/New Year/Pongal/Diwali hero backgrounds, and Theme Pack live Preview-Before-Confirm dialog."
+  "version": "1.0.44",
+  "notes": "PWA startup fix: network-first Service Worker for JS/CSS with strict MIME-type guards and self-healing boot cache recovery."
 }

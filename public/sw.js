@@ -1,4 +1,4 @@
-const CACHE_NAME = "pangu-pwa-v1.0.43";
+const CACHE_NAME = "pangu-pwa-v1.0.44";
 const APP_SHELL = [
   "/",
   "/index.html",
@@ -27,10 +27,30 @@ const APP_SHELL = [
   "/icons/icon-512.png"
 ];
 
+function isAssetExtension(pathname) {
+  return /\.(?:js|mjs|css|json|webmanifest|jpg|jpeg|png|svg|webp|ico)$/i.test(pathname);
+}
+
+function isCacheableResponse(pathname, response) {
+  if (!response || !response.ok || response.type !== "basic") return false;
+  const ct = (response.headers.get("content-type") || "").toLowerCase();
+  // Never poison the cache with SPA fallback index.html for JS/CSS/image/JSON requests.
+  if (isAssetExtension(pathname) && ct.includes("text/html")) return false;
+  if (/\.m?js$/i.test(pathname) && ct && !ct.includes("javascript")) return false;
+  if (/\.css$/i.test(pathname) && ct && !ct.includes("css")) return false;
+  return true;
+}
+
 self.addEventListener("install", (event) => {
   event.waitUntil(
     caches.open(CACHE_NAME)
-      .then((cache) => cache.addAll(APP_SHELL))
+      .then((cache) => Promise.all(
+        APP_SHELL.map((url) =>
+          fetch(url, { cache: "no-store" })
+            .then((res) => (isCacheableResponse(url, res) ? cache.put(url, res) : null))
+            .catch(() => null)
+        )
+      ))
       .then(() => self.skipWaiting())
   );
 });
@@ -54,12 +74,15 @@ self.addEventListener("fetch", (event) => {
   if (url.pathname.startsWith("/.well-known/") || url.pathname.startsWith("/__/")) return;
   if (url.pathname === "/version.json") return;
 
+  // Navigation requests: network-first, fall back to cached shell offline.
   if (request.mode === "navigate") {
     event.respondWith(
       fetch(request)
         .then((response) => {
-          const clone = response.clone();
-          caches.open(CACHE_NAME).then((cache) => cache.put("/index.html", clone)).catch(() => {});
+          if (response && response.ok && response.type === "basic") {
+            const clone = response.clone();
+            caches.open(CACHE_NAME).then((cache) => cache.put("/index.html", clone)).catch(() => {});
+          }
           return response;
         })
         .catch(() => caches.match("/index.html"))
@@ -67,11 +90,28 @@ self.addEventListener("fetch", (event) => {
     return;
   }
 
+  // Code, styles & manifest: network-first so deployments never mix old/new ES modules.
+  if (/\.(?:js|mjs|css|webmanifest)$/i.test(url.pathname)) {
+    event.respondWith(
+      fetch(request)
+        .then((response) => {
+          if (isCacheableResponse(url.pathname, response)) {
+            const clone = response.clone();
+            caches.open(CACHE_NAME).then((cache) => cache.put(request, clone)).catch(() => {});
+          }
+          return response;
+        })
+        .catch(() => caches.match(request))
+    );
+    return;
+  }
+
+  // Images & icons: cache-first with strict MIME-type guard.
   event.respondWith(
     caches.match(request).then((cached) => {
-      if (cached) return cached;
+      if (cached && isCacheableResponse(url.pathname, cached)) return cached;
       return fetch(request).then((response) => {
-        if (response && response.ok && response.type === "basic") {
+        if (isCacheableResponse(url.pathname, response)) {
           const clone = response.clone();
           caches.open(CACHE_NAME).then((cache) => cache.put(request, clone)).catch(() => {});
         }
