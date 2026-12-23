@@ -20,6 +20,7 @@ import com.example.domain.accounting.PairwiseDebt
 import com.example.domain.accounting.SettlementEngine
 import com.example.ui.theme.PanguColorTheme
 import com.example.ui.theme.PanguLayoutPreset
+import com.example.util.PanguSoundEvent
 import com.google.firebase.Firebase
 import com.google.firebase.auth.auth
 import com.google.firebase.firestore.FirebaseFirestoreException
@@ -82,6 +83,9 @@ class PanguMainViewModel(
 
     private val _snackbarMessages = MutableSharedFlow<String>(extraBufferCapacity = 8)
     val snackbarMessages: SharedFlow<String> = _snackbarMessages.asSharedFlow()
+
+    private val _soundEvents = MutableSharedFlow<PanguSoundEvent>(extraBufferCapacity = 8)
+    val soundEvents: SharedFlow<PanguSoundEvent> = _soundEvents.asSharedFlow()
 
     private val _isBusy = MutableStateFlow(false)
     val isBusy: StateFlow<Boolean> = _isBusy.asStateFlow()
@@ -446,7 +450,10 @@ class PanguMainViewModel(
         notes: String,
         expenseDateMillis: Long? = null
     ) {
-        runMutation("Added expense \"$title\"") {
+        runMutation(
+            successMessage = "Added expense \"$title\"",
+            soundEvent = PanguSoundEvent.EXPENSE_ADDED
+        ) {
             repository.createExpense(
                 groupId = groupId,
                 title = title,
@@ -546,7 +553,10 @@ class PanguMainViewModel(
         confirmedActualPaidPaise: Long? = null,
         note: String = ""
     ) {
-        runMutation("Settlement CONFIRMED & ledger updated!") {
+        runMutation(
+            successMessage = "Settlement CONFIRMED & ledger updated!",
+            soundEvent = PanguSoundEvent.SETTLEMENT_CONFIRMED
+        ) {
             repository.confirmSettlement(groupId, settlementId, confirmedActualPaidPaise, note)
         }
     }
@@ -630,6 +640,23 @@ class PanguMainViewModel(
         }
     }
 
+    fun applyThemePack(theme: PanguColorTheme, layout: PanguLayoutPreset, packName: String) {
+        viewModelScope.launch {
+            preferencesRepository.setTheme(theme)
+            preferencesRepository.setLayoutPreset(layout)
+            syncPreferencesToProfile()
+            _soundEvents.tryEmit(PanguSoundEvent.PACK_APPLIED)
+            emitMessage("Applied $packName pack")
+        }
+    }
+
+    fun updatePackSoundsEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            preferencesRepository.setPackSoundsEnabled(enabled)
+            emitMessage(if (enabled) "Pack sound effects enabled" else "Pack sound effects muted")
+        }
+    }
+
     fun updateReminderSettings(
         enabled: Boolean,
         quietHoursEnabled: Boolean,
@@ -683,12 +710,17 @@ class PanguMainViewModel(
         _snackbarMessages.tryEmit(message)
     }
 
-    private fun runMutation(successMessage: String, block: suspend () -> Result<Unit>) {
+    private fun runMutation(
+        successMessage: String,
+        soundEvent: PanguSoundEvent? = null,
+        block: suspend () -> Result<Unit>
+    ) {
         viewModelScope.launch {
             _isBusy.value = true
             val result = block()
             _isBusy.value = false
             result.onSuccess {
+                if (soundEvent != null) _soundEvents.tryEmit(soundEvent)
                 emitMessage(successMessage)
             }.onFailure { err ->
                 emitMessage(err.message ?: "Operation failed")

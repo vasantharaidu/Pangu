@@ -22,7 +22,8 @@ data class PanguUserPreferences(
     val remindersEnabled: Boolean = true,
     val quietHoursEnabled: Boolean = true,
     val quietStartHour: Int = 22,
-    val quietEndHour: Int = 8
+    val quietEndHour: Int = 8,
+    val packSoundsEnabled: Boolean = true
 ) {
     fun isWithinQuietHours(hourOfDay24: Int): Boolean {
         if (!quietHoursEnabled) return false
@@ -44,7 +45,8 @@ class PanguPreferencesRepository(context: Context) {
             remindersEnabled = prefs[KEY_REMINDERS_ENABLED] ?: true,
             quietHoursEnabled = prefs[KEY_QUIET_HOURS_ENABLED] ?: true,
             quietStartHour = prefs[KEY_QUIET_START] ?: 22,
-            quietEndHour = prefs[KEY_QUIET_END] ?: 8
+            quietEndHour = prefs[KEY_QUIET_END] ?: 8,
+            packSoundsEnabled = prefs[KEY_PACK_SOUNDS] ?: true
         )
     }
 
@@ -56,6 +58,10 @@ class PanguPreferencesRepository(context: Context) {
 
     suspend fun setLayoutPreset(layoutPreset: PanguLayoutPreset) {
         dataStore.edit { it[KEY_LAYOUT] = layoutPreset.name }
+    }
+
+    suspend fun setPackSoundsEnabled(enabled: Boolean) {
+        dataStore.edit { it[KEY_PACK_SOUNDS] = enabled }
     }
 
     suspend fun setReminderSettings(
@@ -79,5 +85,6 @@ class PanguPreferencesRepository(context: Context) {
         val KEY_QUIET_HOURS_ENABLED = booleanPreferencesKey("quiet_hours_enabled")
         val KEY_QUIET_START = intPreferencesKey("quiet_start_hour")
         val KEY_QUIET_END = intPreferencesKey("quiet_end_hour")
+        val KEY_PACK_SOUNDS = booleanPreferencesKey("pack_sounds_enabled")
     }
 }

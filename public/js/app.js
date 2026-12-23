@@ -1,11 +1,19 @@
 import {
   PANGU_THEMES,
   PANGU_LAYOUTS,
+  PANGU_THEME_PACKS,
   PANGU_WEB_VERSION,
   PANGU_WEB_URL,
   PANGU_RELEASE_URL,
   PANGU_CREATOR_EMAIL
 } from "./firebase-config.js";
+import {
+  isPackSoundsEnabled,
+  setPackSoundsEnabled,
+  soundProfileFor,
+  SOUND_PROFILE_LABELS,
+  playPanguSound
+} from "./sound-engine.js";
 import { formatInr, formatCycleLabel } from "./accounting.js";
 import {
   h,
@@ -68,7 +76,9 @@ const state = {
   swRegistered: false,
   feedbackCategory: "Feature Idea",
   feedbackDraft: "",
-  csvImportProgress: null
+  csvImportProgress: null,
+  packCategory: "ALL",
+  packSoundsEnabled: isPackSoundsEnabled()
 };
 
 let unsubProfile = null;
@@ -466,6 +476,127 @@ function renderProfileTab() {
       h("div", { className: "field" }, h("label", null, "Indian Mobile (+91)"), phoneInp),
       h("div", { className: "field" }, h("label", null, "Your UPI ID"), upiInp),
       saveBtn
+    ),
+    h("div", { className: "card col" },
+      h("h2", null, `Theme Packs (${PANGU_THEME_PACKS.length} One-Tap)`),
+      h("span", { className: "small muted" }, "Colors, font, layout & expense sound effects together"),
+      h("div", { className: "switch-row pack-sound-bar" },
+        h("div", { className: "col", style: { gap: "1px" } },
+          h("strong", { className: "body-sm" }, "Pack Sound Effects"),
+          h("span", { className: "small muted" }, "Plays chime on expense add & settlement confirm")
+        ),
+        h("input", {
+          type: "checkbox",
+          checked: state.packSoundsEnabled,
+          "aria-label": "Enable pack sound effects",
+          onChange: (e) => {
+            state.packSoundsEnabled = e.target.checked;
+            setPackSoundsEnabled(e.target.checked);
+            if (e.target.checked) playPanguSound("PACK_APPLIED");
+            showToast(e.target.checked ? "Pack sound effects enabled" : "Pack sound effects muted");
+            render();
+          }
+        })
+      ),
+      h("div", { className: "scroll-x" },
+        [
+          ["ALL", "All"],
+          ["HEROIC", "Heroic"],
+          ["GLASS", "Glass"],
+          ["CLASSIC", "Classic"]
+        ].map(([id, label]) => h("button", {
+          type: "button",
+          className: `chip${state.packCategory === id ? " active" : ""}`,
+          onClick: () => { state.packCategory = id; render(); }
+        }, label))
+      ),
+      h("div", { className: "pack-list" },
+        PANGU_THEME_PACKS
+          .filter((p) => state.packCategory === "ALL" || p.category === state.packCategory)
+          .map((p) => {
+            const active = state.theme === p.themeId && state.layout === p.layoutId;
+            const layoutDef = PANGU_LAYOUTS.find((l) => l.id === p.layoutId) || PANGU_LAYOUTS[0];
+            const sfxLabel = SOUND_PROFILE_LABELS[soundProfileFor(p.themeId, p.layoutId)] || "Chime";
+            return h("div", {
+              className: `theme-swatch pack-card${active ? " active" : ""}`,
+              role: "button",
+              tabIndex: 0,
+              onClick: async () => {
+                applyThemeAndLayout(p.themeId, p.layoutId);
+                playPanguSound("PACK_APPLIED", p.themeId, p.layoutId);
+                showToast(`Applied ${p.name} pack`, "success");
+                render();
+                try {
+                  await updateUserProfile(state.user.uid, { selectedTheme: p.themeId, selectedLayout: p.layoutId });
+                } catch {}
+              },
+              onKeyDown: (e) => {
+                if (e.key === "Enter" || e.key === " ") {
+                  e.preventDefault();
+                  e.currentTarget.click();
+                }
+              }
+            },
+              h("div", { className: "row-between", style: { gap: "8px" } },
+                h("div", { className: "row", style: { gap: "10px", minWidth: "0", flex: "1" } },
+                  h("span", {
+                    className: "swatch-dot",
+                    style: { width: "28px", height: "28px", background: `linear-gradient(135deg, ${p.primary}, ${p.accent})` }
+                  }),
+                  h("div", { className: "col", style: { gap: "1px", minWidth: "0", flex: "1" } },
+                    h("div", { className: "row", style: { gap: "6px", flexWrap: "wrap" } },
+                      h("strong", { className: "body-sm" }, p.name),
+                      h("span", { className: "pack-cat-pill" }, p.category),
+                      active ? h("span", { className: "badge" }, "Active") : null
+                    ),
+                    h("span", { className: "small muted", style: { overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" } },
+                      `${p.tamil} · ${sfxLabel} SFX`)
+                  )
+                ),
+                h("button", {
+                  type: "button",
+                  className: "icon-btn pack-sound-btn",
+                  "aria-label": `Preview ${p.name} expense sound`,
+                  title: `Preview ${sfxLabel}`,
+                  onClick: (e) => {
+                    e.stopPropagation();
+                    playPanguSound("EXPENSE_ADDED", p.themeId, p.layoutId, true);
+                  }
+                }, "🔊")
+              ),
+              h("div", {
+                className: "pack-preview-wrap",
+                style: { background: p.bg, borderRadius: p.radius }
+              },
+                h("div", {
+                  className: "pack-preview-inner",
+                  style: {
+                    background: p.card,
+                    color: p.fg,
+                    border: `${p.borderW} solid ${p.border}`,
+                    borderRadius: p.radius,
+                    boxShadow: p.shadow
+                  }
+                },
+                  h("div", { style: { minWidth: "0" } },
+                    h("div", {
+                      className: "layout-sample-title",
+                      style: { fontFamily: layoutDef.displayFont, color: p.fg }
+                    }, layoutDef.name),
+                    h("div", {
+                      className: "layout-sample-sub",
+                      style: { fontFamily: layoutDef.bodyFont, color: p.fg, opacity: "0.7" }
+                    }, layoutDef.fontLabel)
+                  ),
+                  h("div", {
+                    className: "layout-sample-amt",
+                    style: { fontFamily: layoutDef.displayFont, color: p.primary }
+                  }, "₹2,450")
+                )
+              )
+            );
+          })
+      )
     ),
     h("div", { className: "card col" },
       h("h2", null, `Pangu Themes (${PANGU_THEMES.length} Palettes)`),

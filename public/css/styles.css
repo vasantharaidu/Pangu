@@ -738,6 +738,38 @@ h3, .h3 { margin: 0; font-family: var(--font-display); font-size: 15px; font-wei
 .layout-sample-sub { font-size: 11px; color: var(--muted); margin-top: 2px; }
 .layout-sample-amt { font-size: 15px; font-weight: 800; color: var(--primary); font-variant-numeric: tabular-nums; white-space: nowrap; }
 
+.pack-sound-bar {
+  background: var(--surface-var);
+  border-radius: 14px;
+  padding: 8px 12px;
+}
+.pack-list { display: flex; flex-direction: column; gap: 10px; }
+.pack-card {
+  width: 100%;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 8px;
+  padding: 12px;
+}
+.pack-cat-pill {
+  font-size: 9px;
+  font-weight: 800;
+  letter-spacing: 0.05em;
+  padding: 2px 6px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--primary) 16%, transparent);
+  color: var(--primary);
+}
+.pack-sound-btn { font-size: 16px; flex-shrink: 0; }
+.pack-preview-wrap { padding: 8px; }
+.pack-preview-inner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 12px;
+}
+
 /* Charts */
 .bar-row { display: flex; flex-direction: column; gap: 4px; }
 .bar-track { height: 10px; border-radius: 999px; background: var(--surface-var); overflow: hidden; }

@@ -90,9 +90,11 @@ import com.example.data.model.PanguGroup
 import com.example.data.model.UserProfile
 import com.example.ui.components.AuditLogDiffCard
 import com.example.ui.components.PanguCard
+import com.example.ui.components.ThemePacksCard
 import com.example.ui.theme.LocalPanguLayout
 import com.example.ui.theme.PanguColorTheme
 import com.example.ui.theme.PanguLayoutPreset
+import com.example.ui.theme.PanguThemePack
 import com.example.ui.theme.panguPressScale
 import com.example.ui.viewmodel.UiState
 import com.example.worker.OverdueReminderWorker
@@ -239,6 +241,12 @@ fun ProfileTabScreen(
     onSaveProfile: (displayName: String, phone: String, upiId: String) -> Unit,
     onSelectTheme: (PanguColorTheme) -> Unit,
     onSelectLayout: (PanguLayoutPreset) -> Unit,
+    onApplyThemePack: (PanguThemePack) -> Unit = { pack ->
+        onSelectTheme(pack.theme)
+        onSelectLayout(pack.layout)
+    },
+    onTogglePackSounds: (Boolean) -> Unit = {},
+    onPreviewPackSound: (PanguThemePack) -> Unit = {},
     onUpdateReminders: (enabled: Boolean, quietEnabled: Boolean, quietStart: Int, quietEnd: Int) -> Unit,
     onRunReminderTestNow: () -> Unit,
     onOpenDiagnostics: () -> Unit,
@@ -341,6 +349,18 @@ fun ProfileTabScreen(
                     }
                 }
             }
+        }
+
+        // Curated 1-Tap Theme Packs (Colors + Font + Layout + Sounds bundled together)
+        item {
+            ThemePacksCard(
+                currentTheme = preferences.theme,
+                currentLayout = preferences.layoutPreset,
+                packSoundsEnabled = preferences.packSoundsEnabled,
+                onTogglePackSounds = onTogglePackSounds,
+                onPreviewPackSound = onPreviewPackSound,
+                onApplyPack = onApplyThemePack
+            )
         }
 
         // 24-Theme PanguTheme System (Animated Glass + Classic + Heroic Palettes)

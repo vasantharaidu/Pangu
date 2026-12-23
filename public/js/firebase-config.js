@@ -1,6 +1,6 @@
 // Public client-side Firebase configuration (same project & Firestore database as the Pangu Android app).
 // Access control is enforced strictly by Cloud Firestore Security Rules and Firebase Authentication.
-export const PANGU_WEB_VERSION = "1.0.36";
+export const PANGU_WEB_VERSION = "1.0.37";
 export const PANGU_WEB_URL = "https://ourpangu.web.app";
 export const PANGU_RELEASE_URL = "https://github.com/vasantharaidu/Pangu/releases/latest";
 export const PANGU_CREATOR_EMAIL = "vasantharaidu@gmail.com";
@@ -70,4 +70,15 @@ export const PANGU_LAYOUTS = [
   { id: "STARK_HUD", name: "Stark HUD", desc: "Tactical glass visor cards & sharp armor-tech type", fontLabel: "Chakra Petch + JetBrains Mono", displayFont: "'Chakra Petch', system-ui, sans-serif", bodyFont: "'Chakra Petch', system-ui, sans-serif", radius: "10px", borderW: "1.6px", shadow: "0 0 18px rgba(56,189,248,0.18)" },
   { id: "COMIC_PANEL", name: "Comic Panel", desc: "Bold graphic-novel borders & punchy condensed titles", fontLabel: "Oswald + Plus Jakarta", displayFont: "'Oswald', system-ui, sans-serif", bodyFont: "'Plus Jakarta Sans', system-ui, sans-serif", radius: "4px", borderW: "2.4px", shadow: "4px 4px 0 rgba(15,23,42,0.85)" },
   { id: "COMMAND_GRID", name: "Command Grid", desc: "Heroic mission-brief cards & sleek wide geometry", fontLabel: "Rajdhani + Roboto Mono", displayFont: "'Rajdhani', system-ui, sans-serif", bodyFont: "'Rajdhani', system-ui, sans-serif", radius: "14px", borderW: "1.5px", shadow: "0 6px 16px rgba(15,23,42,0.14)" }
+];
+
+export const PANGU_THEME_PACKS = [
+  { id: "ARMOR_HUD", name: "Armor HUD", tamil: "கவசத் திரை", category: "HEROIC", tagline: "Crimson-gold visor glass & tactical tech type", themeId: "ARMORED_CRIMSON", layoutId: "STARK_HUD", bg: "#0C090B", card: "#181113", fg: "#FAF3F3", primary: "#EF4444", accent: "#FBBF24", border: "rgba(239,68,68,0.72)", radius: "10px", borderW: "1.6px", shadow: "0 0 14px rgba(239,68,68,0.22)" },
+  { id: "SHIELD_ISSUE", name: "Shield Issue", tamil: "கேடய அணி", category: "HEROIC", tagline: "Crisp cobalt-red mission brief & bold geometry", themeId: "SHIELD_COBALT", layoutId: "COMMAND_GRID", bg: "#F3F6FC", card: "#FFFFFF", fg: "#0F172A", primary: "#1D4ED8", accent: "#DC2626", border: "rgba(29,78,216,0.55)", radius: "14px", borderW: "1.5px", shadow: "0 4px 12px rgba(29,78,216,0.14)" },
+  { id: "STORMBREAKER", name: "Stormbreaker", tamil: "இடி மின்னல்", category: "HEROIC", tagline: "Electric sky-lightning HUD & sharp edges", themeId: "THUNDER_STORM", layoutId: "STARK_HUD", bg: "#070B16", card: "#10192B", fg: "#EDF6FF", primary: "#38BDF8", accent: "#FACC15", border: "rgba(56,189,248,0.72)", radius: "10px", borderW: "1.6px", shadow: "0 0 14px rgba(56,189,248,0.24)" },
+  { id: "GAMMA_SMASH", name: "Gamma Smash", tamil: "பச்சை அதிரடி", category: "HEROIC", tagline: "Bold comic borders & condensed power titles", themeId: "GAMMA_TITAN", layoutId: "COMIC_PANEL", bg: "#070F0A", card: "#101D15", fg: "#ECFAF0", primary: "#22C55E", accent: "#A855F7", border: "#ECFAF0", radius: "4px", borderW: "2.2px", shadow: "3px 3px 0 rgba(34,197,94,0.85)" },
+  { id: "VIBRANIUM_NOIR", name: "Vibranium Noir", tamil: "வைப்ரேனியம்", category: "HEROIC", tagline: "Royal violet-gold dark grid & sleek Rajdhani", themeId: "VIBRANIUM_ROYAL", layoutId: "COMMAND_GRID", bg: "#090611", card: "#140E21", fg: "#F5F0FF", primary: "#A855F7", accent: "#F59E0B", border: "rgba(168,85,247,0.62)", radius: "14px", borderW: "1.5px", shadow: "0 4px 14px rgba(168,85,247,0.22)" },
+  { id: "QUANTUM_PULSE", name: "Quantum Pulse", tamil: "குவாண்டம் ஒளி", category: "HEROIC", tagline: "High-energy orange-cyan comic panel contrast", themeId: "QUANTUM_NEXUS", layoutId: "COMIC_PANEL", bg: "#090710", card: "#14101F", fg: "#FFF5EE", primary: "#F97316", accent: "#06B6D4", border: "#FFF5EE", radius: "4px", borderW: "2.2px", shadow: "3px 3px 0 rgba(249,115,22,0.85)" },
+  { id: "COLOROS_GLASS", name: "ColorOS Glass", tamil: "திரவக் கண்ணாடி", category: "GLASS", tagline: "Luminous frosted layers & floating modern dock", themeId: "LIQUID_GLASS", layoutId: "PILL_MODERN", bg: "#EEF4FC", card: "rgba(255,255,255,0.92)", fg: "#0B172A", primary: "#0A66FF", accent: "#06B6D4", border: "rgba(187,208,234,0.95)", radius: "22px", borderW: "1.2px", shadow: "0 6px 16px rgba(10,102,255,0.12)" },
+  { id: "ROYAL_LEDGER", name: "Royal Ledger", tamil: "தங்க ஏடு", category: "CLASSIC", tagline: "Obsidian gold dark luxury & Playfair serif", themeId: "OBSIDIAN_GOLD", layoutId: "SERIF_LUXE", bg: "#09090B", card: "#151518", fg: "#FAF6EE", primary: "#F59E0B", accent: "#FDE68A", border: "rgba(245,158,11,0.45)", radius: "18px", borderW: "1px", shadow: "0 6px 14px rgba(0,0,0,0.4)" }
 ];

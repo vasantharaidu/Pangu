@@ -361,6 +361,19 @@ private fun AuthenticatedPanguShell(
         }
     }
 
+    val latestPreferences by androidx.compose.runtime.rememberUpdatedState(preferences)
+    LaunchedEffect(viewModel) {
+        viewModel.soundEvents.collect { event ->
+            if (latestPreferences.packSoundsEnabled) {
+                val profile = com.example.util.PanguSoundProfile.forSelection(
+                    latestPreferences.theme,
+                    latestPreferences.layoutPreset
+                )
+                com.example.util.PanguSoundEngine.play(context, profile, event)
+            }
+        }
+    }
+
     LaunchedEffect(allAuditLogsState) {
         val logs = (allAuditLogsState as? UiState.Success)?.data ?: return@LaunchedEffect
         val unseen = logs.filter { (_, log) -> log.id.isNotBlank() && log.id !in seenActivityIds }
@@ -618,6 +631,19 @@ private fun AuthenticatedPanguShell(
                         },
                         onSelectTheme = { viewModel.updateTheme(it) },
                         onSelectLayout = { viewModel.updateLayoutPreset(it) },
+                        onApplyThemePack = { pack ->
+                            viewModel.applyThemePack(pack.theme, pack.layout, pack.displayName)
+                        },
+                        onTogglePackSounds = { enabled ->
+                            viewModel.updatePackSoundsEnabled(enabled)
+                        },
+                        onPreviewPackSound = { pack ->
+                            com.example.util.PanguSoundEngine.play(
+                                context,
+                                pack.soundProfile,
+                                com.example.util.PanguSoundEvent.EXPENSE_ADDED
+                            )
+                        },
                         onUpdateReminders = { enabled, quiet, start, end ->
                             viewModel.updateReminderSettings(enabled, quiet, start, end)
                         },
