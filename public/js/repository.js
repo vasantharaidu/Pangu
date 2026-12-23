@@ -2048,13 +2048,15 @@ function executeRevertCloseMonthTransaction({
   // 1) Migrate active-cycle expenses back into reopened targetCycle
   for (const exp of expenses) {
     if (!exp.deleted && exp.cycleId === fromActive) {
-      const staysLate = Boolean(exp.originalCycleId && exp.originalCycleId !== targetCycle);
-      tx.update(doc(db, "groups", groupRef.id, "expenses", exp.id), {
+      const hasLateMeta = Boolean(exp.originalCycleId && Number(exp.expenseDateMillis) > 0);
+      const staysLate = hasLateMeta && exp.originalCycleId !== targetCycle;
+      const patch = {
         cycleId: targetCycle,
-        isLateEntry: staysLate,
         updatedBy: approverUid,
         updatedAt: serverTimestamp()
-      });
+      };
+      if (hasLateMeta) patch.isLateEntry = staysLate;
+      tx.update(doc(db, "groups", groupRef.id, "expenses", exp.id), patch);
       updatedExpenseById[exp.id] = { ...exp, cycleId: targetCycle, isLateEntry: staysLate };
       migratedExpenseIds.add(exp.id);
       migratedExpensesCount += 1;

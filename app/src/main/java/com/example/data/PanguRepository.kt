@@ -3564,15 +3564,19 @@ class PanguRepository(
 
         // 1) Migrate active-cycle expenses back into reopened targetCycle
         freshExpenses.filter { !it.deleted && it.cycleId == fromActive }.forEach { exp ->
-            val staysLate = exp.originalCycleId.isNotBlank() && exp.originalCycleId != targetCycle
+            val hasLateMeta = exp.originalCycleId.isNotBlank() && (exp.expenseDateMillis ?: 0L) > 0L
+            val staysLate = hasLateMeta && exp.originalCycleId != targetCycle
+            val expensePatch = mutableMapOf<String, Any>(
+                "cycleId" to targetCycle,
+                "updatedBy" to approverUid,
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            if (hasLateMeta) {
+                expensePatch["isLateEntry"] = staysLate
+            }
             tx.update(
                 groupRef.collection("expenses").document(exp.id),
-                mapOf(
-                    "cycleId" to targetCycle,
-                    "isLateEntry" to staysLate,
-                    "updatedBy" to approverUid,
-                    "updatedAt" to FieldValue.serverTimestamp()
-                )
+                expensePatch
             )
             updatedExpenseById[exp.id] = exp.copy(cycleId = targetCycle, isLateEntry = staysLate)
             migratedExpenseIds.add(exp.id)
