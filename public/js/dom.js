@@ -300,3 +300,59 @@ export function initials(name) {
     .map((p) => p[0]?.toUpperCase() || "")
     .join("") || "?";
 }
+
+export function isSafeAvatarDataUrl(url) {
+  const s = String(url || "").trim();
+  return s.length <= 20000 && (
+    s.startsWith("data:image/jpeg;base64,") ||
+    s.startsWith("data:image/png;base64,") ||
+    s.startsWith("data:image/webp;base64,")
+  );
+}
+
+/**
+ * Center-crops and compresses a user-selected image file into a tiny JPEG data URL
+ * (<= 112px, <= 18,000 chars) suitable for offline/online avatar sync in Firestore.
+ */
+export function compressImageFileToDataUrl(file, maxSize = 112, maxChars = 18000) {
+  return new Promise((resolve, reject) => {
+    if (!file || !String(file.type || "").startsWith("image/")) {
+      reject(new Error("Please pick a valid image file."));
+      return;
+    }
+    const reader = new FileReader();
+    reader.onerror = () => reject(new Error("Could not read selected image."));
+    reader.onload = () => {
+      const img = new Image();
+      img.onerror = () => reject(new Error("Unsupported image format."));
+      img.onload = () => {
+        try {
+          const side = Math.min(img.width, img.height);
+          const sx = Math.max(0, (img.width - side) / 2);
+          const sy = Math.max(0, (img.height - side) / 2);
+          const sizes = [maxSize, 88];
+          const qualities = [0.68, 0.56, 0.44, 0.34, 0.25];
+          for (const dim of sizes) {
+            const canvas = document.createElement("canvas");
+            canvas.width = dim;
+            canvas.height = dim;
+            const ctx = canvas.getContext("2d");
+            ctx.drawImage(img, sx, sy, side, side, 0, 0, dim, dim);
+            for (const q of qualities) {
+              const out = canvas.toDataURL("image/jpeg", q);
+              if (out.length <= maxChars) {
+                resolve(out);
+                return;
+              }
+            }
+          }
+          reject(new Error("Image is too large after compression. Pick another photo."));
+        } catch (err) {
+          reject(err);
+        }
+      };
+      img.src = String(reader.result || "");
+    };
+    reader.readAsDataURL(file);
+  });
+}

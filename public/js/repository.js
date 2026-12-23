@@ -22,6 +22,8 @@ import {
   where,
   onSnapshot,
   runTransaction,
+  writeBatch,
+  Timestamp,
   serverTimestamp,
   arrayUnion,
   FieldPath
@@ -253,7 +255,163 @@ export async function updateUserProfile(uid, patch) {
   if (patch.upiId !== undefined) payload.upiId = String(patch.upiId).trim().slice(0, 120);
   if (patch.selectedTheme !== undefined) payload.selectedTheme = String(patch.selectedTheme).slice(0, 40);
   if (patch.selectedLayout !== undefined) payload.selectedLayout = String(patch.selectedLayout).slice(0, 40);
+  if (patch.photoDataUrl !== undefined) {
+    const clean = String(patch.photoDataUrl || "").trim();
+    if (clean && (clean.length > 20000 || !/^data:image\/(jpeg|png|webp);base64,/.test(clean))) {
+      throw new Error("Photo must be a small JPEG/PNG image.");
+    }
+    payload.photoDataUrl = clean;
+  }
   await updateDoc(ref, payload);
+}
+
+export async function updateGroupPhoto(groupId, photoDataUrl) {
+  const clean = String(photoDataUrl || "").trim();
+  if (clean && (clean.length > 20000 || !/^data:image\/(jpeg|png|webp);base64,/.test(clean))) {
+    throw new Error("Group photo must be a small JPEG/PNG image.");
+  }
+  await updateDoc(doc(db, "groups", groupId), {
+    photoDataUrl: clean,
+    updatedAt: serverTimestamp()
+  });
+}
+
+// --- Premium Requests & Owner Admin (Testing Mode) ---
+
+export const PANGU_OWNER_EMAIL = "vasantharaidu@gmail.com";
+
+export function isAppOwnerEmail(email) {
+  return String(email || "").trim().toLowerCase() === PANGU_OWNER_EMAIL;
+}
+
+export function observeMyPremiumRequest(uid, onData, onError) {
+  return onSnapshot(
+    doc(db, "premium_requests", uid),
+    (snap) => onData(snap.exists() ? { id: snap.id, ...snap.data() } : null),
+    onError
+  );
+}
+
+export async function submitPremiumRequest({ displayName, email, note }) {
+  const user = auth.currentUser;
+  if (!user) throw new Error("Sign in required.");
+  const ref = doc(db, "premium_requests", user.uid);
+  const safeName = String(displayName || user.displayName || "Pangu Member").trim().slice(0, 80) || "Pangu Member";
+  const safeEmail = String(email || resolveUserEmail(user) || "member@pangu.app").trim().slice(0, 160);
+  const safeNote = String(note || "").trim().slice(0, 300);
+  const snap = await getDoc(ref);
+  if (!snap.exists()) {
+    await setDoc(ref, {
+      userId: user.uid,
+      displayName: safeName,
+      email: safeEmail,
+      note: safeNote,
+      status: "PENDING",
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp()
+    });
+  } else {
+    await updateDoc(ref, {
+      displayName: safeName,
+      email: safeEmail,
+      note: safeNote,
+      status: "PENDING",
+      updatedAt: serverTimestamp()
+    });
+  }
+}
+
+export function observeAllPremiumRequests(onData, onError) {
+  const user = auth.currentUser;
+  if (!user || !isAppOwnerEmail(resolveUserEmail(user))) {
+    onData([]);
+    return () => {};
+  }
+  const rank = { PENDING: 0, APPROVED: 1, REJECTED: 2, REVOKED: 3 };
+  return onSnapshot(
+    collection(db, "premium_requests"),
+    (snap) => {
+      const items = snap.docs
+        .map((d) => ({ id: d.id, ...d.data() }))
+        .sort((a, b) => (rank[a.status] ?? 4) - (rank[b.status] ?? 4) ||
+          ((b.updatedAt?.toMillis?.() || 0) - (a.updatedAt?.toMillis?.() || 0)));
+      onData(items);
+    },
+    onError
+  );
+}
+
+export function observeAllUsersForOwner(onData, onError) {
+  const user = auth.currentUser;
+  if (!user || !isAppOwnerEmail(resolveUserEmail(user))) {
+    onData([]);
+    return () => {};
+  }
+  return onSnapshot(
+    collection(db, "users"),
+    (snap) => {
+      const items = snap.docs
+        .map((d) => ({ id: d.id, ...d.data() }))
+        .sort((a, b) => String(a.displayName || "").localeCompare(String(b.displayName || "")));
+      onData(items);
+    },
+    onError
+  );
+}
+
+export async function reviewPremiumRequest(targetUserId, status, { approveDays = 90, isFounder = false, adminNote = "" } = {}) {
+  const user = auth.currentUser;
+  if (!user || !isAppOwnerEmail(resolveUserEmail(user))) {
+    throw new Error("Owner access required.");
+  }
+  const batch = writeBatch(db);
+  batch.update(doc(db, "premium_requests", targetUserId), {
+    status,
+    adminNote: String(adminNote || "").trim().slice(0, 300),
+    reviewedAt: serverTimestamp(),
+    updatedAt: serverTimestamp()
+  });
+  if (status === "APPROVED") {
+    const expiresAt = isFounder || approveDays == null
+      ? null
+      : Timestamp.fromMillis(Date.now() + approveDays * 86400000);
+    batch.update(doc(db, "users", targetUserId), {
+      planTier: "PREMIUM",
+      planStatus: isFounder || approveDays == null ? "LIFETIME" : "ACTIVE",
+      planSource: isFounder ? "OWNER_FOUNDER" : "OWNER_BETA",
+      isFounder: Boolean(isFounder),
+      planExpiresAt: expiresAt,
+      updatedAt: serverTimestamp()
+    });
+  } else if (status === "REVOKED") {
+    batch.update(doc(db, "users", targetUserId), {
+      planTier: "FREE",
+      planStatus: "ACTIVE",
+      planSource: "OWNER_REVOKED",
+      isFounder: false,
+      planExpiresAt: null,
+      updatedAt: serverTimestamp()
+    });
+  }
+  await batch.commit();
+}
+
+export async function updateUserPlanByOwner(targetUserId, { tier, isFounder = false, days = 90 }) {
+  const user = auth.currentUser;
+  if (!user || !isAppOwnerEmail(resolveUserEmail(user))) {
+    throw new Error("Owner access required.");
+  }
+  const expiresAt = tier !== "PREMIUM" || isFounder || days == null
+    ? null
+    : Timestamp.fromMillis(Date.now() + days * 86400000);
+  await updateDoc(doc(db, "users", targetUserId), {
+    planTier: tier,
+    planStatus: tier !== "PREMIUM" ? "ACTIVE" : (isFounder || days == null ? "LIFETIME" : "ACTIVE"),
+    planSource: tier !== "PREMIUM" ? "OWNER_REVOKED" : (isFounder ? "OWNER_FOUNDER" : "OWNER_BETA"),
+    isFounder: tier === "PREMIUM" && Boolean(isFounder),
+    planExpiresAt: expiresAt,
+    updatedAt: serverTimestamp()
+  });
 }
 
 // --- Groups ---

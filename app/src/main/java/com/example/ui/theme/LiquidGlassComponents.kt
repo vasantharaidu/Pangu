@@ -36,8 +36,10 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
@@ -50,6 +52,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -203,21 +206,29 @@ fun LiquidGlassSurface(
 ) {
     val theme = LocalPanguTheme.current
     val isDark = theme.isDark
-    val baseFill = tintColor ?: if (isDark) Color(0xFF162230) else Color(0xFFFFFFFF)
+    val baseFill = tintColor ?: if (isDark) MaterialTheme.colorScheme.surface else Color(0xFFFFFFFF)
+    val contentColor = remember(tintColor, isDark, baseFill) {
+        when {
+            tintColor == null -> if (isDark) Color(0xFFF3F6FC) else Color(0xFF0B172A)
+            baseFill.alpha < 0.6f -> if (isDark) Color(0xFFF3F6FC) else Color(0xFF0B172A)
+            baseFill.luminance() > 0.5f -> Color(0xFF0B172A)
+            else -> Color(0xFFF3F6FC)
+        }
+    }
 
-    val glassFillBrush = remember(baseFill, isDark) {
+    val glassFillBrush = remember(baseFill, isDark, tintColor) {
         if (isDark) {
             Brush.verticalGradient(
                 colors = listOf(
-                    baseFill.copy(alpha = 0.56f),
-                    baseFill.copy(alpha = 0.38f)
+                    baseFill.copy(alpha = if (tintColor != null) baseFill.alpha.coerceAtLeast(0.76f) else 0.80f),
+                    baseFill.copy(alpha = if (tintColor != null) (baseFill.alpha * 0.88f).coerceAtLeast(0.62f) else 0.66f)
                 )
             )
         } else {
             Brush.verticalGradient(
                 colors = listOf(
-                    baseFill.copy(alpha = 0.84f),
-                    baseFill.copy(alpha = 0.66f)
+                    baseFill.copy(alpha = 0.88f),
+                    baseFill.copy(alpha = 0.72f)
                 )
             )
         }
@@ -295,9 +306,12 @@ fun LiquidGlassSurface(
                 shape = shape
             )
             .then(clickModifier)
-            .padding(contentPadding),
-        content = content
-    )
+            .padding(contentPadding)
+    ) {
+        CompositionLocalProvider(LocalContentColor provides contentColor) {
+            content()
+        }
+    }
 }
 
 data class LiquidDockItem(

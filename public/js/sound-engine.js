@@ -304,3 +304,53 @@ export function triggerPackFeedback(event = "EXPENSE_ADDED", overridePack = null
   speakPanguVoice(event, overridePack?.id || null, force);
   triggerCelebrationFx(event, overridePack, force);
 }
+
+export function playToggleChime(enabled) {
+  try {
+    const ctx = getAudioContext();
+    if (!ctx) return;
+    const notes = enabled
+      ? [{ t: 0, d: 0.08, f0: 620, f1: 740, g: 0.12, type: "sine" }, { t: 0.065, d: 0.13, f0: 880, f1: 1046, g: 0.14, type: "sine" }]
+      : [{ t: 0, d: 0.085, f0: 740, f1: 620, g: 0.12, type: "sine" }, { t: 0.07, d: 0.13, f0: 523, f1: 415, g: 0.12, type: "sine" }];
+    const now = ctx.currentTime;
+    notes.forEach((n) => {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = n.type;
+      osc.frequency.setValueAtTime(n.f0, now + n.t);
+      osc.frequency.exponentialRampToValueAtTime(Math.max(20, n.f1), now + n.t + n.d);
+      gain.gain.setValueAtTime(0.0001, now + n.t);
+      gain.gain.linearRampToValueAtTime(n.g, now + n.t + 0.008);
+      gain.gain.exponentialRampToValueAtTime(0.0001, now + n.t + n.d);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(now + n.t);
+      osc.stop(now + n.t + n.d + 0.02);
+    });
+  } catch {}
+}
+
+export function speakToggleCue(featureLabel, enabled) {
+  if (typeof window === "undefined" || !("speechSynthesis" in window)) return;
+  try {
+    const lang = getPackVoiceLanguage();
+    const styleId = getPackVoiceStyle();
+    const styleDef = VOICE_STYLES.find((s) => s.id === styleId) || VOICE_STYLES[0];
+    const text = lang === "TA"
+      ? `${featureLabel} ${enabled ? "ஆன்" : "ஆஃப்"}`
+      : lang === "HI"
+        ? `${featureLabel} ${enabled ? "चालू" : "बंद"}`
+        : lang === "TANGLISH"
+          ? `${featureLabel} ${enabled ? "on aachu" : "off aachu"}`
+          : lang === "HINGLISH"
+            ? `${featureLabel} ${enabled ? "on ho gaya" : "off ho gaya"}`
+            : `${featureLabel} ${enabled ? "on" : "off"}`;
+    const u = new SpeechSynthesisUtterance(text);
+    u.lang = lang === "TA" ? "ta-IN" : lang === "HI" ? "hi-IN" : "en-IN";
+    u.pitch = styleDef.pitch;
+    u.rate = styleDef.rate;
+    u.volume = 0.85;
+    window.speechSynthesis.cancel();
+    window.speechSynthesis.speak(u);
+  } catch {}
+}

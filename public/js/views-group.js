@@ -11,7 +11,9 @@ import {
   buildWhatsAppUrl,
   buildMemberStatementText,
   formatTimestamp,
-  initials
+  initials,
+  isSafeAvatarDataUrl,
+  compressImageFileToDataUrl
 } from "./dom.js";
 import {
   exportGroupExcel,
@@ -30,7 +32,8 @@ import {
   removeGroupMember,
   archiveGroup,
   sendChatMessage,
-  sendSettlementReminderMessage
+  sendSettlementReminderMessage,
+  updateGroupPhoto
 } from "./repository.js";
 import { renderCategoryDonut, renderMemberSpendBars } from "./charts.js";
 import {
@@ -124,15 +127,56 @@ export function renderGroupDetailScreen({ state, actions }) {
   let simplifiedDebts = [];
   try { simplifiedDebts = simplifyDebts(summary.closingBalancesPaise); } catch { simplifiedDebts = []; }
 
+  const groupPhotoInput = h("input", {
+    type: "file",
+    accept: "image/*",
+    style: { display: "none" },
+    onChange: async (ev) => {
+      const file = ev.target.files?.[0];
+      ev.target.value = "";
+      if (!file) return;
+      try {
+        const dataUrl = await compressImageFileToDataUrl(file);
+        await updateGroupPhoto(group.id, dataUrl);
+        showToast("Group photo updated!", "success");
+      } catch (err) {
+        showToast(err?.message || "Could not update group photo.", "error");
+      }
+    }
+  });
+  const groupHasPhoto = isSafeAvatarDataUrl(group.photoDataUrl);
+  const groupAvatarBtn = h("button", {
+    type: "button",
+    className: "group-avatar",
+    style: { cursor: "pointer", padding: "0", border: "1px solid var(--outline)", position: "relative" },
+    title: "Change group picture",
+    "aria-label": "Change group picture",
+    onClick: () => groupPhotoInput.click()
+  },
+    groupHasPhoto
+      ? h("img", { src: group.photoDataUrl, alt: `${group.name} photo`, className: "avatar-img" })
+      : h("span", { style: { fontWeight: "800", fontSize: "15px" } }, initials(group.name)),
+    h("span", { className: "profile-avatar-badge", style: { width: "16px", height: "16px", fontSize: "9px" } }, "📷")
+  );
+
   const header = h("div", { className: "row-between" },
-    h("div", { className: "row", style: { minWidth: "0", flex: "1" } },
+    h("div", { className: "row", style: { minWidth: "0", flex: "1", gap: "8px" } },
       h("button", { type: "button", className: "icon-btn", "aria-label": "Back to groups", onClick: actions.onBack }, "←"),
+      groupPhotoInput,
+      groupAvatarBtn,
       h("div", { className: "col", style: { gap: "2px", minWidth: "0" } },
-        h("h1", { style: { fontSize: "20px", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" } }, group.name),
+        h("h1", { style: { fontSize: "19px", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" } }, group.name),
         h("span", { className: "badge", style: { width: "fit-content" } }, `${formatCycleLabel(cycleId)} · ${cycleId}`)
       )
     ),
     h("div", { className: "row", style: { gap: "2px" } },
+      actions.onOpenGroupStyle ? h("button", {
+        type: "button",
+        className: "icon-btn",
+        "aria-label": "Group theme and layout style",
+        title: "Customize this group's theme & layout",
+        onClick: () => actions.onOpenGroupStyle(group)
+      }, "🎨") : null,
       h("button", { type: "button", className: "icon-btn", "aria-label": "Invite members", onClick: () => openInviteGroupModal(group) }, "↗"),
       isSoleActive ? h("button", {
         type: "button",

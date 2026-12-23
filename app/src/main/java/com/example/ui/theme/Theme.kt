@@ -257,7 +257,8 @@ fun PanguTheme(
     )
     CompositionLocalProvider(
         LocalPanguLayout provides layoutPreset,
-        LocalPanguTheme provides theme
+        LocalPanguTheme provides theme,
+        androidx.compose.material3.LocalContentColor provides animatedScheme.onBackground
     ) {
         MaterialTheme(
             colorScheme = animatedScheme,

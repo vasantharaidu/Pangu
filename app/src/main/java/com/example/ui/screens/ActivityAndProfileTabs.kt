@@ -4,12 +4,17 @@ import android.Manifest
 import android.os.Build
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.material.icons.rounded.AdminPanelSettings
 import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.CameraAlt
 import androidx.compose.material.icons.rounded.DeleteForever
 import androidx.compose.material.icons.rounded.NewReleases
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.runtime.rememberCoroutineScope
+import kotlinx.coroutines.launch
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -93,11 +98,14 @@ import com.example.data.model.ActivityAuditLog
 import com.example.update.PlayUpdateUiState
 import com.example.data.model.AuditActionType
 import com.example.data.model.PanguGroup
+import com.example.data.model.PremiumRequest
 import com.example.data.model.UserProfile
 import com.example.ui.components.AuditLogDiffCard
 import com.example.ui.components.PanguCard
 import com.example.ui.components.PanguPlanCard
 import com.example.ui.components.ThemePacksCard
+import com.example.ui.components.UserAvatar
+import com.example.util.ImageCompressor
 import com.example.ui.theme.LocalPanguLayout
 import com.example.ui.theme.PanguColorTheme
 import com.example.ui.theme.PanguLayoutPreset
@@ -269,11 +277,40 @@ fun ProfileTabScreen(
     onOpenPlayStore: () -> Unit = {},
     csvImportProgress: Pair<Int, Int>? = null,
     onImportCsv: (csvText: String, fallbackName: String) -> Unit = { _, _ -> },
+    myPremiumRequest: PremiumRequest? = null,
+    isOwner: Boolean = false,
+    ownerRequests: List<PremiumRequest> = emptyList(),
+    ownerUsers: List<UserProfile> = emptyList(),
+    isBusy: Boolean = false,
+    onUpdateUserPhoto: (String) -> Unit = {},
+    onRequestPremium: (String) -> Unit = {},
+    onReviewPremiumRequest: (targetUserId: String, status: String, approveDays: Int?, isFounder: Boolean, adminNote: String) -> Unit = { _, _, _, _, _ -> },
+    onUpdateUserPlanByOwner: (targetUserId: String, tier: String, isFounder: Boolean, days: Int?) -> Unit = { _, _, _, _ -> },
     onSignOut: () -> Unit,
     onDeleteAccount: (onResult: (Result<Unit>) -> Unit) -> Unit = { it(Result.failure(IllegalStateException("Unavailable"))) }
 ) {
     val context = LocalContext.current
     val layout = LocalPanguLayout.current
+    val scope = rememberCoroutineScope()
+    val photoPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia()
+    ) { uri ->
+        if (uri != null) {
+            scope.launch {
+                val res = ImageCompressor.compressUriToDataUrl(context, uri)
+                res.onSuccess { dataUrl ->
+                    onUpdateUserPhoto(dataUrl)
+                }.onFailure { err ->
+                    Toast.makeText(context, err.message ?: "Could not load photo", Toast.LENGTH_SHORT).show()
+                }
+            }
+        }
+    }
+    val launchProfilePhotoPicker: () -> Unit = {
+        photoPickerLauncher.launch(
+            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+        )
+    }
 
     var nameInput by remember(userProfile?.displayName, fallbackName) {
         mutableStateOf(userProfile?.displayName?.ifBlank { fallbackName } ?: fallbackName)
@@ -306,11 +343,14 @@ fun ProfileTabScreen(
     }
 
     val planLabel = when {
+        isOwner -> "OWNER · FULL ACCESS"
         userProfile?.isFounder == true -> "FOUNDER"
         userProfile?.hasPremiumAccess(billingEnforced = true) == true -> "PRO ACTIVE"
+        myPremiumRequest?.status == "PENDING" -> "PENDING PRO"
         !UserProfile.BILLING_ENFORCED -> "EARLY ACCESS"
         else -> "FREE PLAN"
     }
+    val pendingRequestsCount = remember(ownerRequests) { ownerRequests.count { it.status == "PENDING" } }
     val hasUpdateBadge = when (playUpdateState) {
         is PlayUpdateUiState.UpdateAvailable -> "NEW"
         is PlayUpdateUiState.DownloadedReadyToInstall -> "READY"
@@ -359,14 +399,28 @@ fun ProfileTabScreen(
                 ProfileMenuHeader(
                     displayName = userProfile?.displayName?.ifBlank { fallbackName } ?: fallbackName,
                     email = fallbackEmail.ifBlank { userProfile?.email.orEmpty() },
-                    planLabel = planLabel
+                    planLabel = planLabel,
+                    photoDataUrl = userProfile?.photoDataUrl,
+                    onAvatarClick = launchProfilePhotoPicker
                 )
+            }
+            if (isOwner) {
+                item {
+                    ProfileMenuRow(
+                        icon = Icons.Rounded.AdminPanelSettings,
+                        title = "Owner Admin Console",
+                        subtitle = "Approve, grant or revoke Premium requests",
+                        badgeText = if (pendingRequestsCount > 0) "$pendingRequestsCount" else "OWNER",
+                        testTag = "profile_menu_owner_admin",
+                        onClick = { activeSection = ProfileSection.OWNER_ADMIN }
+                    )
+                }
             }
             item {
                 ProfileMenuRow(
                     icon = Icons.Rounded.Person,
                     title = "Personal Info",
-                    subtitle = "Name, email, mobile, UPI ID & Pangu Plan",
+                    subtitle = "Photo, name, email, mobile, UPI ID & Pangu Plan",
                     testTag = "profile_menu_personal_info",
                     onClick = { activeSection = ProfileSection.PERSONAL_INFO }
                 )
@@ -464,6 +518,45 @@ fun ProfileTabScreen(
         if (activeSection == ProfileSection.PERSONAL_INFO) item {
             PanguCard(modifier = Modifier.fillMaxWidth()) {
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        UserAvatar(
+                            photoDataUrl = userProfile?.photoDataUrl,
+                            displayName = userProfile?.displayName?.ifBlank { fallbackName } ?: fallbackName,
+                            size = 64.dp,
+                            showCameraBadge = true,
+                            onClick = launchProfilePhotoPicker,
+                            testTag = "personal_info_avatar"
+                        )
+                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Text(
+                                text = "Profile Picture",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                OutlinedButton(
+                                    onClick = launchProfilePhotoPicker,
+                                    modifier = Modifier.testTag("change_profile_photo_button")
+                                ) {
+                                    Icon(Icons.Rounded.CameraAlt, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text(if (userProfile?.photoDataUrl.isNullOrBlank()) "Add Photo" else "Change")
+                                }
+                                if (!userProfile?.photoDataUrl.isNullOrBlank()) {
+                                    TextButton(
+                                        onClick = { onUpdateUserPhoto("") },
+                                        modifier = Modifier.testTag("remove_profile_photo_button")
+                                    ) {
+                                        Text("Remove")
+                                    }
+                                }
+                            }
+                        }
+                    }
                     Text(
                         text = "UPI & Contact Details",
                         style = MaterialTheme.typography.titleMedium,
@@ -514,9 +607,25 @@ fun ProfileTabScreen(
             }
         }
 
-        // Read-only Plan Tier Status (Free vs ₹99 / 3 months Pro roadmap)
+        // Read-only Plan Tier Status (Free vs ₹99 / 3 months Pro roadmap + Testing request)
         if (activeSection == ProfileSection.PERSONAL_INFO) item {
-            PanguPlanCard(userProfile = userProfile)
+            PanguPlanCard(
+                userProfile = userProfile,
+                myRequest = myPremiumRequest,
+                isOwner = isOwner,
+                onRequestPremium = onRequestPremium
+            )
+        }
+
+        // Verified Owner Admin Console (only visible & functional for vasantharaidu@gmail.com)
+        if (activeSection == ProfileSection.OWNER_ADMIN && isOwner) item {
+            OwnerAdminSection(
+                requests = ownerRequests,
+                users = ownerUsers,
+                isBusy = isBusy,
+                onReviewRequest = onReviewPremiumRequest,
+                onUpdateUserPlan = onUpdateUserPlanByOwner
+            )
         }
 
         // Curated 1-Tap Theme Packs (Artwork + Colors + Font + Layout + FX + Sound + Voice)

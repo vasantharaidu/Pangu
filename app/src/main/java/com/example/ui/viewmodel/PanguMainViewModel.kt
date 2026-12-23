@@ -13,6 +13,7 @@ import com.example.data.model.PanguExpense
 import com.example.data.model.PanguGroup
 import com.example.data.model.PanguLedgerAdjustment
 import com.example.data.model.PanguSettlement
+import com.example.data.model.PremiumRequest
 import com.example.data.model.UserProfile
 import com.example.domain.accounting.MonthlyCycleSummary
 import com.example.domain.accounting.MonthlyRolloverManager
@@ -120,6 +121,60 @@ class PanguMainViewModel(
     val pendingSettlementsState: StateFlow<UiState<List<Pair<PanguGroup, PanguSettlement>>>> =
         repository.observeAllPendingSettlements(currentUserId)
             .toUiState("pendingSettlements")
+
+    val myPremiumRequest: StateFlow<PremiumRequest?> =
+        repository.observeMyPremiumRequest(currentUserId)
+            .catch { error ->
+                unwrapFirestoreOrRethrow(error, "myPremiumRequest")
+                emit(null)
+            }
+            .stateIn(
+                scope = viewModelScope,
+                started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
+                initialValue = null
+            )
+
+    val isOwnerAccount: Boolean
+        get() {
+            val authUser = Firebase.auth.currentUser ?: return false
+            val email = com.example.data.resolveUserEmail(
+                primaryEmail = authUser.email,
+                providerEmails = authUser.providerData.map { it.email }
+            )
+            return UserProfile.isOwnerEmail(email)
+        }
+
+    val ownerPremiumRequests: StateFlow<List<PremiumRequest>> =
+        if (isOwnerAccount) {
+            repository.observeAllPremiumRequests()
+                .catch { error ->
+                    unwrapFirestoreOrRethrow(error, "ownerPremiumRequests")
+                    emit(emptyList())
+                }
+                .stateIn(
+                    scope = viewModelScope,
+                    started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
+                    initialValue = emptyList()
+                )
+        } else {
+            MutableStateFlow(emptyList())
+        }
+
+    val ownerAllUsers: StateFlow<List<UserProfile>> =
+        if (isOwnerAccount) {
+            repository.observeAllUsersForOwner()
+                .catch { error ->
+                    unwrapFirestoreOrRethrow(error, "ownerAllUsers")
+                    emit(emptyList())
+                }
+                .stateIn(
+                    scope = viewModelScope,
+                    started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
+                    initialValue = emptyList()
+                )
+        } else {
+            MutableStateFlow(emptyList())
+        }
 
     @OptIn(ExperimentalCoroutinesApi::class)
     val groupDetailState: StateFlow<UiState<GroupDetailState?>> = _selectedGroupId
@@ -647,6 +702,90 @@ class PanguMainViewModel(
             syncPreferencesToProfile()
             _soundEvents.tryEmit(PanguSoundEvent.PACK_APPLIED)
             emitMessage("Applied $packName pack")
+        }
+    }
+
+    fun updateGroupStyleOverride(
+        groupId: String,
+        theme: PanguColorTheme?,
+        layout: PanguLayoutPreset?
+    ) {
+        viewModelScope.launch {
+            preferencesRepository.setGroupStyleOverride(groupId, theme, layout)
+            emitMessage(
+                if (theme == null && layout == null) "Group reset to global style"
+                else "Group style updated"
+            )
+        }
+    }
+
+    fun updateUserPhoto(photoDataUrl: String) {
+        runMutation(if (photoDataUrl.isBlank()) "Profile photo removed" else "Profile photo updated") {
+            repository.updateUserPhoto(photoDataUrl)
+        }
+    }
+
+    fun updateGroupPhoto(groupId: String, photoDataUrl: String) {
+        runMutation(if (photoDataUrl.isBlank()) "Group photo removed" else "Group photo updated") {
+            repository.updateGroupPhoto(groupId, photoDataUrl)
+        }
+    }
+
+    fun submitPremiumRequest(note: String) {
+        val profile = userProfile.value
+        val authUser = Firebase.auth.currentUser
+        val email = profile?.email?.takeIf { it.isNotBlank() && it != "member@pangu.app" }
+            ?: com.example.data.resolveUserEmail(
+                authUser?.email,
+                authUser?.providerData?.map { it.email }.orEmpty()
+            )
+        val displayName = profile?.displayName?.ifBlank { authUser?.displayName ?: "Pangu Member" }
+            ?: authUser?.displayName
+            ?: "Pangu Member"
+        runMutation("Premium request sent to owner!") {
+            repository.submitPremiumRequest(displayName, email, note)
+        }
+    }
+
+    fun reviewPremiumRequest(
+        targetUserId: String,
+        status: String,
+        approveDays: Int? = 90,
+        isFounder: Boolean = false,
+        adminNote: String = ""
+    ) {
+        val msg = when {
+            status == "APPROVED" && isFounder -> "Granted Lifetime Founder access"
+            status == "APPROVED" -> "Approved 90-day Premium access"
+            status == "REJECTED" -> "Request rejected"
+            else -> "Access reverted to Free"
+        }
+        runMutation(msg) {
+            repository.reviewPremiumRequest(targetUserId, status, approveDays, isFounder, adminNote)
+        }
+    }
+
+    fun updateUserPlanByOwner(
+        targetUserId: String,
+        tier: String,
+        isFounder: Boolean,
+        days: Int? = 90
+    ) {
+        val expiresAt = if (tier != "PREMIUM" || isFounder || days == null) null else {
+            com.google.firebase.Timestamp(java.util.Date(System.currentTimeMillis() + days.toLong() * 86_400_000L))
+        }
+        val status = when {
+            tier != "PREMIUM" -> "ACTIVE"
+            isFounder || days == null -> "LIFETIME"
+            else -> "ACTIVE"
+        }
+        val msg = when {
+            tier != "PREMIUM" -> "User reverted to Free plan"
+            isFounder -> "Granted Lifetime Founder access"
+            else -> "Granted 90-day Premium access"
+        }
+        runMutation(msg) {
+            repository.updateUserPlanByOwner(targetUserId, tier, status, isFounder, expiresAt)
         }
     }
 

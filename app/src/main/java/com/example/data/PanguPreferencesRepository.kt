@@ -27,7 +27,9 @@ data class PanguUserPreferences(
     val packVoiceEnabled: Boolean = true,
     val packEffectsEnabled: Boolean = true,
     val packVoiceLanguage: String = "EN",
-    val packVoiceStyle: String = "FRIENDLY"
+    val packVoiceStyle: String = "FRIENDLY",
+    val groupThemeOverrides: Map<String, String> = emptyMap(),
+    val groupLayoutOverrides: Map<String, String> = emptyMap()
 ) {
     fun isWithinQuietHours(hourOfDay24: Int): Boolean {
         if (!quietHoursEnabled) return false
@@ -37,6 +39,16 @@ data class PanguUserPreferences(
             hourOfDay24 >= quietStartHour || hourOfDay24 < quietEndHour
         }
     }
+
+    fun themeForGroup(groupId: String?): PanguColorTheme =
+        groupId?.let { groupThemeOverrides[it] }
+            ?.let { PanguColorTheme.fromNameOrDefault(it) }
+            ?: theme
+
+    fun layoutForGroup(groupId: String?): PanguLayoutPreset =
+        groupId?.let { groupLayoutOverrides[it] }
+            ?.let { PanguLayoutPreset.fromNameOrDefault(it) }
+            ?: layoutPreset
 }
 
 class PanguPreferencesRepository(context: Context) {
@@ -54,7 +66,9 @@ class PanguPreferencesRepository(context: Context) {
             packVoiceEnabled = prefs[KEY_PACK_VOICE] ?: true,
             packEffectsEnabled = prefs[KEY_PACK_EFFECTS] ?: true,
             packVoiceLanguage = prefs[KEY_PACK_VOICE_LANG] ?: "EN",
-            packVoiceStyle = prefs[KEY_PACK_VOICE_STYLE] ?: "FRIENDLY"
+            packVoiceStyle = prefs[KEY_PACK_VOICE_STYLE] ?: "FRIENDLY",
+            groupThemeOverrides = decodeOverrideMap(prefs[KEY_GROUP_THEMES]),
+            groupLayoutOverrides = decodeOverrideMap(prefs[KEY_GROUP_LAYOUTS])
         )
     }
 
@@ -66,6 +80,23 @@ class PanguPreferencesRepository(context: Context) {
 
     suspend fun setLayoutPreset(layoutPreset: PanguLayoutPreset) {
         dataStore.edit { it[KEY_LAYOUT] = layoutPreset.name }
+    }
+
+    suspend fun setGroupStyleOverride(
+        groupId: String,
+        theme: PanguColorTheme?,
+        layout: PanguLayoutPreset?
+    ) {
+        val safeGroupId = groupId.trim()
+        if (safeGroupId.isEmpty() || safeGroupId.contains('=') || safeGroupId.contains(';')) return
+        dataStore.edit { prefs ->
+            val themes = decodeOverrideMap(prefs[KEY_GROUP_THEMES]).toMutableMap()
+            val layouts = decodeOverrideMap(prefs[KEY_GROUP_LAYOUTS]).toMutableMap()
+            if (theme == null) themes.remove(safeGroupId) else themes[safeGroupId] = theme.name
+            if (layout == null) layouts.remove(safeGroupId) else layouts[safeGroupId] = layout.name
+            prefs[KEY_GROUP_THEMES] = encodeOverrideMap(themes)
+            prefs[KEY_GROUP_LAYOUTS] = encodeOverrideMap(layouts)
+        }
     }
 
     suspend fun setPackSoundsEnabled(enabled: Boolean) {
@@ -102,6 +133,20 @@ class PanguPreferencesRepository(context: Context) {
         }
     }
 
+    private fun decodeOverrideMap(raw: String?): Map<String, String> {
+        if (raw.isNullOrBlank()) return emptyMap()
+        return raw.split(';')
+            .mapNotNull { entry ->
+                val idx = entry.indexOf('=')
+                if (idx <= 0 || idx >= entry.lastIndex) null
+                else entry.substring(0, idx) to entry.substring(idx + 1)
+            }
+            .toMap()
+    }
+
+    private fun encodeOverrideMap(map: Map<String, String>): String =
+        map.entries.joinToString(";") { (k, v) -> "$k=$v" }
+
     private companion object {
         val KEY_THEME = stringPreferencesKey("pangu_theme")
         val KEY_LAYOUT = stringPreferencesKey("pangu_layout")
@@ -114,5 +159,7 @@ class PanguPreferencesRepository(context: Context) {
         val KEY_PACK_EFFECTS = booleanPreferencesKey("pack_effects_enabled")
         val KEY_PACK_VOICE_LANG = stringPreferencesKey("pack_voice_lang")
         val KEY_PACK_VOICE_STYLE = stringPreferencesKey("pack_voice_style")
+        val KEY_GROUP_THEMES = stringPreferencesKey("pangu_group_themes")
+        val KEY_GROUP_LAYOUTS = stringPreferencesKey("pangu_group_layouts")
     }
 }

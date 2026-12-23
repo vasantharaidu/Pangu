@@ -290,6 +290,13 @@ private fun AuthenticatedPanguShell(
     val pendingSettlementsState by viewModel.pendingSettlementsState.collectAsStateWithLifecycle()
     val selectedGroupId by viewModel.selectedGroupId.collectAsStateWithLifecycle()
     val groupDetailState by viewModel.groupDetailState.collectAsStateWithLifecycle()
+    val myPremiumRequest by viewModel.myPremiumRequest.collectAsStateWithLifecycle()
+    val ownerRequests by viewModel.ownerPremiumRequests.collectAsStateWithLifecycle()
+    val ownerUsers by viewModel.ownerAllUsers.collectAsStateWithLifecycle()
+    val isBusy by viewModel.isBusy.collectAsStateWithLifecycle()
+    val isOwner = remember(userEmail, userProfile?.email) {
+        viewModel.isOwnerAccount || com.example.data.model.UserProfile.isOwnerEmail(userEmail)
+    }
 
     var activeTabIndex by remember { mutableIntStateOf(0) }
     var showCreateGroupDialog by remember { mutableStateOf(false) }
@@ -392,6 +399,8 @@ private fun AuthenticatedPanguShell(
                     com.example.util.PanguSoundEvent.EXPENSE_ADDED -> "EXPENSE ADDED!"
                     com.example.util.PanguSoundEvent.SETTLEMENT_CONFIRMED -> "SETTLED!"
                     com.example.util.PanguSoundEvent.PACK_APPLIED -> "${activePack?.displayName?.uppercase() ?: "THEME"} ACTIVE"
+                    com.example.util.PanguSoundEvent.TOGGLE_ON -> "SOUND ON"
+                    com.example.util.PanguSoundEvent.TOGGLE_OFF -> "SOUND OFF"
                 }
                 celebrationTrigger = com.example.ui.components.CelebrationTrigger(
                     id = System.nanoTime(),
@@ -471,93 +480,117 @@ private fun AuthenticatedPanguShell(
             )
         }
     } else if (selectedGroupId != null) {
-        Scaffold(
-            containerColor = scaffoldContainer,
-            snackbarHost = { SnackbarHost(snackbarHostState) }
-        ) { _ ->
-            when (val detailUi = groupDetailState) {
-                is UiState.Loading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    CircularProgressIndicator()
-                }
-                is UiState.Error -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    Text(detailUi.message)
-                }
-                is UiState.Success -> {
-                    val detail = detailUi.data
-                    if (detail == null) {
-                        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+        val currentGroupId = selectedGroupId!!
+        val groupThemeOverride = preferences.groupThemeOverrides[currentGroupId]
+            ?.let { com.example.ui.theme.PanguColorTheme.fromNameOrDefault(it) }
+        val groupLayoutOverride = preferences.groupLayoutOverrides[currentGroupId]
+            ?.let { com.example.ui.theme.PanguLayoutPreset.fromNameOrDefault(it) }
+        val effectiveGroupTheme = groupThemeOverride ?: preferences.theme
+        val effectiveGroupLayout = groupLayoutOverride ?: preferences.layoutPreset
+        val groupIsGlass = effectiveGroupLayout.isGlassStyle || effectiveGroupTheme.isGlassTheme
+
+        PanguTheme(
+            theme = effectiveGroupTheme,
+            layoutPreset = effectiveGroupLayout
+        ) {
+            LiquidGlassBackdrop {
+                Scaffold(
+                    containerColor = if (groupIsGlass) Color.Transparent else MaterialTheme.colorScheme.background,
+                    snackbarHost = { SnackbarHost(snackbarHostState) }
+                ) { _ ->
+                    when (val detailUi = groupDetailState) {
+                        is UiState.Loading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                             CircularProgressIndicator()
                         }
-                    } else {
-                        GroupDetailScreen(
-                            detail = detail,
-                            currentUserId = currentUserId,
-                            onBack = { viewModel.closeGroupDetail() },
-                            onSelectCycle = { viewModel.selectCycle(it) },
-                            onTriggerAutoRollover = { viewModel.triggerAutoRolloverIfNeeded(it) },
-                            onManualCloseMonth = { viewModel.closeMonthManually(it) },
-                            onCreateExpense = { title, cat, paise, paidBy, splitType, splits, notes, expenseDateMillis ->
-                                viewModel.createExpense(detail.group.id, title, cat, paise, paidBy, splitType, splits, notes, expenseDateMillis)
-                            },
-                            onCorrectExpense = { expId, title, cat, paise, paidBy, splitType, splits, notes, reason ->
-                                viewModel.correctExpense(detail.group.id, expId, title, cat, paise, paidBy, splitType, splits, notes, reason)
-                            },
-                            onDeleteExpense = { expId, reason ->
-                                viewModel.deleteExpense(detail.group.id, expId, reason)
-                            },
-                            onInitiateSettlement = { fromId, toId, expected, actual, method, upiId, txnId, note ->
-                                viewModel.initiatePendingSettlement(
-                                    groupId = detail.group.id,
-                                    fromMemberId = fromId,
-                                    toMemberId = toId,
-                                    expectedAmountPaise = expected,
-                                    actualPaidPaise = actual,
-                                    paymentMethod = method,
-                                    upiId = upiId,
-                                    upiTxnId = txnId,
-                                    note = note
-                                )
-                            },
-                            onConfirmSettlement = { stlId ->
-                                viewModel.confirmSettlement(detail.group.id, stlId)
-                            },
-                            onCorrectSettlement = { stlId, newPaid, reason ->
-                                viewModel.correctSettlement(detail.group.id, stlId, newPaid, reason)
-                            },
-                            onCancelSettlement = { stlId, reason ->
-                                viewModel.cancelPendingSettlement(detail.group.id, stlId, reason)
-                            },
-                            onAddMember = { name, phone, email, upi ->
-                                viewModel.addMember(detail.group.id, name, phone, email, upi)
-                            },
-                            onUpdateMember = { memberId, name, phone, email, upi ->
-                                viewModel.updateMember(detail.group.id, memberId, name, phone, email, upi)
-                            },
-                            onRemoveMember = { memberId, reason ->
-                                viewModel.removeMember(detail.group.id, memberId, reason)
-                            },
-                            onRestoreMember = { memberId ->
-                                viewModel.restoreMember(detail.group.id, memberId)
-                            },
-                            onDeleteGroup = {
-                                viewModel.archiveGroup(detail.group.id) { viewModel.closeGroupDetail() }
-                            },
-                            onSendMessage = { body ->
-                                viewModel.sendChatMessage(detail.group.id, body)
-                            },
-                            onSendSettlementReminder = {
-                                viewModel.sendSettlementReminder(detail.group.id)
-                            },
-                            onCreateInvite = {
-                                viewModel.createSecureGroupInvite(detail.group.id) { inviteLink ->
-                                    inviteDialogState = Triple(detail.group.id, detail.group.name, inviteLink)
+                        is UiState.Error -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                            Text(detailUi.message)
+                        }
+                        is UiState.Success -> {
+                            val detail = detailUi.data
+                            if (detail == null) {
+                                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                                    CircularProgressIndicator()
                                 }
-                            },
-                            onSyncGroup = { viewModel.syncCurrentGroup(detail.group.id) },
-                            onReconcileOrphanedLateExpense = { expenseId, title ->
-                                viewModel.reconcileOrphanedLateExpense(detail.group.id, expenseId, title)
+                            } else {
+                                GroupDetailScreen(
+                                    detail = detail,
+                                    currentUserId = currentUserId,
+                                    onBack = { viewModel.closeGroupDetail() },
+                                    onSelectCycle = { viewModel.selectCycle(it) },
+                                    onTriggerAutoRollover = { viewModel.triggerAutoRolloverIfNeeded(it) },
+                                    onManualCloseMonth = { viewModel.closeMonthManually(it) },
+                                    onCreateExpense = { title, cat, paise, paidBy, splitType, splits, notes, expenseDateMillis ->
+                                        viewModel.createExpense(detail.group.id, title, cat, paise, paidBy, splitType, splits, notes, expenseDateMillis)
+                                    },
+                                    onCorrectExpense = { expId, title, cat, paise, paidBy, splitType, splits, notes, reason ->
+                                        viewModel.correctExpense(detail.group.id, expId, title, cat, paise, paidBy, splitType, splits, notes, reason)
+                                    },
+                                    onDeleteExpense = { expId, reason ->
+                                        viewModel.deleteExpense(detail.group.id, expId, reason)
+                                    },
+                                    onInitiateSettlement = { fromId, toId, expected, actual, method, upiId, txnId, note ->
+                                        viewModel.initiatePendingSettlement(
+                                            groupId = detail.group.id,
+                                            fromMemberId = fromId,
+                                            toMemberId = toId,
+                                            expectedAmountPaise = expected,
+                                            actualPaidPaise = actual,
+                                            paymentMethod = method,
+                                            upiId = upiId,
+                                            upiTxnId = txnId,
+                                            note = note
+                                        )
+                                    },
+                                    onConfirmSettlement = { stlId ->
+                                        viewModel.confirmSettlement(detail.group.id, stlId)
+                                    },
+                                    onCorrectSettlement = { stlId, newPaid, reason ->
+                                        viewModel.correctSettlement(detail.group.id, stlId, newPaid, reason)
+                                    },
+                                    onCancelSettlement = { stlId, reason ->
+                                        viewModel.cancelPendingSettlement(detail.group.id, stlId, reason)
+                                    },
+                                    onAddMember = { name, phone, email, upi ->
+                                        viewModel.addMember(detail.group.id, name, phone, email, upi)
+                                    },
+                                    onUpdateMember = { memberId, name, phone, email, upi ->
+                                        viewModel.updateMember(detail.group.id, memberId, name, phone, email, upi)
+                                    },
+                                    onRemoveMember = { memberId, reason ->
+                                        viewModel.removeMember(detail.group.id, memberId, reason)
+                                    },
+                                    onRestoreMember = { memberId ->
+                                        viewModel.restoreMember(detail.group.id, memberId)
+                                    },
+                                    onDeleteGroup = {
+                                        viewModel.archiveGroup(detail.group.id) { viewModel.closeGroupDetail() }
+                                    },
+                                    onSendMessage = { body ->
+                                        viewModel.sendChatMessage(detail.group.id, body)
+                                    },
+                                    onSendSettlementReminder = {
+                                        viewModel.sendSettlementReminder(detail.group.id)
+                                    },
+                                    onCreateInvite = {
+                                        viewModel.createSecureGroupInvite(detail.group.id) { inviteLink ->
+                                            inviteDialogState = Triple(detail.group.id, detail.group.name, inviteLink)
+                                        }
+                                    },
+                                    onSyncGroup = { viewModel.syncCurrentGroup(detail.group.id) },
+                                    onReconcileOrphanedLateExpense = { expenseId, title ->
+                                        viewModel.reconcileOrphanedLateExpense(detail.group.id, expenseId, title)
+                                    },
+                                    groupThemeOverride = groupThemeOverride,
+                                    groupLayoutOverride = groupLayoutOverride,
+                                    onUpdateGroupStyle = { theme, layoutPreset ->
+                                        viewModel.updateGroupStyleOverride(detail.group.id, theme, layoutPreset)
+                                    },
+                                    onUpdateGroupPhoto = { dataUrl ->
+                                        viewModel.updateGroupPhoto(detail.group.id, dataUrl)
+                                    }
+                                )
                             }
-                        )
+                        }
                     }
                 }
             }
@@ -648,7 +681,8 @@ private fun AuthenticatedPanguShell(
                         onConfirmPendingSettlement = { gId, sId ->
                             viewModel.confirmSettlement(gId, sId)
                         },
-                        onOpenProfile = openProfileTab
+                        onOpenProfile = openProfileTab,
+                        userPhotoDataUrl = userProfile?.photoDataUrl
                     )
                     1 -> GroupsTabScreen(
                         currentUserId = currentUserId,
@@ -657,6 +691,7 @@ private fun AuthenticatedPanguShell(
                         onCreateGroupClick = { showCreateGroupDialog = true },
                         onJoinGroupClick = { showJoinGroupDialog = true },
                         userDisplayName = resolvedDisplayName,
+                        userPhotoDataUrl = userProfile?.photoDataUrl,
                         onOpenProfile = openProfileTab
                     )
                     2 -> ActivityTabScreen(
@@ -678,12 +713,43 @@ private fun AuthenticatedPanguShell(
                             viewModel.applyThemePack(pack.theme, pack.layout, pack.displayName)
                         },
                         onTogglePackSounds = { enabled ->
+                            // Always play audible ON/OFF confirmation cue (OFF plays right before muting).
+                            com.example.util.PanguSoundEngine.playToggle(context, enabled)
+                            if (latestPreferences.packVoiceEnabled) {
+                                com.example.util.PanguVoiceEngine.speakToggleCue(
+                                    context = context,
+                                    featureLabel = "Sound",
+                                    enabled = enabled,
+                                    language = com.example.util.PanguVoiceLanguage.fromCode(latestPreferences.packVoiceLanguage),
+                                    style = com.example.util.PanguVoiceStyle.fromCode(latestPreferences.packVoiceStyle)
+                                )
+                            }
                             viewModel.updatePackSoundsEnabled(enabled)
                         },
                         onTogglePackVoice = { enabled ->
+                            if (latestPreferences.packSoundsEnabled) {
+                                com.example.util.PanguSoundEngine.playToggle(context, enabled)
+                            }
+                            com.example.util.PanguVoiceEngine.speakToggleCue(
+                                context = context,
+                                featureLabel = "Voice",
+                                enabled = enabled,
+                                language = com.example.util.PanguVoiceLanguage.fromCode(latestPreferences.packVoiceLanguage),
+                                style = com.example.util.PanguVoiceStyle.fromCode(latestPreferences.packVoiceStyle)
+                            )
                             viewModel.updatePackVoiceEnabled(enabled)
                         },
                         onTogglePackEffects = { enabled ->
+                            com.example.util.PanguSoundEngine.playToggle(context, enabled)
+                            if (latestPreferences.packVoiceEnabled) {
+                                com.example.util.PanguVoiceEngine.speakToggleCue(
+                                    context = context,
+                                    featureLabel = "Effects",
+                                    enabled = enabled,
+                                    language = com.example.util.PanguVoiceLanguage.fromCode(latestPreferences.packVoiceLanguage),
+                                    style = com.example.util.PanguVoiceStyle.fromCode(latestPreferences.packVoiceStyle)
+                                )
+                            }
                             viewModel.updatePackEffectsEnabled(enabled)
                         },
                         onSelectVoiceLanguage = { code ->
@@ -734,6 +800,19 @@ private fun AuthenticatedPanguShell(
                         onOpenPlayStore = onOpenPlayStore,
                         csvImportProgress = csvImportProgress,
                         onImportCsv = { csvText, fallback -> viewModel.importCsvTemplate(csvText, fallback) },
+                        myPremiumRequest = myPremiumRequest,
+                        isOwner = isOwner,
+                        ownerRequests = ownerRequests,
+                        ownerUsers = ownerUsers,
+                        isBusy = isBusy,
+                        onUpdateUserPhoto = { viewModel.updateUserPhoto(it) },
+                        onRequestPremium = { viewModel.submitPremiumRequest(it) },
+                        onReviewPremiumRequest = { uid, status, days, founder, note ->
+                            viewModel.reviewPremiumRequest(uid, status, days, founder, note)
+                        },
+                        onUpdateUserPlanByOwner = { uid, tier, founder, days ->
+                            viewModel.updateUserPlanByOwner(uid, tier, founder, days)
+                        },
                         onSignOut = {
                             signOutPangu(credentialManager, scope)
                         },

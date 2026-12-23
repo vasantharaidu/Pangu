@@ -49,7 +49,9 @@ enum class PanguSoundProfile(val label: String) {
 enum class PanguSoundEvent {
     EXPENSE_ADDED,
     SETTLEMENT_CONFIRMED,
-    PACK_APPLIED
+    PACK_APPLIED,
+    TOGGLE_ON,
+    TOGGLE_OFF
 }
 
 /**
@@ -85,8 +87,33 @@ object PanguSoundEngine {
         }
     }
 
-    private fun buildNotes(profile: PanguSoundProfile, event: PanguSoundEvent): List<ToneNote> =
-        when (profile) {
+    fun playToggle(context: Context, enabled: Boolean) {
+        val audioManager = context.getSystemService(AudioManager::class.java)
+        if (audioManager != null && audioManager.ringerMode != AudioManager.RINGER_MODE_NORMAL) {
+            return
+        }
+        val notes = toggleNotes(enabled)
+        scope.launch {
+            runCatching { playPcm(notes) }
+        }
+    }
+
+    private fun toggleNotes(enabled: Boolean): List<ToneNote> = if (enabled) {
+        listOf(
+            ToneNote(0, 80, 620.0, 740.0, 0.20, 6.0, 0.16),
+            ToneNote(65, 130, 880.0, 1046.0, 0.22, 5.2, 0.14)
+        )
+    } else {
+        listOf(
+            ToneNote(0, 85, 740.0, 620.0, 0.18, 6.0, 0.14),
+            ToneNote(70, 130, 523.0, 415.0, 0.18, 5.8, 0.12)
+        )
+    }
+
+    private fun buildNotes(profile: PanguSoundProfile, event: PanguSoundEvent): List<ToneNote> {
+        if (event == PanguSoundEvent.TOGGLE_ON) return toggleNotes(true)
+        if (event == PanguSoundEvent.TOGGLE_OFF) return toggleNotes(false)
+        return when (profile) {
             PanguSoundProfile.HUD_TECH -> when (event) {
                 PanguSoundEvent.EXPENSE_ADDED -> listOf(
                     ToneNote(0, 120, 520.0, 980.0, 0.24, 5.2, 0.30),
@@ -101,6 +128,7 @@ object PanguSoundEngine {
                     ToneNote(0, 180, 320.0, 880.0, 0.24, 4.2, 0.32),
                     ToneNote(120, 220, 1046.0, 1046.0, 0.20, 4.5, 0.15)
                 )
+                PanguSoundEvent.TOGGLE_ON, PanguSoundEvent.TOGGLE_OFF -> emptyList()
             }
             PanguSoundProfile.TACTICAL_GRID -> when (event) {
                 PanguSoundEvent.EXPENSE_ADDED -> listOf(
@@ -116,6 +144,7 @@ object PanguSoundEngine {
                     ToneNote(0, 150, 392.0, 392.0, 0.24, 5.0, 0.32),
                     ToneNote(95, 230, 587.0, 587.0, 0.26, 4.2, 0.28)
                 )
+                PanguSoundEvent.TOGGLE_ON, PanguSoundEvent.TOGGLE_OFF -> emptyList()
             }
             PanguSoundProfile.COMIC_POP -> when (event) {
                 PanguSoundEvent.EXPENSE_ADDED -> listOf(
@@ -131,6 +160,7 @@ object PanguSoundEngine {
                     ToneNote(0, 150, 170.0, 68.0, 0.38, 6.8, 0.25),
                     ToneNote(55, 200, 440.0, 880.0, 0.22, 4.8, 0.28)
                 )
+                PanguSoundEvent.TOGGLE_ON, PanguSoundEvent.TOGGLE_OFF -> emptyList()
             }
             PanguSoundProfile.ARCADE_8BIT -> when (event) {
                 PanguSoundEvent.EXPENSE_ADDED -> listOf(
@@ -149,6 +179,7 @@ object PanguSoundEngine {
                     ToneNote(70, 65, 659.0, 1318.0, 0.22, 5.0, 0.45),
                     ToneNote(140, 180, 1568.0, 1568.0, 0.22, 4.2, 0.42)
                 )
+                PanguSoundEvent.TOGGLE_ON, PanguSoundEvent.TOGGLE_OFF -> emptyList()
             }
             PanguSoundProfile.TEMPLE_BELL -> when (event) {
                 PanguSoundEvent.EXPENSE_ADDED -> listOf(
@@ -164,6 +195,7 @@ object PanguSoundEngine {
                     ToneNote(0, 380, 440.0, 440.0, 0.20, 2.6, 0.38),
                     ToneNote(120, 420, 659.0, 659.0, 0.18, 2.4, 0.32)
                 )
+                PanguSoundEvent.TOGGLE_ON, PanguSoundEvent.TOGGLE_OFF -> emptyList()
             }
             PanguSoundProfile.CRYSTAL_GLASS -> when (event) {
                 PanguSoundEvent.EXPENSE_ADDED -> listOf(
@@ -179,6 +211,7 @@ object PanguSoundEngine {
                     ToneNote(0, 220, 659.0, 659.0, 0.16, 4.8, 0.10),
                     ToneNote(95, 260, 988.0, 988.0, 0.16, 4.2, 0.08)
                 )
+                PanguSoundEvent.TOGGLE_ON, PanguSoundEvent.TOGGLE_OFF -> emptyList()
             }
             PanguSoundProfile.CLASSIC_COIN -> when (event) {
                 PanguSoundEvent.EXPENSE_ADDED -> listOf(
@@ -194,8 +227,10 @@ object PanguSoundEngine {
                     ToneNote(0, 110, 880.0, 880.0, 0.20, 6.0, 0.20),
                     ToneNote(85, 240, 1318.0, 1318.0, 0.22, 4.5, 0.18)
                 )
+                PanguSoundEvent.TOGGLE_ON, PanguSoundEvent.TOGGLE_OFF -> emptyList()
             }
         }
+    }
 
     private fun playPcm(notes: List<ToneNote>) {
         val totalMs = notes.maxOfOrNull { it.startMs + it.durationMs } ?: return

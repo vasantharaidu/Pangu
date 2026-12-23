@@ -11,6 +11,15 @@ service cloud.firestore {
       return request.auth != null;
     }
 
+    function isAppOwner() {
+      return isSignedIn() &&
+             ('email_verified' in request.auth.token) &&
+             request.auth.token.email_verified == true &&
+             ('email' in request.auth.token) &&
+             request.auth.token.email is string &&
+             request.auth.token.email.lower() == 'vasantharaidu@gmail.com';
+    }
+
     function isValidId(id) {
       return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
     }
@@ -224,11 +233,17 @@ service cloud.firestore {
              isBoundedString(data.email, 3, 160) &&
              isOptionalString(data, 'phone', 20) &&
              isOptionalString(data, 'upiId', 120) &&
+             isOptionalString(data, 'photoDataUrl', 20000) &&
              (!('notificationsEnabled' in data) || data.notificationsEnabled is bool) &&
              (!('quietStartHour' in data) || (data.quietStartHour is int && data.quietStartHour >= 0 && data.quietStartHour <= 23)) &&
              (!('quietEndHour' in data) || (data.quietEndHour is int && data.quietEndHour >= 0 && data.quietEndHour <= 23)) &&
              isOptionalString(data, 'selectedTheme', 40) &&
              isOptionalString(data, 'selectedLayout', 40) &&
+             isOptionalString(data, 'planTier', 24) &&
+             isOptionalString(data, 'planStatus', 24) &&
+             isOptionalString(data, 'planSource', 40) &&
+             (!('isFounder' in data) || data.isFounder is bool) &&
+             (!('planExpiresAt' in data) || data.planExpiresAt == null || data.planExpiresAt is timestamp) &&
              isValidTimestamp(data.createdAt) &&
              isValidTimestamp(data.updatedAt);
     }
@@ -236,6 +251,7 @@ service cloud.firestore {
     function isValidGroup(data) {
       return isBoundedString(data.name, 1, 80) &&
              isOptionalString(data, 'description', 240) &&
+             isOptionalString(data, 'photoDataUrl', 20000) &&
              data.currency == 'INR' &&
              isBoundedString(data.createdBy, 1, 128) &&
              data.memberUids is list &&
@@ -372,33 +388,49 @@ service cloud.firestore {
 
     // --- Collection Rules ---
 
-    // 1. User Profiles (Strict PII Isolation: owner-only)
+    // 1. User Profiles (Strict PII Isolation: owner-only, plus verified app owner for subscription management)
     match /users/{userId} {
-      allow get: if isSignedIn() && isValidId(userId) && request.auth.uid == userId;
-      allow list: if isSignedIn() && request.auth.uid == userId;
+      allow get: if isSignedIn() && isValidId(userId) && (request.auth.uid == userId || isAppOwner());
+      allow list: if isSignedIn() && (request.auth.uid == userId || isAppOwner());
 
       allow create: if isSignedIn() &&
                        isValidId(userId) &&
                        request.auth.uid == userId &&
                        incoming().keys().hasAll(['userId', 'displayName', 'email', 'createdAt', 'updatedAt']) &&
                        incoming().keys().hasOnly([
-                         'userId', 'displayName', 'email', 'phone', 'upiId',
+                         'userId', 'displayName', 'email', 'phone', 'upiId', 'photoDataUrl',
                          'notificationsEnabled', 'quietStartHour', 'quietEndHour',
                          'selectedTheme', 'selectedLayout', 'createdAt', 'updatedAt'
                        ]) &&
                        isValidUserProfile(incoming(), userId);
 
-      allow update: if isSignedIn() &&
-                       isValidId(userId) &&
-                       request.auth.uid == userId &&
-                       isValidUserProfile(incoming(), userId) &&
-                       incoming().userId == existing().userId &&
-                       incoming().createdAt == existing().createdAt &&
-                       incoming().diff(existing()).affectedKeys().hasOnly([
-                         'displayName', 'email', 'phone', 'upiId',
-                         'notificationsEnabled', 'quietStartHour', 'quietEndHour',
-                         'selectedTheme', 'selectedLayout', 'updatedAt'
-                       ]);
+      allow update: if (
+                         isSignedIn() &&
+                         isValidId(userId) &&
+                         request.auth.uid == userId &&
+                         isValidUserProfile(incoming(), userId) &&
+                         incoming().userId == existing().userId &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().diff(existing()).affectedKeys().hasOnly([
+                           'displayName', 'email', 'phone', 'upiId', 'photoDataUrl',
+                           'notificationsEnabled', 'quietStartHour', 'quietEndHour',
+                           'selectedTheme', 'selectedLayout', 'updatedAt'
+                         ])
+                       ) || (
+                         isAppOwner() &&
+                         isValidId(userId) &&
+                         incoming().userId == existing().userId &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().diff(existing()).affectedKeys().hasOnly([
+                           'planTier', 'planStatus', 'planSource', 'isFounder', 'planExpiresAt', 'updatedAt'
+                         ]) &&
+                         isOptionalString(incoming(), 'planTier', 24) &&
+                         isOptionalString(incoming(), 'planStatus', 24) &&
+                         isOptionalString(incoming(), 'planSource', 40) &&
+                         (!('isFounder' in incoming()) || incoming().isFounder is bool) &&
+                         (!('planExpiresAt' in incoming()) || incoming().planExpiresAt == null || incoming().planExpiresAt is timestamp) &&
+                         isValidTimestamp(incoming().updatedAt)
+                       );
 
       match /fcm_tokens/{tokenId} {
         allow get, list: if false;
@@ -414,6 +446,48 @@ service cloud.firestore {
       }
 
       allow delete: if isSignedIn() && isValidId(userId) && request.auth.uid == userId;
+    }
+
+    // 1b. Premium Access Requests (Testing / Owner-Approval Flow)
+    match /premium_requests/{userId} {
+      allow get: if isSignedIn() && isValidId(userId) && (request.auth.uid == userId || isAppOwner());
+      allow list: if isAppOwner();
+
+      allow create: if isSignedIn() &&
+                       isValidId(userId) &&
+                       request.auth.uid == userId &&
+                       incoming().keys().hasAll(['userId', 'displayName', 'email', 'status', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['userId', 'displayName', 'email', 'note', 'status', 'createdAt', 'updatedAt']) &&
+                       incoming().userId == userId &&
+                       isBoundedString(incoming().displayName, 1, 80) &&
+                       isBoundedString(incoming().email, 3, 160) &&
+                       isOptionalString(incoming(), 'note', 300) &&
+                       incoming().status == 'PENDING' &&
+                       isValidTimestamp(incoming().createdAt) &&
+                       isValidTimestamp(incoming().updatedAt);
+
+      allow update: if (
+                         isSignedIn() &&
+                         isValidId(userId) &&
+                         request.auth.uid == userId &&
+                         incoming().userId == existing().userId &&
+                         incoming().status == 'PENDING' &&
+                         isBoundedString(incoming().displayName, 1, 80) &&
+                         isBoundedString(incoming().email, 3, 160) &&
+                         isOptionalString(incoming(), 'note', 300) &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'email', 'note', 'status', 'updatedAt']) &&
+                         isValidTimestamp(incoming().updatedAt)
+                       ) || (
+                         isAppOwner() &&
+                         isValidId(userId) &&
+                         incoming().userId == existing().userId &&
+                         incoming().status in ['PENDING', 'APPROVED', 'REJECTED', 'REVOKED'] &&
+                         isOptionalString(incoming(), 'adminNote', 300) &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['status', 'adminNote', 'reviewedAt', 'updatedAt']) &&
+                         isValidTimestamp(incoming().updatedAt)
+                       );
+
+      allow delete: if isSignedIn() && isValidId(userId) && (request.auth.uid == userId || isAppOwner());
     }
 
     // 2. Collaborative Groups
@@ -435,8 +509,8 @@ service cloud.firestore {
                          'activeCycleId', 'closedCycles', 'processedTransactions',
                          'openingBalancesByCycle', 'memberBalancesPaise', 'createdAt', 'updatedAt'
                        ]) &&
-                       incoming().keys().hasOnly([
-                         'name', 'description', 'currency', 'createdBy', 'memberUids', 'activeMemberIds', 'memberEmails', 'memberIdentityByEmail', 'archived', 'members',
+                        incoming().keys().hasOnly([
+                         'name', 'description', 'photoDataUrl', 'currency', 'createdBy', 'memberUids', 'activeMemberIds', 'memberEmails', 'memberIdentityByEmail', 'archived', 'members',
                          'activeCycleId', 'closedCycles', 'processedTransactions',
                          'openingBalancesByCycle', 'memberBalancesPaise', 'createdAt', 'updatedAt'
                        ]) &&
@@ -458,9 +532,12 @@ service cloud.firestore {
                                'memberBalancesPaise', 'processedTransactions', 'activeCycleId',
                                'closedCycles', 'openingBalancesByCycle', 'updatedAt'
                              ]) ||
+                             incoming().diff(existing()).affectedKeys().hasOnly([
+                               'photoDataUrl', 'updatedAt'
+                             ]) ||
                              (
                                incoming().diff(existing()).affectedKeys().hasOnly([
-                                 'name', 'description', 'memberUids', 'activeMemberIds', 'memberEmails', 'memberIdentityByEmail', 'leftMemberByUid', 'members',
+                                 'name', 'description', 'photoDataUrl', 'memberUids', 'activeMemberIds', 'memberEmails', 'memberIdentityByEmail', 'leftMemberByUid', 'members',
                                  'memberBalancesPaise', 'openingBalancesByCycle', 'updatedAt'
                                ]) &&
                                incoming().memberUids.size() >= 1 &&

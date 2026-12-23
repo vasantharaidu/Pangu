@@ -63,18 +63,20 @@ import com.example.data.model.PanguGroup
 import com.example.data.model.PanguSettlement
 import com.example.domain.accounting.MonthlyRolloverManager
 import com.example.domain.accounting.PaiseFormatter
+import com.example.ui.components.GroupAvatar
 import com.example.ui.components.PanguCard
+import com.example.ui.components.UserAvatar
 import com.example.ui.theme.LiquidGlassPill
 import com.example.ui.theme.LiquidGlassSurface
 import com.example.ui.theme.LocalPanguLayout
 import com.example.ui.theme.LocalPanguTheme
 import com.example.ui.theme.PanguAmountText
-import com.example.ui.theme.PanguCreditGreen
-import com.example.ui.theme.PanguCreditGreenContainer
-import com.example.ui.theme.PanguDeficitCoral
-import com.example.ui.theme.PanguDeficitCoralContainer
-import com.example.ui.theme.PanguWarningAmber
-import com.example.ui.theme.PanguWarningAmberContainer
+import com.example.ui.theme.panguCreditBg
+import com.example.ui.theme.panguCreditFg
+import com.example.ui.theme.panguDeficitBg
+import com.example.ui.theme.panguDeficitFg
+import com.example.ui.theme.panguWarningBg
+import com.example.ui.theme.panguWarningFg
 import com.example.ui.viewmodel.UiState
 
 @Composable
@@ -87,7 +89,8 @@ fun HomeTabScreen(
     onCreateGroupClick: () -> Unit,
     onJoinGroupClick: () -> Unit = {},
     onConfirmPendingSettlement: (groupId: String, settlementId: String) -> Unit,
-    onOpenProfile: () -> Unit = {}
+    onOpenProfile: () -> Unit = {},
+    userPhotoDataUrl: String? = null
 ) {
     val layout = LocalPanguLayout.current
     val theme = LocalPanguTheme.current
@@ -150,6 +153,7 @@ fun HomeTabScreen(
                 Spacer(Modifier.width(8.dp))
                 ProfileCornerButton(
                     displayName = userDisplayName,
+                    photoDataUrl = userPhotoDataUrl,
                     onClick = onOpenProfile,
                     modifier = Modifier.testTag("home_profile_corner_button")
                 )
@@ -335,7 +339,7 @@ fun HomeTabScreen(
                 val fromName = names[settlement.fromMemberId] ?: settlement.fromMemberId
                 val toName = names[settlement.toMemberId] ?: settlement.toMemberId
                 PanguCard(
-                    containerColor = PanguWarningAmberContainer.copy(alpha = 0.45f),
+                    containerColor = panguWarningBg(),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Row(
@@ -348,14 +352,14 @@ fun HomeTabScreen(
                                 Icon(
                                     imageVector = Icons.Rounded.Schedule,
                                     contentDescription = null,
-                                    tint = PanguWarningAmber,
+                                    tint = panguWarningFg(),
                                     modifier = Modifier.size(16.dp)
                                 )
                                 Spacer(Modifier.width(6.dp))
                                 Text(
                                     text = "${group.name} • PENDING_CONFIRMATION",
                                     style = MaterialTheme.typography.labelSmall,
-                                    color = PanguWarningAmber,
+                                    color = panguWarningFg(),
                                     fontWeight = FontWeight.Bold
                                 )
                             }
@@ -457,6 +461,7 @@ fun GroupsTabScreen(
     onCreateGroupClick: () -> Unit,
     onJoinGroupClick: () -> Unit = {},
     userDisplayName: String = "Member",
+    userPhotoDataUrl: String? = null,
     onOpenProfile: () -> Unit = {}
 ) {
     val layout = LocalPanguLayout.current
@@ -504,6 +509,7 @@ fun GroupsTabScreen(
                         Spacer(Modifier.width(8.dp))
                         ProfileCornerButton(
                             displayName = userDisplayName,
+                            photoDataUrl = userPhotoDataUrl,
                             onClick = onOpenProfile,
                             modifier = Modifier.testTag("groups_profile_corner_button")
                         )
@@ -609,8 +615,8 @@ private fun GroupSummaryRowCard(
     val isGlass = LocalPanguLayout.current.isGlassStyle || LocalPanguTheme.current.isGlassTheme
 
     val (badgeBg, badgeFg, statusLabel) = when {
-        myBalance > 0L -> Triple(PanguCreditGreenContainer, PanguCreditGreen, "Owed to you")
-        myBalance < 0L -> Triple(PanguDeficitCoralContainer, PanguDeficitCoral, "You owe")
+        myBalance > 0L -> Triple(panguCreditBg(), panguCreditFg(), "Owed to you")
+        myBalance < 0L -> Triple(panguDeficitBg(), panguDeficitFg(), "You owe")
         else -> Triple(
             MaterialTheme.colorScheme.surfaceVariant,
             MaterialTheme.colorScheme.onSurfaceVariant,
@@ -623,19 +629,12 @@ private fun GroupSummaryRowCard(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Surface(
-                shape = RoundedCornerShape(17.dp),
-                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = if (isGlass) 0.82f else 1f),
-                modifier = Modifier.size(48.dp)
-            ) {
-                Box(contentAlignment = Alignment.Center) {
-                    Icon(
-                        imageVector = Icons.Rounded.Groups,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onPrimaryContainer
-                    )
-                }
-            }
+            GroupAvatar(
+                photoDataUrl = group.photoDataUrl,
+                groupName = group.name,
+                size = 48.dp,
+                shape = RoundedCornerShape(17.dp)
+            )
             Spacer(Modifier.width(12.dp))
             Column(modifier = Modifier.weight(1f)) {
                 Text(
@@ -763,36 +762,18 @@ private fun EmptyGroupsCard(
 @Composable
 internal fun ProfileCornerButton(
     displayName: String,
+    photoDataUrl: String? = null,
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val initials = remember(displayName) {
-        displayName.trim()
-            .split(Regex("\\s+"))
-            .filter { it.isNotBlank() }
-            .take(2)
-            .mapNotNull { it.firstOrNull()?.uppercaseChar()?.toString() }
-            .joinToString("")
-            .ifBlank { "P" }
-    }
     IconButton(
         onClick = onClick,
         modifier = modifier.semantics { contentDescription = "Open Profile" }
     ) {
-        Surface(
-            modifier = Modifier.size(38.dp),
-            shape = CircleShape,
-            color = MaterialTheme.colorScheme.primaryContainer,
-            border = BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary)
-        ) {
-            Box(contentAlignment = Alignment.Center) {
-                Text(
-                    text = initials,
-                    style = MaterialTheme.typography.labelLarge,
-                    color = MaterialTheme.colorScheme.onPrimaryContainer,
-                    fontWeight = FontWeight.Bold
-                )
-            }
-        }
+        UserAvatar(
+            photoDataUrl = photoDataUrl,
+            displayName = displayName,
+            size = 38.dp
+        )
     }
 }

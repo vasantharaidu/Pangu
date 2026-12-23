@@ -16,6 +16,24 @@ val PanguWarningAmber = Color(0xFFD97706)
 val PanguWarningAmberContainer = Color(0xFFFEF3C7)
 val PanguWhatsAppGreen = Color(0xFF1FAF54)
 
+// Dark-safe semantic tones so tinted cards and badges stay readable across all 24 themes
+@androidx.compose.runtime.Composable
+fun panguCreditFg(): Color = if (LocalPanguTheme.current.isDark) Color(0xFF34D399) else PanguCreditGreen
+@androidx.compose.runtime.Composable
+fun panguCreditBg(): Color = if (LocalPanguTheme.current.isDark) Color(0xFF064E3B).copy(alpha = 0.72f) else PanguCreditGreenContainer
+@androidx.compose.runtime.Composable
+fun panguDeficitFg(): Color = if (LocalPanguTheme.current.isDark) Color(0xFFF87171) else PanguDeficitCoral
+@androidx.compose.runtime.Composable
+fun panguDeficitBg(): Color = if (LocalPanguTheme.current.isDark) Color(0xFF5F1B1B).copy(alpha = 0.72f) else PanguDeficitCoralContainer
+@androidx.compose.runtime.Composable
+fun panguWarningFg(): Color = if (LocalPanguTheme.current.isDark) Color(0xFFFBBF24) else PanguWarningAmber
+@androidx.compose.runtime.Composable
+fun panguWarningBg(): Color = if (LocalPanguTheme.current.isDark) Color(0xFF4A3106).copy(alpha = 0.72f) else PanguWarningAmberContainer
+@androidx.compose.runtime.Composable
+fun panguExcessFg(): Color = if (LocalPanguTheme.current.isDark) Color(0xFF818CF8) else PanguExcessIndigo
+@androidx.compose.runtime.Composable
+fun panguExcessBg(): Color = if (LocalPanguTheme.current.isDark) Color(0xFF23285C).copy(alpha = 0.72f) else PanguExcessIndigoContainer
+
 enum class PanguColorTheme(
     val displayName: String,
     val tamilSubtitle: String,

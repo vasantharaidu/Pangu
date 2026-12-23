@@ -66,6 +66,8 @@ object PanguVoiceEngine {
                 }
                 PanguSoundEvent.SETTLEMENT_CONFIRMED -> "கணக்கு முடிந்தது. நன்றி!"
                 PanguSoundEvent.PACK_APPLIED -> "புதிய தீம் தயார்!"
+                PanguSoundEvent.TOGGLE_ON -> "ஆன் செய்யப்பட்டது"
+                PanguSoundEvent.TOGGLE_OFF -> "ஆஃப் செய்யப்பட்டது"
             }
         }
         if (language == PanguVoiceLanguage.HI) {
@@ -78,6 +80,8 @@ object PanguVoiceEngine {
                 }
                 PanguSoundEvent.SETTLEMENT_CONFIRMED -> "हिसाब पूरा हुआ। धन्यवाद!"
                 PanguSoundEvent.PACK_APPLIED -> "नई थीम तैयार है!"
+                PanguSoundEvent.TOGGLE_ON -> "चालू किया गया"
+                PanguSoundEvent.TOGGLE_OFF -> "बंद किया गया"
             }
         }
         if (language == PanguVoiceLanguage.HINGLISH) {
@@ -94,6 +98,8 @@ object PanguVoiceEngine {
                 }
                 PanguSoundEvent.SETTLEMENT_CONFIRMED -> "Hisaab clear! Shukriya!"
                 PanguSoundEvent.PACK_APPLIED -> "${pack?.displayName ?: "Theme"} ready hai!"
+                PanguSoundEvent.TOGGLE_ON -> "On ho gaya"
+                PanguSoundEvent.TOGGLE_OFF -> "Off ho gaya"
             }
         }
         if (language == PanguVoiceLanguage.TANGLISH) {
@@ -112,6 +118,8 @@ object PanguVoiceEngine {
                 }
                 PanguSoundEvent.SETTLEMENT_CONFIRMED -> "Settle aachu. Nandri!"
                 PanguSoundEvent.PACK_APPLIED -> "${pack?.displayName ?: "Theme"} ready! Super!"
+                PanguSoundEvent.TOGGLE_ON -> "On aachu"
+                PanguSoundEvent.TOGGLE_OFF -> "Off aachu"
             }
         }
         return when (event) {
@@ -148,7 +156,45 @@ object PanguVoiceEngine {
                 }
             }
             PanguSoundEvent.PACK_APPLIED -> "${pack?.displayName ?: "Theme"} pack activated!"
+            PanguSoundEvent.TOGGLE_ON -> "Turned on"
+            PanguSoundEvent.TOGGLE_OFF -> "Turned off"
         }
+    }
+
+    fun speakToggleCue(
+        context: Context,
+        featureLabel: String,
+        enabled: Boolean,
+        language: PanguVoiceLanguage,
+        style: PanguVoiceStyle = PanguVoiceStyle.FRIENDLY
+    ) {
+        val text = when (language) {
+            PanguVoiceLanguage.TA -> if (enabled) "$featureLabel ஆன்" else "$featureLabel ஆஃப்"
+            PanguVoiceLanguage.HI -> if (enabled) "$featureLabel चालू" else "$featureLabel बंद"
+            PanguVoiceLanguage.TANGLISH -> if (enabled) "$featureLabel on aachu" else "$featureLabel off aachu"
+            PanguVoiceLanguage.HINGLISH -> if (enabled) "$featureLabel on ho gaya" else "$featureLabel off ho gaya"
+            PanguVoiceLanguage.EN -> if (enabled) "$featureLabel on" else "$featureLabel off"
+        }
+        val appContext = context.applicationContext
+        if (tts == null) {
+            pendingUtterance = Triple(text, language, style)
+            runCatching {
+                tts = TextToSpeech(appContext) { status ->
+                    ready = (status == TextToSpeech.SUCCESS)
+                    val pending = pendingUtterance
+                    pendingUtterance = null
+                    if (ready && pending != null) {
+                        speakInternal(pending.first, pending.second, pending.third)
+                    }
+                }
+            }
+            return
+        }
+        if (!ready) {
+            pendingUtterance = Triple(text, language, style)
+            return
+        }
+        speakInternal(text, language, style)
     }
 
     fun speak(

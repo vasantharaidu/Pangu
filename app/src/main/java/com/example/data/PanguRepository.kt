@@ -10,6 +10,7 @@ import com.example.data.model.PanguExpense
 import com.example.data.model.PanguGroup
 import com.example.data.model.PanguLedgerAdjustment
 import com.example.data.model.PanguSettlement
+import com.example.data.model.PremiumRequest
 import com.example.data.model.UserProfile
 import com.example.notifications.PanguSettlementReminderDispatcher
 import com.example.domain.accounting.MonthlyCycleSummary
@@ -225,6 +226,273 @@ class PanguRepository(
             throw e
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.UPDATE, docRef.path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun updateUserPhoto(photoDataUrl: String): Result<Unit> {
+        val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Not signed in"))
+        val clean = photoDataUrl.trim()
+        if (clean.isNotEmpty()) {
+            val validPrefix = clean.startsWith("data:image/jpeg;base64,") ||
+                clean.startsWith("data:image/png;base64,") ||
+                clean.startsWith("data:image/webp;base64,")
+            if (!validPrefix || clean.length > 20_000) {
+                return Result.failure(IllegalArgumentException("Photo must be a small JPEG/PNG image."))
+            }
+        }
+        val docRef = db.collection("users").document(uid)
+        return try {
+            trackWrite("updateUserPhoto", docRef.path) {
+                docRef.update(
+                    mapOf(
+                        "photoDataUrl" to clean,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, docRef.path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun updateGroupPhoto(groupId: String, photoDataUrl: String): Result<Unit> {
+        requireUserId()
+        val clean = photoDataUrl.trim()
+        if (clean.isNotEmpty()) {
+            val validPrefix = clean.startsWith("data:image/jpeg;base64,") ||
+                clean.startsWith("data:image/png;base64,") ||
+                clean.startsWith("data:image/webp;base64,")
+            if (!validPrefix || clean.length > 20_000) {
+                return Result.failure(IllegalArgumentException("Group photo must be a small JPEG/PNG image."))
+            }
+        }
+        val docRef = db.collection("groups").document(groupId)
+        return try {
+            trackWrite("updateGroupPhoto", docRef.path) {
+                docRef.update(
+                    mapOf(
+                        "photoDataUrl" to clean,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, docRef.path)
+            Result.failure(e)
+        }
+    }
+
+    // --- Premium Requests & Owner Admin (Testing / Owner-Approval Flow) ---
+
+    fun observeMyPremiumRequest(userId: String): Flow<PremiumRequest?> = flow {
+        val uid = requireUserId()
+        check(uid == userId) { "Refusing cross-user premium request read." }
+        emitAll(
+            db.collection("premium_requests").document(uid)
+                .snapshots()
+                .map { snap ->
+                    if (snap.exists()) {
+                        snap.toObject(PremiumRequest::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                    } else null
+                }
+        )
+    }
+
+    suspend fun submitPremiumRequest(
+        displayName: String,
+        email: String,
+        note: String
+    ): Result<Unit> {
+        val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Not signed in"))
+        val docRef = db.collection("premium_requests").document(uid)
+        return try {
+            val safeName = displayName.trim().ifBlank { "Pangu Member" }.take(80)
+            val safeEmail = resolveUserEmail(email, listOf(resolveAuthEmail(auth.currentUser)))
+                .ifBlank { "member@pangu.app" }
+                .take(160)
+            val safeNote = note.trim().take(300)
+            val existing = docRef.get().await()
+            if (!existing.exists()) {
+                docRef.set(
+                    mapOf(
+                        "userId" to uid,
+                        "displayName" to safeName,
+                        "email" to safeEmail,
+                        "note" to safeNote,
+                        "status" to "PENDING",
+                        "createdAt" to FieldValue.serverTimestamp(),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            } else {
+                docRef.update(
+                    mapOf(
+                        "displayName" to safeName,
+                        "email" to safeEmail,
+                        "note" to safeNote,
+                        "status" to "PENDING",
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, docRef.path)
+            Result.failure(e)
+        }
+    }
+
+    fun observeAllPremiumRequests(): Flow<List<PremiumRequest>> = flow {
+        val user = auth.currentUser ?: run { emit(emptyList()); return@flow }
+        if (!UserProfile.isOwnerEmail(resolveAuthEmail(user))) {
+            emit(emptyList())
+            return@flow
+        }
+        emitAll(
+            db.collection("premium_requests")
+                .snapshots()
+                .map { qs ->
+                    qs.documents.mapNotNull { doc ->
+                        doc.toObject(PremiumRequest::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                    }.sortedWith(
+                        compareBy<PremiumRequest> {
+                            when (it.status) {
+                                "PENDING" -> 0
+                                "APPROVED" -> 1
+                                "REJECTED" -> 2
+                                else -> 3
+                            }
+                        }.thenByDescending { it.updatedAt?.toDate()?.time ?: 0L }
+                    )
+                }
+        )
+    }
+
+    fun observeAllUsersForOwner(): Flow<List<UserProfile>> = flow {
+        val user = auth.currentUser ?: run { emit(emptyList()); return@flow }
+        if (!UserProfile.isOwnerEmail(resolveAuthEmail(user))) {
+            emit(emptyList())
+            return@flow
+        }
+        emitAll(
+            db.collection("users")
+                .snapshots()
+                .map { qs ->
+                    qs.documents.mapNotNull { doc ->
+                        doc.toObject(UserProfile::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                    }.sortedBy { it.displayName.lowercase() }
+                }
+        )
+    }
+
+    suspend fun reviewPremiumRequest(
+        targetUserId: String,
+        status: String,
+        approveDays: Int? = 90,
+        isFounder: Boolean = false,
+        adminNote: String = ""
+    ): Result<Unit> {
+        val user = auth.currentUser ?: return Result.failure(IllegalStateException("Not signed in"))
+        if (!UserProfile.isOwnerEmail(resolveAuthEmail(user))) {
+            return Result.failure(SecurityException("Owner access required."))
+        }
+        return try {
+            val reqRef = db.collection("premium_requests").document(targetUserId)
+            val userRef = db.collection("users").document(targetUserId)
+            val batch = db.batch()
+            batch.update(
+                reqRef,
+                mapOf(
+                    "status" to status,
+                    "adminNote" to adminNote.trim().take(300),
+                    "reviewedAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            )
+            when (status) {
+                "APPROVED" -> {
+                    val expiresAt = if (isFounder || approveDays == null) null else {
+                        Timestamp(java.util.Date(System.currentTimeMillis() + approveDays.toLong() * 86_400_000L))
+                    }
+                    batch.update(
+                        userRef,
+                        mapOf(
+                            "planTier" to "PREMIUM",
+                            "planStatus" to if (isFounder || approveDays == null) "LIFETIME" else "ACTIVE",
+                            "planSource" to if (isFounder) "OWNER_FOUNDER" else "OWNER_BETA",
+                            "isFounder" to isFounder,
+                            "planExpiresAt" to expiresAt,
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    )
+                }
+                "REVOKED" -> {
+                    batch.update(
+                        userRef,
+                        mapOf(
+                            "planTier" to "FREE",
+                            "planStatus" to "ACTIVE",
+                            "planSource" to "OWNER_REVOKED",
+                            "isFounder" to false,
+                            "planExpiresAt" to null,
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    )
+                }
+            }
+            batch.commit().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, "premium_requests/$targetUserId")
+            Result.failure(e)
+        }
+    }
+
+    suspend fun updateUserPlanByOwner(
+        targetUserId: String,
+        tier: String,
+        status: String,
+        isFounder: Boolean,
+        expiresAt: Timestamp?
+    ): Result<Unit> {
+        val user = auth.currentUser ?: return Result.failure(IllegalStateException("Not signed in"))
+        if (!UserProfile.isOwnerEmail(resolveAuthEmail(user))) {
+            return Result.failure(SecurityException("Owner access required."))
+        }
+        val userRef = db.collection("users").document(targetUserId)
+        return try {
+            val source = when {
+                tier != "PREMIUM" -> "OWNER_REVOKED"
+                isFounder -> "OWNER_FOUNDER"
+                else -> "OWNER_BETA"
+            }
+            userRef.update(
+                mapOf(
+                    "planTier" to tier,
+                    "planStatus" to status,
+                    "planSource" to source,
+                    "isFounder" to isFounder,
+                    "planExpiresAt" to expiresAt,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, userRef.path)
             Result.failure(e)
         }
     }

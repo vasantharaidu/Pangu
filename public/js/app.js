@@ -26,6 +26,8 @@ import {
   soundProfileFor,
   SOUND_PROFILE_LABELS,
   playPanguSound,
+  playToggleChime,
+  speakToggleCue,
   triggerPackFeedback
 } from "./sound-engine.js";
 import { formatInr, formatCycleLabel } from "./accounting.js";
@@ -33,6 +35,7 @@ import {
   h,
   clear,
   showToast,
+  openModal,
   copyToClipboard,
   buildAppShareMessage,
   buildWhatsAppUrl,
@@ -41,7 +44,9 @@ import {
   isIosSafari,
   isStandalonePwa,
   formatTimestamp,
-  initials
+  initials,
+  isSafeAvatarDataUrl,
+  compressImageFileToDataUrl
 } from "./dom.js";
 import {
   subscribeAuth,
@@ -55,7 +60,14 @@ import {
   observeSubcollection,
   parsedMembers,
   parsedBalances,
-  claimInvitedGroup
+  claimInvitedGroup,
+  isAppOwnerEmail,
+  observeMyPremiumRequest,
+  submitPremiumRequest,
+  observeAllPremiumRequests,
+  observeAllUsersForOwner,
+  reviewPremiumRequest,
+  updateUserPlanByOwner
 } from "./repository.js";
 import { openCreateGroupModal, openJoinGroupModal } from "./modals.js";
 import { renderGroupDetailScreen } from "./views-group.js";
@@ -100,24 +112,109 @@ const state = {
   packVoiceStyle: getPackVoiceStyle(),
   availableUpdate: null,
   updateDismissed: false,
-  profileSection: "MENU" // MENU | PERSONAL_INFO | THEME_PACKS | SETTINGS | DIAGNOSTICS | UPDATE | WHATS_NEW | FEEDBACK
+  profileSection: "MENU", // MENU | PERSONAL_INFO | OWNER_ADMIN | THEME_PACKS | SETTINGS | DIAGNOSTICS | UPDATE | WHATS_NEW | FEEDBACK
+  groupThemeOverrides: (() => { try { return JSON.parse(localStorage.getItem("pangu_group_themes") || "{}"); } catch { return {}; } })(),
+  groupLayoutOverrides: (() => { try { return JSON.parse(localStorage.getItem("pangu_group_layouts") || "{}"); } catch { return {}; } })(),
+  myPremiumRequest: null,
+  ownerRequests: [],
+  ownerUsers: [],
+  ownerTab: "REQUESTS",
+  ownerSearch: ""
 };
 
 let unsubProfile = null;
 let unsubGroups = null;
+let unsubMyReq = null;
+let unsubOwnerReqs = null;
+let unsubOwnerUsers = null;
 const groupSubs = new Map();
+
+function applyVisualStyle(themeId, layoutId) {
+  const theme = PANGU_THEMES.find((t) => t.id === themeId) || PANGU_THEMES[0];
+  const layout = PANGU_LAYOUTS.find((l) => l.id === layoutId) || PANGU_LAYOUTS[0];
+  document.body.dataset.theme = theme.id;
+  document.body.dataset.layout = layout.id;
+  document.getElementById("meta-theme-color")?.setAttribute("content", theme.primary);
+  document.getElementById("meta-apple-status-bar")?.setAttribute("content", theme.isDark ? "black-translucent" : "default");
+}
 
 function applyThemeAndLayout(themeId, layoutId) {
   const theme = PANGU_THEMES.find((t) => t.id === themeId) || PANGU_THEMES[0];
   const layout = PANGU_LAYOUTS.find((l) => l.id === layoutId) || PANGU_LAYOUTS[0];
   state.theme = theme.id;
   state.layout = layout.id;
-  document.body.dataset.theme = theme.id;
-  document.body.dataset.layout = layout.id;
   localStorage.setItem("pangu_theme", theme.id);
   localStorage.setItem("pangu_layout", layout.id);
-  document.getElementById("meta-theme-color")?.setAttribute("content", theme.primary);
-  document.getElementById("meta-apple-status-bar")?.setAttribute("content", theme.isDark ? "black-translucent" : "default");
+  applyVisualStyle(theme.id, layout.id);
+}
+
+function saveGroupStyleOverride(groupId, themeId, layoutId) {
+  if (themeId) state.groupThemeOverrides[groupId] = themeId;
+  else delete state.groupThemeOverrides[groupId];
+  if (layoutId) state.groupLayoutOverrides[groupId] = layoutId;
+  else delete state.groupLayoutOverrides[groupId];
+  try {
+    localStorage.setItem("pangu_group_themes", JSON.stringify(state.groupThemeOverrides));
+    localStorage.setItem("pangu_group_layouts", JSON.stringify(state.groupLayoutOverrides));
+  } catch {}
+  showToast(!themeId && !layoutId ? "Group reset to global style" : "Group style updated!", "success");
+  render();
+}
+
+function openGroupStyleModal(group) {
+  let chosenTheme = state.groupThemeOverrides[group.id] || "";
+  let chosenLayout = state.groupLayoutOverrides[group.id] || "";
+  let close = () => {};
+
+  const body = h("div", { className: "col", style: { gap: "12px" } },
+    h("span", { className: "small muted" }, "Customize this group's colors and layout. Leave on Default to follow your Profile theme."),
+    h("div", { className: "col", style: { gap: "6px" } },
+      h("strong", { className: "body-sm" }, "Group Layout"),
+      h("div", { className: "row", style: { flexWrap: "wrap", gap: "6px" } },
+        h("button", {
+          type: "button",
+          className: `chip${!chosenLayout ? " active" : ""}`,
+          onClick: (e) => { chosenLayout = ""; e.currentTarget.parentElement.querySelectorAll(".chip").forEach((c) => c.classList.remove("active")); e.currentTarget.classList.add("active"); }
+        }, "Default"),
+        PANGU_LAYOUTS.map((l) => h("button", {
+          type: "button",
+          className: `chip${chosenLayout === l.id ? " active" : ""}`,
+          onClick: (e) => { chosenLayout = l.id; e.currentTarget.parentElement.querySelectorAll(".chip").forEach((c) => c.classList.remove("active")); e.currentTarget.classList.add("active"); }
+        }, l.name))
+      )
+    ),
+    h("div", { className: "col", style: { gap: "6px" } },
+      h("strong", { className: "body-sm" }, "Group Theme Palette"),
+      h("div", { className: "row", style: { flexWrap: "wrap", gap: "6px" } },
+        h("button", {
+          type: "button",
+          className: `chip${!chosenTheme ? " active" : ""}`,
+          onClick: (e) => { chosenTheme = ""; e.currentTarget.parentElement.querySelectorAll(".chip").forEach((c) => c.classList.remove("active")); e.currentTarget.classList.add("active"); }
+        }, "Use Global Profile Theme"),
+        PANGU_THEMES.map((t) => h("button", {
+          type: "button",
+          className: `chip${chosenTheme === t.id ? " active" : ""}`,
+          onClick: (e) => { chosenTheme = t.id; e.currentTarget.parentElement.querySelectorAll(".chip").forEach((c) => c.classList.remove("active")); e.currentTarget.classList.add("active"); }
+        },
+          h("span", { style: { display: "inline-block", width: "10px", height: "10px", borderRadius: "50%", background: t.primary, marginRight: "6px" } }),
+          t.name
+        ))
+      )
+    ),
+    h("div", { className: "row-between", style: { gap: "8px", marginTop: "6px" } },
+      h("button", {
+        type: "button",
+        className: "btn btn-outline btn-sm",
+        onClick: () => { saveGroupStyleOverride(group.id, "", ""); close(); }
+      }, "Reset"),
+      h("button", {
+        type: "button",
+        className: "btn btn-primary btn-sm",
+        onClick: () => { saveGroupStyleOverride(group.id, chosenTheme, chosenLayout); close(); }
+      }, "Apply Style")
+    )
+  );
+  close = openModal({ title: `Style for ${group.name}`, content: body });
 }
 
 function captureDeepLink() {
@@ -136,6 +233,9 @@ function captureDeepLink() {
 function cleanupUserSubscriptions() {
   if (unsubProfile) { unsubProfile(); unsubProfile = null; }
   if (unsubGroups) { unsubGroups(); unsubGroups = null; }
+  if (unsubMyReq) { unsubMyReq(); unsubMyReq = null; }
+  if (unsubOwnerReqs) { unsubOwnerReqs(); unsubOwnerReqs = null; }
+  if (unsubOwnerUsers) { unsubOwnerUsers(); unsubOwnerUsers = null; }
   groupSubs.forEach((unsubs) => unsubs.forEach((fn) => fn()));
   groupSubs.clear();
   state.groups = [];
@@ -145,6 +245,9 @@ function cleanupUserSubscriptions() {
   state.messagesByGroup = {};
   state.auditsByGroup = {};
   state.selectedGroupId = null;
+  state.myPremiumRequest = null;
+  state.ownerRequests = [];
+  state.ownerUsers = [];
 }
 
 function syncGroupSubscriptions(groups) {
@@ -294,12 +397,15 @@ function renderGroupCard(group) {
   const members = parsedMembers(group).filter((m) => m.active);
   const me = members.find((m) => m.uid === state.user.uid);
   const bal = me ? (parsedBalances(group)[me.memberId] || 0) : 0;
+  const hasPhoto = isSafeAvatarDataUrl(group.photoDataUrl);
   return h("div", {
     className: "card card-interactive row-between",
     onClick: () => { state.selectedGroupId = group.id; state.detailTab = "overview"; state.viewingCycleId = group.activeCycleId; render(); }
   },
     h("div", { className: "row", style: { minWidth: "0" } },
-      h("div", { className: "avatar" }, initials(group.name)),
+      hasPhoto
+        ? h("div", { className: "group-avatar" }, h("img", { src: group.photoDataUrl, alt: `${group.name} photo`, className: "avatar-img" }))
+        : h("div", { className: "avatar" }, initials(group.name)),
       h("div", { className: "col", style: { gap: "2px", minWidth: "0" } },
         h("strong", { style: { overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" } }, group.name),
         h("span", { className: "small muted" }, `${members.length} active · ${formatCycleLabel(group.activeCycleId)}`)
@@ -314,6 +420,8 @@ function renderGroupCard(group) {
 
 function renderProfileCornerButton() {
   const displayName = state.profile?.displayName || state.user?.displayName || "Pangu";
+  const photo = state.profile?.photoDataUrl;
+  const hasPhoto = isSafeAvatarDataUrl(photo);
   return h("button", {
     type: "button",
     className: "profile-corner-btn",
@@ -325,7 +433,12 @@ function renderProfileCornerButton() {
       window.history.replaceState({}, "", "/#profile");
       render();
     }
-  }, h("span", { className: "profile-corner-avatar" }, initials(displayName)));
+  },
+    hasPhoto
+      ? h("span", { className: "profile-corner-avatar", style: { overflow: "hidden", padding: "0" } },
+          h("img", { src: photo, alt: displayName, className: "avatar-img" }))
+      : h("span", { className: "profile-corner-avatar" }, initials(displayName))
+  );
 }
 
 function renderHomeTab() {
@@ -506,29 +619,75 @@ function renderProfileTab() {
   const sec = state.profileSection || "MENU";
   const displayName = state.profile?.displayName || state.user.displayName || "Member";
   const email = state.user.email || state.profile?.email || "";
-  const planBadge = state.profile?.isFounder
-    ? "FOUNDER"
-    : (!PANGU_BILLING_ENFORCED ? "EARLY ACCESS" : (state.profile?.planTier === "PREMIUM" ? "PRO ACTIVE" : "FREE PLAN"));
+  const isOwner = isAppOwnerEmail(email);
+  const myPhoto = state.profile?.photoDataUrl;
+  const hasPhoto = isSafeAvatarDataUrl(myPhoto);
+  const myReq = state.myPremiumRequest;
+  const pendingReqCount = (state.ownerRequests || []).filter((r) => r.status === "PENDING").length;
+  const planBadge = isOwner
+    ? "OWNER · FULL ACCESS"
+    : state.profile?.isFounder
+      ? "FOUNDER"
+      : myReq?.status === "PENDING"
+        ? "REQUEST PENDING"
+        : (!PANGU_BILLING_ENFORCED ? "FREE BETA" : (state.profile?.planTier === "PREMIUM" ? "PRO ACTIVE" : "FREE PLAN"));
+
+  const photoInput = h("input", {
+    type: "file",
+    accept: "image/*",
+    style: { display: "none" },
+    onChange: async (ev) => {
+      const file = ev.target.files?.[0];
+      ev.target.value = "";
+      if (!file) return;
+      try {
+        const dataUrl = await compressImageFileToDataUrl(file);
+        await updateUserProfile(state.user.uid, { photoDataUrl: dataUrl });
+        showToast("Profile photo updated!", "success");
+      } catch (err) {
+        showToast(err?.message || "Could not update photo.", "error");
+      }
+    }
+  });
 
   if (sec === "MENU") {
     return h("div", { className: "col-lg" },
+      photoInput,
       h("h1", null, "Profile"),
       h("div", { className: "card row", style: { gap: "14px", alignItems: "center" } },
-        h("div", { className: "profile-avatar-lg" }, initials(displayName)),
+        h("button", {
+          type: "button",
+          className: "profile-avatar-btn",
+          title: "Change profile picture",
+          "aria-label": "Change profile picture",
+          onClick: () => photoInput.click()
+        },
+          hasPhoto
+            ? h("img", { src: myPhoto, alt: displayName, className: "avatar-img" })
+            : h("span", null, initials(displayName)),
+          h("span", { className: "profile-avatar-badge" }, "📷")
+        ),
         h("div", { className: "col", style: { gap: "3px", minWidth: "0", flex: "1" } },
           h("strong", { style: { fontSize: "17px" } }, displayName),
           email ? h("span", { className: "small muted", style: { overflow: "hidden", textOverflow: "ellipsis" } }, email) : null,
-          h("div", { className: "row", style: { gap: "6px" } },
+          h("div", { className: "row", style: { gap: "6px", flexWrap: "wrap" } },
             h("span", { className: "badge" }, planBadge),
             h("span", { className: "small muted" }, `v${PANGU_WEB_VERSION}`)
           )
         )
       ),
       h("div", { className: "col", style: { gap: "10px" } },
+        isOwner ? renderProfileMenuRow({
+          icon: "🛡️",
+          title: "Owner Admin Console",
+          subtitle: "Approve, grant or revoke Premium requests",
+          badge: pendingReqCount > 0 ? String(pendingReqCount) : "OWNER",
+          onClick: () => { state.profileSection = "OWNER_ADMIN"; render(); }
+        }) : null,
         renderProfileMenuRow({
           icon: "👤",
           title: "Personal Info",
-          subtitle: "Name, email, mobile, UPI ID & Pangu Plan",
+          subtitle: "Photo, name, email, mobile, UPI ID & Pangu Plan",
           onClick: () => { state.profileSection = "PERSONAL_INFO"; render(); }
         }),
         renderProfileMenuRow({
@@ -617,15 +776,201 @@ function renderProfileTab() {
     }
   }, "Save Profile & UPI ID");
 
+  const openRequestPremiumModal = () => {
+    let close = () => {};
+    const noteInp = h("textarea", {
+      className: "input",
+      rows: 3,
+      maxLength: 300,
+      placeholder: "Optional note (e.g. Testing group)"
+    });
+    const sendBtn = h("button", {
+      type: "button",
+      className: "btn btn-primary btn-full",
+      onClick: async () => {
+        sendBtn.disabled = true;
+        try {
+          await submitPremiumRequest({ displayName, email, note: noteInp.value });
+          showToast("Premium request sent to owner!", "success");
+          close();
+        } catch (err) {
+          showToast(err?.message || "Could not send request.", "error");
+          sendBtn.disabled = false;
+        }
+      }
+    }, "Send Request");
+    close = openModal({
+      title: "Request Premium Access",
+      subtitle: "Testing mode — no payment charged. Goes to the app owner for manual approval.",
+      content: h("div", { className: "col", style: { gap: "10px" } }, noteInp, sendBtn)
+    });
+  };
+
+  const renderOwnerAdminPanel = () => {
+    const reqs = state.ownerRequests || [];
+    const users = state.ownerUsers || [];
+    const q = state.ownerSearch.trim().toLowerCase();
+    const filteredUsers = !q ? users : users.filter((u) =>
+      String(u.displayName || "").toLowerCase().includes(q) ||
+      String(u.email || "").toLowerCase().includes(q) ||
+      String(u.userId || u.id || "").toLowerCase().includes(q)
+    );
+    const manualInp = h("input", { className: "input", placeholder: "Exact email or UID to grant" });
+    return h("div", { className: "col", style: { gap: "12px" } },
+      h("div", { className: "card col", style: { gap: "8px" } },
+        h("strong", null, "Owner Access Console (Testing Mode)"),
+        h("span", { className: "small muted" }, `Pending: ${pendingReqCount} · Pro/Founder: ${users.filter((u) => u.planTier === "PREMIUM" || u.isFounder).length} · Total Users: ${users.length}`),
+        manualInp,
+        h("div", { className: "row", style: { gap: "8px", flexWrap: "wrap" } },
+          h("button", {
+            type: "button",
+            className: "btn btn-primary btn-sm",
+            onClick: async () => {
+              const target = manualInp.value.trim().toLowerCase();
+              const found = users.find((u) => String(u.email || "").toLowerCase() === target || String(u.userId || u.id || "").toLowerCase() === target);
+              if (!found) { showToast("No signed-in user matches that email/UID.", "error"); return; }
+              await updateUserPlanByOwner(found.userId || found.id, { tier: "PREMIUM", isFounder: false, days: 90 });
+              showToast(`Granted 90d Pro to ${found.displayName || found.email}`, "success");
+              manualInp.value = "";
+            }
+          }, "Grant 90d Pro"),
+          h("button", {
+            type: "button",
+            className: "btn btn-outline btn-sm",
+            onClick: async () => {
+              const target = manualInp.value.trim().toLowerCase();
+              const found = users.find((u) => String(u.email || "").toLowerCase() === target || String(u.userId || u.id || "").toLowerCase() === target);
+              if (!found) { showToast("No signed-in user matches that email/UID.", "error"); return; }
+              await updateUserPlanByOwner(found.userId || found.id, { tier: "PREMIUM", isFounder: true, days: null });
+              showToast(`Granted Founder to ${found.displayName || found.email}`, "success");
+              manualInp.value = "";
+            }
+          }, "Grant Founder")
+        )
+      ),
+      h("div", { className: "row", style: { gap: "8px" } },
+        h("button", {
+          type: "button",
+          className: `chip${state.ownerTab === "REQUESTS" ? " active" : ""}`,
+          onClick: () => { state.ownerTab = "REQUESTS"; render(); }
+        }, `Requests (${pendingReqCount})`),
+        h("button", {
+          type: "button",
+          className: `chip${state.ownerTab === "USERS" ? " active" : ""}`,
+          onClick: () => { state.ownerTab = "USERS"; render(); }
+        }, `All Users (${users.length})`)
+      ),
+      state.ownerTab === "REQUESTS"
+        ? (reqs.length === 0
+          ? h("div", { className: "card" }, h("span", { className: "small muted" }, "No premium access requests yet."))
+          : reqs.map((req) => {
+            const uid = req.userId || req.id;
+            return h("div", { className: "card admin-req-card col", style: { gap: "8px" } },
+              h("div", { className: "row-between" },
+                h("div", { className: "col", style: { gap: "2px", minWidth: "0" } },
+                  h("strong", null, req.displayName || "Member"),
+                  h("span", { className: "small muted" }, req.email || "")
+                ),
+                h("span", { className: "badge" }, req.status || "PENDING")
+              ),
+              req.note ? h("span", { className: "body-sm" }, `"${req.note}"`) : null,
+              h("div", { className: "row", style: { gap: "6px", flexWrap: "wrap" } },
+                h("button", {
+                  type: "button",
+                  className: "btn btn-primary btn-sm",
+                  onClick: async () => { await reviewPremiumRequest(uid, "APPROVED", { approveDays: 90, isFounder: false, adminNote: "Approved 90d beta" }); showToast("Approved 90-day Pro!", "success"); }
+                }, "90d Pro"),
+                h("button", {
+                  type: "button",
+                  className: "btn btn-outline btn-sm",
+                  onClick: async () => { await reviewPremiumRequest(uid, "APPROVED", { approveDays: null, isFounder: true, adminNote: "Lifetime Founder" }); showToast("Granted Founder!", "success"); }
+                }, "Founder"),
+                req.status === "PENDING" ? h("button", {
+                  type: "button",
+                  className: "btn btn-outline btn-sm",
+                  style: { color: "var(--deficit)" },
+                  onClick: async () => { await reviewPremiumRequest(uid, "REJECTED", { adminNote: "Not approved right now" }); showToast("Rejected request."); }
+                }, "Reject") : null,
+                req.status === "APPROVED" ? h("button", {
+                  type: "button",
+                  className: "btn btn-outline btn-sm",
+                  style: { color: "var(--deficit)" },
+                  onClick: async () => { await reviewPremiumRequest(uid, "REVOKED", { adminNote: "Reverted to Free" }); showToast("Revoked to Free plan."); }
+                }, "Revoke") : null
+              )
+            );
+          }))
+        : h("div", { className: "col", style: { gap: "8px" } },
+            h("input", {
+              className: "input",
+              value: state.ownerSearch,
+              placeholder: "Search users by name, email or UID",
+              onInput: (e) => { state.ownerSearch = e.target.value; render(); }
+            }),
+            filteredUsers.map((u) => {
+              const uid = u.userId || u.id;
+              const isFounderUser = u.isFounder || u.planStatus === "LIFETIME";
+              const isProUser = u.planTier === "PREMIUM" || isFounderUser;
+              return h("div", { className: "card col", style: { gap: "8px" } },
+                h("div", { className: "row-between" },
+                  h("div", { className: "row", style: { gap: "10px", minWidth: "0" } },
+                    isSafeAvatarDataUrl(u.photoDataUrl)
+                      ? h("div", { className: "group-avatar-sm" }, h("img", { src: u.photoDataUrl, alt: u.displayName || "User", className: "avatar-img" }))
+                      : h("div", { className: "group-avatar-sm" }, initials(u.displayName || "P")),
+                    h("div", { className: "col", style: { minWidth: "0", gap: "1px" } },
+                      h("strong", null, u.displayName || "Pangu Member"),
+                      h("span", { className: "small muted" }, u.email || "")
+                    )
+                  ),
+                  h("span", { className: "badge" }, isFounderUser ? "FOUNDER" : (isProUser ? "PRO" : "FREE"))
+                ),
+                h("div", { className: "row", style: { gap: "6px", flexWrap: "wrap" } },
+                  h("button", { type: "button", className: "btn btn-outline btn-sm", onClick: async () => { await updateUserPlanByOwner(uid, { tier: "PREMIUM", isFounder: false, days: 90 }); showToast("Granted 90d Pro!", "success"); } }, "90d Pro"),
+                  h("button", { type: "button", className: "btn btn-outline btn-sm", onClick: async () => { await updateUserPlanByOwner(uid, { tier: "PREMIUM", isFounder: true, days: null }); showToast("Granted Founder!", "success"); } }, "Founder"),
+                  isProUser ? h("button", { type: "button", className: "btn btn-outline btn-sm", style: { color: "var(--deficit)" }, onClick: async () => { await updateUserPlanByOwner(uid, { tier: "FREE", isFounder: false, days: null }); showToast("Reverted to Free."); } }, "Set Free") : null
+                )
+              );
+            })
+          )
+    );
+  };
+
   return h("div", { className: "col-lg" },
-    sec === "PERSONAL_INFO" ? renderProfileSubHeader("Personal Info", "Name, email, mobile, UPI ID & plan") : null,
+    photoInput,
+    sec === "PERSONAL_INFO" ? renderProfileSubHeader("Personal Info", "Photo, name, email, mobile, UPI ID & plan") : null,
+    sec === "OWNER_ADMIN" ? renderProfileSubHeader("Owner Admin Console", "Approve, grant or revoke Premium access requests") : null,
     sec === "THEME_PACKS" ? renderProfileSubHeader("Theme Packs", `${PANGU_THEME_PACKS.length} packs, voices, FX, themes & layouts`) : null,
     sec === "SETTINGS" ? renderProfileSubHeader("Settings", "Share links, CSV bulk import & credits") : null,
     sec === "DIAGNOSTICS" ? renderProfileSubHeader("Developer Diagnostics", "Auth, Firestore, Service Worker & cache status") : null,
     sec === "UPDATE" ? renderProfileSubHeader("Update", "Current version & live update checker") : null,
     sec === "WHATS_NEW" ? renderProfileSubHeader("What's New", "Recent features, packs & improvements") : null,
     sec === "FEEDBACK" ? renderProfileSubHeader("Feedback", "Send bugs or ideas directly to the creator") : null,
+    sec === "OWNER_ADMIN" && isOwner ? renderOwnerAdminPanel() : null,
     sec === "PERSONAL_INFO" ? h("div", { className: "card col" },
+      h("div", { className: "row", style: { gap: "12px", alignItems: "center" } },
+        h("button", {
+          type: "button",
+          className: "profile-avatar-btn",
+          title: "Change profile picture",
+          onClick: () => photoInput.click()
+        },
+          hasPhoto
+            ? h("img", { src: myPhoto, alt: displayName, className: "avatar-img" })
+            : h("span", null, initials(displayName)),
+          h("span", { className: "profile-avatar-badge" }, "📷")
+        ),
+        h("div", { className: "col", style: { gap: "6px" } },
+          h("strong", null, "Profile Picture"),
+          h("div", { className: "row", style: { gap: "8px" } },
+            h("button", { type: "button", className: "btn btn-outline btn-sm", onClick: () => photoInput.click() }, hasPhoto ? "Change" : "Add Photo"),
+            hasPhoto ? h("button", {
+              type: "button",
+              className: "btn btn-outline btn-sm",
+              onClick: async () => { await updateUserProfile(state.user.uid, { photoDataUrl: "" }); showToast("Profile photo removed."); }
+            }, "Remove") : null
+          )
+        )
+      ),
       h("h2", null, "UPI & Contact Details"),
       h("span", { className: "small muted" }, email),
       h("div", { className: "field" }, h("label", null, "Display Name"), nameInp),
@@ -636,15 +981,19 @@ function renderProfileTab() {
     sec === "PERSONAL_INFO" ? h("div", { className: "card col" },
       h("div", { className: "row-between" },
         h("h2", null, "Pangu Plan"),
-        h("span", { className: "badge" },
-          state.profile?.isFounder
-            ? "FOUNDER"
-            : (!PANGU_BILLING_ENFORCED ? "EARLY ACCESS · ALL UNLOCKED" : (state.profile?.planTier === "PREMIUM" ? "PRO ACTIVE" : "FREE PLAN"))
-        )
+        h("span", { className: "badge" }, planBadge)
       ),
       h("span", { className: "small muted" },
-        `Core ledger, splits, UPI settlements, QR scan & audit logs stay free forever. Heroic Theme Packs with artwork, FX & voice cues are unlocked free during early access (planned Pro: ${PANGU_PREMIUM_PRICE_LABEL}).`
+        `Core ledger, splits, UPI settlements, QR scan & audit logs stay free forever. Payments are disabled during testing — request Premium access for owner approval (planned Pro: ${PANGU_PREMIUM_PRICE_LABEL}).`
       ),
+      myReq && !isOwner ? h("span", { className: "body-sm", style: { fontWeight: "700", color: myReq.status === "APPROVED" ? "var(--credit)" : (myReq.status === "PENDING" ? "var(--amber)" : "var(--deficit)") } },
+        `Last request: ${myReq.status}${myReq.adminNote ? ` — ${myReq.adminNote}` : ""}`
+      ) : null,
+      (!isOwner && !state.profile?.isFounder && state.profile?.planTier !== "PREMIUM") ? h("button", {
+        type: "button",
+        className: "btn btn-primary btn-full",
+        onClick: openRequestPremiumModal
+      }, myReq?.status === "PENDING" ? "Update Premium Request" : "Request Premium Access (Testing)") : null,
       h("div", { className: "diff-box" },
         h("div", null, h("strong", null, "FREE (₹0): "), "Unlimited joins, splits, settlements, QR scan, up to 5 created groups & starter themes."),
         h("div", null, h("strong", null, `PRO (${PANGU_PREMIUM_PRICE_LABEL}): `), "All 14 Theme Packs, celebration FX, 4 voice styles across EN/Tanglish/Tamil/Hinglish/Hindi, unlimited created groups & future exports.")
@@ -667,7 +1016,16 @@ function renderProfileTab() {
     ) : null,
     sec === "WHATS_NEW" ? h("div", { className: "col", style: { gap: "12px" } },
       h("div", { className: "card col" },
-        h("div", { className: "row-between" }, h("h2", null, "v1.0.39"), h("span", { className: "badge" }, "LATEST")),
+        h("div", { className: "row-between" }, h("h2", null, "v1.0.40"), h("span", { className: "badge" }, "LATEST")),
+        h("span", { className: "body-sm" }, "• Compressed banners & smaller Android release build with all features intact"),
+        h("span", { className: "body-sm" }, "• Fixed dark-theme font & card contrast across Liquid Glass & Heroic palettes"),
+        h("span", { className: "body-sm" }, "• ON/OFF chime & voice cues when toggling Sounds, Voice, or FX"),
+        h("span", { className: "body-sm" }, "• Profile & Group pictures synced across Android and Web PWA"),
+        h("span", { className: "body-sm" }, "• Per-Group theme & layout style overrides"),
+        h("span", { className: "body-sm" }, "• Testing-mode Request Premium flow & Owner Admin Console")
+      ),
+      h("div", { className: "card col" },
+        h("div", { className: "row-between" }, h("h2", null, "v1.0.39"), h("span", { className: "badge" }, "HUB")),
         h("span", { className: "body-sm" }, "• Clean 9-item Profile menu hub — tap each item to open its screen"),
         h("span", { className: "body-sm" }, "• 14 Theme Packs incl. Neon Arcade, Temple Silk, Madras Coffee, Monsoon Aurora, Solar Sunset & Emerald Zen"),
         h("span", { className: "body-sm" }, "• Retro 8-Bit & Temple Bell chimes + diamond & pixel celebration FX"),
@@ -700,10 +1058,12 @@ function renderProfileTab() {
             checked: state.packSoundsEnabled,
             "aria-label": "Enable pack sound effects",
             onChange: (e) => {
-              state.packSoundsEnabled = e.target.checked;
-              setPackSoundsEnabled(e.target.checked);
-              if (e.target.checked) playPanguSound("PACK_APPLIED");
-              showToast(e.target.checked ? "Sound effects enabled" : "Sound effects muted");
+              const on = e.target.checked;
+              playToggleChime(on);
+              if (state.packVoiceEnabled) speakToggleCue("Sound", on);
+              state.packSoundsEnabled = on;
+              setPackSoundsEnabled(on);
+              showToast(on ? "Sound effects enabled" : "Sound effects muted");
               render();
             }
           })
@@ -718,9 +1078,12 @@ function renderProfileTab() {
             checked: state.packVoiceEnabled,
             "aria-label": "Enable voice acknowledgements",
             onChange: (e) => {
-              state.packVoiceEnabled = e.target.checked;
-              setPackVoiceEnabled(e.target.checked);
-              showToast(e.target.checked ? "Voice cues enabled" : "Voice cues muted");
+              const on = e.target.checked;
+              if (state.packSoundsEnabled) playToggleChime(on);
+              speakToggleCue("Voice", on);
+              state.packVoiceEnabled = on;
+              setPackVoiceEnabled(on);
+              showToast(on ? "Voice cues enabled" : "Voice cues muted");
               render();
             }
           })
@@ -770,9 +1133,12 @@ function renderProfileTab() {
             checked: state.packEffectsEnabled,
             "aria-label": "Enable celebration effects",
             onChange: (e) => {
-              state.packEffectsEnabled = e.target.checked;
-              setPackEffectsEnabled(e.target.checked);
-              showToast(e.target.checked ? "Celebration FX enabled" : "Celebration FX turned off");
+              const on = e.target.checked;
+              playToggleChime(on);
+              if (state.packVoiceEnabled) speakToggleCue("Effects", on);
+              state.packEffectsEnabled = on;
+              setPackEffectsEnabled(on);
+              showToast(on ? "Celebration FX enabled" : "Celebration FX turned off");
               render();
             }
           })
@@ -1213,6 +1579,14 @@ function render() {
   };
 
   const selectedGroup = state.groups.find((g) => g.id === state.selectedGroupId) || null;
+  if (selectedGroup) {
+    applyVisualStyle(
+      state.groupThemeOverrides[selectedGroup.id] || state.theme,
+      state.groupLayoutOverrides[selectedGroup.id] || state.layout
+    );
+  } else {
+    applyVisualStyle(state.theme, state.layout);
+  }
   const content = selectedGroup
     ? renderGroupDetailScreen({
       state: {
@@ -1229,7 +1603,8 @@ function render() {
       actions: {
         onBack: () => { state.selectedGroupId = null; render(); },
         onTab: (t) => { state.detailTab = t; render(); },
-        onCycle: (c) => { state.viewingCycleId = c; render(); }
+        onCycle: (c) => { state.viewingCycleId = c; render(); },
+        onOpenGroupStyle: (grp) => openGroupStyleModal(grp)
       }
     })
     : state.activeTab === "groups" ? renderGroupsTab()
@@ -1395,6 +1770,20 @@ subscribeAuth(async (user) => {
     }, (err) => {
       showToast(err?.message || "Could not load groups.", "error", 4500);
     });
+    unsubMyReq = observeMyPremiumRequest(user.uid, (req) => {
+      state.myPremiumRequest = req;
+      render();
+    }, () => {});
+    if (isAppOwnerEmail(user.email)) {
+      unsubOwnerReqs = observeAllPremiumRequests((reqs) => {
+        state.ownerRequests = reqs;
+        render();
+      }, (err) => console.warn("Owner reqs:", err?.message));
+      unsubOwnerUsers = observeAllUsersForOwner((users) => {
+        state.ownerUsers = users;
+        render();
+      }, (err) => console.warn("Owner users:", err?.message));
+    }
     await handlePendingJoinIfReady();
   }
   render();

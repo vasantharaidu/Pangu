@@ -60,6 +60,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.material3.Button
+import androidx.compose.material3.OutlinedTextField
+import com.example.data.model.PremiumRequest
 import com.example.data.model.UserProfile
 import com.example.ui.theme.PanguColorTheme
 import com.example.ui.theme.PanguLayoutPreset
@@ -402,7 +405,7 @@ private fun ThemePackPreviewRow(
                                     fontSize = 9.sp,
                                     fontWeight = FontWeight.Bold,
                                     color = if (pack.isPremiumTier) {
-                                        Color(0xFFB45309)
+                                        if (com.example.ui.theme.LocalPanguTheme.current.isDark) Color(0xFFFCD34D) else Color(0xFFB45309)
                                     } else {
                                         MaterialTheme.colorScheme.primary
                                     },
@@ -534,15 +537,22 @@ private fun ThemePackPreviewRow(
 @Composable
 fun PanguPlanCard(
     userProfile: UserProfile?,
+    myRequest: PremiumRequest? = null,
+    isOwner: Boolean = false,
+    onRequestPremium: (String) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     var showPlanInfo by remember { mutableStateOf(false) }
+    var showRequestDialog by remember { mutableStateOf(false) }
+    var requestNote by remember { mutableStateOf("") }
     val isFounder = userProfile?.isFounder == true
     val isProActive = userProfile?.hasPremiumAccess(billingEnforced = true) == true
     val badgeText = when {
+        isOwner -> "OWNER · FULL ACCESS"
         isFounder -> "FOUNDER"
         isProActive -> "PRO ACTIVE"
-        !UserProfile.BILLING_ENFORCED -> "EARLY ACCESS · ALL UNLOCKED"
+        myRequest?.status == "PENDING" -> "REQUEST PENDING"
+        !UserProfile.BILLING_ENFORCED -> "FREE BETA · ALL UNLOCKED"
         else -> "FREE PLAN"
     }
 
@@ -576,10 +586,36 @@ fun PanguPlanCard(
                 }
             }
             Text(
-                text = "Core group ledger, splits, UPI settlements, QR scan & audit trail stay free forever. Heroic Theme Packs with artwork, FX & voice cues are unlocked free during early access (planned Pro: ${UserProfile.PREMIUM_PRICE_LABEL}).",
+                text = "Core group ledger, splits, UPI settlements, QR scan & audit trail stay free forever. Payments are disabled during testing — request Premium access for owner approval (planned Pro: ${UserProfile.PREMIUM_PRICE_LABEL}).",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
+            if (myRequest != null && !isOwner) {
+                val statusColor = when (myRequest.status) {
+                    "APPROVED" -> com.example.ui.theme.panguCreditFg()
+                    "REJECTED", "REVOKED" -> com.example.ui.theme.panguDeficitFg()
+                    else -> com.example.ui.theme.panguWarningFg()
+                }
+                Text(
+                    text = "Last request: ${myRequest.status}" +
+                        if (myRequest.adminNote.isNotBlank()) " — ${myRequest.adminNote}" else "",
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = statusColor
+                )
+            }
+            if (!isOwner && !isFounder && !isProActive) {
+                Button(
+                    onClick = { showRequestDialog = true },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("request_premium_button")
+                ) {
+                    Icon(Icons.Rounded.WorkspacePremium, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text(if (myRequest?.status == "PENDING") "Update Premium Request" else "Request Premium Access (Testing)")
+                }
+            }
             OutlinedButton(
                 onClick = { showPlanInfo = true },
                 modifier = Modifier
@@ -589,6 +625,43 @@ fun PanguPlanCard(
                 Text("Compare Free vs Pro (${UserProfile.PREMIUM_PRICE_LABEL})")
             }
         }
+    }
+
+    if (showRequestDialog) {
+        AlertDialog(
+            onDismissRequest = { showRequestDialog = false },
+            title = { Text("Request Premium Access") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = "No payment is charged during testing. Your request goes directly to the app owner for manual approval.",
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                    OutlinedTextField(
+                        value = requestNote,
+                        onValueChange = { requestNote = it.take(300) },
+                        label = { Text("Optional note (e.g. Testing group)") },
+                        maxLines = 3,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("request_premium_note_input")
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        onRequestPremium(requestNote.trim())
+                        showRequestDialog = false
+                        requestNote = ""
+                    },
+                    modifier = Modifier.testTag("submit_premium_request_button")
+                ) { Text("Send Request") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showRequestDialog = false }) { Text("Cancel") }
+            }
+        )
     }
 
     if (showPlanInfo) {

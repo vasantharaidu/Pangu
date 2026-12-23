@@ -21,12 +21,13 @@ data class UserProfile(
     val email: String = "",
     val phone: String = "",
     val upiId: String = "",
+    val photoDataUrl: String = "",
     val notificationsEnabled: Boolean = true,
     val quietStartHour: Int = 22,
     val quietEndHour: Int = 8,
     val selectedTheme: String = "PEACOCK_TEAL",
     val selectedLayout: String = "CLASSIC_LEDGER",
-    // Read-only subscription fields — written ONLY by server-side Cloud Functions / Admin SDK.
+    // Read-only subscription fields — written ONLY by verified app owner / Admin SDK during testing.
     val planTier: String = "FREE",
     val planStatus: String = "ACTIVE",
     val planSource: String = "",
@@ -48,8 +49,26 @@ data class UserProfile(
         // Flipped true only when Google Play Billing / Razorpay server verification launches.
         const val BILLING_ENFORCED = false
         const val PREMIUM_PRICE_LABEL = "₹99 / 3 months"
+        const val OWNER_EMAIL = "vasantharaidu@gmail.com"
+        fun isOwnerEmail(email: String?): Boolean =
+            !email.isNullOrBlank() && email.trim().equals(OWNER_EMAIL, ignoreCase = true)
     }
 }
+
+@Keep
+@IgnoreExtraProperties
+data class PremiumRequest(
+    @DocumentId val id: String = "",
+    val userId: String = "",
+    val displayName: String = "",
+    val email: String = "",
+    val note: String = "",
+    val status: String = "PENDING", // PENDING | APPROVED | REJECTED | REVOKED
+    val adminNote: String = "",
+    val reviewedAt: Timestamp? = null,
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)
 
 @Keep
 @IgnoreExtraProperties
@@ -94,6 +113,7 @@ data class PanguGroup(
     @DocumentId val id: String = "",
     val name: String = "",
     val description: String = "",
+    val photoDataUrl: String = "",
     val currency: String = "INR",
     val createdBy: String = "",
     val memberUids: List<String> = emptyList(),

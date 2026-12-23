@@ -79,8 +79,16 @@ import com.example.domain.accounting.PaiseFormatter
 import com.example.domain.accounting.PairwiseDebt
 import com.example.domain.accounting.SettlementEngine
 import com.example.domain.accounting.SettlementStatus
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.material.icons.rounded.Palette
+import androidx.compose.runtime.rememberCoroutineScope
+import kotlinx.coroutines.launch
 import com.example.ui.components.AuditLogDiffCard
 import com.example.ui.components.ExpenseEditorSheet
+import com.example.ui.components.GroupAvatar
+import com.example.ui.components.GroupStyleDialog
 import com.example.ui.components.PanguCard
 import com.example.ui.components.VariableSettlementSheet
 import com.example.ui.components.WhatsAppPreviewDialog
@@ -89,16 +97,19 @@ import com.example.ui.theme.LocalPanguTheme
 import com.example.ui.theme.LiquidGlassPill
 import com.example.ui.theme.LiquidGlassSurface
 import com.example.ui.theme.PanguAmountText
-import com.example.ui.theme.PanguCreditGreen
-import com.example.ui.theme.PanguCreditGreenContainer
-import com.example.ui.theme.PanguDeficitCoral
-import com.example.ui.theme.PanguDeficitCoralContainer
-import com.example.ui.theme.PanguExcessIndigo
-import com.example.ui.theme.PanguExcessIndigoContainer
-import com.example.ui.theme.PanguWarningAmber
-import com.example.ui.theme.PanguWarningAmberContainer
+import com.example.ui.theme.PanguColorTheme
+import com.example.ui.theme.PanguLayoutPreset
+import com.example.ui.theme.panguCreditBg
+import com.example.ui.theme.panguCreditFg
+import com.example.ui.theme.panguDeficitBg
+import com.example.ui.theme.panguDeficitFg
+import com.example.ui.theme.panguExcessBg
+import com.example.ui.theme.panguExcessFg
+import com.example.ui.theme.panguWarningBg
+import com.example.ui.theme.panguWarningFg
 import com.example.ui.theme.PanguWhatsAppGreen
 import com.example.ui.viewmodel.GroupDetailState
+import com.example.util.ImageCompressor
 import com.example.util.PanguIntentHelper
 import kotlin.math.abs
 import java.util.Calendar
@@ -130,9 +141,42 @@ fun GroupDetailScreen(
     onSendSettlementReminder: () -> Unit,
     onCreateInvite: () -> Unit,
     onSyncGroup: () -> Unit = {},
-    onReconcileOrphanedLateExpense: (expenseId: String, title: String) -> Unit = { _, _ -> }
+    onReconcileOrphanedLateExpense: (expenseId: String, title: String) -> Unit = { _, _ -> },
+    groupThemeOverride: PanguColorTheme? = null,
+    groupLayoutOverride: PanguLayoutPreset? = null,
+    onUpdateGroupStyle: (PanguColorTheme?, PanguLayoutPreset?) -> Unit = { _, _ -> },
+    onUpdateGroupPhoto: (String) -> Unit = {}
 ) {
     BackHandler(onBack = onBack)
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var showGroupStyleDialog by remember { mutableStateOf(false) }
+    val groupPhotoLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia()
+    ) { uri ->
+        if (uri != null) {
+            scope.launch {
+                val res = ImageCompressor.compressUriToDataUrl(context, uri)
+                res.onSuccess { dataUrl ->
+                    onUpdateGroupPhoto(dataUrl)
+                }.onFailure { err ->
+                    Toast.makeText(context, err.message ?: "Could not load group photo", Toast.LENGTH_SHORT).show()
+                }
+            }
+        }
+    }
+    if (showGroupStyleDialog) {
+        GroupStyleDialog(
+            groupName = detail.group.name,
+            currentThemeOverride = groupThemeOverride,
+            currentLayoutOverride = groupLayoutOverride,
+            onDismiss = { showGroupStyleDialog = false },
+            onApply = { theme, layoutPreset ->
+                showGroupStyleDialog = false
+                onUpdateGroupStyle(theme, layoutPreset)
+            }
+        )
+    }
 
     // Automatic month-end rollover when opening a group in a new calendar month
     LaunchedEffect(detail.group.id, detail.group.activeCycleId, detail.autoRolloverPending) {
@@ -184,34 +228,60 @@ fun GroupDetailScreen(
                     containerColor = if (isGlass) Color.Transparent else MaterialTheme.colorScheme.surface
                 ),
                 title = {
-                    Column {
-                        Text(
-                            text = detail.group.name,
-                            style = MaterialTheme.typography.titleLarge,
-                            maxLines = 1
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        GroupAvatar(
+                            photoDataUrl = detail.group.photoDataUrl,
+                            groupName = detail.group.name,
+                            size = 38.dp,
+                            shape = RoundedCornerShape(12.dp),
+                            showCameraBadge = true,
+                            onClick = {
+                                groupPhotoLauncher.launch(
+                                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                )
+                            },
+                            testTag = "group_header_avatar"
                         )
-                        if (isGlass) {
-                            LiquidGlassPill(
-                                modifier = Modifier.padding(top = 3.dp),
-                                accentColor = MaterialTheme.colorScheme.primary
-                            ) {
+                        Column(modifier = Modifier.weight(1f, fill = false)) {
+                            Text(
+                                text = detail.group.name,
+                                style = MaterialTheme.typography.titleMedium,
+                                maxLines = 1
+                            )
+                            if (isGlass) {
+                                LiquidGlassPill(
+                                    modifier = Modifier.padding(top = 2.dp),
+                                    accentColor = MaterialTheme.colorScheme.primary
+                                ) {
+                                    Text(
+                                        text = "${MonthlyRolloverManager.formatCycleLabel(detail.viewingCycleId)} • ${detail.viewingCycleId}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.primary,
+                                        fontWeight = FontWeight.SemiBold,
+                                        maxLines = 1
+                                    )
+                                }
+                            } else {
                                 Text(
-                                    text = "${MonthlyRolloverManager.formatCycleLabel(detail.viewingCycleId)} • ${detail.viewingCycleId}",
+                                    text = "${MonthlyRolloverManager.formatCycleLabel(detail.viewingCycleId)} (${detail.viewingCycleId})",
                                     style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.primary,
-                                    fontWeight = FontWeight.SemiBold
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1
                                 )
                             }
-                        } else {
-                            Text(
-                                text = "${MonthlyRolloverManager.formatCycleLabel(detail.viewingCycleId)} (${detail.viewingCycleId})",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
                         }
                     }
                 },
                 actions = {
+                    IconButton(
+                        onClick = { showGroupStyleDialog = true },
+                        modifier = Modifier.testTag("group_topbar_style_button")
+                    ) {
+                        Icon(Icons.Rounded.Palette, contentDescription = "Group theme and layout style")
+                    }
                     IconButton(
                         onClick = onSyncGroup,
                         modifier = Modifier.testTag("group_topbar_sync_button")
@@ -610,13 +680,13 @@ fun GroupDetailScreen(
                     if (pendingCount > 0) {
                         Surface(
                             shape = RoundedCornerShape(12.dp),
-                            color = PanguWarningAmberContainer,
+                            color = panguWarningBg(),
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             Text(
                                 text = "$pendingCount pending settlement(s) (${PaiseFormatter.formatInr(detail.cycleSummary.totalPendingSettlementsPaise)}) are excluded from the closing carry-forward. Confirm or cancel them before closing, or re-record them after rollover.",
                                 style = MaterialTheme.typography.bodySmall,
-                                color = PanguWarningAmber,
+                                color = panguWarningFg(),
                                 modifier = Modifier.padding(10.dp)
                             )
                         }
@@ -818,7 +888,7 @@ private fun GroupOverviewTab(
         if (detail.orphanedLateAdjustments.isNotEmpty() && isViewingActiveCycle) {
             items(detail.orphanedLateAdjustments, key = { (_, adj) -> "orphan_${adj.id}" }) { (expense, adj) ->
                 PanguCard(
-                    containerColor = PanguWarningAmber.copy(alpha = 0.14f),
+                    containerColor = panguWarningBg(),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -826,7 +896,7 @@ private fun GroupOverviewTab(
                             text = "Unreversed deleted late expense: ${expense.title} (${PaiseFormatter.formatInr(kotlin.math.abs(adj.amountPaise))})",
                             style = MaterialTheme.typography.titleSmall,
                             fontWeight = FontWeight.Bold,
-                            color = PanguWarningAmber
+                            color = panguWarningFg()
                         )
                         Text(
                             text = "This late entry was deleted earlier without reversing its carry-forward adjustment, so it is still included in Simplified Settlements. Tap below to reverse it once and resync balances.",
@@ -878,12 +948,12 @@ private fun GroupOverviewTab(
                         )
                         Surface(
                             shape = RoundedCornerShape(50),
-                            color = PanguCreditGreenContainer
+                            color = panguCreditBg()
                         ) {
                             Text(
                                 text = "Σ = ₹0.00 Verified",
                                 style = MaterialTheme.typography.labelSmall,
-                                color = PanguCreditGreen,
+                                color = panguCreditFg(),
                                 fontWeight = FontWeight.Bold,
                                 modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
                             )
@@ -907,7 +977,7 @@ private fun GroupOverviewTab(
                             PanguAmountText(
                                 text = PaiseFormatter.formatInr(detail.cycleSummary.totalConfirmedSettlementsPaise),
                                 style = MaterialTheme.typography.titleMedium,
-                                color = PanguCreditGreen,
+                                color = panguCreditFg(),
                                 fontWeight = FontWeight.Bold
                             )
                         }
@@ -923,7 +993,7 @@ private fun GroupOverviewTab(
                                 PanguAmountText(
                                     text = PaiseFormatter.formatInr(detail.cycleSummary.lateSpendPaise),
                                     style = MaterialTheme.typography.titleSmall,
-                                    color = PanguWarningAmber,
+                                    color = panguWarningFg(),
                                     fontWeight = FontWeight.SemiBold
                                 )
                             }
@@ -950,13 +1020,13 @@ private fun GroupOverviewTab(
                         Text(
                             text = "Pending settlements (excluded from balances): ${PaiseFormatter.formatInr(detail.cycleSummary.totalPendingSettlementsPaise)}",
                             style = MaterialTheme.typography.labelSmall,
-                            color = PanguWarningAmber
+                            color = panguWarningFg()
                         )
                     }
                     if (detail.hasCarryForwardDrift || detail.hasBalanceMismatch) {
                         Surface(
                             shape = RoundedCornerShape(10.dp),
-                            color = PanguWarningAmberContainer,
+                            color = panguWarningBg(),
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             Text(
@@ -967,7 +1037,7 @@ private fun GroupOverviewTab(
                                         "Balance check: group summary snapshot differs from this cycle's double-entry ledger. Figures shown here use the verified ledger breakdown."
                                 },
                                 style = MaterialTheme.typography.labelSmall,
-                                color = PanguWarningAmber,
+                                color = panguWarningFg(),
                                 modifier = Modifier.padding(10.dp)
                             )
                         }
@@ -1046,7 +1116,7 @@ private fun GroupOverviewTab(
                     Text(
                         text = "All balances are completely settled for ${MonthlyRolloverManager.formatCycleLabel(detail.viewingCycleId)}!",
                         style = MaterialTheme.typography.bodyMedium,
-                        color = PanguCreditGreen
+                        color = panguCreditFg()
                     )
                 }
             }
@@ -1075,7 +1145,7 @@ private fun GroupOverviewTab(
                             PanguAmountText(
                                 text = PaiseFormatter.formatInr(debt.amountPaise),
                                 style = MaterialTheme.typography.titleMedium,
-                                color = PanguDeficitCoral,
+                                color = panguDeficitFg(),
                                 fontWeight = FontWeight.Bold
                             )
                         }
@@ -1121,14 +1191,14 @@ private fun GroupOverviewTab(
                 Text(
                     text = "Pending Confirmation (${pendingSettlements.size})",
                     style = MaterialTheme.typography.titleMedium,
-                    color = PanguWarningAmber
+                    color = panguWarningFg()
                 )
             }
             items(pendingSettlements, key = { it.id }) { stl ->
                 val fromName = membersById[stl.fromMemberId]?.name ?: stl.fromMemberId
                 val toName = membersById[stl.toMemberId]?.name ?: stl.toMemberId
                 PanguCard(
-                    containerColor = PanguWarningAmberContainer.copy(alpha = 0.4f),
+                    containerColor = panguWarningBg(),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -1138,7 +1208,7 @@ private fun GroupOverviewTab(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Row(verticalAlignment = Alignment.CenterVertically) {
-                                Icon(Icons.Rounded.Schedule, contentDescription = null, tint = PanguWarningAmber, modifier = Modifier.size(18.dp))
+                                Icon(Icons.Rounded.Schedule, contentDescription = null, tint = panguWarningFg(), modifier = Modifier.size(18.dp))
                                 Spacer(Modifier.width(6.dp))
                                 Text(
                                     text = "$fromName → $toName",
@@ -1198,13 +1268,13 @@ private fun GroupOverviewTab(
                             Text(
                                 text = "CONFIRMED • ${stl.varianceType} • Ref ${stl.upiTxnId}",
                                 style = MaterialTheme.typography.bodySmall,
-                                color = PanguCreditGreen
+                                color = panguCreditFg()
                             )
                         }
                         PanguAmountText(
                             text = PaiseFormatter.formatInr(stl.actualPaidPaise),
                             style = MaterialTheme.typography.titleSmall,
-                            color = PanguCreditGreen,
+                            color = panguCreditFg(),
                             fontWeight = FontWeight.Bold
                         )
                         IconButton(onClick = { onEditSettlement(stl) }) {
@@ -1252,7 +1322,7 @@ private fun GroupOverviewTab(
                             Text(
                                 text = "${expense.category} • Paid by $payerName • ${expense.splitType}$lateBadge",
                                 style = MaterialTheme.typography.bodySmall,
-                                color = if (expense.isLateEntry) PanguWarningAmber else MaterialTheme.colorScheme.onSurfaceVariant
+                                color = if (expense.isLateEntry) panguWarningFg() else MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
                         PanguAmountText(
@@ -1306,7 +1376,7 @@ private fun GroupOverviewTab(
                             Text(
                                 text = adj.type.replace('_', ' '),
                                 style = MaterialTheme.typography.labelLarge,
-                                color = if (adj.type == "EXPENSE_REVERSAL") PanguDeficitCoral else PanguWarningAmber,
+                                color = if (adj.type == "EXPENSE_REVERSAL") panguDeficitFg() else panguWarningFg(),
                                 fontWeight = FontWeight.Bold
                             )
                             PanguAmountText(
@@ -1642,8 +1712,8 @@ private fun GroupMemberCard(
                     text = PaiseFormatter.formatInr(closing, showPlusSign = true),
                     style = MaterialTheme.typography.titleMedium,
                     color = when {
-                        closing > 0L -> PanguCreditGreen
-                        closing < 0L -> PanguDeficitCoral
+                        closing > 0L -> panguCreditFg()
+                        closing < 0L -> panguDeficitFg()
                         else -> MaterialTheme.colorScheme.onSurfaceVariant
                     },
                     fontWeight = FontWeight.Bold
@@ -1819,17 +1889,17 @@ private fun GroupChatTab(
                     when (msg.type) {
                         "CARRY_FORWARD" -> {
                             PanguCard(
-                                containerColor = PanguExcessIndigoContainer,
+                                containerColor = panguExcessBg(),
                                 modifier = Modifier.fillMaxWidth()
                             ) {
                                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                     Row(verticalAlignment = Alignment.CenterVertically) {
-                                        Icon(Icons.Rounded.Autorenew, contentDescription = null, tint = PanguExcessIndigo, modifier = Modifier.size(18.dp))
+                                        Icon(Icons.Rounded.Autorenew, contentDescription = null, tint = panguExcessFg(), modifier = Modifier.size(18.dp))
                                         Spacer(Modifier.width(6.dp))
                                         Text(
                                             text = "CARRY_FORWARD ROLLOVER CARD",
                                             style = MaterialTheme.typography.labelSmall,
-                                            color = PanguExcessIndigo,
+                                            color = panguExcessFg(),
                                             fontWeight = FontWeight.Bold
                                         )
                                     }

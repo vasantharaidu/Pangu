@@ -47,10 +47,12 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.BuildConfig
 import com.example.ui.components.PanguCard
+import com.example.ui.components.UserAvatar
 
 enum class ProfileSection(val title: String, val subtitle: String) {
     MENU("Profile & Studio", "Manage your account, packs, settings & updates"),
     PERSONAL_INFO("Personal Info", "Name, email, mobile, UPI ID & plan"),
+    OWNER_ADMIN("Owner Admin", "Approve, grant or revoke Premium access requests"),
     THEME_PACKS("Theme Packs", "14 packs, voices, sound FX, 24 themes & 12 layouts"),
     SETTINGS("Settings", "Reminders, quiet hours, share links, CSV & credits"),
     UPDATE("Update", "Current version & automatic update check"),
@@ -63,36 +65,24 @@ fun ProfileMenuHeader(
     displayName: String,
     email: String,
     planLabel: String,
+    photoDataUrl: String? = null,
+    onAvatarClick: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
-    val initials = remember(displayName) {
-        displayName.trim()
-            .split(Regex("\\s+"))
-            .filter { it.isNotBlank() }
-            .take(2)
-            .joinToString("") { it.first().uppercaseChar().toString() }
-            .ifBlank { "P" }
-    }
     PanguCard(modifier = modifier.fillMaxWidth()) {
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-            Box(
-                modifier = Modifier
-                    .size(56.dp)
-                    .clip(CircleShape)
-                    .background(MaterialTheme.colorScheme.primaryContainer),
-                contentAlignment = Alignment.Center
-            ) {
-                Text(
-                    text = initials,
-                    style = MaterialTheme.typography.titleLarge,
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.onPrimaryContainer
-                )
-            }
+            UserAvatar(
+                photoDataUrl = photoDataUrl,
+                displayName = displayName,
+                size = 56.dp,
+                showCameraBadge = onAvatarClick != null,
+                onClick = onAvatarClick,
+                testTag = "profile_header_avatar"
+            )
             Column(
                 modifier = Modifier.weight(1f),
                 verticalArrangement = Arrangement.spacedBy(3.dp)
@@ -286,8 +276,20 @@ private data class ReleaseNoteEntry(
 
 private val WHATS_NEW_ENTRIES = listOf(
     ReleaseNoteEntry(
-        version = "v1.0.39",
+        version = "v1.0.40",
         tag = "LATEST",
+        items = listOf(
+            "Major app size slim-down — compressed pack banners & release code/resource shrinking with all features intact",
+            "Dark theme font & card contrast fixed across Liquid Glass, Heroic & Classic themes",
+            "ON/OFF chime & voice cues when toggling Sound Effects, Voice Acknowledgements or Celebration FX",
+            "Profile & Group pictures using zero-permission photo picker with fast offline/online sync",
+            "Per-Group theme & layout style overrides — customize each group's look independently",
+            "Testing-mode Request Premium flow & Owner Admin Console for manual approvals/revokes"
+        )
+    ),
+    ReleaseNoteEntry(
+        version = "v1.0.39",
+        tag = "HUB",
         items = listOf(
             "Clean 9-item Profile menu hub — tap each item to open its focused screen",
             "14 one-tap Theme Packs incl. Neon Arcade, Temple Silk, Madras Coffee, Monsoon Aurora, Solar Sunset & Emerald Zen",
