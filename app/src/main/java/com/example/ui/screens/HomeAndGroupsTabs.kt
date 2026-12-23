@@ -656,7 +656,7 @@ private fun GroupSummaryRowCard(
                     color = badgeBg.copy(alpha = if (isGlass) 0.88f else 1f)
                 ) {
                     PanguAmountText(
-                        text = PaiseFormatter.formatInr(myBalance, showPlusSign = true),
+                        text = com.example.domain.accounting.PanguCurrency.format(myBalance, group.currency, showPlusSign = true),
                         style = MaterialTheme.typography.titleSmall,
                         color = badgeFg,
                         fontWeight = FontWeight.Bold,

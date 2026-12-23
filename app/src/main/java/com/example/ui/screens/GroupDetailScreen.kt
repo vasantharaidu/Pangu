@@ -23,6 +23,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.Send
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Autorenew
 import androidx.compose.material.icons.rounded.Cancel
 import androidx.compose.material.icons.rounded.CheckCircle
@@ -145,12 +146,15 @@ fun GroupDetailScreen(
     groupThemeOverride: PanguColorTheme? = null,
     groupLayoutOverride: PanguLayoutPreset? = null,
     onUpdateGroupStyle: (PanguColorTheme?, PanguLayoutPreset?) -> Unit = { _, _ -> },
+    onUpdateGroupCurrency: (String) -> Unit = {},
     onUpdateGroupPhoto: (String) -> Unit = {}
 ) {
     BackHandler(onBack = onBack)
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var showGroupStyleDialog by remember { mutableStateOf(false) }
+    var showMonthlyWrapDialog by remember { mutableStateOf(false) }
+    val groupCurrency = detail.group.currency.ifBlank { "INR" }
     val groupPhotoLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia()
     ) { uri ->
@@ -168,13 +172,32 @@ fun GroupDetailScreen(
     if (showGroupStyleDialog) {
         GroupStyleDialog(
             groupName = detail.group.name,
+            currentCurrency = groupCurrency,
             currentThemeOverride = groupThemeOverride,
             currentLayoutOverride = groupLayoutOverride,
             onDismiss = { showGroupStyleDialog = false },
-            onApply = { theme, layoutPreset ->
+            onApply = { theme, layoutPreset, selectedCurrency ->
                 showGroupStyleDialog = false
                 onUpdateGroupStyle(theme, layoutPreset)
+                if (!selectedCurrency.equals(groupCurrency, ignoreCase = true)) {
+                    onUpdateGroupCurrency(selectedCurrency)
+                }
             }
+        )
+    }
+    if (showMonthlyWrapDialog) {
+        val currentMemberIdForWrap = remember(detail.group.members, currentUserId) {
+            detail.group.parsedMembers().firstOrNull { it.active && it.uid == currentUserId }?.memberId ?: currentUserId
+        }
+        val myNetForWrap = detail.cycleSummary.closingBalancesPaise[currentMemberIdForWrap] ?: 0L
+        com.example.ui.components.MonthlyWrapDialog(
+            groupName = detail.group.name,
+            currencyCode = groupCurrency,
+            cycleId = detail.viewingCycleId,
+            expenses = detail.expenses,
+            members = detail.group.parsedMembers(),
+            currentUserNetPaise = myNetForWrap,
+            onDismiss = { showMonthlyWrapDialog = false }
         )
     }
 
@@ -277,10 +300,16 @@ fun GroupDetailScreen(
                 },
                 actions = {
                     IconButton(
+                        onClick = { showMonthlyWrapDialog = true },
+                        modifier = Modifier.testTag("group_topbar_wrap_button")
+                    ) {
+                        Icon(Icons.Rounded.AutoAwesome, contentDescription = "Monthly Wrap summary")
+                    }
+                    IconButton(
                         onClick = { showGroupStyleDialog = true },
                         modifier = Modifier.testTag("group_topbar_style_button")
                     ) {
-                        Icon(Icons.Rounded.Palette, contentDescription = "Group theme and layout style")
+                        Icon(Icons.Rounded.Palette, contentDescription = "Group currency, theme and layout style")
                     }
                     IconButton(
                         onClick = onSyncGroup,
@@ -528,7 +557,7 @@ fun GroupDetailScreen(
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text(
-                        "Removing \"${targetDeleteExpense.title}\" (${PaiseFormatter.formatInr(targetDeleteExpense.amountPaise)}) updates balances atomically and logs a Before → After entry."
+                        "Removing \"${targetDeleteExpense.title}\" (${com.example.domain.accounting.PanguCurrency.format(targetDeleteExpense.amountPaise, groupCurrency)}) updates balances atomically and logs a Before → After entry."
                     )
                     OutlinedTextField(
                         value = deleteReason,
@@ -684,7 +713,7 @@ fun GroupDetailScreen(
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             Text(
-                                text = "$pendingCount pending settlement(s) (${PaiseFormatter.formatInr(detail.cycleSummary.totalPendingSettlementsPaise)}) are excluded from the closing carry-forward. Confirm or cancel them before closing, or re-record them after rollover.",
+                                text = "$pendingCount pending settlement(s) (${com.example.domain.accounting.PanguCurrency.format(detail.cycleSummary.totalPendingSettlementsPaise, groupCurrency)}) are excluded from the closing carry-forward. Confirm or cancel them before closing, or re-record them after rollover.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = panguWarningFg(),
                                 modifier = Modifier.padding(10.dp)
@@ -893,7 +922,7 @@ private fun GroupOverviewTab(
                 ) {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text(
-                            text = "Unreversed deleted late expense: ${expense.title} (${PaiseFormatter.formatInr(kotlin.math.abs(adj.amountPaise))})",
+                            text = "Unreversed deleted late expense: ${expense.title} (${com.example.domain.accounting.PanguCurrency.format(kotlin.math.abs(adj.amountPaise), detail.group.currency)})",
                             style = MaterialTheme.typography.titleSmall,
                             fontWeight = FontWeight.Bold,
                             color = panguWarningFg()
@@ -967,7 +996,7 @@ private fun GroupOverviewTab(
                         Column(modifier = Modifier.weight(1f)) {
                             Text("Current Month", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             PanguAmountText(
-                                text = PaiseFormatter.formatInr(detail.cycleSummary.regularSpendPaise),
+                                text = com.example.domain.accounting.PanguCurrency.format(detail.cycleSummary.regularSpendPaise, detail.group.currency),
                                 style = MaterialTheme.typography.titleMedium,
                                 fontWeight = FontWeight.Bold
                             )
@@ -975,7 +1004,7 @@ private fun GroupOverviewTab(
                         Column(modifier = Modifier.weight(1f)) {
                             Text("Confirmed Settled", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             PanguAmountText(
-                                text = PaiseFormatter.formatInr(detail.cycleSummary.totalConfirmedSettlementsPaise),
+                                text = com.example.domain.accounting.PanguCurrency.format(detail.cycleSummary.totalConfirmedSettlementsPaise, detail.group.currency),
                                 style = MaterialTheme.typography.titleMedium,
                                 color = panguCreditFg(),
                                 fontWeight = FontWeight.Bold
@@ -991,7 +1020,7 @@ private fun GroupOverviewTab(
                             Column(modifier = Modifier.weight(1f)) {
                                 Text("Late Entries (Prior Months)", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                 PanguAmountText(
-                                    text = PaiseFormatter.formatInr(detail.cycleSummary.lateSpendPaise),
+                                    text = com.example.domain.accounting.PanguCurrency.format(detail.cycleSummary.lateSpendPaise, detail.group.currency),
                                     style = MaterialTheme.typography.titleSmall,
                                     color = panguWarningFg(),
                                     fontWeight = FontWeight.SemiBold
@@ -1000,7 +1029,7 @@ private fun GroupOverviewTab(
                             Column(modifier = Modifier.weight(1f)) {
                                 Text("Total Posted", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                 PanguAmountText(
-                                    text = PaiseFormatter.formatInr(detail.cycleSummary.totalSpendPaise),
+                                    text = com.example.domain.accounting.PanguCurrency.format(detail.cycleSummary.totalSpendPaise, detail.group.currency),
                                     style = MaterialTheme.typography.titleSmall,
                                     fontWeight = FontWeight.SemiBold
                                 )
@@ -1018,7 +1047,7 @@ private fun GroupOverviewTab(
                     }
                     if (detail.cycleSummary.totalPendingSettlementsPaise > 0L) {
                         Text(
-                            text = "Pending settlements (excluded from balances): ${PaiseFormatter.formatInr(detail.cycleSummary.totalPendingSettlementsPaise)}",
+                            text = "Pending settlements (excluded from balances): ${com.example.domain.accounting.PanguCurrency.format(detail.cycleSummary.totalPendingSettlementsPaise, detail.group.currency)}",
                             style = MaterialTheme.typography.labelSmall,
                             color = panguWarningFg()
                         )
@@ -1143,7 +1172,7 @@ private fun GroupOverviewTab(
                                 )
                             }
                             PanguAmountText(
-                                text = PaiseFormatter.formatInr(debt.amountPaise),
+                                text = com.example.domain.accounting.PanguCurrency.format(debt.amountPaise, detail.group.currency),
                                 style = MaterialTheme.typography.titleMedium,
                                 color = panguDeficitFg(),
                                 fontWeight = FontWeight.Bold
@@ -1216,13 +1245,13 @@ private fun GroupOverviewTab(
                                 )
                             }
                             PanguAmountText(
-                                text = PaiseFormatter.formatInr(stl.actualPaidPaise),
+                                text = com.example.domain.accounting.PanguCurrency.format(stl.actualPaidPaise, detail.group.currency),
                                 style = MaterialTheme.typography.titleSmall,
                                 fontWeight = FontWeight.Bold
                             )
                         }
                         Text(
-                            text = "Status: PENDING_CONFIRMATION • ${stl.varianceType} (Expected ${PaiseFormatter.formatInr(stl.expectedAmountPaise)}) • Ref: ${stl.upiTxnId}",
+                            text = "Status: PENDING_CONFIRMATION • ${stl.varianceType} (Expected ${com.example.domain.accounting.PanguCurrency.format(stl.expectedAmountPaise, detail.group.currency)}) • Ref: ${stl.upiTxnId}",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -1272,7 +1301,7 @@ private fun GroupOverviewTab(
                             )
                         }
                         PanguAmountText(
-                            text = PaiseFormatter.formatInr(stl.actualPaidPaise),
+                            text = com.example.domain.accounting.PanguCurrency.format(stl.actualPaidPaise, detail.group.currency),
                             style = MaterialTheme.typography.titleSmall,
                             color = panguCreditFg(),
                             fontWeight = FontWeight.Bold
@@ -1326,7 +1355,7 @@ private fun GroupOverviewTab(
                             )
                         }
                         PanguAmountText(
-                            text = PaiseFormatter.formatInr(expense.amountPaise),
+                            text = com.example.domain.accounting.PanguCurrency.format(expense.amountPaise, detail.group.currency),
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.Bold
                         )
@@ -1364,7 +1393,7 @@ private fun GroupOverviewTab(
                     .filter { it.value != 0L }
                     .sortedBy { (membersById[it.key]?.name ?: it.key).lowercase() }
                     .joinToString(" • ") { (mId, delta) ->
-                        "${membersById[mId]?.name ?: mId}: ${PaiseFormatter.formatInr(delta, showPlusSign = true)}"
+                        "${membersById[mId]?.name ?: mId}: ${com.example.domain.accounting.PanguCurrency.format(delta, detail.group.currency, showPlusSign = true)}"
                     }
                 PanguCard(modifier = Modifier.fillMaxWidth()) {
                     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -1380,7 +1409,7 @@ private fun GroupOverviewTab(
                                 fontWeight = FontWeight.Bold
                             )
                             PanguAmountText(
-                                text = PaiseFormatter.formatInr(adj.amountPaise, showPlusSign = true),
+                                text = com.example.domain.accounting.PanguCurrency.format(adj.amountPaise, detail.group.currency, showPlusSign = true),
                                 style = MaterialTheme.typography.titleSmall,
                                 fontWeight = FontWeight.Bold
                             )
@@ -1408,8 +1437,8 @@ private fun GroupOverviewTab(
 private fun buildGroupCycleEmailReport(detail: GroupDetailState): String {
     val memberNames = detail.group.parsedMembers().associate { it.memberId to it.name }
     fun memberName(id: String): String = memberNames[id] ?: id
-    fun money(value: Long): String = PaiseFormatter.formatInr(value, showPlusSign = false)
-    fun signedMoney(value: Long): String = PaiseFormatter.formatInr(value, showPlusSign = true)
+    fun money(value: Long): String = com.example.domain.accounting.PanguCurrency.format(value, detail.group.currency, showPlusSign = false)
+    fun signedMoney(value: Long): String = com.example.domain.accounting.PanguCurrency.format(value, detail.group.currency, showPlusSign = true)
     fun dateLabel(expense: PanguExpense): String {
         val millis = expense.expenseDateMillis ?: expense.createdAt?.toDate()?.time
         return if (millis == null) "Date not recorded" else
@@ -1709,7 +1738,7 @@ private fun GroupMemberCard(
                     )
                 }
                 PanguAmountText(
-                    text = PaiseFormatter.formatInr(closing, showPlusSign = true),
+                    text = com.example.domain.accounting.PanguCurrency.format(closing, detail.group.currency, showPlusSign = true),
                     style = MaterialTheme.typography.titleMedium,
                     color = when {
                         closing > 0L -> panguCreditFg()
@@ -1724,18 +1753,18 @@ private fun GroupMemberCard(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                Text("Open: ${PaiseFormatter.formatInr(opening, true)}", style = MaterialTheme.typography.labelSmall)
-                Text("Paid: ${PaiseFormatter.formatInr(paid)}", style = MaterialTheme.typography.labelSmall)
-                Text("Share: ${PaiseFormatter.formatInr(share)}", style = MaterialTheme.typography.labelSmall)
+                Text("Open: ${com.example.domain.accounting.PanguCurrency.format(opening, detail.group.currency, true)}", style = MaterialTheme.typography.labelSmall)
+                Text("Paid: ${com.example.domain.accounting.PanguCurrency.format(paid, detail.group.currency)}", style = MaterialTheme.typography.labelSmall)
+                Text("Share: ${com.example.domain.accounting.PanguCurrency.format(share, detail.group.currency)}", style = MaterialTheme.typography.labelSmall)
             }
             if (settledPaid != 0L || settledRecv != 0L || adjustments != 0L) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    Text("S.Paid: ${PaiseFormatter.formatInr(settledPaid)}", style = MaterialTheme.typography.labelSmall)
-                    Text("S.Recv: ${PaiseFormatter.formatInr(settledRecv)}", style = MaterialTheme.typography.labelSmall)
-                    Text("Adj: ${PaiseFormatter.formatInr(adjustments, true)}", style = MaterialTheme.typography.labelSmall)
+                    Text("S.Paid: ${com.example.domain.accounting.PanguCurrency.format(settledPaid, detail.group.currency)}", style = MaterialTheme.typography.labelSmall)
+                    Text("S.Recv: ${com.example.domain.accounting.PanguCurrency.format(settledRecv, detail.group.currency)}", style = MaterialTheme.typography.labelSmall)
+                    Text("Adj: ${com.example.domain.accounting.PanguCurrency.format(adjustments, detail.group.currency, true)}", style = MaterialTheme.typography.labelSmall)
                 }
             }
 
@@ -1748,13 +1777,13 @@ private fun GroupMemberCard(
                             appendLine("Cycle: ${MonthlyRolloverManager.formatCycleLabel(detail.viewingCycleId)} (${detail.viewingCycleId})")
                             appendLine("Member: ${member.name}")
                             appendLine()
-                            appendLine("Opening balance: ${PaiseFormatter.formatInr(opening, true)}")
-                            appendLine("Paid during cycle: ${PaiseFormatter.formatInr(paid)}")
-                            appendLine("Actual expense share: ${PaiseFormatter.formatInr(share)}")
-                            appendLine("Settlements paid: ${PaiseFormatter.formatInr(settledPaid)}")
-                            appendLine("Settlements received: ${PaiseFormatter.formatInr(settledRecv)}")
-                            appendLine("Adjustments / late entries: ${PaiseFormatter.formatInr(adjustments, true)}")
-                            appendLine("Closing balance: ${PaiseFormatter.formatInr(closing, true)}")
+                            appendLine("Opening balance: ${com.example.domain.accounting.PanguCurrency.format(opening, detail.group.currency, true)}")
+                            appendLine("Paid during cycle: ${com.example.domain.accounting.PanguCurrency.format(paid, detail.group.currency)}")
+                            appendLine("Actual expense share: ${com.example.domain.accounting.PanguCurrency.format(share, detail.group.currency)}")
+                            appendLine("Settlements paid: ${com.example.domain.accounting.PanguCurrency.format(settledPaid, detail.group.currency)}")
+                            appendLine("Settlements received: ${com.example.domain.accounting.PanguCurrency.format(settledRecv, detail.group.currency)}")
+                            appendLine("Adjustments / late entries: ${com.example.domain.accounting.PanguCurrency.format(adjustments, detail.group.currency, true)}")
+                            appendLine("Closing balance: ${com.example.domain.accounting.PanguCurrency.format(closing, detail.group.currency, true)}")
                             appendLine()
                             appendLine("Mobile: ${member.phone.ifBlank { "Not provided" }}")
                             appendLine("UPI ID: ${member.upiId.ifBlank { "Not provided" }}")
@@ -1815,7 +1844,7 @@ private fun GroupMemberCard(
                     onClick = { onSettleDebt(debtForMember) },
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    Text("Settle ${PaiseFormatter.formatInr(debtForMember.amountPaise)} with $receiverName")
+                    Text("Settle ${com.example.domain.accounting.PanguCurrency.format(debtForMember.amountPaise, detail.group.currency)} with $receiverName")
                 }
                 val receiver = membersById[debtForMember.toMemberId]
                 if (!receiver?.upiId.isNullOrBlank()) {
@@ -1834,7 +1863,7 @@ private fun GroupMemberCard(
                     ) {
                         Icon(Icons.Rounded.Payment, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(6.dp))
-                        Text("Pay ${PaiseFormatter.formatInr(debtForMember.amountPaise)} via UPI")
+                        Text("Pay ${com.example.domain.accounting.PanguCurrency.format(debtForMember.amountPaise, detail.group.currency)} via UPI")
                     }
                 }
                 FilledTonalButton(
@@ -1847,7 +1876,7 @@ private fun GroupMemberCard(
                 ) {
                     Icon(Icons.AutoMirrored.Rounded.Send, contentDescription = null, modifier = Modifier.size(16.dp))
                     Spacer(Modifier.width(6.dp))
-                    Text("Nudge ${member.name} to pay $receiverName (${PaiseFormatter.formatInr(abs(debtForMember.amountPaise))})")
+                    Text("Nudge ${member.name} to pay $receiverName (${com.example.domain.accounting.PanguCurrency.format(abs(debtForMember.amountPaise), detail.group.currency)})")
                 }
             }
         }

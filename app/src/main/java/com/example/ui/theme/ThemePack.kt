@@ -178,6 +178,72 @@ enum class PanguThemePack(
         bannerRes = null,
         isPremiumTier = true,
         fxLabel = "Gold Diamond"
+    ),
+    TOKYO_SAKURA(
+        displayName = "Tokyo Sakura",
+        tamilSubtitle = "செர்ரி மலர்",
+        tagline = "Soft blossom glass bubbles & gentle pink glow",
+        category = PanguPackCategory.GLASS,
+        theme = PanguColorTheme.SAKURA_TOKYO,
+        layout = PanguLayoutPreset.SOFT_BUBBLE,
+        bannerRes = null,
+        isPremiumTier = false,
+        fxLabel = "Petal Burst"
+    ),
+    SAFFRON_DAWN(
+        displayName = "Saffron Dawn",
+        tamilSubtitle = "குங்கும உதயம்",
+        tagline = "Warm morning saffron & calm journal typography",
+        category = PanguPackCategory.FESTIVE,
+        theme = PanguColorTheme.SAFFRON_SUNRISE,
+        layout = PanguLayoutPreset.WARM_JOURNAL,
+        bannerRes = null,
+        isPremiumTier = false,
+        fxLabel = "Sunburst"
+    ),
+    CAMPFIRE_PINES(
+        displayName = "Forest Camp",
+        tamilSubtitle = "காட்டு இரவு",
+        tagline = "Deep pine green with glowing amber sparks",
+        category = PanguPackCategory.CLASSIC,
+        theme = PanguColorTheme.FOREST_CAMP,
+        layout = PanguLayoutPreset.COMMAND_GRID,
+        bannerRes = null,
+        isPremiumTier = true,
+        fxLabel = "Campfire Spark"
+    ),
+    ARCTIC_GLACIER(
+        displayName = "Arctic Frost",
+        tamilSubtitle = "பனி ஒளி",
+        tagline = "Crisp glacier glass & razor-sharp Swiss grid",
+        category = PanguPackCategory.GLASS,
+        theme = PanguColorTheme.ARCTIC_FROST,
+        layout = PanguLayoutPreset.SWISS_GRID,
+        bannerRes = null,
+        isPremiumTier = false,
+        fxLabel = "Frost Shimmer"
+    ),
+    NEBULA_DRIFT(
+        displayName = "Cosmic Nebula",
+        tamilSubtitle = "விண்வெளி ஒளி",
+        tagline = "Deep galaxy violet, cyan stars & tactical HUD",
+        category = PanguPackCategory.HEROIC,
+        theme = PanguColorTheme.COSMIC_NEBULA,
+        layout = PanguLayoutPreset.STARK_HUD,
+        bannerRes = null,
+        isPremiumTier = true,
+        fxLabel = "Star Pulse"
+    ),
+    VINTAGE_PRESS(
+        displayName = "Retro Paper",
+        tamilSubtitle = "பழைய ஏடு",
+        tagline = "Parchment cream editorial ledger & espresso ink",
+        category = PanguPackCategory.CLASSIC,
+        theme = PanguColorTheme.RETRO_SEPIA,
+        layout = PanguLayoutPreset.EDITORIAL_CARDS,
+        bannerRes = null,
+        isPremiumTier = false,
+        fxLabel = "Ink Stamp"
     );
 
     fun isActive(currentTheme: PanguColorTheme, currentLayout: PanguLayoutPreset): Boolean =

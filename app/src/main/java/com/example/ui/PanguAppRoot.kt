@@ -117,6 +117,10 @@ fun PanguAppRoot(
     isGitHubUpdateChannel: Boolean = false,
     pendingGroupId: String? = null,
     pendingInviteToken: String? = null,
+    openUpdateScreenTrigger: Boolean = false,
+    quickAddTrigger: Boolean = false,
+    onUpdateScreenTriggerHandled: () -> Unit = {},
+    onQuickAddTriggerHandled: () -> Unit = {},
     onGroupLinkHandled: () -> Unit = {},
     onCheckPlayUpdate: () -> Unit = {},
     onStartPlayUpdate: () -> Unit = {},
@@ -128,6 +132,13 @@ fun PanguAppRoot(
     val prefs by prefsRepo.preferencesFlow.collectAsStateWithLifecycle(
         initialValue = com.example.data.PanguUserPreferences()
     )
+    val systemIsDark = androidx.compose.foundation.isSystemInDarkTheme()
+    val effectiveTheme = com.example.ui.theme.resolveAdaptiveTheme(
+        selectedTheme = prefs.theme,
+        themeMode = prefs.themeMode,
+        systemIsDark = systemIsDark
+    )
+    var showLaunchSplash by remember { mutableStateOf(true) }
 
     val firebaseReady = remember(context) {
         FirebaseApp.getApps(context).isNotEmpty() ||
@@ -135,9 +146,11 @@ fun PanguAppRoot(
     }
 
     PanguTheme(
-        theme = prefs.theme,
-        layoutPreset = prefs.layoutPreset
+        theme = effectiveTheme,
+        layoutPreset = prefs.layoutPreset,
+        useDynamicColor = prefs.useDynamicColor
     ) {
+        Box(modifier = Modifier.fillMaxSize()) {
         LiquidGlassBackdrop {
             if (!firebaseReady) {
                 FirebaseConfigMissingScreen()
@@ -170,6 +183,10 @@ fun PanguAppRoot(
                             isGitHubUpdateChannel = isGitHubUpdateChannel,
                             pendingGroupId = pendingGroupId,
                             pendingInviteToken = pendingInviteToken,
+                            openUpdateScreenTrigger = openUpdateScreenTrigger,
+                            quickAddTrigger = quickAddTrigger,
+                            onUpdateScreenTriggerHandled = onUpdateScreenTriggerHandled,
+                            onQuickAddTriggerHandled = onQuickAddTriggerHandled,
                             onGroupLinkHandled = onGroupLinkHandled,
                             onCheckPlayUpdate = onCheckPlayUpdate,
                             onStartPlayUpdate = onStartPlayUpdate,
@@ -179,6 +196,12 @@ fun PanguAppRoot(
                     }
                 }
             }
+        }
+        if (showLaunchSplash) {
+            com.example.ui.components.PanguLaunchSplash(
+                onFinished = { showLaunchSplash = false }
+            )
+        }
         }
     }
 }
@@ -254,6 +277,10 @@ private fun AuthenticatedPanguShell(
     isGitHubUpdateChannel: Boolean,
     pendingGroupId: String?,
     pendingInviteToken: String?,
+    openUpdateScreenTrigger: Boolean,
+    quickAddTrigger: Boolean,
+    onUpdateScreenTriggerHandled: () -> Unit,
+    onQuickAddTriggerHandled: () -> Unit,
     onGroupLinkHandled: () -> Unit,
     onCheckPlayUpdate: () -> Unit,
     onStartPlayUpdate: () -> Unit,
@@ -306,6 +333,40 @@ private fun AuthenticatedPanguShell(
     var manualSecureInvite by remember { mutableStateOf<PanguDeepLink.GroupInvite?>(null) }
     var inviteDialogState by remember { mutableStateOf<Triple<String, String, String>?>(null) } // groupId, groupName, inviteLink
     var updateBannerDismissed by remember { mutableStateOf(false) }
+    var showSystemUpgradeScreen by remember { mutableStateOf(false) }
+
+    LaunchedEffect(openUpdateScreenTrigger) {
+        if (openUpdateScreenTrigger) {
+            showSystemUpgradeScreen = true
+            onUpdateScreenTriggerHandled()
+        }
+    }
+    LaunchedEffect(quickAddTrigger, groupsState) {
+        if (quickAddTrigger) {
+            val loadedGroups = (groupsState as? UiState.Success)?.data
+            if (loadedGroups != null) {
+                if (loadedGroups.isNotEmpty()) {
+                    activeTabIndex = 1
+                    viewModel.openGroup(loadedGroups.first().id)
+                } else {
+                    activeTabIndex = 1
+                    showCreateGroupDialog = true
+                }
+                onQuickAddTriggerHandled()
+            }
+        }
+    }
+    LaunchedEffect(groupsState, currentUserId) {
+        val loadedGroups = (groupsState as? UiState.Success)?.data ?: return@LaunchedEffect
+        val netPaise = loadedGroups.sumOf { group ->
+            val myMemberId = group.parsedMembers().firstOrNull { it.active && it.uid == currentUserId }?.memberId
+                ?: currentUserId
+            group.parsedMemberBalances()[myMemberId] ?: 0L
+        }
+        runCatching {
+            com.example.widget.PanguBalanceWidget.updateSnapshot(context, netPaise, loadedGroups.size)
+        }
+    }
 
     suspend fun handleInviteClaim(
         requestedGroupId: String,
@@ -485,13 +546,18 @@ private fun AuthenticatedPanguShell(
             ?.let { com.example.ui.theme.PanguColorTheme.fromNameOrDefault(it) }
         val groupLayoutOverride = preferences.groupLayoutOverrides[currentGroupId]
             ?.let { com.example.ui.theme.PanguLayoutPreset.fromNameOrDefault(it) }
-        val effectiveGroupTheme = groupThemeOverride ?: preferences.theme
+        val effectiveGroupTheme = groupThemeOverride ?: com.example.ui.theme.resolveAdaptiveTheme(
+            selectedTheme = preferences.theme,
+            themeMode = preferences.themeMode,
+            systemIsDark = androidx.compose.foundation.isSystemInDarkTheme()
+        )
         val effectiveGroupLayout = groupLayoutOverride ?: preferences.layoutPreset
         val groupIsGlass = effectiveGroupLayout.isGlassStyle || effectiveGroupTheme.isGlassTheme
 
         PanguTheme(
             theme = effectiveGroupTheme,
-            layoutPreset = effectiveGroupLayout
+            layoutPreset = effectiveGroupLayout,
+            useDynamicColor = groupThemeOverride == null && preferences.useDynamicColor
         ) {
             LiquidGlassBackdrop {
                 Scaffold(
@@ -585,6 +651,9 @@ private fun AuthenticatedPanguShell(
                                     onUpdateGroupStyle = { theme, layoutPreset ->
                                         viewModel.updateGroupStyleOverride(detail.group.id, theme, layoutPreset)
                                     },
+                                    onUpdateGroupCurrency = { currencyCode ->
+                                        viewModel.updateGroupCurrency(detail.group.id, currencyCode)
+                                    },
                                     onUpdateGroupPhoto = { dataUrl ->
                                         viewModel.updateGroupPhoto(detail.group.id, dataUrl)
                                     }
@@ -647,8 +716,9 @@ private fun AuthenticatedPanguShell(
                     isGitHubChannel = isGitHubUpdateChannel,
                     dismissed = updateBannerDismissed,
                     onDismiss = { updateBannerDismissed = true },
-                    onStartUpdate = onStartPlayUpdate,
-                    onCompleteUpdate = onCompletePlayUpdate
+                    onStartUpdate = { showSystemUpgradeScreen = true },
+                    onCompleteUpdate = onCompletePlayUpdate,
+                    onOpenUpgradeScreen = { showSystemUpgradeScreen = true }
                 )
                 Box(
                     modifier = Modifier
@@ -813,6 +883,10 @@ private fun AuthenticatedPanguShell(
                         onUpdateUserPlanByOwner = { uid, tier, founder, days ->
                             viewModel.updateUserPlanByOwner(uid, tier, founder, days)
                         },
+                        onSelectThemeMode = { viewModel.updateThemeMode(it) },
+                        onToggleDynamicColor = { viewModel.updateUseDynamicColor(it) },
+                        onResetDefaultTheme = { viewModel.resetToDefaultTheme() },
+                        onOpenSystemUpgrade = { showSystemUpgradeScreen = true },
                         onSignOut = {
                             signOutPangu(credentialManager, scope)
                         },
@@ -907,12 +981,23 @@ private fun AuthenticatedPanguShell(
     if (showCreateGroupDialog) {
         CreateGroupDialog(
             onDismiss = { showCreateGroupDialog = false },
-            onCreate = { name, desc, members, cycleId ->
+            onCreate = { name, desc, members, cycleId, currency ->
                 showCreateGroupDialog = false
-                viewModel.createGroup(name, desc, members, cycleId) { createdId ->
+                viewModel.createGroup(name, desc, members, cycleId, currency) { createdId ->
                     viewModel.openGroup(createdId)
                 }
             }
+        )
+    }
+    if (showSystemUpgradeScreen) {
+        com.example.ui.components.SystemUpgradeScreen(
+            state = playUpdateState,
+            isGitHubChannel = isGitHubUpdateChannel,
+            onDismiss = { showSystemUpgradeScreen = false },
+            onStartUpdate = onStartPlayUpdate,
+            onCompleteUpdate = onCompletePlayUpdate,
+            onOpenBrowser = onOpenPlayStore,
+            onCheckAgain = onCheckPlayUpdate
         )
     }
     com.example.ui.components.PackCelebrationOverlay(

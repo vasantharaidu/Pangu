@@ -29,6 +29,25 @@ export function formatInr(paise, showPlusSign = false) {
   return `${prefix}${formatIndianGrouping(rupees)}.${String(rem).padStart(2, "0")}`;
 }
 
+const CURRENCY_SYMBOLS = {
+  INR: "₹", USD: "$", EUR: "€", GBP: "£", AED: "د.إ", SGD: "S$",
+  MYR: "RM", SAR: "﷼", QAR: "QR", JPY: "¥", AUD: "A$", CAD: "C$"
+};
+
+export function formatMoney(minorUnits, currencyCode = "INR", showPlusSign = false) {
+  const code = String(currencyCode || "INR").trim().toUpperCase();
+  if (code === "INR" || !CURRENCY_SYMBOLS[code]) return formatInr(minorUnits, showPlusSign);
+  const value = Math.round(Number(minorUnits) || 0);
+  const negative = value < 0;
+  const abs = Math.abs(value);
+  const major = Math.trunc(abs / PAISE_PER_RUPEE);
+  const rem = abs % PAISE_PER_RUPEE;
+  const grouped = String(major).replace(/\B(?=(\d{3})+(?!\d))/g, ",");
+  const sym = CURRENCY_SYMBOLS[code];
+  const prefix = negative ? `-${sym}` : (showPlusSign && value > 0 ? `+${sym}` : sym);
+  return `${prefix}${grouped}.${String(rem).padStart(2, "0")}`;
+}
+
 export function formatUpiDecimal(paise) {
   const abs = Math.abs(Math.round(Number(paise) || 0));
   const rupees = Math.trunc(abs / PAISE_PER_RUPEE);

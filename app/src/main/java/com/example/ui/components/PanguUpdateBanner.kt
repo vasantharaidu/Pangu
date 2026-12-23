@@ -48,6 +48,7 @@ fun PanguUpdateBanner(
     onDismiss: () -> Unit,
     onStartUpdate: () -> Unit,
     onCompleteUpdate: () -> Unit,
+    onOpenUpgradeScreen: () -> Unit = onStartUpdate,
     modifier: Modifier = Modifier
 ) {
     val visible = !dismissed && (
@@ -63,6 +64,7 @@ fun PanguUpdateBanner(
         modifier = modifier
     ) {
         Surface(
+            onClick = onOpenUpgradeScreen,
             shape = RoundedCornerShape(16.dp),
             color = MaterialTheme.colorScheme.primaryContainer,
             border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)),

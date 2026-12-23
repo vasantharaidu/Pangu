@@ -825,7 +825,8 @@ class PanguRepository(
         selfUpiId: String,
         selfPhone: String,
         additionalMembers: List<GroupMember>,
-        initialCycleId: String = MonthlyRolloverManager.currentCycleId()
+        initialCycleId: String = MonthlyRolloverManager.currentCycleId(),
+        currency: String = "INR"
     ): Result<String> {
         var docPath = "groups"
         return try {
@@ -862,7 +863,7 @@ class PanguRepository(
             val payload = mapOf(
                 "name" to cleanName,
                 "description" to description.trim().take(240),
-                "currency" to "INR",
+                "currency" to com.example.domain.accounting.PanguCurrency.fromCode(currency).code,
                 "createdBy" to uid,
                 "memberUids" to listOf(uid),
                 "activeMemberIds" to membersMap.keys.toList(),
@@ -884,6 +885,26 @@ class PanguRepository(
             throw e
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.CREATE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun updateGroupCurrency(groupId: String, currencyCode: String): Result<Unit> {
+        val safeCode = com.example.domain.accounting.PanguCurrency.fromCode(currencyCode).code
+        val docRef = db.collection("groups").document(groupId)
+        return try {
+            requireUserId()
+            docRef.update(
+                mapOf(
+                    "currency" to safeCode,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, docRef.path)
             Result.failure(e)
         }
     }

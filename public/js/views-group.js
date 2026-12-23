@@ -1,5 +1,6 @@
 import {
   formatInr,
+  formatMoney,
   formatCycleLabel,
   computeCycleSummary,
   simplifyDebts,
@@ -7,13 +8,15 @@ import {
 } from "./accounting.js";
 import {
   h,
+  openModal,
   showToast,
   buildWhatsAppUrl,
   buildMemberStatementText,
   formatTimestamp,
   initials,
   isSafeAvatarDataUrl,
-  compressImageFileToDataUrl
+  compressImageFileToDataUrl,
+  copyToClipboard
 } from "./dom.js";
 import {
   exportGroupExcel,
@@ -170,11 +173,18 @@ export function renderGroupDetailScreen({ state, actions }) {
       )
     ),
     h("div", { className: "row", style: { gap: "2px" } },
+      h("button", {
+        type: "button",
+        className: "icon-btn",
+        "aria-label": "Monthly Wrap summary",
+        title: "Monthly Wrap",
+        onClick: () => openMonthlyWrapModal({ group, cycleId, cycleExpenses, summary, names, currentMemberId })
+      }, "✨"),
       actions.onOpenGroupStyle ? h("button", {
         type: "button",
         className: "icon-btn",
         "aria-label": "Group theme and layout style",
-        title: "Customize this group's theme & layout",
+        title: "Customize this group's theme, layout & currency",
         onClick: () => actions.onOpenGroupStyle(group)
       }, "🎨") : null,
       h("button", { type: "button", className: "icon-btn", "aria-label": "Invite members", onClick: () => openInviteGroupModal(group) }, "↗"),
@@ -300,18 +310,18 @@ function renderOverviewTab({ group, summary, simplifiedDebts, members, names, is
     h("div", { className: "card card-primary col" },
       h("div", { className: "row-between" },
         h("span", { className: "small", style: { opacity: "0.9", fontWeight: "700" } }, `TOTAL SPEND · ${formatCycleLabel(summary.cycleId).toUpperCase()}`),
-        h("span", { className: "badge", style: { background: "rgba(255,255,255,0.2)", color: "#fff" } }, "Σ = ₹0.00 Verified")
+        h("span", { className: "badge", style: { background: "rgba(255,255,255,0.2)", color: "#fff" } }, `${(group.currency || "INR").toUpperCase()} · Σ = 0`)
       ),
-      h("div", { className: "amount-lg" }, formatInr(summary.totalSpendPaise)),
+      h("div", { className: "amount-lg" }, formatMoney(summary.totalSpendPaise, group.currency)),
       h("div", { className: "row-wrap small", style: { opacity: "0.92" } },
-        h("span", null, `Confirmed Settlements: ${formatInr(summary.totalConfirmedSettlementsPaise)}`),
-        summary.totalPendingSettlementsPaise > 0 ? h("span", null, `· Pending: ${formatInr(summary.totalPendingSettlementsPaise)}`) : null
+        h("span", null, `Confirmed Settlements: ${formatMoney(summary.totalConfirmedSettlementsPaise, group.currency)}`),
+        summary.totalPendingSettlementsPaise > 0 ? h("span", null, `· Pending: ${formatMoney(summary.totalPendingSettlementsPaise, group.currency)}`) : null
       )
     ),
     ...(isActiveCycle ? orphanedLateAdjustments.map(({ expense, adj }) =>
       h("div", { className: "card col", style: { borderColor: "var(--warning, #d97706)", background: "rgba(217, 119, 6, 0.08)" } },
         h("strong", { style: { color: "var(--warning, #b45309)" } },
-          `Unreversed deleted late expense: ${expense.title} (${formatInr(Math.abs(Number(adj.amountPaise) || 0))})`
+          `Unreversed deleted late expense: ${expense.title} (${formatMoney(Math.abs(Number(adj.amountPaise) || 0), group.currency)})`
         ),
         h("span", { className: "small muted" },
           "This late entry was deleted earlier without reversing its carry-forward adjustment, so it is still included in Simplified Settlements. Click below to post the reversal once and resync balances."
@@ -654,8 +664,96 @@ function renderChartTab({ cycleExpenses, members, summary, reportDetail, recipie
       ),
       h("div", { className: "kpi-box" },
         h("div", { className: "kpi-label" }, "Settled"),
-        h("div", { className: "kpi-value" }, formatInr(summary.totalConfirmedSettlementsPaise))
+        h("div", { className: "kpi-value" }, formatMoney(summary.totalConfirmedSettlementsPaise, reportDetail.group.currency))
       )
     )
   );
+}
+
+function openMonthlyWrapModal({ group, cycleId, cycleExpenses, summary, names, currentMemberId }) {
+  const activeExpenses = cycleExpenses.filter((e) => !e.deleted);
+  const currency = group.currency || "INR";
+  const categoryTotals = {};
+  const payerTotals = {};
+  let biggest = null;
+  for (const exp of activeExpenses) {
+    const amt = Math.round(Number(exp.amountPaise) || 0);
+    const cat = exp.category || "Other";
+    categoryTotals[cat] = (categoryTotals[cat] || 0) + amt;
+    payerTotals[exp.paidByMemberId] = (payerTotals[exp.paidByMemberId] || 0) + amt;
+    if (!biggest || amt > Math.round(Number(biggest.amountPaise) || 0)) biggest = exp;
+  }
+  const sortedCategories = Object.entries(categoryTotals).sort((a, b) => b[1] - a[1]);
+  const maxCat = Math.max(1, sortedCategories[0]?.[1] || 1);
+  const topCat = sortedCategories[0] || null;
+  const topPayerEntry = Object.entries(payerTotals).sort((a, b) => b[1] - a[1])[0] || null;
+  const topPayerName = topPayerEntry ? (names[topPayerEntry[0]] || "Member") : "—";
+  const myClosing = summary.closingBalancesPaise?.[currentMemberId] || 0;
+  const cycleLabel = formatCycleLabel(cycleId);
+
+  const shareText = [
+    `Pangu Monthly Wrap — ${group.name} (${cycleLabel})`,
+    `Total Spend: ${formatMoney(summary.totalSpendPaise, currency)} across ${activeExpenses.length} expenses`,
+    topCat ? `Top Category: ${topCat[0]} (${formatMoney(topCat[1], currency)})` : null,
+    topPayerEntry ? `Top Payer: ${topPayerName} (${formatMoney(topPayerEntry[1], currency)})` : null,
+    biggest ? `Biggest Expense: ${biggest.title} (${formatMoney(biggest.amountPaise, currency)})` : null,
+    `Your Net Balance: ${formatMoney(myClosing, currency, true)}`
+  ].filter(Boolean).join("\n");
+
+  const body = h("div", { className: "col-lg" },
+    h("div", { className: "card card-primary col" },
+      h("span", { className: "small", style: { opacity: "0.9", fontWeight: "700" } }, `MONTHLY WRAP · ${cycleLabel.toUpperCase()}`),
+      h("div", { className: "amount-lg" }, formatMoney(summary.totalSpendPaise, currency)),
+      h("span", { className: "small", style: { opacity: "0.9" } }, `${activeExpenses.length} expenses • ${currency}`)
+    ),
+    h("div", { className: "grid-2" },
+      h("div", { className: "kpi-box" },
+        h("div", { className: "kpi-label" }, "Top Category"),
+        h("div", { className: "body-sm", style: { fontWeight: "700" } }, topCat ? topCat[0] : "—"),
+        topCat ? h("span", { className: "small muted" }, formatMoney(topCat[1], currency)) : null
+      ),
+      h("div", { className: "kpi-box" },
+        h("div", { className: "kpi-label" }, "Top Payer"),
+        h("div", { className: "body-sm", style: { fontWeight: "700" } }, topPayerName),
+        topPayerEntry ? h("span", { className: "small muted" }, formatMoney(topPayerEntry[1], currency)) : null
+      )
+    ),
+    biggest ? h("div", { className: "card row-between" },
+      h("div", { className: "col", style: { gap: "2px" } },
+        h("span", { className: "small muted" }, "Biggest Expense"),
+        h("strong", null, biggest.title)
+      ),
+      h("span", { className: "amount text-primary" }, formatMoney(biggest.amountPaise, currency))
+    ) : null,
+    h("div", { className: "card row-between" },
+      h("span", { className: "body-sm" }, "Your Net Status"),
+      h("strong", { className: `amount ${myClosing > 0 ? "text-credit" : myClosing < 0 ? "text-deficit" : ""}` },
+        myClosing === 0 ? "All settled up" : formatMoney(myClosing, currency, true)
+      )
+    ),
+    sortedCategories.length > 0 ? h("div", { className: "card col", style: { gap: "8px" } },
+      h("strong", { className: "body-sm" }, "Category Breakdown"),
+      sortedCategories.slice(0, 5).map(([cat, amt]) => h("div", { className: "col", style: { gap: "4px" } },
+        h("div", { className: "row-between small" },
+          h("span", null, cat),
+          h("strong", { className: "amount" }, formatMoney(amt, currency))
+        ),
+        h("div", { style: { height: "8px", borderRadius: "999px", background: "var(--surface-var)", overflow: "hidden" } },
+          h("div", { style: { width: `${Math.max(4, Math.round((amt / maxCat) * 100))}%`, height: "100%", borderRadius: "999px", background: "var(--primary)" } })
+        )
+      ))
+    ) : null,
+    h("button", {
+      type: "button",
+      className: "btn btn-primary btn-full",
+      onClick: async () => {
+        if (navigator.share) {
+          try { await navigator.share({ title: `${group.name} Monthly Wrap`, text: shareText }); return; } catch {}
+        }
+        const ok = await copyToClipboard(shareText);
+        showToast(ok ? "Monthly Wrap copied to clipboard!" : "Could not copy summary.", ok ? "success" : "error");
+      }
+    }, "Share Monthly Wrap")
+  );
+  openModal({ title: `${group.name} · Wrap`, subtitle: cycleLabel, content: body });
 }

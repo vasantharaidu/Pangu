@@ -19,6 +19,8 @@ private val Context.panguDataStore: DataStore<Preferences> by preferencesDataSto
 data class PanguUserPreferences(
     val theme: PanguColorTheme = PanguColorTheme.LIQUID_GLASS,
     val layoutPreset: PanguLayoutPreset = PanguLayoutPreset.PILL_MODERN,
+    val themeMode: com.example.ui.theme.PanguThemeMode = com.example.ui.theme.PanguThemeMode.FOLLOW_PHONE,
+    val useDynamicColor: Boolean = false,
     val remindersEnabled: Boolean = true,
     val quietHoursEnabled: Boolean = true,
     val quietStartHour: Int = 22,
@@ -58,6 +60,8 @@ class PanguPreferencesRepository(context: Context) {
         PanguUserPreferences(
             theme = PanguColorTheme.fromNameOrDefault(prefs[KEY_THEME]),
             layoutPreset = PanguLayoutPreset.fromNameOrDefault(prefs[KEY_LAYOUT]),
+            themeMode = com.example.ui.theme.PanguThemeMode.fromNameOrDefault(prefs[KEY_THEME_MODE]),
+            useDynamicColor = prefs[KEY_DYNAMIC_COLOR] ?: false,
             remindersEnabled = prefs[KEY_REMINDERS_ENABLED] ?: true,
             quietHoursEnabled = prefs[KEY_QUIET_HOURS_ENABLED] ?: true,
             quietStartHour = prefs[KEY_QUIET_START] ?: 22,
@@ -75,7 +79,27 @@ class PanguPreferencesRepository(context: Context) {
     suspend fun currentPreferences(): PanguUserPreferences = preferencesFlow.first()
 
     suspend fun setTheme(theme: PanguColorTheme) {
-        dataStore.edit { it[KEY_THEME] = theme.name }
+        dataStore.edit {
+            it[KEY_THEME] = theme.name
+            it[KEY_THEME_MODE] = com.example.ui.theme.PanguThemeMode.CUSTOM.name
+        }
+    }
+
+    suspend fun setThemeMode(mode: com.example.ui.theme.PanguThemeMode) {
+        dataStore.edit { it[KEY_THEME_MODE] = mode.name }
+    }
+
+    suspend fun setUseDynamicColor(enabled: Boolean) {
+        dataStore.edit { it[KEY_DYNAMIC_COLOR] = enabled }
+    }
+
+    suspend fun resetToDefaultTheme() {
+        dataStore.edit {
+            it[KEY_THEME] = PanguColorTheme.LIQUID_GLASS.name
+            it[KEY_LAYOUT] = PanguLayoutPreset.PILL_MODERN.name
+            it[KEY_THEME_MODE] = com.example.ui.theme.PanguThemeMode.FOLLOW_PHONE.name
+            it[KEY_DYNAMIC_COLOR] = false
+        }
     }
 
     suspend fun setLayoutPreset(layoutPreset: PanguLayoutPreset) {
@@ -150,6 +174,8 @@ class PanguPreferencesRepository(context: Context) {
     private companion object {
         val KEY_THEME = stringPreferencesKey("pangu_theme")
         val KEY_LAYOUT = stringPreferencesKey("pangu_layout")
+        val KEY_THEME_MODE = stringPreferencesKey("pangu_theme_mode")
+        val KEY_DYNAMIC_COLOR = booleanPreferencesKey("pangu_dynamic_color")
         val KEY_REMINDERS_ENABLED = booleanPreferencesKey("reminders_enabled")
         val KEY_QUIET_HOURS_ENABLED = booleanPreferencesKey("quiet_hours_enabled")
         val KEY_QUIET_START = intPreferencesKey("quiet_start_hour")

@@ -1,6 +1,5 @@
 package com.example.update
 
-import android.app.AlertDialog
 import android.app.DownloadManager
 import android.content.BroadcastReceiver
 import android.content.Context
@@ -105,11 +104,11 @@ class PanguGitHubUpdateController(private val activity: ComponentActivity) {
                         ?: BuildConfig.VERSION_CODE + 1,
                     isImmediateRecommended = false,
                     versionLabel = release.version,
-                    releaseNotes = release.notes
+                    releaseNotes = release.notes,
+                    releasedDate = release.releasedDate,
+                    apkSizeBytes = release.apkSizeBytes,
+                    releaseBullets = release.bullets
                 )
-                if (userInitiated) {
-                    showUpdatePrompt(release)
-                }
             } else {
                 cachedRelease = null
                 if (userInitiated) {
@@ -215,40 +214,31 @@ class PanguGitHubUpdateController(private val activity: ComponentActivity) {
             val assets = release.optJSONArray("assets")
                 ?: return FetchResult(null, "Latest release has no downloadable APK attached.")
             var apkUrl: String? = null
+            var apkSizeBytes: Long? = null
             for (index in 0 until assets.length()) {
                 val asset = assets.optJSONObject(index) ?: continue
                 if (asset.optString("name") == APK_ASSET_NAME) {
                     apkUrl = asset.optString("browser_download_url")
+                    apkSizeBytes = asset.optLong("size", 0L).takeIf { it > 0L }
                     break
                 }
             }
             val safeUrl = apkUrl?.takeIf {
                 it.startsWith(RELEASE_DOWNLOAD_PREFIX) && it.endsWith("/$APK_ASSET_NAME")
             } ?: return FetchResult(null, "Latest release is missing $APK_ASSET_NAME.")
-            val rawNotes = release.optString("body")
+            val releasedDate = release.optString("published_at").take(10).ifBlank { null }
+            val bullets = release.optString("body")
                 .lines()
                 .map { it.trim().removePrefix("- ").removePrefix("* ").trim() }
                 .filter { it.isNotBlank() && !it.startsWith("#") }
-                .take(2)
-                .joinToString(" • ")
-                .take(140)
-                .ifBlank { null }
-            FetchResult(Release(version, safeUrl, rawNotes), null)
+                .take(8)
+            val rawNotes = bullets.take(2).joinToString(" • ").take(140).ifBlank { null }
+            FetchResult(Release(version, safeUrl, rawNotes, releasedDate, apkSizeBytes, bullets), null)
         } catch (_: Exception) {
             FetchResult(null, "Could not read update details from GitHub. Try again shortly.")
         } finally {
             connection.disconnect()
         }
-    }
-
-    private fun showUpdatePrompt(release: Release) {
-        if (activity.isFinishing || activity.isDestroyed) return
-        AlertDialog.Builder(activity)
-            .setTitle("Pangu v${release.version} available")
-            .setMessage("You are using v${BuildConfig.VERSION_NAME}. Download and install v${release.version} directly inside Pangu?")
-            .setNegativeButton("Later", null)
-            .setPositiveButton("Update Now") { _, _ -> downloadUpdate(release) }
-            .show()
     }
 
     private fun downloadUpdate(release: Release) {
@@ -424,7 +414,14 @@ class PanguGitHubUpdateController(private val activity: ComponentActivity) {
             }
     }
 
-    private data class Release(val version: String, val apkUrl: String, val notes: String? = null)
+    private data class Release(
+        val version: String,
+        val apkUrl: String,
+        val notes: String? = null,
+        val releasedDate: String? = null,
+        val apkSizeBytes: Long? = null,
+        val bullets: List<String> = emptyList()
+    )
     private data class FetchResult(val release: Release?, val message: String?)
 
     companion object {
@@ -432,7 +429,7 @@ class PanguGitHubUpdateController(private val activity: ComponentActivity) {
         private const val KEY_DOWNLOAD_ID = "download_id"
         private const val KEY_PENDING_INSTALL_URI = "pending_install_uri"
         private const val KEY_LAST_CHECK_MS = "last_auto_check_ms"
-        private const val AUTO_CHECK_INTERVAL_MS = 30L * 60L * 1000L
+        private const val AUTO_CHECK_INTERVAL_MS = 15L * 60L * 1000L
         private const val RELEASES_API = "https://api.github.com/repos/vasantharaidu/Pangu/releases/latest"
         private const val RELEASES_PAGE_URL = "https://github.com/vasantharaidu/Pangu/releases/latest"
         private const val RELEASE_DOWNLOAD_PREFIX = "https://github.com/vasantharaidu/Pangu/releases/download/"

@@ -195,6 +195,29 @@ enum class PanguLayoutPreset(
     }
 }
 
+enum class PanguThemeMode(val displayName: String, val subtitle: String) {
+    FOLLOW_PHONE("Follow Phone", "Auto Light / Dark"),
+    LIGHT("Light", "Always Bright"),
+    DARK("Dark", "Always Dark"),
+    CUSTOM("Custom", "Chosen Palette");
+
+    companion object {
+        fun fromNameOrDefault(name: String?): PanguThemeMode =
+            entries.firstOrNull { it.name == name } ?: FOLLOW_PHONE
+    }
+}
+
+fun resolveAdaptiveTheme(
+    selectedTheme: PanguColorTheme,
+    themeMode: PanguThemeMode,
+    systemIsDark: Boolean
+): PanguColorTheme = when (themeMode) {
+    PanguThemeMode.FOLLOW_PHONE -> if (systemIsDark) PanguColorTheme.AURORA_GLASS else PanguColorTheme.LIQUID_GLASS
+    PanguThemeMode.LIGHT -> if (selectedTheme.isDark) PanguColorTheme.LIQUID_GLASS else selectedTheme
+    PanguThemeMode.DARK -> if (selectedTheme.isDark) selectedTheme else PanguColorTheme.AURORA_GLASS
+    PanguThemeMode.CUSTOM -> selectedTheme
+}
+
 val LocalPanguLayout = staticCompositionLocalOf { PanguLayoutPreset.PILL_MODERN }
 val LocalPanguTheme = staticCompositionLocalOf { PanguColorTheme.LIQUID_GLASS }
 
@@ -202,6 +225,7 @@ val LocalPanguTheme = staticCompositionLocalOf { PanguColorTheme.LIQUID_GLASS }
 fun PanguTheme(
     theme: PanguColorTheme = PanguColorTheme.LIQUID_GLASS,
     layoutPreset: PanguLayoutPreset = PanguLayoutPreset.PILL_MODERN,
+    useDynamicColor: Boolean = false,
     content: @Composable () -> Unit
 ) {
     val view = LocalView.current
@@ -219,7 +243,12 @@ fun PanguTheme(
         medium = RoundedCornerShape(layoutPreset.cardCornerRadius),
         large = RoundedCornerShape(layoutPreset.cardCornerRadius * 1.25f)
     )
-    val rawScheme = theme.toColorScheme()
+    val rawScheme = if (useDynamicColor && android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S) {
+        if (theme.isDark) androidx.compose.material3.dynamicDarkColorScheme(view.context)
+        else androidx.compose.material3.dynamicLightColorScheme(view.context)
+    } else {
+        theme.toColorScheme()
+    }
     val animSpec = tween<Color>(durationMillis = 360)
     val primary by animateColorAsState(rawScheme.primary, animSpec, label = "theme_primary")
     val onPrimary by animateColorAsState(rawScheme.onPrimary, animSpec, label = "theme_onPrimary")

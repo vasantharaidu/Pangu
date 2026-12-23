@@ -252,7 +252,7 @@ service cloud.firestore {
       return isBoundedString(data.name, 1, 80) &&
              isOptionalString(data, 'description', 240) &&
              isOptionalString(data, 'photoDataUrl', 20000) &&
-             data.currency == 'INR' &&
+             data.currency in ['INR', 'USD', 'EUR', 'GBP', 'AED', 'SGD', 'MYR', 'SAR', 'QAR', 'JPY', 'AUD', 'CAD'] &&
              isBoundedString(data.createdBy, 1, 128) &&
              data.memberUids is list &&
              data.memberUids.size() <= 50 &&
@@ -526,8 +526,7 @@ service cloud.firestore {
                            (request.auth.uid in existing().memberUids) &&
                            isValidGroup(incoming()) &&
                            incoming().createdBy == existing().createdBy &&
-                           incoming().createdAt == existing().createdAt &&
-                           incoming().currency == existing().currency && (
+                           incoming().createdAt == existing().createdAt && (
                              incoming().diff(existing()).affectedKeys().hasOnly([
                                'memberBalancesPaise', 'processedTransactions', 'activeCycleId',
                                'closedCycles', 'openingBalancesByCycle', 'updatedAt'
@@ -535,9 +534,12 @@ service cloud.firestore {
                              incoming().diff(existing()).affectedKeys().hasOnly([
                                'photoDataUrl', 'updatedAt'
                              ]) ||
+                             incoming().diff(existing()).affectedKeys().hasOnly([
+                               'currency', 'updatedAt'
+                             ]) ||
                              (
                                incoming().diff(existing()).affectedKeys().hasOnly([
-                                 'name', 'description', 'photoDataUrl', 'memberUids', 'activeMemberIds', 'memberEmails', 'memberIdentityByEmail', 'leftMemberByUid', 'members',
+                                 'name', 'description', 'photoDataUrl', 'currency', 'memberUids', 'activeMemberIds', 'memberEmails', 'memberIdentityByEmail', 'leftMemberByUid', 'members',
                                  'memberBalancesPaise', 'openingBalancesByCycle', 'updatedAt'
                                ]) &&
                                incoming().memberUids.size() >= 1 &&

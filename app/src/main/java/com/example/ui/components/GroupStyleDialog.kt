@@ -53,13 +53,15 @@ import com.example.ui.theme.PanguLayoutPreset
 @Composable
 fun GroupStyleDialog(
     groupName: String,
+    currentCurrency: String = "INR",
     currentThemeOverride: PanguColorTheme?,
     currentLayoutOverride: PanguLayoutPreset?,
     onDismiss: () -> Unit,
-    onApply: (theme: PanguColorTheme?, layout: PanguLayoutPreset?) -> Unit
+    onApply: (theme: PanguColorTheme?, layout: PanguLayoutPreset?, currency: String) -> Unit
 ) {
     var selectedTheme by remember(currentThemeOverride) { mutableStateOf(currentThemeOverride) }
     var selectedLayout by remember(currentLayoutOverride) { mutableStateOf(currentLayoutOverride) }
+    var selectedCurrency by remember(currentCurrency) { mutableStateOf(currentCurrency) }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -80,11 +82,31 @@ fun GroupStyleDialog(
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 Text(
-                    text = "Give this group its own color palette and layout. Leaving either on Default follows your Profile theme.",
+                    text = "Customize this group's currency, layout, and color palette. Leaving theme or layout on Default follows your Profile theme.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
 
+                Text(
+                    text = "Group Currency",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold
+                )
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    com.example.domain.accounting.PanguCurrency.entries.forEach { currency ->
+                        FilterChip(
+                            selected = selectedCurrency.equals(currency.code, ignoreCase = true),
+                            onClick = { selectedCurrency = currency.code },
+                            label = { Text("${currency.symbol} ${currency.code}") },
+                            modifier = Modifier.testTag("group_currency_${currency.code}")
+                        )
+                    }
+                }
+
+                Spacer(Modifier.height(4.dp))
                 Text(
                     text = "Group Layout",
                     style = MaterialTheme.typography.titleSmall,
@@ -182,17 +204,17 @@ fun GroupStyleDialog(
         },
         confirmButton = {
             Button(
-                onClick = { onApply(selectedTheme, selectedLayout) },
+                onClick = { onApply(selectedTheme, selectedLayout, selectedCurrency) },
                 modifier = Modifier.testTag("save_group_style_button")
             ) {
-                Text("Apply Style")
+                Text("Apply")
             }
         },
         dismissButton = {
             Row {
                 if (selectedTheme != null || selectedLayout != null) {
                     TextButton(
-                        onClick = { onApply(null, null) },
+                        onClick = { onApply(null, null, selectedCurrency) },
                         modifier = Modifier.testTag("reset_group_style_button")
                     ) {
                         Icon(Icons.Rounded.RestartAlt, contentDescription = null, modifier = Modifier.size(16.dp))

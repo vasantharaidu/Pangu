@@ -276,8 +276,20 @@ private data class ReleaseNoteEntry(
 
 private val WHATS_NEW_ENTRIES = listOf(
     ReleaseNoteEntry(
-        version = "v1.0.40",
+        version = "v1.0.41",
         tag = "LATEST",
+        items = listOf(
+            "Full-screen System Upgrade UI with rotating concentric rings, size/date chips, 3-step tracker & auto update notifications",
+            "Per-group currency setup across 12 currencies (INR, USD, EUR, GBP, AED, SGD, MYR, SAR, QAR, JPY, AUD, CAD)",
+            "Animated Monthly Wrap summary card per group cycle with category bars & one-tap share",
+            "Lightweight native Home Screen balance widget with quick-add shortcut",
+            "Adaptive phone theme sync (Follow Phone auto Light/Dark + Android 12+ Material You wallpaper toggle + 1-tap Use Default)",
+            "Animated cold-launch splash & 6 new Theme Packs (20 total, zero raster bloat)"
+        )
+    ),
+    ReleaseNoteEntry(
+        version = "v1.0.40",
+        tag = "SIZE",
         items = listOf(
             "Major app size slim-down — compressed pack banners & release code/resource shrinking with all features intact",
             "Dark theme font & card contrast fixed across Liquid Glass, Heroic & Classic themes",

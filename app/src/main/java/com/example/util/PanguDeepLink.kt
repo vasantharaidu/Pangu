@@ -63,4 +63,11 @@ object PanguDeepLink {
     fun groupIdFrom(rawLink: String?): String? = inviteFrom(rawLink)?.groupId
 
     fun inviteTokenFrom(rawLink: String?): String? = inviteFrom(rawLink)?.inviteToken
+
+    fun isQuickAdd(rawLink: String?): Boolean {
+        if (rawLink.isNullOrBlank()) return false
+        val uri = runCatching { URI(rawLink) }.getOrNull() ?: return false
+        return uri.scheme.equals("pangu", ignoreCase = true) &&
+            uri.host.equals("quick-add", ignoreCase = true)
+    }
 }

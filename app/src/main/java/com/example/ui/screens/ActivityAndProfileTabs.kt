@@ -286,6 +286,10 @@ fun ProfileTabScreen(
     onRequestPremium: (String) -> Unit = {},
     onReviewPremiumRequest: (targetUserId: String, status: String, approveDays: Int?, isFounder: Boolean, adminNote: String) -> Unit = { _, _, _, _, _ -> },
     onUpdateUserPlanByOwner: (targetUserId: String, tier: String, isFounder: Boolean, days: Int?) -> Unit = { _, _, _, _ -> },
+    onSelectThemeMode: (com.example.ui.theme.PanguThemeMode) -> Unit = {},
+    onToggleDynamicColor: (Boolean) -> Unit = {},
+    onResetDefaultTheme: () -> Unit = {},
+    onOpenSystemUpgrade: () -> Unit = {},
     onSignOut: () -> Unit,
     onDeleteAccount: (onResult: (Result<Unit>) -> Unit) -> Unit = { it(Result.failure(IllegalStateException("Unavailable"))) }
 ) {
@@ -626,6 +630,76 @@ fun ProfileTabScreen(
                 onReviewRequest = onReviewPremiumRequest,
                 onUpdateUserPlan = onUpdateUserPlanByOwner
             )
+        }
+
+        // Default Theme Settings (Follow Phone Light/Dark + Material You + 1-Tap Reset)
+        if (activeSection == ProfileSection.THEME_PACKS || activeSection == ProfileSection.SETTINGS) item {
+            PanguCard(modifier = Modifier.fillMaxWidth()) {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Default Theme Settings",
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Text(
+                                text = "Automatically adapts to your phone's Light / Dark mode",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        TextButton(
+                            onClick = onResetDefaultTheme,
+                            modifier = Modifier.testTag("reset_default_theme_button")
+                        ) {
+                            Text("Use Default")
+                        }
+                    }
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        com.example.ui.theme.PanguThemeMode.entries.forEach { mode ->
+                            FilterChip(
+                                selected = preferences.themeMode == mode,
+                                onClick = { onSelectThemeMode(mode) },
+                                label = { Text(mode.displayName) },
+                                modifier = Modifier.testTag("theme_mode_${mode.name}")
+                            )
+                        }
+                    }
+                    if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Match Phone Wallpaper",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                                Text(
+                                    text = "Material You dynamic colors (Android 12+)",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            Switch(
+                                checked = preferences.useDynamicColor,
+                                onCheckedChange = onToggleDynamicColor,
+                                modifier = Modifier.testTag("dynamic_color_switch")
+                            )
+                        }
+                    }
+                }
+            }
         }
 
         // Curated 1-Tap Theme Packs (Artwork + Colors + Font + Layout + FX + Sound + Voice)
@@ -1229,6 +1303,12 @@ fun ProfileTabScreen(
                                     Text("Check for Updates")
                                 }
                             }
+                        }
+                        TextButton(
+                            onClick = onOpenSystemUpgrade,
+                            modifier = Modifier.testTag("open_system_upgrade_button")
+                        ) {
+                            Text("Upgrade View")
                         }
                         TextButton(
                             onClick = onOpenPlayStore,

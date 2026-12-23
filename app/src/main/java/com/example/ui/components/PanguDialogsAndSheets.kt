@@ -946,16 +946,18 @@ fun ExpenseEditorSheet(
 /**
  * Dialog to create a new collaborative group with initial members (+91 phones & UPI IDs).
  */
+@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
 fun CreateGroupDialog(
     onDismiss: () -> Unit,
-    onCreate: (name: String, description: String, members: List<GroupMember>, cycleId: String) -> Unit
+    onCreate: (name: String, description: String, members: List<GroupMember>, cycleId: String, currency: String) -> Unit
 ) {
     var name by remember { mutableStateOf("") }
     var description by remember { mutableStateOf("") }
     val currentCycle = remember { MonthlyRolloverManager.currentCycleId() }
     val prevCycle = remember { MonthlyRolloverManager.previousCycleId(currentCycle) }
     var selectedCycle by remember { mutableStateOf(currentCycle) }
+    var selectedCurrency by remember { mutableStateOf("INR") }
 
     var memberName by remember { mutableStateOf("") }
     var memberPhone by remember { mutableStateOf("") }
@@ -1002,6 +1004,21 @@ fun CreateGroupDialog(
                         onClick = { selectedCycle = prevCycle },
                         label = { Text("${MonthlyRolloverManager.formatCycleLabel(prevCycle)} (Auto-Roll)") }
                     )
+                }
+
+                Text("Group Currency", style = MaterialTheme.typography.labelLarge)
+                androidx.compose.foundation.layout.FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    com.example.domain.accounting.PanguCurrency.entries.forEach { currency ->
+                        FilterChip(
+                            selected = selectedCurrency == currency.code,
+                            onClick = { selectedCurrency = currency.code },
+                            label = { Text("${currency.symbol} ${currency.code}") },
+                            modifier = Modifier.testTag("create_group_currency_${currency.code}")
+                        )
+                    }
                 }
 
                 Text("Add Members (optional)", style = MaterialTheme.typography.labelLarge)
@@ -1079,7 +1096,7 @@ fun CreateGroupDialog(
         confirmButton = {
             Button(
                 onClick = {
-                    onCreate(name.trim(), description.trim(), addedMembers.toList(), selectedCycle)
+                    onCreate(name.trim(), description.trim(), addedMembers.toList(), selectedCycle, selectedCurrency)
                 },
                 enabled = name.isNotBlank(),
                 modifier = Modifier.testTag("confirm_create_group_button")

@@ -1,6 +1,6 @@
 // Public client-side Firebase configuration (same project & Firestore database as the Pangu Android app).
 // Access control is enforced strictly by Cloud Firestore Security Rules and Firebase Authentication.
-export const PANGU_WEB_VERSION = "1.0.40";
+export const PANGU_WEB_VERSION = "1.0.41";
 export const PANGU_WEB_URL = "https://ourpangu.web.app";
 export const PANGU_RELEASE_URL = "https://github.com/vasantharaidu/Pangu/releases/latest";
 export const PANGU_CREATOR_EMAIL = "vasantharaidu@gmail.com";
@@ -30,6 +30,21 @@ export const EXPENSE_CATEGORIES = [
   "Other"
 ];
 
+export const PANGU_CURRENCIES = [
+  { code: "INR", symbol: "₹", name: "Indian Rupee", indian: true },
+  { code: "USD", symbol: "$", name: "US Dollar", indian: false },
+  { code: "EUR", symbol: "€", name: "Euro", indian: false },
+  { code: "GBP", symbol: "£", name: "British Pound", indian: false },
+  { code: "AED", symbol: "د.إ", name: "UAE Dirham", indian: false },
+  { code: "SGD", symbol: "S$", name: "Singapore Dollar", indian: false },
+  { code: "MYR", symbol: "RM", name: "Malaysian Ringgit", indian: false },
+  { code: "SAR", symbol: "﷼", name: "Saudi Riyal", indian: false },
+  { code: "QAR", symbol: "QR", name: "Qatari Riyal", indian: false },
+  { code: "JPY", symbol: "¥", name: "Japanese Yen", indian: false },
+  { code: "AUD", symbol: "A$", name: "Australian Dollar", indian: false },
+  { code: "CAD", symbol: "C$", name: "Canadian Dollar", indian: false }
+];
+
 export const PANGU_THEMES = [
   { id: "LIQUID_GLASS", name: "Liquid Glass", tamil: "திரவக் கண்ணாடி", primary: "#0A66FF", accent: "#06B6D4", isDark: false, isGlass: true },
   { id: "AURORA_GLASS", name: "Aurora Glass", tamil: "இருள் கண்ணாடி", primary: "#38BDF8", accent: "#818CF8", isDark: true, isGlass: true },
@@ -54,7 +69,13 @@ export const PANGU_THEMES = [
   { id: "THUNDER_STORM", name: "Thunder Storm", tamil: "இடி மின்னல்", primary: "#38BDF8", accent: "#FACC15", isDark: true, isGlass: true },
   { id: "GAMMA_TITAN", name: "Gamma Titan", tamil: "பச்சை சக்தி", primary: "#22C55E", accent: "#A855F7", isDark: true, isGlass: false },
   { id: "VIBRANIUM_ROYAL", name: "Vibranium Royal", tamil: "வைப்ரேனியம்", primary: "#A855F7", accent: "#F59E0B", isDark: true, isGlass: true },
-  { id: "QUANTUM_NEXUS", name: "Quantum Nexus", tamil: "குவாண்டம் ஒளி", primary: "#F97316", accent: "#06B6D4", isDark: true, isGlass: true }
+  { id: "QUANTUM_NEXUS", name: "Quantum Nexus", tamil: "குவாண்டம் ஒளி", primary: "#F97316", accent: "#06B6D4", isDark: true, isGlass: true },
+  { id: "SAKURA_TOKYO", name: "Sakura Glass", tamil: "செர்ரி மலர்", primary: "#DB2777", accent: "#6366F1", isDark: false, isGlass: true },
+  { id: "SAFFRON_SUNRISE", name: "Saffron Dawn", tamil: "குங்கும உதயம்", primary: "#EA580C", accent: "#0D9488", isDark: false, isGlass: false },
+  { id: "FOREST_CAMP", name: "Forest Camp", tamil: "காட்டு இரவு", primary: "#10B981", accent: "#F59E0B", isDark: true, isGlass: false },
+  { id: "ARCTIC_FROST", name: "Arctic Frost", tamil: "பனி ஒளி", primary: "#0284C7", accent: "#64748B", isDark: false, isGlass: true },
+  { id: "COSMIC_NEBULA", name: "Cosmic Nebula", tamil: "விண்வெளி ஒளி", primary: "#8B5CF6", accent: "#06B6D4", isDark: true, isGlass: true },
+  { id: "RETRO_SEPIA", name: "Retro Paper", tamil: "பழைய ஏடு", primary: "#78350F", accent: "#B45309", isDark: false, isGlass: false }
 ];
 
 export const PANGU_LAYOUTS = [
@@ -86,7 +107,13 @@ export const PANGU_THEME_PACKS = [
   { id: "SOLAR_SUNSET", name: "Solar Sunset", tamil: "மாலை வெயில்", category: "GLASS", tagline: "Rose-amber golden hour bubbles & cheerful pop", themeId: "SUNSET_GLASS", layoutId: "SOFT_BUBBLE", banner: null, isPremiumTier: false, fxLabel: "Sunburst", bg: "#FFF4F0", card: "#FFFFFF", fg: "#2A1215", primary: "#E11D48", accent: "#F59E0B", border: "rgba(225,29,72,0.35)", radius: "28px", borderW: "0.8px", shadow: "0 8px 22px rgba(225,29,72,0.12)" },
   { id: "EMERALD_ZEN", name: "Emerald Zen", tamil: "மரகத அமைதி", category: "GLASS", tagline: "Calm emerald prism glass & crisp ledger balance", themeId: "EMERALD_PRISM", layoutId: "CLASSIC_LEDGER", banner: null, isPremiumTier: false, fxLabel: "Zen Ripple", bg: "#ECFBF7", card: "#FFFFFF", fg: "#0A2420", primary: "#059669", accent: "#0891B2", border: "rgba(5,150,105,0.4)", radius: "18px", borderW: "1px", shadow: "0 4px 12px rgba(5,150,105,0.12)" },
   { id: "COLOROS_GLASS", name: "ColorOS Glass", tamil: "திரவக் கண்ணாடி", category: "GLASS", tagline: "Luminous frosted layers & floating modern dock", themeId: "LIQUID_GLASS", layoutId: "PILL_MODERN", banner: null, isPremiumTier: false, fxLabel: "Glass Shimmer", bg: "#EEF4FC", card: "rgba(255,255,255,0.92)", fg: "#0B172A", primary: "#0A66FF", accent: "#06B6D4", border: "rgba(187,208,234,0.95)", radius: "22px", borderW: "1.2px", shadow: "0 6px 16px rgba(10,102,255,0.12)" },
-  { id: "ROYAL_LEDGER", name: "Royal Ledger", tamil: "தங்க ஏடு", category: "CLASSIC", tagline: "Obsidian gold dark luxury & Playfair serif", themeId: "OBSIDIAN_GOLD", layoutId: "SERIF_LUXE", banner: null, isPremiumTier: true, fxLabel: "Gold Diamond", bg: "#09090B", card: "#151518", fg: "#FAF6EE", primary: "#F59E0B", accent: "#FDE68A", border: "rgba(245,158,11,0.45)", radius: "18px", borderW: "1px", shadow: "0 6px 14px rgba(0,0,0,0.4)" }
+  { id: "ROYAL_LEDGER", name: "Royal Ledger", tamil: "தங்க ஏடு", category: "CLASSIC", tagline: "Obsidian gold dark luxury & Playfair serif", themeId: "OBSIDIAN_GOLD", layoutId: "SERIF_LUXE", banner: null, isPremiumTier: true, fxLabel: "Gold Diamond", bg: "#09090B", card: "#151518", fg: "#FAF6EE", primary: "#F59E0B", accent: "#FDE68A", border: "rgba(245,158,11,0.45)", radius: "18px", borderW: "1px", shadow: "0 6px 14px rgba(0,0,0,0.4)" },
+  { id: "TOKYO_SAKURA", name: "Tokyo Sakura", tamil: "செர்ரி மலர்", category: "GLASS", tagline: "Soft blossom glass bubbles & gentle pink glow", themeId: "SAKURA_TOKYO", layoutId: "SOFT_BUBBLE", banner: null, isPremiumTier: false, fxLabel: "Petal Burst", bg: "#FFF1F5", card: "rgba(255,255,255,0.92)", fg: "#2E1020", primary: "#DB2777", accent: "#6366F1", border: "rgba(219,39,119,0.35)", radius: "28px", borderW: "0.8px", shadow: "0 8px 22px rgba(219,39,119,0.12)" },
+  { id: "SAFFRON_DAWN", name: "Saffron Dawn", tamil: "குங்கும உதயம்", category: "FESTIVE", tagline: "Warm morning saffron & calm journal typography", themeId: "SAFFRON_SUNRISE", layoutId: "WARM_JOURNAL", banner: null, isPremiumTier: false, fxLabel: "Sunburst", bg: "#FFF8F0", card: "#FFFFFF", fg: "#2D1608", primary: "#EA580C", accent: "#0D9488", border: "rgba(234,88,12,0.4)", radius: "16px", borderW: "1px", shadow: "0 4px 12px rgba(234,88,12,0.10)" },
+  { id: "CAMPFIRE_PINES", name: "Forest Camp", tamil: "காட்டு இரவு", category: "CLASSIC", tagline: "Deep pine green with glowing amber sparks", themeId: "FOREST_CAMP", layoutId: "COMMAND_GRID", banner: null, isPremiumTier: true, fxLabel: "Campfire Spark", bg: "#07140F", card: "#0F221A", fg: "#ECFDF5", primary: "#10B981", accent: "#F59E0B", border: "rgba(16,185,129,0.55)", radius: "14px", borderW: "1.4px", shadow: "0 6px 16px rgba(16,185,129,0.18)" },
+  { id: "ARCTIC_GLACIER", name: "Arctic Frost", tamil: "பனி ஒளி", category: "GLASS", tagline: "Crisp glacier glass & razor-sharp Swiss grid", themeId: "ARCTIC_FROST", layoutId: "SWISS_GRID", banner: null, isPremiumTier: false, fxLabel: "Frost Shimmer", bg: "#F0F7FC", card: "rgba(255,255,255,0.92)", fg: "#0C1E2E", primary: "#0284C7", accent: "#64748B", border: "rgba(2,132,199,0.45)", radius: "6px", borderW: "1.3px", shadow: "none" },
+  { id: "NEBULA_DRIFT", name: "Cosmic Nebula", tamil: "விண்வெளி ஒளி", category: "HEROIC", tagline: "Deep galaxy violet, cyan stars & tactical HUD", themeId: "COSMIC_NEBULA", layoutId: "STARK_HUD", banner: null, isPremiumTier: true, fxLabel: "Star Pulse", bg: "#090617", card: "#140E2B", fg: "#F5F3FF", primary: "#8B5CF6", accent: "#06B6D4", border: "rgba(139,92,246,0.68)", radius: "10px", borderW: "1.5px", shadow: "0 0 16px rgba(139,92,246,0.22)" },
+  { id: "VINTAGE_PRESS", name: "Retro Paper", tamil: "பழைய ஏடு", category: "CLASSIC", tagline: "Parchment cream editorial ledger & espresso ink", themeId: "RETRO_SEPIA", layoutId: "EDITORIAL_CARDS", banner: null, isPremiumTier: false, fxLabel: "Ink Stamp", bg: "#F8F1E3", card: "#FFFDF7", fg: "#2C1D0E", primary: "#78350F", accent: "#B45309", border: "rgba(120,53,15,0.38)", radius: "22px", borderW: "0.9px", shadow: "0 4px 12px rgba(120,53,15,0.08)" }
 ];
 
 export const PANGU_BILLING_ENFORCED = false;

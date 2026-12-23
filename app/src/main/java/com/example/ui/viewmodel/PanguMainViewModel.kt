@@ -437,6 +437,7 @@ class PanguMainViewModel(
         description: String,
         additionalMembers: List<GroupMember>,
         initialCycleId: String = MonthlyRolloverManager.currentCycleId(),
+        currency: String = "INR",
         onCreated: (String) -> Unit = {}
     ) {
         val profile = userProfile.value
@@ -448,7 +449,8 @@ class PanguMainViewModel(
                 selfUpiId = profile?.upiId.orEmpty(),
                 selfPhone = profile?.phone.orEmpty(),
                 additionalMembers = additionalMembers,
-                initialCycleId = initialCycleId
+                initialCycleId = initialCycleId,
+                currency = currency
             )
             _isBusy.value = false
             result.onSuccess { groupId ->
@@ -728,6 +730,35 @@ class PanguMainViewModel(
     fun updateGroupPhoto(groupId: String, photoDataUrl: String) {
         runMutation(if (photoDataUrl.isBlank()) "Group photo removed" else "Group photo updated") {
             repository.updateGroupPhoto(groupId, photoDataUrl)
+        }
+    }
+
+    fun updateGroupCurrency(groupId: String, currencyCode: String) {
+        val resolved = com.example.domain.accounting.PanguCurrency.fromCode(currencyCode)
+        runMutation("Group currency set to ${resolved.code} (${resolved.symbol})") {
+            repository.updateGroupCurrency(groupId, resolved.code)
+        }
+    }
+
+    fun updateThemeMode(mode: com.example.ui.theme.PanguThemeMode) {
+        viewModelScope.launch {
+            preferencesRepository.setThemeMode(mode)
+            emitMessage("Theme mode: ${mode.displayName}")
+        }
+    }
+
+    fun updateUseDynamicColor(enabled: Boolean) {
+        viewModelScope.launch {
+            preferencesRepository.setUseDynamicColor(enabled)
+            emitMessage(if (enabled) "Matching phone wallpaper colors" else "Using Pangu palette colors")
+        }
+    }
+
+    fun resetToDefaultTheme() {
+        viewModelScope.launch {
+            preferencesRepository.resetToDefaultTheme()
+            syncPreferencesToProfile()
+            emitMessage("Reset to Pangu Default (Follows Phone Theme)")
         }
     }
 

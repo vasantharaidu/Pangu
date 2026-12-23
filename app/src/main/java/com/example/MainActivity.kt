@@ -28,6 +28,8 @@ class MainActivity : ComponentActivity() {
     private val fallbackUpdateState = MutableStateFlow<PlayUpdateUiState>(PlayUpdateUiState.Idle)
     private val pendingGroupId = MutableStateFlow<String?>(null)
     private val pendingInviteToken = MutableStateFlow<String?>(null)
+    private val openUpdateScreenRequested = MutableStateFlow(false)
+    private val quickAddRequested = MutableStateFlow(false)
 
     private val notificationPermissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestPermission()
@@ -61,6 +63,13 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         pendingGroupId.value = PanguDeepLink.groupIdFrom(intent?.dataString)
         pendingInviteToken.value = PanguDeepLink.inviteTokenFrom(intent?.dataString)
+        if (intent?.getBooleanExtra(com.example.update.UpdateCheckWorker.EXTRA_OPEN_UPDATE_SCREEN, false) == true) {
+            openUpdateScreenRequested.value = true
+        }
+        if (PanguDeepLink.isQuickAdd(intent?.dataString)) {
+            quickAddRequested.value = true
+        }
+        runCatching { com.example.update.UpdateCheckWorker.schedulePeriodic(applicationContext) }
 
         val installedFromPlay = PanguGitHubUpdateController.isInstalledFromGooglePlay(this)
 
@@ -89,12 +98,18 @@ class MainActivity : ComponentActivity() {
             }
             val requestedGroupId by pendingGroupId.collectAsStateWithLifecycle()
             val requestedInviteToken by pendingInviteToken.collectAsStateWithLifecycle()
+            val openUpdateRequested by openUpdateScreenRequested.collectAsStateWithLifecycle()
+            val quickAddPending by quickAddRequested.collectAsStateWithLifecycle()
             val playUpdateState by stateFlow.collectAsStateWithLifecycle()
             PanguAppRoot(
                 playUpdateState = playUpdateState,
                 isGitHubUpdateChannel = useGitHubUpdates,
                 pendingGroupId = requestedGroupId,
                 pendingInviteToken = requestedInviteToken,
+                openUpdateScreenTrigger = openUpdateRequested,
+                quickAddTrigger = quickAddPending,
+                onUpdateScreenTriggerHandled = { openUpdateScreenRequested.value = false },
+                onQuickAddTriggerHandled = { quickAddRequested.value = false },
                 onGroupLinkHandled = {
                     pendingGroupId.value = null
                     pendingInviteToken.value = null
@@ -136,6 +151,12 @@ class MainActivity : ComponentActivity() {
         setIntent(intent)
         pendingGroupId.value = PanguDeepLink.groupIdFrom(intent.dataString)
         pendingInviteToken.value = PanguDeepLink.inviteTokenFrom(intent.dataString)
+        if (intent.getBooleanExtra(com.example.update.UpdateCheckWorker.EXTRA_OPEN_UPDATE_SCREEN, false)) {
+            openUpdateScreenRequested.value = true
+        }
+        if (PanguDeepLink.isQuickAdd(intent.dataString)) {
+            quickAddRequested.value = true
+        }
     }
 
     override fun onStart() {

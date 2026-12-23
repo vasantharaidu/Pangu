@@ -276,6 +276,19 @@ export async function updateGroupPhoto(groupId, photoDataUrl) {
   });
 }
 
+const ALLOWED_CURRENCIES = new Set(["INR", "USD", "EUR", "GBP", "AED", "SGD", "MYR", "SAR", "QAR", "JPY", "AUD", "CAD"]);
+
+export async function updateGroupCurrency(groupId, currencyCode) {
+  const code = String(currencyCode || "INR").trim().toUpperCase();
+  if (!ALLOWED_CURRENCIES.has(code)) {
+    throw new Error("Unsupported currency code.");
+  }
+  await updateDoc(doc(db, "groups", groupId), {
+    currency: code,
+    updatedAt: serverTimestamp()
+  });
+}
+
 // --- Premium Requests & Owner Admin (Testing Mode) ---
 
 export const PANGU_OWNER_EMAIL = "vasantharaidu@gmail.com";
@@ -438,11 +451,14 @@ export function observeSubcollection(groupId, name, onData, onError) {
   );
 }
 
-export async function createGroup({ name, description = "", selfPhone = "", selfUpiId = "", additionalMembers = [], initialCycleId = null }) {
+export async function createGroup({ name, description = "", selfPhone = "", selfUpiId = "", additionalMembers = [], initialCycleId = null, currency = "INR" }) {
   const user = auth.currentUser;
   if (!user) throw new Error("Please sign in first.");
   const cleanName = String(name || "").trim();
   if (!cleanName || cleanName.length > 80) throw new Error("Group name must be 1–80 characters.");
+  const cleanCurrency = ALLOWED_CURRENCIES.has(String(currency || "").trim().toUpperCase())
+    ? String(currency).trim().toUpperCase()
+    : "INR";
 
   const groupRef = doc(collection(db, "groups"));
   const initialCycle = initialCycleId || currentCycleId();
@@ -479,7 +495,7 @@ export async function createGroup({ name, description = "", selfPhone = "", self
   await setDoc(groupRef, {
     name: cleanName,
     description: String(description).trim().slice(0, 240),
-    currency: "INR",
+    currency: cleanCurrency,
     createdBy: user.uid,
     memberUids: [user.uid],
     activeMemberIds: Object.keys(membersMap),

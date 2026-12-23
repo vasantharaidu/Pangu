@@ -2,6 +2,7 @@ import {
   PANGU_THEMES,
   PANGU_LAYOUTS,
   PANGU_THEME_PACKS,
+  PANGU_CURRENCIES,
   PANGU_BILLING_ENFORCED,
   PANGU_PREMIUM_PRICE_LABEL,
   PANGU_WEB_VERSION,
@@ -30,7 +31,7 @@ import {
   speakToggleCue,
   triggerPackFeedback
 } from "./sound-engine.js";
-import { formatInr, formatCycleLabel } from "./accounting.js";
+import { formatInr, formatMoney, formatCycleLabel } from "./accounting.js";
 import {
   h,
   clear,
@@ -56,6 +57,7 @@ import {
   ensureUserProfile,
   observeUserProfile,
   updateUserProfile,
+  updateGroupCurrency,
   observeGroups,
   observeSubcollection,
   parsedMembers,
@@ -93,6 +95,7 @@ const state = {
   groupSearch: "",
   theme: localStorage.getItem("pangu_theme") || "LIQUID_GLASS",
   layout: localStorage.getItem("pangu_layout") || "PILL_MODERN",
+  themeMode: localStorage.getItem("pangu_theme_mode") || "FOLLOW_PHONE", // FOLLOW_PHONE | LIGHT | DARK | CUSTOM
   expensesByGroup: {},
   settlementsByGroup: {},
   adjustmentsByGroup: {},
@@ -138,13 +141,40 @@ function applyVisualStyle(themeId, layoutId) {
   document.getElementById("meta-apple-status-bar")?.setAttribute("content", theme.isDark ? "black-translucent" : "default");
 }
 
+function resolveSystemThemeId() {
+  const prefersDark = window.matchMedia?.("(prefers-color-scheme: dark)")?.matches;
+  return prefersDark ? "AURORA_GLASS" : "LIQUID_GLASS";
+}
+
+function applyThemeMode(mode) {
+  state.themeMode = mode;
+  try { localStorage.setItem("pangu_theme_mode", mode); } catch {}
+  if (mode === "FOLLOW_PHONE") {
+    applyVisualStyle(resolveSystemThemeId(), state.layout);
+  } else if (mode === "LIGHT") {
+    applyVisualStyle("LIQUID_GLASS", state.layout);
+  } else if (mode === "DARK") {
+    applyVisualStyle("AURORA_GLASS", state.layout);
+  } else {
+    applyVisualStyle(state.theme, state.layout);
+  }
+}
+
+window.matchMedia?.("(prefers-color-scheme: dark)")?.addEventListener?.("change", () => {
+  if (state.themeMode === "FOLLOW_PHONE" && !state.selectedGroupId) {
+    applyVisualStyle(resolveSystemThemeId(), state.layout);
+  }
+});
+
 function applyThemeAndLayout(themeId, layoutId) {
   const theme = PANGU_THEMES.find((t) => t.id === themeId) || PANGU_THEMES[0];
   const layout = PANGU_LAYOUTS.find((l) => l.id === layoutId) || PANGU_LAYOUTS[0];
   state.theme = theme.id;
   state.layout = layout.id;
+  state.themeMode = "CUSTOM";
   localStorage.setItem("pangu_theme", theme.id);
   localStorage.setItem("pangu_layout", layout.id);
+  localStorage.setItem("pangu_theme_mode", "CUSTOM");
   applyVisualStyle(theme.id, layout.id);
 }
 
@@ -164,10 +194,21 @@ function saveGroupStyleOverride(groupId, themeId, layoutId) {
 function openGroupStyleModal(group) {
   let chosenTheme = state.groupThemeOverrides[group.id] || "";
   let chosenLayout = state.groupLayoutOverrides[group.id] || "";
+  let chosenCurrency = (group.currency || "INR").toUpperCase();
   let close = () => {};
 
   const body = h("div", { className: "col", style: { gap: "12px" } },
-    h("span", { className: "small muted" }, "Customize this group's colors and layout. Leave on Default to follow your Profile theme."),
+    h("span", { className: "small muted" }, "Customize this group's currency, colors and layout. Leave Theme/Layout on Default to follow your Profile theme."),
+    h("div", { className: "col", style: { gap: "6px" } },
+      h("strong", { className: "body-sm" }, "Group Currency"),
+      h("div", { className: "row", style: { flexWrap: "wrap", gap: "6px" } },
+        PANGU_CURRENCIES.map((c) => h("button", {
+          type: "button",
+          className: `chip${chosenCurrency === c.code ? " active" : ""}`,
+          onClick: (e) => { chosenCurrency = c.code; e.currentTarget.parentElement.querySelectorAll(".chip").forEach((ch) => ch.classList.remove("active")); e.currentTarget.classList.add("active"); }
+        }, `${c.symbol} ${c.code}`))
+      )
+    ),
     h("div", { className: "col", style: { gap: "6px" } },
       h("strong", { className: "body-sm" }, "Group Layout"),
       h("div", { className: "row", style: { flexWrap: "wrap", gap: "6px" } },
@@ -210,11 +251,22 @@ function openGroupStyleModal(group) {
       h("button", {
         type: "button",
         className: "btn btn-primary btn-sm",
-        onClick: () => { saveGroupStyleOverride(group.id, chosenTheme, chosenLayout); close(); }
+        onClick: async () => {
+          saveGroupStyleOverride(group.id, chosenTheme, chosenLayout);
+          if (chosenCurrency !== (group.currency || "INR").toUpperCase()) {
+            try {
+              await updateGroupCurrency(group.id, chosenCurrency);
+              showToast(`Currency updated to ${chosenCurrency}`, "success");
+            } catch (err) {
+              showToast(err?.message || "Could not update currency.", "error");
+            }
+          }
+          close();
+        }
       }, "Apply Style")
     )
   );
-  close = openModal({ title: `Style for ${group.name}`, content: body });
+  close = openModal({ title: `Style & Currency · ${group.name}`, content: body });
 }
 
 function captureDeepLink() {
@@ -412,7 +464,7 @@ function renderGroupCard(group) {
       )
     ),
     h("div", { className: "col", style: { alignItems: "flex-end", gap: "2px" } },
-      h("span", { className: `amount ${bal > 0 ? "text-credit" : bal < 0 ? "text-deficit" : ""}` }, formatInr(bal, true)),
+      h("span", { className: `amount ${bal > 0 ? "text-credit" : bal < 0 ? "text-deficit" : ""}` }, formatMoney(bal, group.currency, true)),
       h("span", { className: "small muted" }, bal > 0 ? "To receive" : bal < 0 ? "To pay" : "Settled")
     )
   );
@@ -1016,7 +1068,16 @@ function renderProfileTab() {
     ) : null,
     sec === "WHATS_NEW" ? h("div", { className: "col", style: { gap: "12px" } },
       h("div", { className: "card col" },
-        h("div", { className: "row-between" }, h("h2", null, "v1.0.40"), h("span", { className: "badge" }, "LATEST")),
+        h("div", { className: "row-between" }, h("h2", null, "v1.0.41"), h("span", { className: "badge" }, "LATEST")),
+        h("span", { className: "body-sm" }, "• Full-screen System Upgrade UI with rotating rings, version/size/date chips & 3-step tracker"),
+        h("span", { className: "body-sm" }, "• Per-group currency setup across 12 currencies (INR, USD, EUR, GBP, AED, SGD, MYR, SAR, QAR, JPY, AUD, CAD)"),
+        h("span", { className: "body-sm" }, "• Monthly Wrap shareable summary card per group cycle"),
+        h("span", { className: "body-sm" }, "• Native Android Home Screen balance widget with quick-add shortcut"),
+        h("span", { className: "body-sm" }, "• Follow Phone auto Light/Dark sync + 1-tap Use Default theme reset"),
+        h("span", { className: "body-sm" }, "• 6 new Theme Packs (20 total) + animated Android cold-launch splash")
+      ),
+      h("div", { className: "card col" },
+        h("div", { className: "row-between" }, h("h2", null, "v1.0.40"), h("span", { className: "badge" }, "SIZE")),
         h("span", { className: "body-sm" }, "• Compressed banners & smaller Android release build with all features intact"),
         h("span", { className: "body-sm" }, "• Fixed dark-theme font & card contrast across Liquid Glass & Heroic palettes"),
         h("span", { className: "body-sm" }, "• ON/OFF chime & voice cues when toggling Sounds, Voice, or FX"),
@@ -1042,6 +1103,38 @@ function renderProfileTab() {
         h("div", { className: "row-between" }, h("h2", null, "v1.0.37"), h("span", { className: "badge" }, "FIX")),
         h("span", { className: "body-sm" }, "• Fixed group listing permissions & added solo-creator Delete Group"),
         h("span", { className: "body-sm" }, "• Scan UPI QR directly inside Add Expense")
+      )
+    ) : null,
+    sec === "THEME_PACKS" ? h("div", { className: "card col" },
+      h("div", { className: "row-between" },
+        h("h2", null, "Default Theme Settings"),
+        h("button", {
+          type: "button",
+          className: "btn btn-outline btn-sm",
+          onClick: async () => {
+            state.theme = "LIQUID_GLASS";
+            state.layout = "PILL_MODERN";
+            localStorage.setItem("pangu_theme", "LIQUID_GLASS");
+            localStorage.setItem("pangu_layout", "PILL_MODERN");
+            applyThemeMode("FOLLOW_PHONE");
+            showToast("Reset to Default Theme (Follow Phone)", "success");
+            render();
+            try { await updateUserProfile(state.user.uid, { selectedTheme: "LIQUID_GLASS", selectedLayout: "PILL_MODERN" }); } catch {}
+          }
+        }, "Use Default")
+      ),
+      h("span", { className: "small muted" }, "Adopts your device's Light/Dark appearance automatically when set to Follow Phone."),
+      h("div", { className: "row", style: { flexWrap: "wrap", gap: "6px" } },
+        [
+          { id: "FOLLOW_PHONE", label: "Follow Phone" },
+          { id: "LIGHT", label: "Light" },
+          { id: "DARK", label: "Dark" },
+          { id: "CUSTOM", label: "Custom" }
+        ].map((m) => h("button", {
+          type: "button",
+          className: `chip${state.themeMode === m.id ? " active" : ""}`,
+          onClick: () => { applyThemeMode(m.id); render(); }
+        }, m.label))
       )
     ) : null,
     sec === "THEME_PACKS" ? h("div", { className: "card col" },
@@ -1579,13 +1672,20 @@ function render() {
   };
 
   const selectedGroup = state.groups.find((g) => g.id === state.selectedGroupId) || null;
+  const globalThemeId = state.themeMode === "FOLLOW_PHONE"
+    ? resolveSystemThemeId()
+    : state.themeMode === "LIGHT"
+      ? "LIQUID_GLASS"
+      : state.themeMode === "DARK"
+        ? "AURORA_GLASS"
+        : state.theme;
   if (selectedGroup) {
     applyVisualStyle(
-      state.groupThemeOverrides[selectedGroup.id] || state.theme,
+      state.groupThemeOverrides[selectedGroup.id] || globalThemeId,
       state.groupLayoutOverrides[selectedGroup.id] || state.layout
     );
   } else {
-    applyVisualStyle(state.theme, state.layout);
+    applyVisualStyle(globalThemeId, state.layout);
   }
   const content = selectedGroup
     ? renderGroupDetailScreen({
@@ -1759,7 +1859,12 @@ subscribeAuth(async (user) => {
     unsubProfile = observeUserProfile(user.uid, (prof) => {
       state.profile = prof;
       if (prof?.selectedTheme || prof?.selectedLayout) {
-        applyThemeAndLayout(prof.selectedTheme || state.theme, prof.selectedLayout || state.layout);
+        if (state.themeMode === "CUSTOM") {
+          applyThemeAndLayout(prof.selectedTheme || state.theme, prof.selectedLayout || state.layout);
+        } else {
+          if (prof.selectedTheme) state.theme = prof.selectedTheme;
+          if (prof.selectedLayout) state.layout = prof.selectedLayout;
+        }
       }
       render();
     }, (err) => console.warn("Profile watch:", err?.message));

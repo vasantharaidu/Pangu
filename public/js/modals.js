@@ -1,4 +1,4 @@
-import { EXPENSE_CATEGORIES } from "./firebase-config.js";
+import { EXPENSE_CATEGORIES, PANGU_CURRENCIES } from "./firebase-config.js";
 import { triggerPackFeedback } from "./sound-engine.js";
 import {
   formatInr,
@@ -61,6 +61,9 @@ function withBusy(btn, fn) {
 export function openCreateGroupModal({ userProfile, onCreated }) {
   const nameInput = h("input", { className: "input", placeholder: "e.g., Chennai Flatmates", maxlength: 80, required: true });
   const descInput = h("input", { className: "input", placeholder: "Monthly rent, groceries & bills", maxlength: 240 });
+  const currencySelect = h("select", { className: "input" },
+    PANGU_CURRENCIES.map((c) => h("option", { value: c.code, selected: c.code === "INR" }, `${c.symbol} ${c.code} — ${c.name}`))
+  );
   const phoneInput = h("input", { className: "input", placeholder: "+91 98765 43210", value: userProfile?.phone || "", inputmode: "tel" });
   const upiInput = h("input", { className: "input", placeholder: "yourname@okaxis", value: userProfile?.upiId || "" });
   const submitBtn = h("button", { type: "submit", className: "btn btn-primary btn-full" }, "Create Group");
@@ -69,6 +72,7 @@ export function openCreateGroupModal({ userProfile, onCreated }) {
   const form = h("form", { className: "col-lg" },
     h("div", { className: "field" }, h("label", null, "Group Name *"), nameInput),
     h("div", { className: "field" }, h("label", null, "Description"), descInput),
+    h("div", { className: "field" }, h("label", null, "Group Currency"), currencySelect),
     h("div", { className: "grid-2" },
       h("div", { className: "field" }, h("label", null, "Your Mobile"), phoneInput),
       h("div", { className: "field" }, h("label", null, "Your UPI ID"), upiInput)
@@ -83,7 +87,8 @@ export function openCreateGroupModal({ userProfile, onCreated }) {
       name: nameInput.value,
       description: descInput.value,
       selfPhone: phoneInput.value,
-      selfUpiId: upiInput.value
+      selfUpiId: upiInput.value,
+      currency: currencySelect.value || "INR"
     });
     showToast("Group created!", "success");
     close();

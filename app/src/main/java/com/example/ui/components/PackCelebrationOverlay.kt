@@ -68,9 +68,14 @@ fun PackCelebrationOverlay(
     val isHud = trigger.layout == PanguLayoutPreset.STARK_HUD
     val isStorm = trigger.theme == PanguColorTheme.THUNDER_STORM
     val isArcade = trigger.theme == PanguColorTheme.NEON_CYBER
+    val isSakura = trigger.theme == PanguColorTheme.SAKURA_TOKYO
+    val isNebula = trigger.theme == PanguColorTheme.COSMIC_NEBULA
+    val isFrost = trigger.theme == PanguColorTheme.ARCTIC_FROST
     val isGoldDiamond = trigger.theme == PanguColorTheme.KANCHI_SILK ||
         trigger.theme == PanguColorTheme.OBSIDIAN_GOLD ||
-        trigger.theme == PanguColorTheme.CHOLA_BRONZE
+        trigger.theme == PanguColorTheme.CHOLA_BRONZE ||
+        trigger.theme == PanguColorTheme.RETRO_SEPIA ||
+        isFrost
 
     Box(
         modifier = modifier.fillMaxSize(),
@@ -104,12 +109,12 @@ fun PackCelebrationOverlay(
                     style = Stroke(width = if (isComic) 10f else 5f)
                 )
             }
-            if (isHud || isStorm || isArcade) {
+            if (isHud || isStorm || isArcade || isNebula || isSakura) {
                 drawCircle(
                     color = accent.copy(alpha = fadeOut * 0.65f),
                     radius = ringRadius2,
                     center = center,
-                    style = Stroke(width = 3f)
+                    style = Stroke(width = if (isSakura) 6f else 3f)
                 )
             }
 

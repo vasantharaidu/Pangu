@@ -30,7 +30,10 @@ sealed interface PlayUpdateUiState {
         val availableVersionCode: Int,
         val isImmediateRecommended: Boolean,
         val versionLabel: String? = null,
-        val releaseNotes: String? = null
+        val releaseNotes: String? = null,
+        val releasedDate: String? = null,
+        val apkSizeBytes: Long? = null,
+        val releaseBullets: List<String> = emptyList()
     ) : PlayUpdateUiState
     data class Downloading(
         val bytesDownloaded: Long,
