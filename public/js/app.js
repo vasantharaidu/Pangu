@@ -1361,7 +1361,7 @@ function renderProfileTab() {
       }, myReq?.status === "PENDING" ? "Update Premium Request" : "Request Premium Access (Testing)") : null,
       h("div", { className: "diff-box" },
         h("div", null, h("strong", null, "FREE (₹0): "), "Unlimited joins, splits, settlements, QR scan, up to 5 created groups & starter themes."),
-        h("div", null, h("strong", null, `PRO (${PANGU_PREMIUM_PRICE_LABEL}): `), "All 14 Theme Packs, celebration FX, 4 voice styles across EN/Tanglish/Tamil/Hinglish/Hindi, unlimited created groups & future exports.")
+        h("div", null, h("strong", null, `PRO (${PANGU_PREMIUM_PRICE_LABEL}): `), `All ${PANGU_THEME_PACKS.length} Theme Packs, celebration FX, 4 voice styles across EN/Tanglish/Tamil/Hinglish/Hindi, unlimited created groups & future exports.`)
       )
     ) : null,
     sec === "DIAGNOSTICS" ? h("div", { className: "card col" },
@@ -1380,6 +1380,13 @@ function renderProfileTab() {
       }, "Clear Cache & Reload")
     ) : null,
     sec === "WHATS_NEW" ? h("div", { className: "col", style: { gap: "12px" } },
+      h("div", { className: "card col" },
+        h("div", { className: "row-between" }, h("h2", null, "v1.0.44"), h("span", { className: "badge" }, "FIX")),
+        h("span", { className: "body-sm" }, "• Fixed Web PWA startup SyntaxError in Profile view that blocked the app from opening"),
+        h("span", { className: "body-sm" }, "• Network-first Service Worker for JS/CSS with strict MIME-type guards & no-cache CDN headers"),
+        h("span", { className: "body-sm" }, "• Non-blocking auth boot & preserved Follow Phone theme mode on reload"),
+        h("span", { className: "body-sm" }, "• Synced Android & Web version numbers to v1.0.44")
+      ),
       h("div", { className: "card col" },
         h("div", { className: "row-between" }, h("h2", null, "v1.0.43"), h("span", { className: "badge" }, "NEW")),
         h("span", { className: "body-sm" }, "• Overhauled SaaS-style Owner Admin Console with sidebar, KPI grid, From/To Premium dates & Theme Engine"),
@@ -1727,7 +1734,7 @@ function renderProfileTab() {
             );
           })
       )
-    ),
+    ) : null,
     sec === "THEME_PACKS" ? h("div", { className: "card col" },
       h("h2", null, `Pangu Themes (${PANGU_THEMES.length} Palettes)`),
       h("div", { className: "theme-grid" },
@@ -1751,7 +1758,7 @@ function renderProfileTab() {
           t.isGlass ? h("span", { className: "glass-pill" }, "Glass") : null
         ))
       )
-    ),
+    ) : null,
     sec === "THEME_PACKS" ? h("div", { className: "card col" },
       h("h2", null, `Layouts & Fonts (${PANGU_LAYOUTS.length} Styles)`),
       PANGU_LAYOUTS.map((l) => h("button", {
@@ -1792,7 +1799,7 @@ function renderProfileTab() {
           h("div", { className: "layout-sample-amt", style: { fontFamily: l.displayFont } }, "₹2,450.00")
         )
       ))
-    ),
+    ) : null,
     sec === "SETTINGS" ? h("div", { className: "card col" },
       h("h2", null, "Share Pangu App"),
       h("span", { className: "body-sm muted" }, "Share free links for iPhone & Web (PWA) and Android APK."),
@@ -1843,7 +1850,7 @@ function renderProfileTab() {
           }
         }, "Copy All Links")
       )
-    ),
+    ) : null,
     sec === "UPDATE" ? h("div", { className: "card col" },
       h("h2", null, "App Version & Install"),
       h("span", { className: "body-sm muted" }, `Pangu PWA v${PANGU_WEB_VERSION} · ${isStandalonePwa() ? "Installed on Home Screen" : "Running in browser"}`),
@@ -1916,7 +1923,7 @@ function renderProfileTab() {
           }
         }, "Copy")
       )
-    ),
+    ) : null,
     sec === "SETTINGS" ? h("div", { className: "card col" },
       h("h2", null, "Credits"),
       h("div", { className: "row-between" },
@@ -1937,7 +1944,7 @@ function renderProfileTab() {
           "Narayana Sunder J · Nagarajan Vairaperumal · Sai Kapil · Peer Mohamed"
         )
       )
-    ),
+    ) : null,
     sec === "SETTINGS" ? h("div", { className: "card col" },
       h("h2", null, "CSV Template & Bulk Import"),
       h("span", { className: "small muted" }, "Fill group, members (email + phone) & expenses (EQUAL or EXACT)"),
@@ -2127,7 +2134,7 @@ function render() {
 }
 
 // --- Boot ---
-applyThemeAndLayout(state.theme, state.layout);
+applyThemeMode(state.themeMode);
 captureDeepLink();
 
 window.addEventListener("beforeinstallprompt", (ev) => {
@@ -2217,8 +2224,9 @@ subscribeAuth(async (user) => {
   cleanupUserSubscriptions();
   state.authReady = true;
   state.user = user;
+  render();
   if (user) {
-    try { await ensureUserProfile(user); } catch (err) { console.warn("Profile init:", err?.message); }
+    ensureUserProfile(user).catch((err) => console.warn("Profile init:", err?.message));
     unsubProfile = observeUserProfile(user.uid, (prof) => {
       state.profile = prof;
       if (prof?.selectedTheme || prof?.selectedLayout) {

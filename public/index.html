@@ -83,12 +83,15 @@
       }
       window.addEventListener("error", function (ev) {
         if (!window.__PANGU_BOOTED__) {
-          showRepairUi("Startup error detected. Tap below to clear stale cache and reload.");
+          var detail = ev && ev.message ? (" (" + String(ev.message).slice(0, 120) + ")") : "";
+          showRepairUi("Startup error detected" + detail + ". Tap below to clear stale cache and reload.");
         }
       });
-      window.addEventListener("unhandledrejection", function () {
+      window.addEventListener("unhandledrejection", function (ev) {
         if (!window.__PANGU_BOOTED__) {
-          showRepairUi("Connection or cache issue detected. Tap below to repair.");
+          var reason = ev && ev.reason && (ev.reason.message || String(ev.reason));
+          var detail = reason ? (" (" + String(reason).slice(0, 120) + ")") : "";
+          showRepairUi("Connection or cache issue detected" + detail + ". Tap below to repair.");
         }
       });
       setTimeout(function () {
@@ -101,7 +104,7 @@
         } else {
           showRepairUi("Taking longer than expected. Tap below to refresh cache.");
         }
-      }, 9000);
+      }, 15000);
     })();
   </script>
   <script type="module" src="/js/app.js"></script>
