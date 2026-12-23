@@ -1435,7 +1435,8 @@ input[type="checkbox"] { width: 20px; height: 20px; accent-color: var(--primary)
 
 @media (prefers-reduced-motion: reduce) {
   .orb, .screen-animate, .dock-btn.active .dock-icon, .btn-primary:hover::after, .btn-primary:active::after,
-  .seasonal-overlay::after, .fest-bells, .fest-sleigh, .fest-twinkle, .chai-steam, .chai-bob, .chai-orbit {
+  .seasonal-overlay::after, .fest-bells, .fest-sleigh, .fest-twinkle, .chai-steam, .chai-bob, .chai-orbit,
+  .tea-stream-pulse, .chat-bubble-float, .easter-sparkle {
     animation: none !important;
   }
   .btn, .card, .card-interactive, .theme-swatch, .dock-btn {
@@ -1531,3 +1532,35 @@ input[type="checkbox"] { width: 20px; height: 20px; accent-color: var(--primary)
   transform-origin: 60px 60px;
   animation: chaiOrbit 7s linear infinite;
 }
+
+/* --- Tea Kadai Upgrade Scene + 5-Tap Easter Egg --- */
+.tea-kadai-card {
+  width: 100%;
+  border-radius: 18px;
+  padding: 12px;
+  background: radial-gradient(circle at 30% 25%, rgba(245, 158, 11, 0.22), rgba(15, 23, 42, 0.96) 72%);
+  border: 1.5px solid rgba(251, 191, 36, 0.42);
+  box-shadow: 0 10px 26px rgba(15, 23, 42, 0.22);
+  cursor: pointer;
+  user-select: none;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+}
+@keyframes teaPourPulse {
+  0%, 100% { stroke-width: 2.6; opacity: 0.78; }
+  50% { stroke-width: 4.2; opacity: 1; }
+}
+.tea-stream-pulse { animation: teaPourPulse 1.3s ease-in-out infinite; }
+@keyframes chatBubbleFloat {
+  0%, 100% { transform: translateY(0px); }
+  50% { transform: translateY(-4px); }
+}
+.chat-bubble-float { animation: chatBubbleFloat 2.1s ease-in-out infinite; }
+.chat-bubble-float.d2 { animation-delay: 0.65s; }
+@keyframes easterSparklePop {
+  0%, 100% { transform: scale(0.92); opacity: 0.85; }
+  50% { transform: scale(1.1); opacity: 1; }
+}
+.easter-sparkle { animation: easterSparklePop 1.2s ease-in-out infinite; }

@@ -1,4 +1,4 @@
 {
-  "version": "1.0.46",
-  "notes": "Cycle-close reliability fixes, early-close notice, unblocked Revert Close Month on net-zero adjustments, accurate Monthly Wrap percentages, and auto balance sync."
+  "version": "1.0.47",
+  "notes": "Tea Master upgrade animation & Easter egg, harmonized Theme Pack switches, KISS settings & diagnostics, anonymous feedback, faster Sign Out, and email-based default avatar + DP upload fix."
 }

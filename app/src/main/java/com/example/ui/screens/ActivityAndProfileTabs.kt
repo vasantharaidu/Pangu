@@ -61,14 +61,17 @@ import androidx.compose.material.icons.rounded.Dataset
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.Save
 import androidx.compose.material.icons.rounded.Share
+import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material.icons.rounded.ViewQuilt
 import com.example.util.PanguIntentHelper
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -119,6 +122,8 @@ import com.example.worker.OverdueReminderWorker
 fun ActivityTabScreen(
     auditLogsState: UiState<List<Pair<PanguGroup, ActivityAuditLog>>>,
     userDisplayName: String = "Member",
+    userPhotoDataUrl: String? = null,
+    userEmail: String = "",
     onOpenProfile: () -> Unit = {}
 ) {
     val layout = LocalPanguLayout.current
@@ -177,6 +182,8 @@ fun ActivityTabScreen(
                 Spacer(Modifier.width(8.dp))
                 ProfileCornerButton(
                     displayName = userDisplayName,
+                    photoDataUrl = userPhotoDataUrl,
+                    email = userEmail,
                     onClick = onOpenProfile,
                     modifier = Modifier.testTag("activity_profile_corner_button")
                 )
@@ -312,15 +319,19 @@ fun ProfileTabScreen(
     onToggleDynamicColor: (Boolean) -> Unit = {},
     onResetDefaultTheme: () -> Unit = {},
     onOpenSystemUpgrade: () -> Unit = {},
+    onSubmitAnonymousFeedback: (
+        category: String,
+        message: String,
+        rating: Int?,
+        onDone: (Result<Unit>) -> Unit
+    ) -> Unit = { _, _, _, onDone -> onDone(Result.success(Unit)) },
     onSignOut: () -> Unit,
     onDeleteAccount: (onResult: (Result<Unit>) -> Unit) -> Unit = { it(Result.failure(IllegalStateException("Unavailable"))) }
 ) {
     val context = LocalContext.current
     val layout = LocalPanguLayout.current
     val scope = rememberCoroutineScope()
-    val photoPickerLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.PickVisualMedia()
-    ) { uri ->
+    val processPickedPhotoUri: (android.net.Uri?) -> Unit = { uri ->
         if (uri != null) {
             scope.launch {
                 val res = ImageCompressor.compressUriToDataUrl(context, uri)
@@ -332,10 +343,25 @@ fun ProfileTabScreen(
             }
         }
     }
+    val photoPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia(),
+        onResult = processPickedPhotoUri
+    )
+    val getContentPhotoLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.GetContent(),
+        onResult = processPickedPhotoUri
+    )
     val launchProfilePhotoPicker: () -> Unit = {
-        photoPickerLauncher.launch(
-            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
-        )
+        runCatching {
+            photoPickerLauncher.launch(
+                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+            )
+        }.onFailure {
+            runCatching { getContentPhotoLauncher.launch("image/*") }
+                .onFailure {
+                    Toast.makeText(context, "Unable to open photo picker on this device.", Toast.LENGTH_SHORT).show()
+                }
+        }
     }
 
     var nameInput by remember(userProfile?.displayName, fallbackName) {
@@ -348,8 +374,11 @@ fun ProfileTabScreen(
     var quietEnabled by remember(preferences.quietHoursEnabled) { mutableStateOf(preferences.quietHoursEnabled) }
     var quietStart by remember(preferences.quietStartHour) { mutableIntStateOf(preferences.quietStartHour) }
     var quietEnd by remember(preferences.quietEndHour) { mutableIntStateOf(preferences.quietEndHour) }
-    var feedbackCategory by remember { mutableStateOf("Feature Idea") }
+    var feedbackCategory by remember { mutableStateOf("Good") }
+    var feedbackRating by remember { mutableIntStateOf(5) }
     var feedbackText by remember { mutableStateOf("") }
+    var feedbackSubmitting by remember { mutableStateOf(false) }
+    var showFeedbackThanksDialog by remember { mutableStateOf(false) }
 
     val notificationPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
@@ -403,6 +432,36 @@ fun ProfileTabScreen(
                     }.onFailure { err ->
                         deleteError = err.message ?: "Could not delete account."
                     }
+                }
+            }
+        )
+    }
+    if (showFeedbackThanksDialog) {
+        AlertDialog(
+            onDismissRequest = { showFeedbackThanksDialog = false },
+            title = { Text("Thank You for Your Feedback!") },
+            text = {
+                Text(
+                    "Sent anonymously — zero email, name, or user ID attached.\n\nIf you'd like a personal reply or follow-up, please write separately to ${PanguIntentHelper.CREATOR_FEEDBACK_EMAIL}."
+                )
+            },
+            confirmButton = {
+                Button(onClick = { showFeedbackThanksDialog = false }) {
+                    Text("Done")
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = {
+                        val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                        clipboard?.setPrimaryClip(
+                            ClipData.newPlainText("Creator Email", PanguIntentHelper.CREATOR_FEEDBACK_EMAIL)
+                        )
+                        Toast.makeText(context, "Email copied!", Toast.LENGTH_SHORT).show()
+                        showFeedbackThanksDialog = false
+                    }
+                ) {
+                    Text("Copy Email")
                 }
             }
         )
@@ -554,6 +613,7 @@ fun ProfileTabScreen(
                         UserAvatar(
                             photoDataUrl = userProfile?.photoDataUrl,
                             displayName = userProfile?.displayName?.ifBlank { fallbackName } ?: fallbackName,
+                            email = fallbackEmail.ifBlank { userProfile?.email.orEmpty() },
                             size = 64.dp,
                             showCameraBadge = true,
                             onClick = launchProfilePhotoPicker,
@@ -564,6 +624,11 @@ fun ProfileTabScreen(
                                 text = "Profile Picture",
                                 style = MaterialTheme.typography.titleSmall,
                                 fontWeight = FontWeight.Bold
+                            )
+                            Text(
+                                text = "Email color monogram by default — or upload any photo",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 OutlinedButton(
@@ -579,7 +644,7 @@ fun ProfileTabScreen(
                                         onClick = { onUpdateUserPhoto("") },
                                         modifier = Modifier.testTag("remove_profile_photo_button")
                                     ) {
-                                        Text("Remove")
+                                        Text("Use Email Default")
                                     }
                                 }
                             }
@@ -658,8 +723,8 @@ fun ProfileTabScreen(
             )
         }
 
-        // Default Theme Settings (Follow Phone Light/Dark + Material You + 1-Tap Reset)
-        if (activeSection == ProfileSection.THEME_PACKS || activeSection == ProfileSection.SETTINGS) item(key = "profile_default_theme_settings") {
+        // Default Theme Settings (Follow Phone Light/Dark + Material You + 1-Tap Reset — KISS: Theme Packs only)
+        if (activeSection == ProfileSection.THEME_PACKS) item(key = "profile_default_theme_settings") {
             PanguCard(modifier = Modifier.fillMaxWidth()) {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Row(
@@ -720,6 +785,7 @@ fun ProfileTabScreen(
                             Switch(
                                 checked = preferences.useDynamicColor,
                                 onCheckedChange = onToggleDynamicColor,
+                                colors = com.example.ui.theme.panguSwitchColors(),
                                 modifier = Modifier.testTag("dynamic_color_switch")
                             )
                         }
@@ -994,6 +1060,7 @@ fun ProfileTabScreen(
                                 OverdueReminderWorker.schedulePeriodic(context, checked)
                                 onUpdateReminders(checked, quietEnabled, quietStart, quietEnd)
                             },
+                            colors = com.example.ui.theme.panguSwitchColors(),
                             modifier = Modifier.testTag("toggle_auto_reminders")
                         )
                     }
@@ -1015,7 +1082,8 @@ fun ProfileTabScreen(
                             onCheckedChange = { checked ->
                                 quietEnabled = checked
                                 onUpdateReminders(remindersEnabled, checked, quietStart, quietEnd)
-                            }
+                            },
+                            colors = com.example.ui.theme.panguSwitchColors()
                         )
                     }
                     if (quietEnabled) {
@@ -1464,7 +1532,7 @@ fun ProfileTabScreen(
             WhatsNewSectionContent()
         }
 
-        // Feedback to Creator
+        // Anonymous Feedback (Zero identity stored; separate email note if user wants a reply)
         if (activeSection == ProfileSection.FEEDBACK) item {
             PanguCard(
                 modifier = Modifier
@@ -1481,11 +1549,11 @@ fun ProfileTabScreen(
                         Spacer(Modifier.width(8.dp))
                         Column {
                             Text(
-                                text = "Send Feedback",
+                                text = "Anonymous Feedback",
                                 style = MaterialTheme.typography.titleMedium
                             )
                             Text(
-                                text = "Goes directly to Vasantharaidu (${PanguIntentHelper.CREATOR_FEEDBACK_EMAIL})",
+                                text = "Submitted anonymously — zero email, name, or UID stored",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -1495,7 +1563,7 @@ fun ProfileTabScreen(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        listOf("Bug", "Feature Idea", "Other").forEach { option ->
+                        listOf("Good", "Feature Idea", "Bug", "Other").forEach { option ->
                             FilterChip(
                                 selected = feedbackCategory == option,
                                 onClick = { feedbackCategory = option },
@@ -1512,11 +1580,34 @@ fun ProfileTabScreen(
                             )
                         }
                     }
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Text(
+                            text = "Rating:",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        (1..5).forEach { star ->
+                            IconButton(onClick = { feedbackRating = star }) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Star,
+                                    contentDescription = "$star stars",
+                                    tint = if (star <= feedbackRating) {
+                                        MaterialTheme.colorScheme.primary
+                                    } else {
+                                        MaterialTheme.colorScheme.outlineVariant
+                                    }
+                                )
+                            }
+                        }
+                    }
                     OutlinedTextField(
                         value = feedbackText,
                         onValueChange = { feedbackText = it },
                         label = { Text("Your feedback") },
-                        placeholder = { Text("Share a suggestion, bug, or idea…") },
+                        placeholder = { Text("Share what's working well, a bug, or an idea…") },
                         minLines = 2,
                         maxLines = 5,
                         modifier = Modifier
@@ -1525,38 +1616,69 @@ fun ProfileTabScreen(
                     )
                     Button(
                         onClick = {
-                            val senderName = userProfile?.displayName?.ifBlank { fallbackName } ?: fallbackName
-                            val senderEmail = userProfile?.email?.ifBlank { fallbackEmail } ?: fallbackEmail
-                            val subject = "Pangu Feedback [$feedbackCategory] — v${BuildConfig.VERSION_NAME}"
-                            val body = buildString {
-                                appendLine(feedbackText.trim())
-                                appendLine()
-                                appendLine("---")
-                                appendLine("Category: $feedbackCategory")
-                                appendLine("From: $senderName ($senderEmail)")
-                                appendLine("App: Pangu Android v${BuildConfig.VERSION_NAME} (build ${BuildConfig.VERSION_CODE})")
-                            }
-                            val sent = PanguIntentHelper.launchFeedbackEmail(context, subject, body)
-                            if (!sent) {
-                                val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                                clipboard.setPrimaryClip(ClipData.newPlainText("Pangu feedback", body))
-                                Toast.makeText(
-                                    context,
-                                    "No email app found. Copied feedback for ${PanguIntentHelper.CREATOR_FEEDBACK_EMAIL}.",
-                                    Toast.LENGTH_LONG
-                                ).show()
-                            } else {
-                                feedbackText = ""
+                            if (feedbackSubmitting || feedbackText.isBlank()) return@Button
+                            feedbackSubmitting = true
+                            onSubmitAnonymousFeedback(feedbackCategory, feedbackText.trim(), feedbackRating) { res ->
+                                feedbackSubmitting = false
+                                res.onSuccess {
+                                    feedbackText = ""
+                                    showFeedbackThanksDialog = true
+                                }.onFailure { err ->
+                                    Toast.makeText(
+                                        context,
+                                        err.message ?: "Could not submit feedback.",
+                                        Toast.LENGTH_SHORT
+                                    ).show()
+                                }
                             }
                         },
-                        enabled = feedbackText.isNotBlank(),
+                        enabled = !feedbackSubmitting && feedbackText.isNotBlank(),
                         modifier = Modifier
                             .fillMaxWidth()
                             .testTag("profile_send_feedback_button")
                     ) {
-                        Icon(Icons.Rounded.Email, contentDescription = null, modifier = Modifier.size(18.dp))
+                        if (feedbackSubmitting) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(18.dp),
+                                strokeWidth = 2.dp,
+                                color = MaterialTheme.colorScheme.onPrimary
+                            )
+                        } else {
+                            Icon(Icons.Rounded.Email, contentDescription = null, modifier = Modifier.size(18.dp))
+                        }
                         Spacer(Modifier.width(8.dp))
-                        Text("Send to Creator")
+                        Text(if (feedbackSubmitting) "Submitting…" else "Submit Anonymously")
+                    }
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text(
+                                text = "Need a reply? Write separately to ${PanguIntentHelper.CREATOR_FEEDBACK_EMAIL}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.weight(1f)
+                            )
+                            TextButton(
+                                onClick = {
+                                    val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                                    clipboard?.setPrimaryClip(
+                                        ClipData.newPlainText("Creator Email", PanguIntentHelper.CREATOR_FEEDBACK_EMAIL)
+                                    )
+                                    Toast.makeText(context, "Email copied!", Toast.LENGTH_SHORT).show()
+                                }
+                            ) {
+                                Text("Copy Email")
+                            }
+                        }
                     }
                 }
             }

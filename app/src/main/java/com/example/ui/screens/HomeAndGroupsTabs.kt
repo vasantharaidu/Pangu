@@ -91,6 +91,7 @@ fun HomeTabScreen(
     onConfirmPendingSettlement: (groupId: String, settlementId: String) -> Unit,
     onOpenProfile: () -> Unit = {},
     userPhotoDataUrl: String? = null,
+    userEmail: String = "",
     seasonalTheme: com.example.ui.theme.SeasonalThemeSpec = com.example.ui.theme.PanguSeasonalThemes.resolveActive(),
     planDaysLeft: Int? = null,
     planExpiryLabel: String? = null
@@ -157,6 +158,7 @@ fun HomeTabScreen(
                 ProfileCornerButton(
                     displayName = userDisplayName,
                     photoDataUrl = userPhotoDataUrl,
+                    email = userEmail,
                     onClick = onOpenProfile,
                     modifier = Modifier.testTag("home_profile_corner_button")
                 )
@@ -452,6 +454,7 @@ fun GroupsTabScreen(
     onJoinGroupClick: () -> Unit = {},
     userDisplayName: String = "Member",
     userPhotoDataUrl: String? = null,
+    userEmail: String = "",
     onOpenProfile: () -> Unit = {}
 ) {
     val layout = LocalPanguLayout.current
@@ -500,6 +503,7 @@ fun GroupsTabScreen(
                         ProfileCornerButton(
                             displayName = userDisplayName,
                             photoDataUrl = userPhotoDataUrl,
+                            email = userEmail,
                             onClick = onOpenProfile,
                             modifier = Modifier.testTag("groups_profile_corner_button")
                         )
@@ -753,6 +757,7 @@ private fun EmptyGroupsCard(
 internal fun ProfileCornerButton(
     displayName: String,
     photoDataUrl: String? = null,
+    email: String = "",
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -763,6 +768,7 @@ internal fun ProfileCornerButton(
         UserAvatar(
             photoDataUrl = photoDataUrl,
             displayName = displayName,
+            email = email,
             size = 38.dp
         )
     }

@@ -4,15 +4,17 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Canvas
-import android.graphics.Matrix
+import android.graphics.ImageDecoder
 import android.graphics.Paint
 import android.graphics.Rect
 import android.net.Uri
+import android.os.Build
 import android.util.Base64
 import android.util.LruCache
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.ByteArrayOutputStream
+import kotlin.math.max
 import kotlin.math.min
 
 /**
@@ -32,36 +34,65 @@ object ImageCompressor {
                 value.startsWith("data:image/webp;base64,")
             )
 
+    private fun decodeUriToSquareBitmap(
+        context: Context,
+        uri: Uri,
+        targetSizePx: Int
+    ): Bitmap {
+        val resolver = context.contentResolver
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            val decoded = runCatching {
+                val source = ImageDecoder.createSource(resolver, uri)
+                ImageDecoder.decodeBitmap(source) { decoder, info, _ ->
+                    decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
+                    val minSide = min(info.size.width, info.size.height).coerceAtLeast(1)
+                    if (minSide > targetSizePx * 2) {
+                        val scale = (targetSizePx * 2f) / minSide.toFloat()
+                        val w = max(1, (info.size.width * scale).toInt())
+                        val h = max(1, (info.size.height * scale).toInt())
+                        decoder.setTargetSize(w, h)
+                    }
+                }
+            }.getOrNull()
+            if (decoded != null) {
+                val square = centerCropAndScale(decoded, targetSizePx)
+                if (square !== decoded) decoded.recycle()
+                return square
+            }
+        }
+
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        resolver.openInputStream(uri)?.use { stream ->
+            BitmapFactory.decodeStream(stream, null, bounds)
+        } ?: error("Unable to open selected image.")
+
+        require(bounds.outWidth > 0 && bounds.outHeight > 0) {
+            "Selected file is not a valid image."
+        }
+
+        var sampleSize = 1
+        val minSide = min(bounds.outWidth, bounds.outHeight)
+        while (minSide / (sampleSize * 2) >= targetSizePx) {
+            sampleSize *= 2
+        }
+
+        val decodeOpts = BitmapFactory.Options().apply { inSampleSize = sampleSize }
+        val decoded = resolver.openInputStream(uri)?.use { stream ->
+            BitmapFactory.decodeStream(stream, null, decodeOpts)
+        } ?: error("Unable to decode selected image.")
+
+        val squareBitmap = centerCropAndScale(decoded, targetSizePx)
+        if (squareBitmap !== decoded) decoded.recycle()
+        return squareBitmap
+    }
+
     suspend fun compressUriToDataUrl(
         context: Context,
         uri: Uri,
         targetSizePx: Int = MAX_DIMENSION_PX
     ): Result<String> = withContext(Dispatchers.IO) {
         runCatching {
-            val resolver = context.contentResolver
-            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-            resolver.openInputStream(uri)?.use { stream ->
-                BitmapFactory.decodeStream(stream, null, bounds)
-            } ?: error("Unable to open selected image.")
-
-            require(bounds.outWidth > 0 && bounds.outHeight > 0) {
-                "Selected file is not a valid image."
-            }
-
-            var sampleSize = 1
-            val minSide = min(bounds.outWidth, bounds.outHeight)
-            while (minSide / (sampleSize * 2) >= targetSizePx) {
-                sampleSize *= 2
-            }
-
-            val decodeOpts = BitmapFactory.Options().apply { inSampleSize = sampleSize }
-            val decoded = resolver.openInputStream(uri)?.use { stream ->
-                BitmapFactory.decodeStream(stream, null, decodeOpts)
-            } ?: error("Unable to decode selected image.")
-
-            // Center-crop to square and scale cleanly
-            val squareBitmap = centerCropAndScale(decoded, targetSizePx)
-            if (squareBitmap !== decoded) decoded.recycle()
+            val squareBitmap = decodeUriToSquareBitmap(context, uri, targetSizePx)
 
             var currentBitmap = squareBitmap
             var resultUrl = ""

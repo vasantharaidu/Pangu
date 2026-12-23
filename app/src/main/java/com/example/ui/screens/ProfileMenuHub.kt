@@ -277,6 +277,17 @@ private data class ReleaseNoteEntry(
 
 private val WHATS_NEW_ENTRIES = listOf(
     ReleaseNoteEntry(
+        version = "v1.0.47",
+        tag = "NEW",
+        items = listOf(
+            "Animated South Indian Tea Master pouring meter-tea & nearby friends chatting upgrade scene (with a hidden 5-tap Easter egg!)",
+            "Fixed theme-apply override so Theme Packs (incl. Stormbreaker) disable Match Phone Wallpaper and harmonize all switch colors",
+            "KISS cleanup: removed duplicate theme controls from Settings, tucked Sound & FX into a toggle, and simplified Diagnostics",
+            "Anonymous Feedback with instant thank-you note, faster Sign Out, and email-based default avatar + reliable Photo Picker DP",
+            "Trimmed What's New to the latest 4 versions with full version history archived in changelog/README.md"
+        )
+    ),
+    ReleaseNoteEntry(
         version = "v1.0.46",
         tag = "FIX",
         items = listOf(
@@ -292,7 +303,7 @@ private val WHATS_NEW_ENTRIES = listOf(
         items = listOf(
             "Two-person Revert Close Month with mandatory reason, auto-rollover pause & zero-sum verification",
             "Currency-aware worldwide festivals across all 12 currencies with Christmas bells, stars, Santa sleigh & reindeer",
-            "Chai, Snacks & Share animated update showcase (pure Compose Canvas — 0 KB raster bloat, APK under 20 MB)"
+            "Chai Kadai animated update showcase (pure Compose Canvas — 0 KB raster bloat, APK under 20 MB)"
         )
     ),
     ReleaseNoteEntry(
@@ -302,78 +313,6 @@ private val WHATS_NEW_ENTRIES = listOf(
             "Fixed Web PWA startup SyntaxError that prevented ourpangu.web.app from opening",
             "Network-first Service Worker & no-cache JS/CSS headers to prevent stale module mismatches",
             "Non-blocking auth boot and preserved Follow Phone theme mode on reload"
-        )
-    ),
-    ReleaseNoteEntry(
-        version = "v1.0.43",
-        tag = "NEW",
-        items = listOf(
-            "Overhauled Owner Admin console fixing overlapping cards with a clean KPI grid, approval workflow, From/To Premium date pickers & Theme Engine panel",
-            "Automatic Premium expiry notifications (7 days, 1 day & expired) plus in-app renewal warning banner",
-            "Dynamic Seasonal & Heroic Theme Engine with symbol-only Doomsday (arc reactor + Mjolnir), Christmas, New Year, Pongal & Diwali artwork and ambient overlays",
-            "Fixed Theme Pack screen shift on selection and added live Preview-Before-Confirm dialog with sound, voice & FX testing"
-        )
-    ),
-    ReleaseNoteEntry(
-        version = "v1.0.42",
-        tag = "FIX",
-        items = listOf(
-            "Fixed immediate startup crash from v1.0.41 caused by loading the adaptive launcher icon inside the new animated launch splash & System Upgrade screen",
-            "Added extra R8 keep rules for background update checks and the home screen balance widget"
-        )
-    ),
-    ReleaseNoteEntry(
-        version = "v1.0.41",
-        tag = "UPDATE",
-        items = listOf(
-            "Full-screen System Upgrade UI with rotating concentric rings, size/date chips, 3-step tracker & auto update notifications",
-            "Per-group currency setup across 12 currencies (INR, USD, EUR, GBP, AED, SGD, MYR, SAR, QAR, JPY, AUD, CAD)",
-            "Animated Monthly Wrap summary card per group cycle with category bars & one-tap share",
-            "Lightweight native Home Screen balance widget with quick-add shortcut",
-            "Adaptive phone theme sync (Follow Phone auto Light/Dark + Android 12+ Material You wallpaper toggle + 1-tap Use Default)",
-            "Animated cold-launch splash & 6 new Theme Packs (20 total, zero raster bloat)"
-        )
-    ),
-    ReleaseNoteEntry(
-        version = "v1.0.40",
-        tag = "SIZE",
-        items = listOf(
-            "Major app size slim-down — compressed pack banners & release code/resource shrinking with all features intact",
-            "Dark theme font & card contrast fixed across Liquid Glass, Heroic & Classic themes",
-            "ON/OFF chime & voice cues when toggling Sound Effects, Voice Acknowledgements or Celebration FX",
-            "Profile & Group pictures using zero-permission photo picker with fast offline/online sync",
-            "Per-Group theme & layout style overrides — customize each group's look independently",
-            "Testing-mode Request Premium flow & Owner Admin Console for manual approvals/revokes"
-        )
-    ),
-    ReleaseNoteEntry(
-        version = "v1.0.39",
-        tag = "HUB",
-        items = listOf(
-            "Clean 9-item Profile menu hub — tap each item to open its focused screen",
-            "14 one-tap Theme Packs incl. Neon Arcade, Temple Silk, Madras Coffee, Monsoon Aurora, Solar Sunset & Emerald Zen",
-            "New offline Retro 8-Bit & Temple Bell synth chimes + diamond & pixel celebration FX",
-            "4 Voice Styles (Warm Buddy, Commander, Hype Spark, Zen Calm) across English, Tanglish, Tamil, Hinglish & Hindi",
-            "Persistent auto-update banner showing newer version & release notes across Android and Web PWA",
-            "Added Delete Account with strict confirmation"
-        )
-    ),
-    ReleaseNoteEntry(
-        version = "v1.0.38",
-        tag = "PACKS",
-        items = listOf(
-            "6 Heroic Avengers-inspired palettes, 3 tactical layouts & custom 16:9 pack banners",
-            "Sound effects, offline voice acknowledgements (\"Expense added — thank you!\") & celebration overlays",
-            "Free vs Pro (₹99 / 3 months) roadmap card with early-access unlock"
-        )
-    ),
-    ReleaseNoteEntry(
-        version = "v1.0.37",
-        tag = "FIX",
-        items = listOf(
-            "Fixed group listing permissions so every created and joined group syncs smoothly",
-            "Solo-creator Delete Group option on Android and Web PWA",
-            "Scan UPI QR directly inside Add Expense (camera, gallery & paste)"
         )
     )
 )
@@ -433,6 +372,20 @@ fun WhatsNewSectionContent(modifier: Modifier = Modifier) {
                         }
                     }
                 }
+            }
+        }
+        PanguCard(modifier = Modifier.fillMaxWidth()) {
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(
+                    text = "Full Version Archive (v1.0.0 – v1.0.47)",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold
+                )
+                Text(
+                    text = "Earlier release notes are archived in the project changelog/README.md folder so this screen stays concise.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
             }
         }
     }

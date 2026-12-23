@@ -1030,3 +1030,50 @@ test("Sole remaining invited member (mem_... ID) can archive the group while non
     })
   );
 });
+
+test("Anonymous feedback allows PII-free submissions and restricts reads/deletes to verified owner", async () => {
+  const unauthDb = testEnv.unauthenticatedContext().firestore();
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const ownerDb = testEnv.authenticatedContext("owner_uid_001", {
+    email: "vasantharaidu@gmail.com",
+    email_verified: true,
+  }).firestore();
+
+  const validFeedback = {
+    category: "Good",
+    message: "Tea Master animation and faster sign out feel great!",
+    rating: 5,
+    platform: "ANDROID",
+    appVersion: "1.0.47",
+    createdAt: serverTimestamp(),
+  };
+
+  // Unauthenticated submission blocked.
+  await assertFails(unauthDb.collection("anonymous_feedback").doc("fb_unauth").set(validFeedback));
+
+  // Signed-in valid anonymous feedback succeeds.
+  await assertSucceeds(aliceDb.collection("anonymous_feedback").doc("fb_1").set(validFeedback));
+
+  // Any PII field (userId / email / displayName) must be rejected.
+  await assertFails(aliceDb.collection("anonymous_feedback").doc("fb_pii_1").set({
+    ...validFeedback,
+    email: "alice@example.com",
+  }));
+  await assertFails(aliceDb.collection("anonymous_feedback").doc("fb_pii_2").set({
+    ...validFeedback,
+    userId: ALICE_UID,
+  }));
+
+  // Regular signed-in users cannot read, list, update, or delete feedback.
+  await assertFails(aliceDb.collection("anonymous_feedback").doc("fb_1").get());
+  await assertFails(aliceDb.collection("anonymous_feedback").get());
+  await assertFails(aliceDb.collection("anonymous_feedback").doc("fb_1").update({ message: "Edited" }));
+  await assertFails(aliceDb.collection("anonymous_feedback").doc("fb_1").delete());
+
+  // Verified app owner can read, list, and delete anonymous feedback (but not edit).
+  await assertSucceeds(ownerDb.collection("anonymous_feedback").doc("fb_1").get());
+  await assertSucceeds(ownerDb.collection("anonymous_feedback").get());
+  await assertFails(ownerDb.collection("anonymous_feedback").doc("fb_1").update({ message: "Tamper" }));
+  await assertSucceeds(ownerDb.collection("anonymous_feedback").doc("fb_1").delete());
+});
+

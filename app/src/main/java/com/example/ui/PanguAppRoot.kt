@@ -788,6 +788,7 @@ private fun AuthenticatedPanguShell(
                             },
                             onOpenProfile = openProfileTab,
                             userPhotoDataUrl = userProfile?.photoDataUrl,
+                            userEmail = userEmail,
                             seasonalTheme = activeSeasonalTheme,
                             planDaysLeft = userProfile?.daysUntilPlanExpiry(),
                             planExpiryLabel = userProfile?.planExpiresAt?.toDate()?.let { expiryFmt.format(it) }
@@ -801,11 +802,14 @@ private fun AuthenticatedPanguShell(
                         onJoinGroupClick = { showJoinGroupDialog = true },
                         userDisplayName = resolvedDisplayName,
                         userPhotoDataUrl = userProfile?.photoDataUrl,
+                        userEmail = userEmail,
                         onOpenProfile = openProfileTab
                     )
                     2 -> ActivityTabScreen(
                         auditLogsState = allAuditLogsState,
                         userDisplayName = resolvedDisplayName,
+                        userPhotoDataUrl = userProfile?.photoDataUrl,
+                        userEmail = userEmail,
                         onOpenProfile = openProfileTab
                     )
                     3 -> ProfileTabScreen(
@@ -932,6 +936,9 @@ private fun AuthenticatedPanguShell(
                         onToggleDynamicColor = { viewModel.updateUseDynamicColor(it) },
                         onResetDefaultTheme = { viewModel.resetToDefaultTheme() },
                         onOpenSystemUpgrade = { showSystemUpgradeScreen = true },
+                        onSubmitAnonymousFeedback = { cat, msg, rating, onDone ->
+                            viewModel.submitAnonymousFeedback(cat, msg, rating, onDone)
+                        },
                         onSignOut = {
                             signOutPangu(credentialManager, scope)
                         },

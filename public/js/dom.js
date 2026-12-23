@@ -301,6 +301,28 @@ export function initials(name) {
     .join("") || "?";
 }
 
+const EMAIL_AVATAR_PAIRS = [
+  ["#0A66FF", "#06B6D4"],
+  ["#059669", "#10B981"],
+  ["#7C3AED", "#EC4899"],
+  ["#D97706", "#F59E0B"],
+  ["#DC2626", "#F97316"],
+  ["#0F766E", "#38BDF8"],
+  ["#BE185D", "#8B5CF6"],
+  ["#1D4ED8", "#4F46E5"]
+];
+
+export function emailAvatarGradient(seed) {
+  const clean = String(seed || "pangu").trim().toLowerCase() || "pangu";
+  let hVal = 0;
+  for (let i = 0; i < clean.length; i++) {
+    hVal = (hVal * 31 + clean.charCodeAt(i)) | 0;
+  }
+  const idx = Math.abs(hVal) % EMAIL_AVATAR_PAIRS.length;
+  const [c1, c2] = EMAIL_AVATAR_PAIRS[idx];
+  return `linear-gradient(135deg, ${c1}, ${c2})`;
+}
+
 export function isSafeAvatarDataUrl(url) {
   const s = String(url || "").trim();
   return s.length <= 20000 && (
@@ -316,7 +338,9 @@ export function isSafeAvatarDataUrl(url) {
  */
 export function compressImageFileToDataUrl(file, maxSize = 112, maxChars = 18000) {
   return new Promise((resolve, reject) => {
-    if (!file || !String(file.type || "").startsWith("image/")) {
+    const type = String(file?.type || "").toLowerCase();
+    const looksLikeImage = type.startsWith("image/") || /\.(jpe?g|png|webp|gif|heic|heif|bmp)$/i.test(file?.name || "");
+    if (!file || !looksLikeImage) {
       reject(new Error("Please pick a valid image file."));
       return;
     }

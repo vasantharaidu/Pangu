@@ -46,6 +46,7 @@ import {
   isStandalonePwa,
   formatTimestamp,
   initials,
+  emailAvatarGradient,
   isSafeAvatarDataUrl,
   compressImageFileToDataUrl
 } from "./dom.js";
@@ -69,7 +70,8 @@ import {
   observeAllPremiumRequests,
   observeAllUsersForOwner,
   reviewPremiumRequest,
-  updateUserPlanByOwner
+  updateUserPlanByOwner,
+  submitAnonymousFeedback
 } from "./repository.js";
 import { openCreateGroupModal, openJoinGroupModal } from "./modals.js";
 import { renderGroupDetailScreen } from "./views-group.js";
@@ -112,8 +114,13 @@ const state = {
   pendingJoinGroupId: null,
   deferredInstallPrompt: null,
   swRegistered: false,
-  feedbackCategory: "Feature Idea",
+  feedbackCategory: "Good",
+  feedbackRating: 5,
   feedbackDraft: "",
+  feedbackSubmitting: false,
+  showSoundControls: false,
+  showTechDiagnostics: false,
+  teaTapCount: 0,
   csvImportProgress: null,
   packCategory: "ALL",
   packSoundsEnabled: isPackSoundsEnabled(),
@@ -481,6 +488,7 @@ function renderGroupCard(group) {
 
 function renderProfileCornerButton() {
   const displayName = state.profile?.displayName || state.user?.displayName || "Pangu";
+  const email = state.user?.email || state.profile?.email || "";
   const photo = state.profile?.photoDataUrl;
   const hasPhoto = isSafeAvatarDataUrl(photo);
   return h("button", {
@@ -498,7 +506,10 @@ function renderProfileCornerButton() {
     hasPhoto
       ? h("span", { className: "profile-corner-avatar", style: { overflow: "hidden", padding: "0" } },
           h("img", { src: photo, alt: displayName, className: "avatar-img" }))
-      : h("span", { className: "profile-corner-avatar" }, initials(displayName))
+      : h("span", {
+          className: "profile-corner-avatar",
+          style: { background: emailAvatarGradient(email || displayName), color: "#ffffff", borderColor: "rgba(255,255,255,0.45)" }
+        }, initials(displayName))
   );
 }
 
@@ -762,7 +773,10 @@ function renderProfileTab() {
         },
           hasPhoto
             ? h("img", { src: myPhoto, alt: displayName, className: "avatar-img" })
-            : h("span", null, initials(displayName)),
+            : h("span", {
+                className: "profile-avatar-lg",
+                style: { background: emailAvatarGradient(email || displayName), color: "#ffffff" }
+              }, initials(displayName)),
           h("span", { className: "profile-avatar-badge" }, "📷")
         ),
         h("div", { className: "col", style: { gap: "3px", minWidth: "0", flex: "1" } },
@@ -791,7 +805,7 @@ function renderProfileTab() {
         renderProfileMenuRow({
           icon: "✨",
           title: "Theme Packs",
-          subtitle: `${PANGU_THEME_PACKS.length} packs, voices, sound FX, themes & layouts`,
+          subtitle: `${PANGU_THEME_PACKS.length} 1-tap theme packs, palettes & fonts`,
           onClick: () => { state.profileSection = "THEME_PACKS"; render(); }
         }),
         renderProfileMenuRow({
@@ -803,7 +817,7 @@ function renderProfileTab() {
         renderProfileMenuRow({
           icon: "🛠",
           title: "Developer Diagnostics",
-          subtitle: "Auth, Firestore, Service Worker & cache status",
+          subtitle: "Quick sync health & cache status",
           onClick: () => { state.profileSection = "DIAGNOSTICS"; render(); }
         }),
         renderProfileMenuRow({
@@ -816,13 +830,13 @@ function renderProfileTab() {
         renderProfileMenuRow({
           icon: "🆕",
           title: "What's New",
-          subtitle: "Latest features, theme packs & fixes",
+          subtitle: "Recent releases & changelog archive",
           onClick: () => { state.profileSection = "WHATS_NEW"; render(); }
         }),
         renderProfileMenuRow({
           icon: "✉",
           title: "Feedback",
-          subtitle: "Report bugs or share ideas with Vasantharaidu",
+          subtitle: "Submit anonymous feedback or ideas",
           onClick: () => { state.profileSection = "FEEDBACK"; render(); }
         }),
         h("div", { style: { height: "4px" } }),
@@ -1099,7 +1113,10 @@ function renderProfileTab() {
             h("div", { className: "row", style: { gap: "10px", minWidth: "0" } },
               isSafeAvatarDataUrl(u.photoDataUrl)
                 ? h("div", { className: "group-avatar-sm" }, h("img", { src: u.photoDataUrl, alt: u.displayName || "User", className: "avatar-img" }))
-                : h("div", { className: "group-avatar-sm" }, initials(u.displayName || "P")),
+                : h("div", {
+                    className: "group-avatar-sm",
+                    style: { background: emailAvatarGradient(u.email || u.displayName), color: "#ffffff", borderColor: "transparent" }
+                  }, initials(u.displayName || "P")),
               h("div", { className: "col", style: { minWidth: "0", gap: "1px" } },
                 h("strong", { style: { color: "#f8fafc" } }, u.displayName || "Pangu Member"),
                 h("span", { className: "small", style: { color: "#94a3b8" } }, u.email || "")
@@ -1321,18 +1338,22 @@ function renderProfileTab() {
         },
           hasPhoto
             ? h("img", { src: myPhoto, alt: displayName, className: "avatar-img" })
-            : h("span", null, initials(displayName)),
+            : h("span", {
+                className: "profile-avatar-lg",
+                style: { background: emailAvatarGradient(email || displayName), color: "#ffffff" }
+              }, initials(displayName)),
           h("span", { className: "profile-avatar-badge" }, "📷")
         ),
         h("div", { className: "col", style: { gap: "6px" } },
           h("strong", null, "Profile Picture"),
-          h("div", { className: "row", style: { gap: "8px" } },
+          h("span", { className: "small muted" }, "Email color monogram by default — or upload any photo"),
+          h("div", { className: "row", style: { gap: "8px", flexWrap: "wrap" } },
             h("button", { type: "button", className: "btn btn-outline btn-sm", onClick: () => photoInput.click() }, hasPhoto ? "Change" : "Add Photo"),
             hasPhoto ? h("button", {
               type: "button",
               className: "btn btn-outline btn-sm",
-              onClick: async () => { await updateUserProfile(state.user.uid, { photoDataUrl: "" }); showToast("Profile photo removed."); }
-            }, "Remove") : null
+              onClick: async () => { await updateUserProfile(state.user.uid, { photoDataUrl: "" }); showToast("Using email color monogram default."); }
+            }, "Use Email Default") : null
           )
         )
       ),
@@ -1365,89 +1386,59 @@ function renderProfileTab() {
       )
     ) : null,
     sec === "DIAGNOSTICS" ? h("div", { className: "card col" },
-      h("h2", null, "Runtime Status"),
+      h("div", { className: "row-between" },
+        h("h2", null, "Runtime Health"),
+        h("span", { className: "badge badge-credit" }, "HEALTHY")
+      ),
       h("div", { className: "diff-box" },
         h("div", null, h("strong", null, "Web Version: "), `v${PANGU_WEB_VERSION}`),
-        h("div", null, h("strong", null, "User UID: "), state.user?.uid || "—"),
-        h("div", null, h("strong", null, "Groups Loaded: "), String(state.groups.length)),
-        h("div", null, h("strong", null, "Service Worker: "), state.swRegistered ? "Active" : "Pending"),
-        h("div", null, h("strong", null, "Display Mode: "), isStandalonePwa() ? "Standalone PWA" : "Browser Tab")
+        h("div", null, h("strong", null, "Groups Synced: "), String(state.groups.length)),
+        h("div", null, h("strong", null, "Offline Cache: "), state.swRegistered ? "Active" : "Pending")
       ),
-      h("button", {
-        type: "button",
-        className: "btn btn-outline btn-sm btn-full",
-        onClick: () => applyWebUpdate()
-      }, "Clear Cache & Reload")
+      h("div", { className: "row", style: { gap: "8px", flexWrap: "wrap" } },
+        h("button", {
+          type: "button",
+          className: "btn btn-outline btn-sm grow",
+          onClick: () => applyWebUpdate()
+        }, "Clear Cache & Reload"),
+        h("button", {
+          type: "button",
+          className: "btn btn-ghost btn-sm",
+          onClick: () => { state.showTechDiagnostics = !state.showTechDiagnostics; render(); }
+        }, state.showTechDiagnostics ? "Hide Details" : "Technical Details")
+      ),
+      state.showTechDiagnostics ? h("div", { className: "diff-box" },
+        h("div", null, h("strong", null, "User UID: "), state.user?.uid || "—"),
+        h("div", null, h("strong", null, "Display Mode: "), isStandalonePwa() ? "Standalone PWA" : "Browser Tab")
+      ) : null
     ) : null,
     sec === "WHATS_NEW" ? h("div", { className: "col", style: { gap: "12px" } },
+      h("div", { className: "card col" },
+        h("div", { className: "row-between" }, h("h2", null, "v1.0.47"), h("span", { className: "badge" }, "NEW")),
+        h("span", { className: "body-sm" }, "• Tea Master pouring meter-tea & nearby chatting friends animated upgrade scene (plus hidden 5-tap Easter egg!)"),
+        h("span", { className: "body-sm" }, "• Theme Pack applies now harmonize dark/light switches and clear dynamic wallpaper overrides cleanly"),
+        h("span", { className: "body-sm" }, "• KISS cleanup: folded Sound & FX into a toggle, simplified Diagnostics, and trimmed What's New"),
+        h("span", { className: "body-sm" }, "• Anonymous Feedback with instant thank-you note & email-derived default profile avatar + reliable DP upload")
+      ),
       h("div", { className: "card col" },
         h("div", { className: "row-between" }, h("h2", null, "v1.0.46"), h("span", { className: "badge" }, "FIX")),
         h("span", { className: "body-sm" }, "• Added Early Close Notice when closing a cycle before the calendar month ends"),
         h("span", { className: "body-sm" }, "• Unblocked Revert Close Month when deleted late entries net out to zero"),
-        h("span", { className: "body-sm" }, "• Scoped Monthly Wrap to the active cycle with exact percentages and regular/late/reversal breakdown"),
-        h("span", { className: "body-sm" }, "• Added Reversed badges on closed-cycle expenses and automatic + manual Sync Stored Balances")
+        h("span", { className: "body-sm" }, "• Scoped Monthly Wrap to the active cycle with exact percentages and automatic Sync Stored Balances")
       ),
       h("div", { className: "card col" },
         h("div", { className: "row-between" }, h("h2", null, "v1.0.45"), h("span", { className: "badge" }, "NEW")),
         h("span", { className: "body-sm" }, "• Two-person Revert Close Month with mandatory reason, auto-rollover pause & zero-sum verification"),
-        h("span", { className: "body-sm" }, "• Currency-aware worldwide festivals across all 12 currencies with Christmas bells, stars, Santa sleigh & reindeer"),
-        h("span", { className: "body-sm" }, "• Chai, Snacks & Share animated update showcase (pure SVG/Canvas — 0 KB extra APK size)"),
-        h("span", { className: "body-sm" }, "• Synced Android & Web version numbers to v1.0.45 (APK well under 20 MB)")
+        h("span", { className: "body-sm" }, "• Currency-aware worldwide festivals across all 12 currencies with Christmas bells, stars & Santa sleigh")
       ),
       h("div", { className: "card col" },
         h("div", { className: "row-between" }, h("h2", null, "v1.0.44"), h("span", { className: "badge" }, "FIX")),
-        h("span", { className: "body-sm" }, "• Fixed Web PWA startup SyntaxError in Profile view that blocked the app from opening"),
-        h("span", { className: "body-sm" }, "• Network-first Service Worker for JS/CSS with strict MIME-type guards & no-cache CDN headers"),
+        h("span", { className: "body-sm" }, "• Fixed Web PWA startup SyntaxError and hardened Service Worker asset caching"),
         h("span", { className: "body-sm" }, "• Non-blocking auth boot & preserved Follow Phone theme mode on reload")
       ),
       h("div", { className: "card col" },
-        h("div", { className: "row-between" }, h("h2", null, "v1.0.43"), h("span", { className: "badge" }, "NEW")),
-        h("span", { className: "body-sm" }, "• Overhauled SaaS-style Owner Admin Console with sidebar, KPI grid, From/To Premium dates & Theme Engine"),
-        h("span", { className: "body-sm" }, "• Symbol-only Doomsday (arc reactor + Mjolnir), Christmas, New Year, Pongal & Diwali backgrounds + ambient overlays"),
-        h("span", { className: "body-sm" }, "• Automatic Premium expiry warnings (7d, 1d & expired) + in-app renewal banner"),
-        h("span", { className: "body-sm" }, "• Theme Pack live Preview-Before-Confirm modal & fixed scroll shift on selection")
-      ),
-      h("div", { className: "card col" },
-        h("div", { className: "row-between" }, h("h2", null, "v1.0.42"), h("span", { className: "badge" }, "FIX")),
-        h("span", { className: "body-sm" }, "• Fixed immediate Android startup crash from v1.0.41 (adaptive-icon rendering in launch splash & System Upgrade screen)"),
-        h("span", { className: "body-sm" }, "• Added extra R8 keep rules for background update worker & home screen widget")
-      ),
-      h("div", { className: "card col" },
-        h("div", { className: "row-between" }, h("h2", null, "v1.0.41"), h("span", { className: "badge" }, "UPDATE")),
-        h("span", { className: "body-sm" }, "• Full-screen System Upgrade UI with rotating rings, version/size/date chips & 3-step tracker"),
-        h("span", { className: "body-sm" }, "• Per-group currency setup across 12 currencies (INR, USD, EUR, GBP, AED, SGD, MYR, SAR, QAR, JPY, AUD, CAD)"),
-        h("span", { className: "body-sm" }, "• Monthly Wrap shareable summary card per group cycle"),
-        h("span", { className: "body-sm" }, "• Native Android Home Screen balance widget with quick-add shortcut"),
-        h("span", { className: "body-sm" }, "• Follow Phone auto Light/Dark sync + 1-tap Use Default theme reset"),
-        h("span", { className: "body-sm" }, "• 6 new Theme Packs (20 total) + animated Android cold-launch splash")
-      ),
-      h("div", { className: "card col" },
-        h("div", { className: "row-between" }, h("h2", null, "v1.0.40"), h("span", { className: "badge" }, "SIZE")),
-        h("span", { className: "body-sm" }, "• Compressed banners & smaller Android release build with all features intact"),
-        h("span", { className: "body-sm" }, "• Fixed dark-theme font & card contrast across Liquid Glass & Heroic palettes"),
-        h("span", { className: "body-sm" }, "• ON/OFF chime & voice cues when toggling Sounds, Voice, or FX"),
-        h("span", { className: "body-sm" }, "• Profile & Group pictures synced across Android and Web PWA"),
-        h("span", { className: "body-sm" }, "• Per-Group theme & layout style overrides"),
-        h("span", { className: "body-sm" }, "• Testing-mode Request Premium flow & Owner Admin Console")
-      ),
-      h("div", { className: "card col" },
-        h("div", { className: "row-between" }, h("h2", null, "v1.0.39"), h("span", { className: "badge" }, "HUB")),
-        h("span", { className: "body-sm" }, "• Clean 9-item Profile menu hub — tap each item to open its screen"),
-        h("span", { className: "body-sm" }, "• 14 Theme Packs incl. Neon Arcade, Temple Silk, Madras Coffee, Monsoon Aurora, Solar Sunset & Emerald Zen"),
-        h("span", { className: "body-sm" }, "• Retro 8-Bit & Temple Bell chimes + diamond & pixel celebration FX"),
-        h("span", { className: "body-sm" }, "• 4 Voice Styles across English, Tanglish, Tamil, Hinglish & Hindi"),
-        h("span", { className: "body-sm" }, "• Live auto-update banner showing newer version & release notes"),
-        h("span", { className: "body-sm" }, "• Delete Account with strict confirmation")
-      ),
-      h("div", { className: "card col" },
-        h("div", { className: "row-between" }, h("h2", null, "v1.0.38"), h("span", { className: "badge" }, "PACKS")),
-        h("span", { className: "body-sm" }, "• 6 Heroic palettes, 3 tactical layouts & custom 16:9 artwork banners"),
-        h("span", { className: "body-sm" }, "• Offline voice acknowledgements & Free vs Pro (₹99 / 3 mo) roadmap")
-      ),
-      h("div", { className: "card col" },
-        h("div", { className: "row-between" }, h("h2", null, "v1.0.37"), h("span", { className: "badge" }, "FIX")),
-        h("span", { className: "body-sm" }, "• Fixed group listing permissions & added solo-creator Delete Group"),
-        h("span", { className: "body-sm" }, "• Scan UPI QR directly inside Add Expense")
+        h("strong", { className: "body-sm" }, "Full Version Archive (v1.0.0 – v1.0.47)"),
+        h("span", { className: "small muted" }, "Older release notes from v1.0.0 onward are stored cleanly in changelog/README.md inside the Pangu repository.")
       )
     ) : null,
     sec === "THEME_PACKS" ? h("div", { className: "card col" },
@@ -1483,9 +1474,18 @@ function renderProfileTab() {
       )
     ) : null,
     sec === "THEME_PACKS" ? h("div", { className: "card col" },
-      h("h2", null, `Theme Packs (${PANGU_THEME_PACKS.length} One-Tap)`),
-      h("span", { className: "small muted" }, "Artwork, fonts, layout, celebration FX & voice cues"),
-      h("div", { className: "col", style: { gap: "6px", background: "var(--surface-var)", borderRadius: "14px", padding: "8px 12px" } },
+      h("div", { className: "row-between" },
+        h("div", { className: "col", style: { gap: "2px" } },
+          h("h2", null, `Theme Packs (${PANGU_THEME_PACKS.length} One-Tap)`),
+          h("span", { className: "small muted" }, "Pick a style preset — colors, typography & card look")
+        ),
+        h("button", {
+          type: "button",
+          className: "btn btn-outline btn-sm",
+          onClick: () => { state.showSoundControls = !state.showSoundControls; render(); }
+        }, state.showSoundControls ? "Hide FX" : "Sound & FX")
+      ),
+      state.showSoundControls ? h("div", { className: "col", style: { gap: "6px", background: "var(--surface-var)", borderRadius: "14px", padding: "8px 12px" } },
         h("div", { className: "switch-row" },
           h("div", { className: "col", style: { gap: "1px" } },
             h("strong", { className: "body-sm" }, "Sound Effects"),
@@ -1581,7 +1581,7 @@ function renderProfileTab() {
             }
           })
         )
-      ),
+      ) : null,
       h("div", { className: "scroll-x" },
         [
           ["ALL", "All"],
@@ -1867,38 +1867,61 @@ function renderProfileTab() {
     sec === "UPDATE" ? h("div", { className: "card col" },
       h("h2", null, "App Version & Install"),
       (() => {
-        const hero = h("div", { className: "chai-hero-wrap" });
+        const easterUnlocked = state.teaTapCount >= 5;
+        const hero = h("div", {
+          className: "tea-kadai-card",
+          role: "button",
+          tabIndex: 0,
+          "aria-label": "Tea Master pouring chai while friends chat nearby",
+          onClick: () => {
+            state.teaTapCount += 1;
+            if (state.teaTapCount === 5) {
+              showToast("Secret unlocked: Double Strong Meter Tea! ☕", "success", 4200);
+            }
+            render();
+          }
+        });
         hero.innerHTML = `
-          <div class="chai-hero-ring">
-            <svg width="112" height="112" viewBox="0 0 120 120" aria-label="Chai, snacks and share animation">
-              <ellipse cx="60" cy="88" rx="40" ry="7" fill="#3b2820" stroke="rgba(251,191,36,0.35)" stroke-width="1.2"/>
-              <g class="chai-steam" stroke="#fff7ed" stroke-width="2" fill="none" stroke-linecap="round">
-                <path d="M40,46 Q36,38 42,30"/>
-              </g>
-              <g class="chai-steam s2" stroke="#fff7ed" stroke-width="2" fill="none" stroke-linecap="round">
-                <path d="M49,44 Q53,36 47,28"/>
-              </g>
-              <g class="chai-steam s3" stroke="#fff7ed" stroke-width="2" fill="none" stroke-linecap="round">
-                <path d="M58,46 Q54,38 60,30"/>
-              </g>
-              <g class="chai-bob">
-                <polygon points="34,50 64,50 59,86 39,86" fill="rgba(255,255,255,0.16)" stroke="#e2e8f0" stroke-width="1.5"/>
-                <polygon points="35.5,57 62.5,57 58.2,84 39.8,84" fill="#d97706"/>
-                <ellipse cx="49" cy="57" rx="13.5" ry="2.8" fill="#fde68a"/>
-                <line x1="40" y1="60" x2="43" y2="80" stroke="rgba(255,255,255,0.55)" stroke-width="1.6" stroke-linecap="round"/>
-              </g>
-              <g class="chai-bob" style="animation-delay:0.4s">
-                <path d="M84,59 L99,83 Q84,88 70,82 Z" fill="#f59e0b" stroke="#fde68a" stroke-width="1.2"/>
-                <line x1="74" y1="79" x2="94" y2="80" stroke="#fef3c7" stroke-width="1.4" stroke-linecap="round"/>
-              </g>
-              <g class="chai-orbit">
-                <circle cx="60" cy="12" r="4" fill="#34d399"/>
-                <circle cx="102" cy="84" r="4" fill="#fbbf24"/>
-                <circle cx="18" cy="84" r="4" fill="#38bdf8"/>
-              </g>
-            </svg>
-          </div>
-          <span class="badge" style="color:#fde68a;border-color:rgba(251,191,36,0.45);background:rgba(30,25,20,0.8)">Chai • Snacks • Share</span>
+          <svg width="100%" height="142" viewBox="0 0 320 142" style="max-width:340px" aria-label="Tea master pouring meter tea near friends chatting">
+            <rect x="10" y="18" width="112" height="96" rx="12" fill="rgba(120,53,15,0.34)" stroke="rgba(251,191,36,0.45)" stroke-width="1.2"/>
+            <rect x="16" y="12" width="100" height="16" rx="6" fill="#d97706"/>
+            <text x="66" y="23" text-anchor="middle" fill="#fffbeb" font-size="8.5" font-weight="800">${easterUnlocked ? "DOUBLE STRONG TEA ★" : "PANGU TEA KADAI"}</text>
+            <!-- Tea Master -->
+            <circle cx="48" cy="48" r="10" fill="#f59e0b"/>
+            <path d="M36,78 C36,62 60,62 60,78 Z" fill="#fef3c7"/>
+            <ellipse cx="48" cy="39" rx="11" ry="3.5" fill="#fff7ed"/>
+            <!-- Raised brass mug + flowing meter tea arc -->
+            <rect x="64" y="42" width="12" height="14" rx="3" fill="#fbbf24" stroke="#fde68a" stroke-width="1"/>
+            <path class="tea-stream-pulse" d="M74,52 Q88,68 92,86" fill="none" stroke="${easterUnlocked ? "#fde047" : "#f59e0b"}" stroke-width="3" stroke-linecap="round"/>
+            <polygon points="84,86 100,86 98,100 86,100" fill="#fbbf24" stroke="#fef3c7" stroke-width="1"/>
+            <ellipse cx="92" cy="100" rx="11" ry="3" fill="#d97706"/>
+            <path class="chai-steam" d="M88,80 Q85,73 90,66" stroke="#fff7ed" stroke-width="1.8" fill="none" stroke-linecap="round"/>
+            <!-- Bench & 3 friends standing chatting -->
+            <line x1="138" y1="114" x2="306" y2="114" stroke="rgba(148,163,184,0.45)" stroke-width="2" stroke-linecap="round"/>
+            <!-- Friend 1 -->
+            <circle cx="174" cy="64" r="9" fill="#38bdf8"/>
+            <path d="M162,114 C162,84 186,84 186,114 Z" fill="#0284c7"/>
+            <polygon points="186,78 193,78 191,87 188,87" fill="#fbbf24"/>
+            <!-- Friend 2 -->
+            <circle cx="222" cy="62" r="9" fill="#34d399"/>
+            <path d="M210,114 C210,82 234,82 234,114 Z" fill="#059669"/>
+            <!-- Friend 3 -->
+            <circle cx="270" cy="65" r="9" fill="#a78bfa"/>
+            <path d="M258,114 C258,85 282,85 282,114 Z" fill="#7c3aed"/>
+            <!-- Floating chat bubbles & snacks -->
+            <g class="chat-bubble-float">
+              <rect x="180" y="30" width="48" height="18" rx="9" fill="rgba(56,189,248,0.22)" stroke="#7dd3fc" stroke-width="1"/>
+              <text x="204" y="42" text-anchor="middle" fill="#e0f2fe" font-size="8.5" font-weight="700">₹ Split?</text>
+            </g>
+            <g class="chat-bubble-float d2">
+              <rect x="242" y="24" width="54" height="18" rx="9" fill="rgba(52,211,153,0.22)" stroke="#6ee7b7" stroke-width="1"/>
+              <text x="269" y="36" text-anchor="middle" fill="#d1fae5" font-size="8.5" font-weight="700">${easterUnlocked ? "☕ Paid!" : "Done ✓"}</text>
+            </g>
+            <!-- Plate of samosas -->
+            <polygon points="222,94 231,110 213,110" fill="#f59e0b" stroke="#fde68a" stroke-width="1"/>
+            ${easterUnlocked ? '<circle class="easter-sparkle" cx="144" cy="24" r="4" fill="#fde047"/><circle class="easter-sparkle" cx="304" cy="48" r="3.5" fill="#34d399"/>' : ""}
+          </svg>
+          <span class="badge" style="color:#fde68a;border-color:rgba(251,191,36,0.45);background:rgba(30,25,20,0.8)">${easterUnlocked ? "★ Secret Unlocked: Double Strong Meter Tea! ☕ ★" : `Tea Master & Kadai Chat • ${state.teaTapCount === 0 ? "Tap to sip" : `${5 - state.teaTapCount} more taps…`}`}</span>
         `;
         return hero;
       })(),
@@ -1922,55 +1945,98 @@ function renderProfileTab() {
       h("a", { href: PANGU_RELEASE_URL, target: "_blank", rel: "noopener noreferrer", className: "btn btn-outline btn-sm btn-full" }, "Android APK Releases")
     ) : null,
     sec === "FEEDBACK" ? h("div", { className: "card col" },
-      h("h2", null, "Send Feedback"),
-      h("span", { className: "body-sm muted" }, `Goes directly to Vasantharaidu (${PANGU_CREATOR_EMAIL})`),
+      h("h2", null, "Anonymous Feedback"),
+      h("span", { className: "body-sm muted" }, "Submitted anonymously — zero email, name, or user ID attached."),
       h("div", { className: "row-wrap", style: { gap: "6px" } },
-        ...["Bug", "Feature Idea", "Other"].map((cat) =>
+        ...["Good", "Feature Idea", "Bug", "Other"].map((cat) =>
           h("button", {
             type: "button",
-            className: `chip ${state.feedbackCategory === cat ? "chip-active" : ""}`,
+            className: `chip${state.feedbackCategory === cat ? " active" : ""}`,
             onClick: () => { state.feedbackCategory = cat; render(); }
           }, cat)
         )
       ),
+      h("div", { className: "row", style: { gap: "6px", alignItems: "center" } },
+        h("span", { className: "small muted", style: { fontWeight: "700" } }, "Rating:"),
+        ...[1, 2, 3, 4, 5].map((star) => h("button", {
+          type: "button",
+          className: "icon-btn",
+          style: { minWidth: "38px", minHeight: "38px", fontSize: "20px", color: star <= state.feedbackRating ? "var(--primary)" : "var(--muted)" },
+          "aria-label": `${star} stars`,
+          onClick: () => { state.feedbackRating = star; render(); }
+        }, star <= state.feedbackRating ? "★" : "☆"))
+      ),
       h("textarea", {
+        className: "textarea",
         rows: 3,
-        placeholder: "Share a suggestion, bug, or idea…",
+        placeholder: "Share what's working well, a bug, or an idea…",
         value: state.feedbackDraft,
         onInput: (e) => { state.feedbackDraft = e.target.value; }
       }),
-      h("div", { className: "grid-2" },
-        h("button", {
-          type: "button",
-          className: "btn btn-primary btn-sm",
-          onClick: () => {
-            const msg = String(state.feedbackDraft || "").trim();
-            if (!msg) {
-              showToast("Please enter your feedback first.", "error");
-              return;
-            }
-            const sender = `${state.profile?.displayName || state.user?.displayName || "Pangu User"} (${state.user?.email || ""})`;
-            const subject = `Pangu Feedback [${state.feedbackCategory}] — v${PANGU_WEB_VERSION}`;
-            const body = `${msg}\n\n---\nCategory: ${state.feedbackCategory}\nFrom: ${sender}\nApp: Pangu Web PWA v${PANGU_WEB_VERSION}`;
-            window.location.href = `mailto:${encodeURIComponent(PANGU_CREATOR_EMAIL)}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;
-            state.feedbackDraft = "";
-            showToast("Opening email app to send feedback…", "success");
-            render();
+      h("button", {
+        type: "button",
+        className: "btn btn-primary btn-full",
+        disabled: state.feedbackSubmitting,
+        onClick: async () => {
+          const msg = String(state.feedbackDraft || "").trim();
+          if (!msg) {
+            showToast("Please enter your feedback first.", "error");
+            return;
           }
-        }, "Send to Creator"),
+          state.feedbackSubmitting = true;
+          render();
+          try {
+            await submitAnonymousFeedback({
+              category: state.feedbackCategory,
+              message: msg,
+              rating: state.feedbackRating,
+              appVersion: PANGU_WEB_VERSION
+            });
+            state.feedbackDraft = "";
+            state.feedbackSubmitting = false;
+            render();
+            let closeThanks = () => {};
+            closeThanks = openModal({
+              title: "Thank You for Your Feedback!",
+              subtitle: "Sent completely anonymously.",
+              content: h("div", { className: "col", style: { gap: "12px" } },
+                h("span", { className: "body-sm" }, "Zero email, name, or user ID was attached to your note."),
+                h("span", { className: "small muted" }, `If you would like a personal reply, please write separately to ${PANGU_CREATOR_EMAIL}.`),
+                h("div", { className: "grid-2" },
+                  h("button", {
+                    type: "button",
+                    className: "btn btn-outline btn-sm",
+                    onClick: async () => {
+                      await copyToClipboard(PANGU_CREATOR_EMAIL);
+                      showToast("Email copied!", "success");
+                      closeThanks();
+                    }
+                  }, "Copy Email"),
+                  h("button", {
+                    type: "button",
+                    className: "btn btn-primary btn-sm",
+                    onClick: () => closeThanks()
+                  }, "Done")
+                )
+              )
+            });
+          } catch (err) {
+            state.feedbackSubmitting = false;
+            render();
+            showToast(err?.message || "Could not submit feedback.", "error");
+          }
+        }
+      }, state.feedbackSubmitting ? "Submitting…" : "Submit Anonymously"),
+      h("div", { className: "diff-box row-between", style: { gap: "8px" } },
+        h("span", { className: "small muted", style: { flex: "1" } }, `Need a direct reply? Write separately to ${PANGU_CREATOR_EMAIL}`),
         h("button", {
           type: "button",
           className: "btn btn-outline btn-sm",
           onClick: async () => {
-            const msg = String(state.feedbackDraft || "").trim();
-            if (!msg) {
-              showToast("Please enter your feedback first.", "error");
-              return;
-            }
-            const ok = await copyToClipboard(`To: ${PANGU_CREATOR_EMAIL}\n[${state.feedbackCategory}] ${msg}`);
-            showToast(ok ? `Feedback copied for ${PANGU_CREATOR_EMAIL}` : "Could not copy feedback.", ok ? "success" : "error");
+            const ok = await copyToClipboard(PANGU_CREATOR_EMAIL);
+            showToast(ok ? "Email copied!" : "Could not copy email.", ok ? "success" : "error");
           }
-        }, "Copy")
+        }, "Copy Email")
       )
     ) : null,
     sec === "SETTINGS" ? h("div", { className: "card col" },

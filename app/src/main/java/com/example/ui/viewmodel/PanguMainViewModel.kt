@@ -770,8 +770,25 @@ class PanguMainViewModel(
     }
 
     fun updateUserPhoto(photoDataUrl: String) {
-        runMutation(if (photoDataUrl.isBlank()) "Profile photo removed" else "Profile photo updated") {
+        runMutation(if (photoDataUrl.isBlank()) "Profile photo reset to email avatar" else "Profile photo updated") {
             repository.updateUserPhoto(photoDataUrl)
+        }
+    }
+
+    fun submitAnonymousFeedback(
+        category: String,
+        message: String,
+        rating: Int?,
+        onDone: (Result<Unit>) -> Unit
+    ) {
+        viewModelScope.launch {
+            val res = repository.submitAnonymousFeedback(
+                category = category,
+                message = message,
+                rating = rating,
+                appVersion = com.example.BuildConfig.VERSION_NAME
+            )
+            onDone(res)
         }
     }
 

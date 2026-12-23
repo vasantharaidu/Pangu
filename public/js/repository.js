@@ -263,7 +263,27 @@ export async function updateUserProfile(uid, patch) {
     }
     payload.photoDataUrl = clean;
   }
-  await updateDoc(ref, payload);
+  const snap = await getDoc(ref);
+  if (snap.exists()) {
+    await updateDoc(ref, payload);
+  } else {
+    const user = auth.currentUser;
+    const email = resolveUserEmail(user).slice(0, 160);
+    await setDoc(ref, {
+      userId: uid,
+      displayName: payload.displayName || (user?.displayName || "Pangu Member").slice(0, 80),
+      email: email || "member@pangu.app",
+      phone: payload.phone || "",
+      upiId: payload.upiId || "",
+      notificationsEnabled: true,
+      quietStartHour: 22,
+      quietEndHour: 8,
+      selectedTheme: payload.selectedTheme || localStorage.getItem("pangu_theme") || "LIQUID_GLASS",
+      selectedLayout: payload.selectedLayout || localStorage.getItem("pangu_layout") || "PILL_MODERN",
+      createdAt: serverTimestamp(),
+      ...payload
+    });
+  }
 }
 
 export async function updateGroupPhoto(groupId, photoDataUrl) {
@@ -1868,4 +1888,23 @@ export async function sendSettlementReminderMessage(group) {
   const body = `SETTLEMENT REMINDER • ${group.name} • ${group.activeCycleId}\n${lines.join("\n")}`.slice(0, 1500);
   await sendChatMessage(group, body);
   return unsettled.length;
+}
+
+export async function submitAnonymousFeedback({ category, message, rating = null, appVersion = "1.0.47" }) {
+  const user = auth.currentUser;
+  if (!user) throw new Error("Sign in first to submit feedback.");
+  const cleanMsg = String(message || "").trim().slice(0, 1200);
+  if (!cleanMsg) throw new Error("Please enter your feedback message.");
+  const cleanCat = String(category || "General").trim().slice(0, 40) || "General";
+  const data = {
+    category: cleanCat,
+    message: cleanMsg,
+    platform: "WEB",
+    appVersion: String(appVersion || "1.0.47").slice(0, 20),
+    createdAt: serverTimestamp()
+  };
+  if (Number.isInteger(rating) && rating >= 1 && rating <= 5) {
+    data.rating = rating;
+  }
+  await setDoc(doc(collection(db, "anonymous_feedback")), data);
 }

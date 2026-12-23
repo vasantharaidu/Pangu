@@ -644,6 +644,7 @@ fun OwnerAdminSection(
                                 UserAvatar(
                                     photoDataUrl = user.photoDataUrl,
                                     displayName = user.displayName,
+                                    email = user.email,
                                     size = 42.dp
                                 )
                                 Column(
