@@ -1,7 +1,16 @@
 name: Deploy Firestore Security Rules
 
 on:
+  push:
+    branches:
+      - main
+    paths:
+      - "firestore.rules"
   workflow_dispatch:
+
+concurrency:
+  group: deploy-firestore-rules
+  cancel-in-progress: false
 
 permissions:
   contents: read
