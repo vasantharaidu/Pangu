@@ -48,11 +48,6 @@ service cloud.firestore {
       return val is timestamp && val <= request.time;
     }
 
-    function isGroupMemberAfter(groupId) {
-      return existsAfter(/databases/$(database)/documents/groups/$(groupId)) &&
-             (request.auth.uid in getAfter(/databases/$(database)/documents/groups/$(groupId)).data.memberUids);
-    }
-
     function hasVerifiedGroupEmail(groupData) {
       return isSignedIn() &&
              ('email_verified' in request.auth.token) && request.auth.token.email_verified == true &&
@@ -62,15 +57,31 @@ service cloud.firestore {
              request.auth.token.email.lower() in groupData.memberEmails;
     }
 
-    function isGroupMember(groupId) {
-      let groupData = get(/databases/$(database)/documents/groups/$(groupId)).data;
+    function isUidOrCreatorInGroupData(groupData) {
       return isSignedIn() &&
              (!('archived' in groupData) || groupData.archived == false) &&
              (
                ('memberUids' in groupData && groupData.memberUids is list && request.auth.uid in groupData.memberUids) ||
-               ('createdBy' in groupData && groupData.createdBy == request.auth.uid) ||
+               ('createdBy' in groupData && groupData.createdBy == request.auth.uid)
+             );
+    }
+
+    function isGroupMemberData(groupData) {
+      return isUidOrCreatorInGroupData(groupData) ||
+             (
+               isSignedIn() &&
+               (!('archived' in groupData) || groupData.archived == false) &&
                hasVerifiedGroupEmail(groupData)
              );
+    }
+
+    function isGroupMemberAfter(groupId) {
+      return existsAfter(/databases/$(database)/documents/groups/$(groupId)) &&
+             isGroupMemberData(getAfter(/databases/$(database)/documents/groups/$(groupId)).data);
+    }
+
+    function isGroupMember(groupId) {
+      return isGroupMemberData(get(/databases/$(database)/documents/groups/$(groupId)).data);
     }
 
     function canApproveGroupRevert(beforeGrp, afterGrp) {
@@ -84,15 +95,8 @@ service cloud.firestore {
              );
     }
 
-    function isRolloverRevertingGroup(groupId) {
-      let beforeGrp = get(/databases/$(database)/documents/groups/$(groupId)).data;
-      let afterGrp = getAfter(/databases/$(database)/documents/groups/$(groupId)).data;
-      return isSignedIn() &&
-             (!('archived' in beforeGrp) || beforeGrp.archived == false) &&
-             (
-               (beforeGrp.memberUids is list && request.auth.uid in beforeGrp.memberUids) ||
-               beforeGrp.createdBy == request.auth.uid
-             ) &&
+    function isValidRolloverRevertTransition(beforeGrp, afterGrp) {
+      return isUidOrCreatorInGroupData(beforeGrp) &&
              afterGrp.activeCycleId != beforeGrp.activeCycleId &&
              afterGrp.closedCycles is list &&
              beforeGrp.closedCycles is list &&
@@ -248,24 +252,33 @@ service cloud.firestore {
              );
     }
 
-    function canClaimManualMember() {
+    function canClaimManualMemberWithEmail(before, after) {
       let normalizedEmail = request.auth.token.email.lower();
+      let identity = before.memberIdentityByEmail[normalizedEmail];
+      return ('memberIdentityByEmail' in before) &&
+             ('memberEmails' in before) &&
+             normalizedEmail in before.memberEmails &&
+             normalizedEmail in before.memberIdentityByEmail &&
+             identity.uid == '' &&
+             after.memberIdentityByEmail[normalizedEmail].uid == request.auth.uid &&
+             after.memberIdentityByEmail[normalizedEmail].memberId == identity.memberId &&
+             after.members[identity.memberId].uid == request.auth.uid &&
+             after.members[identity.memberId].email.lower() == normalizedEmail &&
+             request.auth.uid in after.memberUids &&
+             after.diff(before).affectedKeys().hasOnly([
+               'members', 'memberUids', 'memberEmails', 'memberIdentityByEmail', 'updatedAt'
+             ]) &&
+             after.createdBy == before.createdBy &&
+             after.createdAt == before.createdAt &&
+             after.currency == before.currency &&
+             isValidGroup(after);
+    }
+
+    function canClaimManualMember(before, after) {
       return isSignedIn() &&
              ('email_verified' in request.auth.token) && request.auth.token.email_verified == true &&
-             ('email' in request.auth.token) &&
-             ('memberIdentityByEmail' in existing()) &&
-             ('memberEmails' in existing()) &&
-             normalizedEmail in existing().memberEmails &&
-             normalizedEmail in existing().memberIdentityByEmail &&
-             existing().memberIdentityByEmail[normalizedEmail].uid == '' &&
-             incoming().memberIdentityByEmail[normalizedEmail].uid == request.auth.uid &&
-             incoming().memberIdentityByEmail[normalizedEmail].memberId == existing().memberIdentityByEmail[normalizedEmail].memberId &&
-             incoming().members[existing().memberIdentityByEmail[normalizedEmail].memberId].uid == request.auth.uid &&
-             incoming().members[existing().memberIdentityByEmail[normalizedEmail].memberId].email.lower() == normalizedEmail &&
-             request.auth.uid in incoming().memberUids &&
-             incoming().diff(existing()).affectedKeys().hasOnly([
-               'members', 'memberUids', 'memberEmails', 'memberIdentityByEmail', 'updatedAt'
-             ]);
+             ('email' in request.auth.token) && request.auth.token.email is string &&
+             canClaimManualMemberWithEmail(before, after);
     }
     // --- Validation Blueprints ---
 
@@ -352,11 +365,10 @@ service cloud.firestore {
              data.splitsPaise.size() <= 50 &&
              data.deleted is bool &&
              isOptionalString(data, 'notes', 300) &&
-             (!data.keys().hasAny(['originalCycleId', 'expenseDateMillis', 'isLateEntry']) ||
-               (isCycleId(data.originalCycleId) &&
-                data.expenseDateMillis is int &&
-                data.expenseDateMillis > 0 &&
-                data.isLateEntry is bool)) &&
+             (!('originalCycleId' in data) || data.originalCycleId == null || data.originalCycleId == '' || isCycleId(data.originalCycleId)) &&
+             (!('expenseDateMillis' in data) || data.expenseDateMillis == null || (data.expenseDateMillis is int && data.expenseDateMillis >= 0)) &&
+             (!('isLateEntry' in data) || data.isLateEntry is bool) &&
+             (!('isLateEntry' in data) || data.isLateEntry == false || (isCycleId(data.originalCycleId) && data.expenseDateMillis is int && data.expenseDateMillis > 0)) &&
              isBoundedString(data.createdBy, 1, 128) &&
              isBoundedString(data.updatedBy, 1, 128) &&
              data.memberUids is list &&
@@ -568,6 +580,100 @@ service cloud.firestore {
                        isValidTimestamp(incoming().createdAt);
     }
 
+    function canMemberResetGroup(before, after, diffKeys) {
+      let prevReset = ('resetCount' in before && before.resetCount is int) ? before.resetCount : 0;
+      return before.createdBy == request.auth.uid &&
+             ('resetCount' in diffKeys) &&
+             diffKeys.hasOnly([
+               'activeCycleId', 'closedCycles', 'openingBalancesByCycle',
+               'memberBalancesPaise', 'processedTransactions', 'pendingRolloverRevert',
+               'autoRolloverPausedCycle', 'resetCount', 'lastResetAt', 'lastResetBy', 'updatedAt'
+             ]) &&
+             after.closedCycles.size() == 0 &&
+             after.openingBalancesByCycle.size() == 0 &&
+             after.processedTransactions.size() == 0 &&
+             (!('pendingRolloverRevert' in after) || after.pendingRolloverRevert == null) &&
+             after.resetCount is int &&
+             after.resetCount > prevReset &&
+             after.lastResetBy == request.auth.uid;
+    }
+
+    function canMemberArchiveGroup(before, after, diffKeys) {
+      return ('archived' in diffKeys) &&
+             after.archived == true &&
+             after.archivedBy == request.auth.uid &&
+             (
+               (
+                 diffKeys.hasOnly(['activeMemberIds', 'archived', 'archivedAt', 'archivedBy', 'updatedAt']) &&
+                 after.activeMemberIds is list && after.activeMemberIds.size() == 1 &&
+                 before.activeMemberIds is list && before.activeMemberIds.size() == 1 &&
+                 (
+                   request.auth.uid in after.activeMemberIds ||
+                   ((after.activeMemberIds[0] in after.members) &&
+                    after.members[after.activeMemberIds[0]].uid == request.auth.uid &&
+                    after.members[after.activeMemberIds[0]].active == true)
+                 )
+               ) ||
+               (
+                 before.createdBy == request.auth.uid &&
+                 diffKeys.hasOnly(['archived', 'archivedAt', 'archivedBy', 'updatedAt']) &&
+                 before.memberUids is list && before.memberUids.size() == 1 &&
+                 request.auth.uid in before.memberUids
+               ) ||
+               (
+                 before.createdBy == request.auth.uid &&
+                 diffKeys.hasOnly(['archived', 'archivedAt', 'archivedBy', 'ownerArchiveReason', 'updatedAt']) &&
+                 ('ownerArchiveReason' in after) &&
+                 isBoundedString(after.ownerArchiveReason, 1, 300)
+               )
+             );
+    }
+
+    function canMemberMutateGroupFields(before, after) {
+      let diffKeys = after.diff(before).affectedKeys();
+      return after.createdBy == before.createdBy &&
+             after.createdAt == before.createdAt &&
+             (
+               (
+                 diffKeys.hasOnly([
+                   'memberBalancesPaise', 'processedTransactions', 'activeCycleId',
+                   'closedCycles', 'openingBalancesByCycle', 'pendingRolloverRevert',
+                   'autoRolloverPausedCycle', 'updatedAt'
+                 ]) &&
+                 (
+                   after.closedCycles.size() >= before.closedCycles.size() ||
+                   canApproveGroupRevert(before, after)
+                 )
+               ) ||
+               (
+                 diffKeys.hasOnly(['pendingRolloverRevert', 'updatedAt']) &&
+                 (
+                   (after.pendingRolloverRevert != null && after.pendingRolloverRevert.requestedByUid == request.auth.uid) ||
+                   after.pendingRolloverRevert == null
+                 )
+               ) ||
+               diffKeys.hasOnly(['photoDataUrl', 'updatedAt']) ||
+               diffKeys.hasOnly(['currency', 'updatedAt']) ||
+               (
+                 diffKeys.hasOnly([
+                   'name', 'description', 'photoDataUrl', 'currency', 'memberUids', 'activeMemberIds',
+                   'memberEmails', 'memberIdentityByEmail', 'leftMemberByUid', 'members',
+                   'memberBalancesPaise', 'openingBalancesByCycle', 'updatedAt'
+                 ]) &&
+                 after.memberUids.size() >= 1 &&
+                 (!('activeMemberIds' in after) || after.activeMemberIds.size() >= 1)
+               ) ||
+               canMemberResetGroup(before, after, diffKeys) ||
+               canMemberArchiveGroup(before, after, diffKeys)
+             ) &&
+             isValidGroup(after);
+    }
+
+    function canNonMemberUpdateGroup(before, after) {
+      return isSelfLeftMember(before) ? canRejoinSelfLeftMember() :
+             (('lastJoinedMemberId' in after) ? isPublicGroupJoin() : canClaimManualMember(before, after));
+    }
+
     // 2. Collaborative Groups
     match /groups/{groupId} {
       allow get: if isSignedIn() && isValidId(groupId) && (
@@ -600,124 +706,93 @@ service cloud.firestore {
                        isValidId(groupId) &&
                        (!('archived' in existing()) || existing().archived == false) &&
                        (
-                         (
-                           (request.auth.uid in existing().memberUids) &&
-                           isValidGroup(incoming()) &&
-                           incoming().createdBy == existing().createdBy &&
-                           incoming().createdAt == existing().createdAt && (
-                             incoming().diff(existing()).affectedKeys().hasOnly([
-                               'memberBalancesPaise', 'processedTransactions', 'activeCycleId',
-                               'closedCycles', 'openingBalancesByCycle', 'pendingRolloverRevert',
-                               'autoRolloverPausedCycle', 'updatedAt'
-                             ]) && (
-                               // Normal rollover / balance update when closedCycles does not shrink
-                               incoming().closedCycles.size() >= existing().closedCycles.size() ||
-                               // Revert close month: allowed by sole linked member, group owner, or another active member confirming
-                               canApproveGroupRevert(existing(), incoming())
-                             ) ||
-                             (
-                               // Owner full reset of the same group to ₹0.00 fresh ledger
-                               existing().createdBy == request.auth.uid &&
-                               incoming().diff(existing()).affectedKeys().hasOnly([
-                                 'activeCycleId', 'closedCycles', 'openingBalancesByCycle',
-                                 'memberBalancesPaise', 'processedTransactions', 'pendingRolloverRevert',
-                                 'autoRolloverPausedCycle', 'resetCount', 'lastResetAt', 'lastResetBy', 'updatedAt'
-                               ]) &&
-                               incoming().closedCycles.size() == 0 &&
-                               incoming().openingBalancesByCycle.size() == 0 &&
-                               incoming().processedTransactions.size() == 0 &&
-                               (!('pendingRolloverRevert' in incoming()) || incoming().pendingRolloverRevert == null) &&
-                               incoming().resetCount is int &&
-                               incoming().resetCount > (('resetCount' in existing() && existing().resetCount is int) ? existing().resetCount : 0) &&
-                               incoming().lastResetBy == request.auth.uid
-                             ) ||
-                             (
-                               incoming().diff(existing()).affectedKeys().hasOnly([
-                                 'pendingRolloverRevert', 'updatedAt'
-                               ]) && (
-                                 // Any active member can open a revert request as themselves
-                                 (incoming().pendingRolloverRevert != null &&
-                                  incoming().pendingRolloverRevert.requestedByUid == request.auth.uid) ||
-                                 // Any active member can cancel or reject a pending revert request
-                                 incoming().pendingRolloverRevert == null
-                               )
-                             ) ||
-                             incoming().diff(existing()).affectedKeys().hasOnly([
-                               'photoDataUrl', 'updatedAt'
-                             ]) ||
-                             incoming().diff(existing()).affectedKeys().hasOnly([
-                               'currency', 'updatedAt'
-                             ]) ||
-                             (
-                               incoming().diff(existing()).affectedKeys().hasOnly([
-                                 'name', 'description', 'photoDataUrl', 'currency', 'memberUids', 'activeMemberIds', 'memberEmails', 'memberIdentityByEmail', 'leftMemberByUid', 'members',
-                                 'memberBalancesPaise', 'openingBalancesByCycle', 'updatedAt'
-                               ]) &&
-                               incoming().memberUids.size() >= 1 &&
-                               (!('activeMemberIds' in incoming()) || incoming().activeMemberIds.size() >= 1)
-                             ) ||
-                             (
-                               incoming().diff(existing()).affectedKeys().hasOnly([
-                                 'activeMemberIds', 'archived', 'archivedAt', 'archivedBy', 'updatedAt'
-                               ]) &&
-                               incoming().archived == true &&
-                               incoming().activeMemberIds is list &&
-                               incoming().activeMemberIds.size() == 1 &&
-                               existing().activeMemberIds is list &&
-                               existing().activeMemberIds.size() == 1 &&
-                               (
-                                 request.auth.uid in incoming().activeMemberIds ||
-                                 (
-                                   (incoming().activeMemberIds[0] in incoming().members) &&
-                                   incoming().members[incoming().activeMemberIds[0]].uid == request.auth.uid &&
-                                   incoming().members[incoming().activeMemberIds[0]].active == true
-                                 )
-                               ) &&
-                               incoming().archivedBy == request.auth.uid
-                             ) ||
-                             (
-                               incoming().diff(existing()).affectedKeys().hasOnly([
-                                 'archived', 'archivedAt', 'archivedBy', 'updatedAt'
-                               ]) &&
-                               incoming().archived == true &&
-                               incoming().archivedBy == request.auth.uid &&
-                               existing().createdBy == request.auth.uid &&
-                               existing().memberUids is list &&
-                               existing().memberUids.size() == 1 &&
-                               request.auth.uid in existing().memberUids
-                             ) ||
-                             (
-                               // Group owner archiving a multi-member group (with explicit reason, leaving activeMemberIds untouched)
-                               incoming().diff(existing()).affectedKeys().hasOnly([
-                                 'archived', 'archivedAt', 'archivedBy', 'ownerArchiveReason', 'updatedAt'
-                               ]) &&
-                               incoming().archived == true &&
-                               incoming().archivedBy == request.auth.uid &&
-                               existing().createdBy == request.auth.uid &&
-                               isBoundedString(incoming().ownerArchiveReason, 1, 300)
-                             )
-                           )
-                         ) ||
-                         (
-                           isSelfLeftMember(existing()) &&
-                           canRejoinSelfLeftMember()
-                         ) ||
-                         (
-                           !(request.auth.uid in existing().memberUids) &&
-                           ('lastJoinedMemberId' in incoming()) &&
-                           isPublicGroupJoin()
-                         ) ||
-                         (
-                           canClaimManualMember() &&
-                           isValidGroup(incoming()) &&
-                           incoming().createdBy == existing().createdBy &&
-                           incoming().createdAt == existing().createdAt &&
-                           incoming().currency == existing().currency
-                         )
+                         (existing().memberUids is list && request.auth.uid in existing().memberUids)
+                           ? canMemberMutateGroupFields(existing(), incoming())
+                           : canNonMemberUpdateGroup(existing(), incoming())
                        );
 
       // Preserve subcollection history; the app archives a one-member group instead.
       allow delete: if false;
+
+      function canUpdateExpenseInGroup(groupId) {
+        let beforeGrp = get(/databases/$(database)/documents/groups/$(groupId)).data;
+        let afterGrp = getAfter(/databases/$(database)/documents/groups/$(groupId)).data;
+        let expDiff = incoming().diff(existing()).affectedKeys();
+        return isGroupMemberData(beforeGrp) &&
+               isGroupMemberData(afterGrp) &&
+               (
+                 (
+                   existing().cycleId == beforeGrp.activeCycleId &&
+                   incoming().cycleId == existing().cycleId &&
+                   expDiff.hasOnly([
+                     'title', 'category', 'amountPaise', 'paidByMemberId',
+                     'splitType', 'splitsPaise', 'notes', 'deleted',
+                     'updatedBy', 'updatedAt', 'memberUids',
+                     'cycleId', 'originalCycleId', 'expenseDateMillis', 'isLateEntry'
+                   ])
+                 ) ||
+                 (
+                   isValidRolloverRevertTransition(beforeGrp, afterGrp) &&
+                   (existing().cycleId == beforeGrp.activeCycleId || existing().cycleId == afterGrp.activeCycleId) &&
+                   incoming().cycleId == afterGrp.activeCycleId &&
+                   expDiff.hasOnly([
+                     'cycleId', 'originalCycleId', 'isLateEntry', 'deleted', 'updatedBy', 'updatedAt'
+                   ])
+                 )
+               );
+      }
+
+      function canUpdateSettlementInGroup(groupId) {
+        let beforeGrp = get(/databases/$(database)/documents/groups/$(groupId)).data;
+        let afterGrp = getAfter(/databases/$(database)/documents/groups/$(groupId)).data;
+        let stlDiff = incoming().diff(existing()).affectedKeys();
+        return isGroupMemberData(beforeGrp) &&
+               isGroupMemberData(afterGrp) &&
+               (
+                 (
+                   incoming().cycleId == existing().cycleId &&
+                   existing().status == 'PENDING_CONFIRMATION' &&
+                   (
+                     (
+                       incoming().status == 'CONFIRMED' &&
+                       incoming().confirmedBy == request.auth.uid &&
+                       stlDiff.hasOnly([
+                         'status', 'confirmedBy', 'actualPaidPaise', 'variancePaise',
+                         'varianceType', 'note', 'updatedAt'
+                       ])
+                     ) ||
+                     (
+                       incoming().status == 'CANCELLED' &&
+                       stlDiff.hasOnly(['status', 'note', 'updatedAt'])
+                     )
+                   )
+                 ) ||
+                 (
+                   isValidRolloverRevertTransition(beforeGrp, afterGrp) &&
+                   existing().cycleId == beforeGrp.activeCycleId &&
+                   incoming().cycleId == afterGrp.activeCycleId &&
+                   incoming().status == existing().status &&
+                   stlDiff.hasOnly(['cycleId', 'updatedAt'])
+                 )
+               );
+      }
+
+      function canUpdateAdjustmentOnRevert(groupId) {
+        let beforeGrp = get(/databases/$(database)/documents/groups/$(groupId)).data;
+        let afterGrp = getAfter(/databases/$(database)/documents/groups/$(groupId)).data;
+        return isValidRolloverRevertTransition(beforeGrp, afterGrp) &&
+               isGroupMemberData(afterGrp) &&
+               existing().cycleId == beforeGrp.activeCycleId &&
+               incoming().cycleId == afterGrp.activeCycleId &&
+               incoming().diff(existing()).affectedKeys().hasOnly(['cycleId']);
+      }
+
+      function canDeleteAdjustmentOnRevertOrReset(groupId) {
+        let beforeGrp = get(/databases/$(database)/documents/groups/$(groupId)).data;
+        let afterGrp = getAfter(/databases/$(database)/documents/groups/$(groupId)).data;
+        return (isValidRolloverRevertTransition(beforeGrp, afterGrp) && existing().cycleId == beforeGrp.activeCycleId) ||
+               isOwnerResettingGroup(groupId);
+      }
 
       // 2a. Expenses Subcollection (All active members can create & correct)
       match /expenses/{expenseId} {
@@ -748,36 +823,11 @@ service cloud.firestore {
                          isValidId(groupId) &&
                          isValidId(expenseId) &&
                          isValidExpense(incoming(), groupId) &&
-                         isGroupMember(groupId) &&
                          incoming().groupId == existing().groupId &&
                          incoming().createdBy == existing().createdBy &&
                          incoming().createdAt == existing().createdAt &&
                          incoming().updatedBy == request.auth.uid &&
-                         (request.auth.uid in incoming().memberUids) &&
-                         (
-                           (
-                             existing().cycleId == get(/databases/$(database)/documents/groups/$(groupId)).data.activeCycleId &&
-                             incoming().cycleId == existing().cycleId &&
-                             incoming().diff(existing()).affectedKeys().hasOnly([
-                               'title', 'category', 'amountPaise', 'paidByMemberId',
-                               'splitType', 'splitsPaise', 'notes', 'deleted',
-                               'updatedBy', 'updatedAt', 'memberUids',
-                               'cycleId', 'originalCycleId', 'expenseDateMillis', 'isLateEntry'
-                             ])
-                           ) ||
-                           (
-                             isRolloverRevertingGroup(groupId) &&
-                             (
-                               existing().cycleId == get(/databases/$(database)/documents/groups/$(groupId)).data.activeCycleId ||
-                               existing().cycleId == getAfter(/databases/$(database)/documents/groups/$(groupId)).data.activeCycleId
-                             ) &&
-                             incoming().cycleId == getAfter(/databases/$(database)/documents/groups/$(groupId)).data.activeCycleId &&
-                             incoming().diff(existing()).affectedKeys().hasOnly([
-                               'cycleId', 'originalCycleId', 'isLateEntry', 'deleted', 'updatedBy', 'updatedAt'
-                             ])
-                           )
-                         ) &&
-                         isGroupMemberAfter(groupId);
+                         canUpdateExpenseInGroup(groupId);
 
         allow delete: if isValidId(groupId) && isOwnerResettingGroup(groupId);
       }
@@ -815,7 +865,6 @@ service cloud.firestore {
         allow update: if isSignedIn() &&
                          isValidId(groupId) && isValidId(settlementId) &&
                          isValidSettlement(incoming(), groupId) &&
-                         isGroupMember(groupId) &&
                          incoming().groupId == existing().groupId &&
                          incoming().fromMemberId == existing().fromMemberId &&
                          incoming().toMemberId == existing().toMemberId &&
@@ -823,38 +872,7 @@ service cloud.firestore {
                          incoming().upiTxnId == existing().upiTxnId &&
                          incoming().initiatedBy == existing().initiatedBy &&
                          incoming().createdAt == existing().createdAt &&
-                         (
-                           (
-                             incoming().cycleId == existing().cycleId &&
-                             existing().status == 'PENDING_CONFIRMATION' &&
-                             (
-                               (
-                                 incoming().status == 'CONFIRMED' &&
-                                 incoming().confirmedBy == request.auth.uid &&
-                                 incoming().diff(existing()).affectedKeys().hasOnly([
-                                   'status', 'confirmedBy', 'actualPaidPaise', 'variancePaise',
-                                   'varianceType', 'note', 'updatedAt'
-                                 ])
-                               ) ||
-                               (
-                                 incoming().status == 'CANCELLED' &&
-                                 incoming().diff(existing()).affectedKeys().hasOnly([
-                                   'status', 'note', 'updatedAt'
-                                 ])
-                               )
-                             )
-                           ) ||
-                           (
-                             isRolloverRevertingGroup(groupId) &&
-                             existing().cycleId == get(/databases/$(database)/documents/groups/$(groupId)).data.activeCycleId &&
-                             incoming().cycleId == getAfter(/databases/$(database)/documents/groups/$(groupId)).data.activeCycleId &&
-                             incoming().status == existing().status &&
-                             incoming().diff(existing()).affectedKeys().hasOnly([
-                               'cycleId', 'updatedAt'
-                             ])
-                           )
-                         ) &&
-                         isGroupMemberAfter(groupId);
+                         canUpdateSettlementInGroup(groupId);
         allow delete: if isValidId(groupId) && isOwnerResettingGroup(groupId);
       }
 
@@ -891,16 +909,8 @@ service cloud.firestore {
                          request.auth.uid in incoming().memberUids &&
                          incoming().memberUids == get(/databases/$(database)/documents/groups/$(groupId)).data.memberUids &&
                          isGroupMemberAfter(groupId);
-        allow update: if isValidId(groupId) &&
-                         isRolloverRevertingGroup(groupId) &&
-                         existing().cycleId == get(/databases/$(database)/documents/groups/$(groupId)).data.activeCycleId &&
-                         incoming().cycleId == getAfter(/databases/$(database)/documents/groups/$(groupId)).data.activeCycleId &&
-                         incoming().diff(existing()).affectedKeys().hasOnly(['cycleId']);
-        allow delete: if isValidId(groupId) &&
-                         (
-                           (isRolloverRevertingGroup(groupId) && existing().cycleId == get(/databases/$(database)/documents/groups/$(groupId)).data.activeCycleId) ||
-                           isOwnerResettingGroup(groupId)
-                         );
+        allow update: if isSignedIn() && isValidId(groupId) && canUpdateAdjustmentOnRevert(groupId);
+        allow delete: if isSignedIn() && isValidId(groupId) && canDeleteAdjustmentOnRevertOrReset(groupId);
       }
 
       // 2c. Group Chat & CARRY_FORWARD System Cards (Immutable append-only)

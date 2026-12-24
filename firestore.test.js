@@ -1160,6 +1160,339 @@ test("Revert close month allows owner direct revert & non-requester member rever
   await assertSucceeds(aliceRevertBatch.commit());
 });
 
+test("Revert close month full batch: owner direct revert & non-owner member approval migrate adjustments, legacy/stale expenses, settlements, chat & audit", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID, { email: "alice@example.com", email_verified: true }).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID, { email: "bob@example.com", email_verified: true }).firestore();
+  const charlieDb = testEnv.authenticatedContext(CHARLIE_UID, { email: "charlie@example.com", email_verified: true }).firestore();
+  const now = pastDate(8000);
+
+  const seedFullGroup = async (groupId, includeMultipleEntries = false) => {
+    await testEnv.withSecurityRulesDisabled(async (context) => {
+      const adminDb = context.firestore();
+      await adminDb.collection("groups").doc(groupId).set({
+        ...validGroupPayload([ALICE_UID, BOB_UID, CHARLIE_UID], ALICE_UID),
+        activeCycleId: "2027-02",
+        closedCycles: ["2026-12", "2027-01"],
+        openingBalancesByCycle: {
+          "2026-12": {},
+          "2027-01": { [ALICE_UID]: 5000, [BOB_UID]: -5000, [CHARLIE_UID]: 0 },
+          "2027-02": { [ALICE_UID]: 10000, [BOB_UID]: -10000, [CHARLIE_UID]: 0 },
+        },
+        memberBalancesPaise: { [ALICE_UID]: -90000, [BOB_UID]: 90000, [CHARLIE_UID]: 0 },
+      });
+      // Reversal adjustment from Dec 2026 living in Feb 2027 (matches screenshot 2212026)
+      await adminDb.collection("groups").doc(groupId).collection("adjustments").doc("adj_dec_rev").set({
+        groupId,
+        cycleId: "2027-02",
+        originalCycleId: "2026-12",
+        type: "EXPENSE_REVERSAL",
+        sourceExpenseId: "exp_dec_deleted",
+        amountPaise: -300000,
+        memberDeltasPaise: { [ALICE_UID]: -100000, [BOB_UID]: 200000, [CHARLIE_UID]: -100000 },
+        idempotencyKey: "rev_exp_dec_deleted_2027-02",
+        reason: "Reverse deleted expense: Test",
+        createdBy: ALICE_UID,
+        memberUids: [ALICE_UID, BOB_UID, CHARLIE_UID],
+        createdAt: now,
+      });
+      // Legacy expense in 2027-02 missing originalCycleId/expenseDateMillis & missing Charlie in memberUids
+      await adminDb.collection("groups").doc(groupId).collection("expenses").doc("exp_feb_legacy").set({
+        groupId,
+        cycleId: "2027-02",
+        title: "Feb Chai Legacy",
+        category: "Food & Dining",
+        amountPaise: 6000,
+        paidByMemberId: ALICE_UID,
+        splitType: "EQUAL",
+        splitsPaise: { [ALICE_UID]: 3000, [BOB_UID]: 3000 },
+        deleted: false,
+        isLateEntry: false,
+        createdBy: ALICE_UID,
+        updatedBy: ALICE_UID,
+        memberUids: [ALICE_UID, BOB_UID],
+        createdAt: now,
+        updatedAt: now,
+      });
+      if (includeMultipleEntries) {
+        for (let i = 1; i <= 15; i++) {
+          await adminDb.collection("groups").doc(groupId).collection("expenses").doc(`exp_feb_${i}`).set({
+            groupId,
+            cycleId: "2027-02",
+            title: `Feb Item ${i}`,
+            category: "Groceries",
+            amountPaise: 3000,
+            paidByMemberId: ALICE_UID,
+            splitType: "EQUAL",
+            splitsPaise: { [ALICE_UID]: 1500, [BOB_UID]: 1500 },
+            deleted: false,
+            originalCycleId: "2027-02",
+            expenseDateMillis: now.getTime(),
+            isLateEntry: false,
+            createdBy: ALICE_UID,
+            updatedBy: ALICE_UID,
+            memberUids: [ALICE_UID, BOB_UID, CHARLIE_UID],
+            createdAt: now,
+            updatedAt: now,
+          });
+        }
+      }
+      await adminDb.collection("groups").doc(groupId).collection("settlements").doc("stl_feb_1").set({
+        groupId,
+        cycleId: "2027-02",
+        fromMemberId: BOB_UID,
+        toMemberId: ALICE_UID,
+        expectedAmountPaise: 5000,
+        actualPaidPaise: 5000,
+        variancePaise: 0,
+        varianceType: "EXACT",
+        status: "CONFIRMED",
+        paymentMethod: "MANUAL",
+        upiTxnId: "MANUAL123456",
+        initiatedBy: BOB_UID,
+        confirmedBy: BOB_UID,
+        memberUids: [ALICE_UID, BOB_UID, CHARLIE_UID],
+        createdAt: now,
+        updatedAt: now,
+      });
+    });
+  };
+
+  // Case A: Group Owner Alice directly reverts full batch (15 expenses + 1 legacy + 1 settlement + 1 adjustment + group + msg + audit)
+  await seedFullGroup("grp_revert_owner_full", true);
+  const ownerBatch = writeBatch(aliceDb);
+  const ownerGrpRef = aliceDb.collection("groups").doc("grp_revert_owner_full");
+  ownerBatch.update(ownerGrpRef.collection("adjustments").doc("adj_dec_rev"), { cycleId: "2027-01" });
+  ownerBatch.update(ownerGrpRef.collection("expenses").doc("exp_feb_legacy"), {
+    cycleId: "2027-01",
+    updatedBy: ALICE_UID,
+    updatedAt: serverTimestamp(),
+  });
+  for (let i = 1; i <= 15; i++) {
+    ownerBatch.update(ownerGrpRef.collection("expenses").doc(`exp_feb_${i}`), {
+      cycleId: "2027-01",
+      isLateEntry: true,
+      updatedBy: ALICE_UID,
+      updatedAt: serverTimestamp(),
+    });
+  }
+  ownerBatch.update(ownerGrpRef.collection("settlements").doc("stl_feb_1"), {
+    cycleId: "2027-01",
+    updatedAt: serverTimestamp(),
+  });
+  ownerBatch.update(ownerGrpRef, {
+    activeCycleId: "2027-01",
+    closedCycles: ["2026-12"],
+    openingBalancesByCycle: {
+      "2026-12": {},
+      "2027-01": { [ALICE_UID]: 5000, [BOB_UID]: -5000, [CHARLIE_UID]: 0 },
+    },
+    memberBalancesPaise: { [ALICE_UID]: -90000, [BOB_UID]: 90000, [CHARLIE_UID]: 0 },
+    pendingRolloverRevert: null,
+    autoRolloverPausedCycle: "2027-01",
+    updatedAt: serverTimestamp(),
+  });
+  ownerBatch.set(ownerGrpRef.collection("messages").doc("msg_revert_1"), {
+    groupId: "grp_revert_owner_full",
+    cycleId: "2027-01",
+    type: "CARRY_FORWARD",
+    senderId: ALICE_UID,
+    senderName: "Alice",
+    body: "Month close reverted: Feb 2027 → Jan 2027",
+    metadata: { revertedFromCycle: "2027-02", reopenedCycle: "2027-01" },
+    memberUids: [ALICE_UID, BOB_UID, CHARLIE_UID],
+    createdAt: serverTimestamp(),
+  });
+  ownerBatch.set(ownerGrpRef.collection("audit_logs").doc("audit_revert_1"), {
+    groupId: "grp_revert_owner_full",
+    cycleId: "2027-01",
+    actionType: "MONTHLY_ROLLOVER_REVERTED",
+    targetId: "2027-01",
+    targetLabel: "Feb 2027 ↩ Jan 2027",
+    actorId: ALICE_UID,
+    actorName: "Alice",
+    reason: "Reverted by Owner Alice: Wrong close",
+    beforeState: { activeCycleId: "2027-02", closedCycle: "2027-01" },
+    afterState: { activeCycleId: "2027-01", approvedBy: "Alice" },
+    memberUids: [ALICE_UID, BOB_UID, CHARLIE_UID],
+    timestamp: serverTimestamp(),
+  });
+  await assertSucceeds(ownerBatch.commit());
+
+  // Case B: Non-owner Bob requests revert -> Non-owner member Charlie (with stale exp_feb_legacy.memberUids) approves!
+  await seedFullGroup("grp_revert_member_approve", false);
+  const reqBatch = writeBatch(bobDb);
+  const memberGrpRefBob = bobDb.collection("groups").doc("grp_revert_member_approve");
+  reqBatch.update(memberGrpRefBob, {
+    pendingRolloverRevert: {
+      targetCycleId: "2027-01",
+      fromActiveCycleId: "2027-02",
+      reason: "Need to edit Jan 2027 entries",
+      requestedByUid: BOB_UID,
+      requestedByName: "Bob",
+      requestedAtMillis: Date.now(),
+    },
+    updatedAt: serverTimestamp(),
+  });
+  reqBatch.set(memberGrpRefBob.collection("messages").doc("msg_req_1"), {
+    groupId: "grp_revert_member_approve",
+    cycleId: "2027-02",
+    type: "CARRY_FORWARD",
+    senderId: BOB_UID,
+    senderName: "Bob",
+    body: "Revert Close Month requested by Bob",
+    metadata: { revertRequestTarget: "2027-01", revertRequestFrom: "2027-02", requestedBy: "Bob" },
+    memberUids: [ALICE_UID, BOB_UID, CHARLIE_UID],
+    createdAt: serverTimestamp(),
+  });
+  await assertSucceeds(reqBatch.commit());
+
+  const charlieBatch = writeBatch(charlieDb);
+  const memberGrpRefCharlie = charlieDb.collection("groups").doc("grp_revert_member_approve");
+  charlieBatch.update(memberGrpRefCharlie.collection("adjustments").doc("adj_dec_rev"), { cycleId: "2027-01" });
+  charlieBatch.update(memberGrpRefCharlie.collection("expenses").doc("exp_feb_legacy"), {
+    cycleId: "2027-01",
+    updatedBy: CHARLIE_UID,
+    updatedAt: serverTimestamp(),
+  });
+  charlieBatch.update(memberGrpRefCharlie.collection("settlements").doc("stl_feb_1"), {
+    cycleId: "2027-01",
+    updatedAt: serverTimestamp(),
+  });
+  charlieBatch.update(memberGrpRefCharlie, {
+    activeCycleId: "2027-01",
+    closedCycles: ["2026-12"],
+    openingBalancesByCycle: {
+      "2026-12": {},
+      "2027-01": { [ALICE_UID]: 5000, [BOB_UID]: -5000, [CHARLIE_UID]: 0 },
+    },
+    memberBalancesPaise: { [ALICE_UID]: -90000, [BOB_UID]: 90000, [CHARLIE_UID]: 0 },
+    pendingRolloverRevert: null,
+    autoRolloverPausedCycle: "2027-01",
+    updatedAt: serverTimestamp(),
+  });
+  charlieBatch.set(memberGrpRefCharlie.collection("messages").doc("msg_revert_2"), {
+    groupId: "grp_revert_member_approve",
+    cycleId: "2027-01",
+    type: "CARRY_FORWARD",
+    senderId: CHARLIE_UID,
+    senderName: "Charlie",
+    body: "Month close reverted by Bob & Charlie",
+    metadata: { revertedFromCycle: "2027-02", reopenedCycle: "2027-01" },
+    memberUids: [ALICE_UID, BOB_UID, CHARLIE_UID],
+    createdAt: serverTimestamp(),
+  });
+  charlieBatch.set(memberGrpRefCharlie.collection("audit_logs").doc("audit_revert_2"), {
+    groupId: "grp_revert_member_approve",
+    cycleId: "2027-01",
+    actionType: "MONTHLY_ROLLOVER_REVERTED",
+    targetId: "2027-01",
+    targetLabel: "Feb 2027 ↩ Jan 2027",
+    actorId: CHARLIE_UID,
+    actorName: "Charlie",
+    reason: "Reverted by Bob & Charlie: Need to edit Jan 2027 entries",
+    beforeState: { activeCycleId: "2027-02", closedCycle: "2027-01" },
+    afterState: { activeCycleId: "2027-01", approvedBy: "Charlie" },
+    memberUids: [ALICE_UID, BOB_UID, CHARLIE_UID],
+    timestamp: serverTimestamp(),
+  });
+  await assertSucceeds(charlieBatch.commit());
+
+  // Case C: Non-owner Bob requests revert -> Group Owner Alice approves (including folding LATE_EXPENSE adjustment)!
+  await seedFullGroup("grp_revert_owner_approves", false);
+  await testEnv.withSecurityRulesDisabled(async (context) => {
+    await context.firestore().collection("groups").doc("grp_revert_owner_approves").collection("adjustments").doc("adj_late_jan").set({
+      groupId: "grp_revert_owner_approves",
+      cycleId: "2027-02",
+      originalCycleId: "2027-01",
+      type: "LATE_EXPENSE",
+      sourceExpenseId: "exp_feb_legacy",
+      amountPaise: 6000,
+      memberDeltasPaise: { [ALICE_UID]: 3000, [BOB_UID]: -3000 },
+      idempotencyKey: "late_exp_feb_legacy_2027-01",
+      reason: "Late entry from Jan 2027",
+      createdBy: ALICE_UID,
+      memberUids: [ALICE_UID, BOB_UID, CHARLIE_UID],
+      createdAt: now,
+    });
+  });
+  await assertSucceeds(
+    bobDb.collection("groups").doc("grp_revert_owner_approves").update({
+      pendingRolloverRevert: {
+        targetCycleId: "2027-01",
+        fromActiveCycleId: "2027-02",
+        reason: "Bob requests revert for Jan",
+        requestedByUid: BOB_UID,
+        requestedByName: "Bob",
+        requestedAtMillis: Date.now(),
+      },
+      updatedAt: serverTimestamp(),
+    })
+  );
+  const ownerApproveBatch = writeBatch(aliceDb);
+  const oaGrpRef = aliceDb.collection("groups").doc("grp_revert_owner_approves");
+  ownerApproveBatch.delete(oaGrpRef.collection("adjustments").doc("adj_late_jan"));
+  ownerApproveBatch.update(oaGrpRef.collection("adjustments").doc("adj_dec_rev"), { cycleId: "2027-01" });
+  ownerApproveBatch.update(oaGrpRef, {
+    activeCycleId: "2027-01",
+    closedCycles: ["2026-12"],
+    openingBalancesByCycle: {
+      "2026-12": {},
+      "2027-01": { [ALICE_UID]: 5000, [BOB_UID]: -5000, [CHARLIE_UID]: 0 },
+    },
+    memberBalancesPaise: { [ALICE_UID]: -90000, [BOB_UID]: 90000, [CHARLIE_UID]: 0 },
+    pendingRolloverRevert: null,
+    autoRolloverPausedCycle: "2027-01",
+    updatedAt: serverTimestamp(),
+  });
+  await assertSucceeds(ownerApproveBatch.commit());
+
+  // Case D: Owner Alice sends request to members -> Non-owner Bob approves!
+  await seedFullGroup("grp_revert_owner_reqs_member_approves", false);
+  await assertSucceeds(
+    aliceDb.collection("groups").doc("grp_revert_owner_reqs_member_approves").update({
+      pendingRolloverRevert: {
+        targetCycleId: "2027-01",
+        fromActiveCycleId: "2027-02",
+        reason: "Owner asks member to double check & confirm",
+        requestedByUid: ALICE_UID,
+        requestedByName: "Alice",
+        requestedAtMillis: Date.now(),
+      },
+      updatedAt: serverTimestamp(),
+    })
+  );
+  const bobApproveBatch = writeBatch(bobDb);
+  const baGrpRef = bobDb.collection("groups").doc("grp_revert_owner_reqs_member_approves");
+  bobApproveBatch.update(baGrpRef.collection("adjustments").doc("adj_dec_rev"), { cycleId: "2027-01" });
+  bobApproveBatch.update(baGrpRef, {
+    activeCycleId: "2027-01",
+    closedCycles: ["2026-12"],
+    openingBalancesByCycle: {
+      "2026-12": {},
+      "2027-01": { [ALICE_UID]: 5000, [BOB_UID]: -5000, [CHARLIE_UID]: 0 },
+    },
+    memberBalancesPaise: { [ALICE_UID]: -90000, [BOB_UID]: 90000, [CHARLIE_UID]: 0 },
+    pendingRolloverRevert: null,
+    autoRolloverPausedCycle: "2027-01",
+    updatedAt: serverTimestamp(),
+  });
+  bobApproveBatch.set(baGrpRef.collection("audit_logs").doc("audit_ba_1"), {
+    groupId: "grp_revert_owner_reqs_member_approves",
+    cycleId: "2027-01",
+    actionType: "MONTHLY_ROLLOVER_REVERTED",
+    targetId: "2027-01",
+    targetLabel: "Feb 2027 ↩ Jan 2027",
+    actorId: BOB_UID,
+    actorName: "Bob",
+    reason: "Reverted by Alice & Bob",
+    beforeState: { activeCycleId: "2027-02", closedCycle: "2027-01" },
+    afterState: { activeCycleId: "2027-01", approvedBy: "Bob" },
+    memberUids: [ALICE_UID, BOB_UID, CHARLIE_UID],
+    timestamp: serverTimestamp(),
+  });
+  await assertSucceeds(bobApproveBatch.commit());
+});
+
 test("Group owner can reset group fresh to zero while non-owner cannot, and owner can archive multi-member group with reason", async () => {
   const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
   const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
