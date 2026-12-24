@@ -90,6 +90,23 @@ class VariableSettlementVarianceTest {
     }
 
     @Test
+    fun `debt simplification cancels exact 1-to-1 pairs before greedy splitting`() {
+        val balances = mapOf(
+            "creditorA" to 50_000L,
+            "creditorB" to 40_000L,
+            "debtorX" to -40_000L,
+            "debtorY" to -30_000L,
+            "debtorZ" to -20_000L
+        )
+        val debts = SettlementEngine.simplifyDebts(balances)
+        assertEquals(3, debts.size)
+        assertEquals(PairwiseDebt("debtorX", "creditorB", 40_000L), debts[0])
+        assertEquals(PairwiseDebt("debtorY", "creditorA", 30_000L), debts[1])
+        assertEquals(PairwiseDebt("debtorZ", "creditorA", 20_000L), debts[2])
+        assertEquals(90_000L, debts.sumOf { it.amountPaise })
+    }
+
+    @Test
     fun `mockito verifies duplicate upiTxnId blocks double-crediting settlements`() {
         val gateway = mock(SettlementLedgerGateway::class.java)
         val processed = mutableSetOf("PGU-998877")

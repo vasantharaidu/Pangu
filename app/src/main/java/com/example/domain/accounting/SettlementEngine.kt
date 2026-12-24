@@ -141,12 +141,38 @@ object SettlementEngine {
             .toMutableList()
 
         val transfers = mutableListOf<PairwiseDebt>()
+
+        // Cancel exact 1:1 creditor/debtor pairs first (largest amount DESC, memberId ASC)
+        // so matching amounts aren't fragmented unnecessarily by larger balances.
+        for (debtor in debtors) {
+            if (debtor.amountPaise <= 0L) continue
+            val exactCreditor = creditors.firstOrNull { it.amountPaise == debtor.amountPaise }
+            if (exactCreditor != null) {
+                val amount = debtor.amountPaise
+                transfers += PairwiseDebt(
+                    fromMemberId = debtor.memberId,
+                    toMemberId = exactCreditor.memberId,
+                    amountPaise = amount
+                )
+                debtor.amountPaise = 0L
+                exactCreditor.amountPaise = 0L
+            }
+        }
+
         var dIdx = 0
         var cIdx = 0
 
         while (dIdx < debtors.size && cIdx < creditors.size) {
             val debtor = debtors[dIdx]
+            if (debtor.amountPaise == 0L) {
+                dIdx++
+                continue
+            }
             val creditor = creditors[cIdx]
+            if (creditor.amountPaise == 0L) {
+                cIdx++
+                continue
+            }
             val transferAmount = minOf(debtor.amountPaise, creditor.amountPaise)
             if (transferAmount > 0L) {
                 transfers += PairwiseDebt(

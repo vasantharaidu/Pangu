@@ -226,9 +226,15 @@ fun GroupDetailScreen(
         }
     }
 
-    // Self-heal stored summary balances if historical mutations left memberBalancesPaise out of sync
-    LaunchedEffect(detail.group.id, detail.group.activeCycleId, detail.hasBalanceMismatch, detail.orphanedLateAdjustments.size) {
-        if (detail.hasBalanceMismatch && detail.orphanedLateAdjustments.isEmpty()) {
+    // Self-heal stored summary balances or carry-forward drift if historical mutations fell out of sync
+    LaunchedEffect(
+        detail.group.id,
+        detail.group.activeCycleId,
+        detail.hasCarryForwardDrift,
+        detail.hasBalanceMismatch,
+        detail.orphanedLateAdjustments.size
+    ) {
+        if ((detail.hasCarryForwardDrift || detail.hasBalanceMismatch) && detail.orphanedLateAdjustments.isEmpty()) {
             onReconcileBalances(true)
         }
     }
@@ -1841,8 +1847,26 @@ private fun GroupOverviewTab(
                 }
             }
         } else {
+            val adjustmentsBySource = detail.adjustments
+                .filter { it.sourceExpenseId.isNotBlank() }
+                .groupBy { it.sourceExpenseId }
+            val expensesById = detail.expenses.associateBy { it.id }
             val reversedCycleByExpenseId = detail.adjustments
-                .filter { it.type == "EXPENSE_REVERSAL" && it.sourceExpenseId.isNotBlank() }
+                .filter { adj ->
+                    adj.type == "EXPENSE_REVERSAL" && adj.sourceExpenseId.isNotBlank() && run {
+                        val srcExp = expensesById[adj.sourceExpenseId]
+                        val sameSourceAdjs = adjustmentsBySource[adj.sourceExpenseId].orEmpty()
+                        val hasLate = sameSourceAdjs.any { it.type == "LATE_EXPENSE" }
+                        srcExp == null || MonthlyRolloverManager.isFinalExpenseReversal(
+                            expenseId = srcExp.id,
+                            expenseCycleId = srcExp.cycleId,
+                            reversalId = adj.id,
+                            reversalCycleId = adj.cycleId,
+                            reversalIdempotencyKey = adj.idempotencyKey,
+                            sameSourceHasLateExpense = hasLate
+                        )
+                    }
+                }
                 .associate { it.sourceExpenseId to it.cycleId }
             items(detail.cycleExpenses, key = { it.id }) { expense ->
                 val payerName = membersById[expense.paidByMemberId]?.name ?: expense.paidByMemberId

@@ -6,7 +6,9 @@ import {
   simplifyDebts,
   compareCycles,
   nextCycleId,
-  countActiveCycleEntries
+  countActiveCycleEntries,
+  computeExpectedOpeningBalances,
+  isFinalExpenseReversal
 } from "./accounting.js";
 import {
   h,
@@ -90,17 +92,42 @@ export function renderGroupDetailScreen({ state, actions }) {
   const availableCycles = [...new Set([
     group.activeCycleId,
     ...(group.closedCycles || []),
+    ...Object.keys(group.openingBalancesByCycle || {}),
     ...expenses.map((e) => e.cycleId).filter(Boolean),
-    ...settlements.map((s) => s.cycleId).filter(Boolean)
-  ])].sort((a, b) => compareCycles(b, a));
+    ...settlements.map((s) => s.cycleId).filter(Boolean),
+    ...adjustments.flatMap((a) => [a.cycleId, a.originalCycleId]).filter(Boolean)
+  ])].filter((c) => /^\d{4}-(0[1-9]|1[0-2])$/.test(c)).sort((a, b) => compareCycles(b, a));
 
   const cycleId = availableCycles.includes(viewingCycleId) ? viewingCycleId : group.activeCycleId;
   const isActiveCycle = cycleId === group.activeCycleId;
+  const memberIds = members.map((m) => m.memberId);
+
+  const nonZeroEntries = (obj) => Object.entries(obj || {})
+    .filter(([, v]) => Math.round(Number(v) || 0) !== 0)
+    .sort(([a], [b]) => a.localeCompare(b));
+
+  const openingForCycle = group.openingBalancesByCycle?.[cycleId] || {};
+  let expectedOpening = openingForCycle;
+  try {
+    expectedOpening = computeExpectedOpeningBalances({
+      targetCycleId: cycleId,
+      closedCycles: group.closedCycles || [],
+      storedOpeningsByCycle: group.openingBalancesByCycle || {},
+      memberIds,
+      expenses,
+      settlements,
+      adjustments
+    });
+  } catch { expectedOpening = openingForCycle; }
+
+  const hasCarryForwardDrift =
+    JSON.stringify(nonZeroEntries(expectedOpening)) !== JSON.stringify(nonZeroEntries(openingForCycle));
+  const effectiveOpening = hasCarryForwardDrift ? expectedOpening : openingForCycle;
 
   const summary = computeCycleSummary({
     cycleId,
-    memberIds: members.map((m) => m.memberId),
-    openingBalancesPaise: group.openingBalancesByCycle?.[cycleId] || {},
+    memberIds,
+    openingBalancesPaise: effectiveOpening,
     expenses,
     settlements,
     adjustments
@@ -124,41 +151,12 @@ export function renderGroupDetailScreen({ state, actions }) {
   )];
   const reportDetail = { group, cycleId, summary, names, cycleExpenses, cycleSettlements, cycleAdjustments, auditLogs };
 
-  const nonZeroEntries = (obj) => Object.entries(obj || {})
-    .filter(([, v]) => Math.round(Number(v) || 0) !== 0)
-    .sort(([a], [b]) => a.localeCompare(b));
   const hasBalanceMismatch = isActiveCycle &&
     JSON.stringify(nonZeroEntries(balances)) !== JSON.stringify(nonZeroEntries(summary.closingBalancesPaise));
 
-  let hasCarryForwardDrift = false;
-  const closedList = [...new Set(group.closedCycles || [])].sort((a, b) => compareCycles(a, b));
-  if (closedList.length > 0) {
-    try {
-      let carry = Object.fromEntries(
-        Object.entries(group.openingBalancesByCycle?.[closedList[0]] || {})
-          .map(([k, v]) => [k, Math.round(Number(v) || 0)])
-          .filter(([, v]) => v !== 0)
-      );
-      for (const c of closedList) {
-        const s = computeCycleSummary({
-          cycleId: c,
-          memberIds: members.map((m) => m.memberId),
-          openingBalancesPaise: carry,
-          expenses,
-          settlements,
-          adjustments
-        });
-        carry = s.carryForwardBalancesPaise;
-        if (nextCycleId(c) === group.activeCycleId) {
-          hasCarryForwardDrift = JSON.stringify(nonZeroEntries(carry)) !== JSON.stringify(nonZeroEntries(group.openingBalancesByCycle?.[group.activeCycleId] || {}));
-        }
-      }
-    } catch { hasCarryForwardDrift = false; }
-  }
-
   const deletedExpensesById = Object.fromEntries(expenses.filter((e) => e.deleted).map((e) => [e.id, e]));
   const netBySourceExpense = {};
-  for (const adj of cycleAdjustments) {
+  for (const adj of adjustments) {
     if (!adj.sourceExpenseId) continue;
     if (!netBySourceExpense[adj.sourceExpenseId]) netBySourceExpense[adj.sourceExpenseId] = {};
     Object.entries(adj.memberDeltasPaise || {}).forEach(([mId, d]) => {
@@ -167,7 +165,7 @@ export function renderGroupDetailScreen({ state, actions }) {
   }
   const orphanedLateAdjustments = [];
   const seenOrphanSources = new Set();
-  for (const adj of cycleAdjustments) {
+  for (const adj of adjustments) {
     const srcId = adj.sourceExpenseId;
     if (adj.type !== "LATE_EXPENSE" || !srcId || seenOrphanSources.has(srcId)) continue;
     const deletedExp = deletedExpensesById[srcId];
@@ -306,11 +304,11 @@ export function renderGroupDetailScreen({ state, actions }) {
   if (detailTab === "overview") {
     body = renderOverviewTab({ group, user, expenses, settlements, adjustments, summary, simplifiedDebts, members, names, isActiveCycle, currentMemberId, reportDetail, recipientEmails, hasBalanceMismatch, hasCarryForwardDrift, orphanedLateAdjustments, actions });
   } else if (detailTab === "activity") {
-    body = renderActivityTab({ group, cycleExpenses, cycleSettlements, cycleAdjustments, allAdjustments: adjustments, names, currentMemberId, isActiveCycle });
+    body = renderActivityTab({ group, cycleExpenses, cycleSettlements, cycleAdjustments, allAdjustments: adjustments, allExpenses: expenses, names, currentMemberId, isActiveCycle });
   } else if (detailTab === "members") {
     body = renderMembersTab({ group, activeMembers, inactiveMembers, summary, cycleId, user });
   } else if (detailTab === "chat") {
-    body = renderChatTab({ group, cycleMessages, user });
+    body = renderChatTab({ group, cycleMessages, closingBalancesPaise: summary.closingBalancesPaise, user });
   } else {
     body = renderChartTab({ cycleExpenses, members, summary, reportDetail, recipientEmails });
   }
@@ -656,12 +654,24 @@ function renderOverviewTab({ group, user, expenses = [], settlements = [], adjus
   );
 }
 
-function renderActivityTab({ group, cycleExpenses, cycleSettlements, cycleAdjustments = [], allAdjustments = [], names, currentMemberId, isActiveCycle }) {
+function renderActivityTab({ group, cycleExpenses, cycleSettlements, cycleAdjustments = [], allAdjustments = [], allExpenses = [], names, currentMemberId, isActiveCycle }) {
   const closedSet = new Set(group.closedCycles || []);
+  const expensesById = Object.fromEntries(allExpenses.map((e) => [e.id, e]));
+  const adjsBySource = {};
+  for (const adj of allAdjustments) {
+    if (adj.sourceExpenseId) {
+      if (!adjsBySource[adj.sourceExpenseId]) adjsBySource[adj.sourceExpenseId] = [];
+      adjsBySource[adj.sourceExpenseId].push(adj);
+    }
+  }
   const reversedCycleByExpenseId = {};
   for (const adj of allAdjustments) {
     if (adj.type === "EXPENSE_REVERSAL" && adj.sourceExpenseId) {
-      reversedCycleByExpenseId[adj.sourceExpenseId] = adj.cycleId;
+      const srcExp = expensesById[adj.sourceExpenseId];
+      const sameSource = adjsBySource[adj.sourceExpenseId] || [];
+      if (!srcExp || isFinalExpenseReversal(srcExp, adj, sameSource)) {
+        reversedCycleByExpenseId[adj.sourceExpenseId] = adj.cycleId;
+      }
     }
   }
   return h("div", { className: "col-lg" },
@@ -857,7 +867,7 @@ function renderMembersTab({ group, activeMembers, inactiveMembers, summary, cycl
   );
 }
 
-function renderChatTab({ group, cycleMessages, user }) {
+function renderChatTab({ group, cycleMessages, closingBalancesPaise = null, user }) {
   const input = h("input", { className: "input grow", placeholder: "Message your group…", maxlength: 1500 });
   const sendBtn = h("button", {
     type: "button",
@@ -886,7 +896,7 @@ function renderChatTab({ group, cycleMessages, user }) {
     className: "btn btn-tonal btn-sm",
     onClick: async () => {
       try {
-        const count = await sendSettlementReminderMessage(group);
+        const count = await sendSettlementReminderMessage(group, closingBalancesPaise);
         showToast(`Posted reminder for ${count} unsettled member(s)!`, "success");
       } catch (err) {
         showToast(err?.message || "Could not send reminder.", "error");

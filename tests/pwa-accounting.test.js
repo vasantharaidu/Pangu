@@ -11,7 +11,9 @@ import {
   buildCarryForwardSummaryBody,
   nextCycleId,
   countActiveCycleEntries,
-  hasActiveCycleEntries
+  hasActiveCycleEntries,
+  computeExpectedOpeningBalances,
+  isFinalExpenseReversal
 } from "../public/js/accounting.js";
 import { parseUpiQrPayload, suggestUpiCategory } from "../public/js/upi-qr.js";
 
@@ -48,11 +50,23 @@ test("settlement variance detects exact, deficit, and excess", () => {
   assert.equal(computeSettlementVariance(50000, 60000).varianceType, "EXCESS");
 });
 
-test("debt simplification minimizes transfers and satisfies zero-sum", () => {
+test("debt simplification minimizes transfers, cancels exact 1-to-1 pairs, and satisfies zero-sum", () => {
   const transfers = simplifyDebts({ alice: 15000, bob: -10000, carol: -5000 });
   assert.equal(transfers.length, 2);
   assert.deepEqual(transfers[0], { fromMemberId: "bob", toMemberId: "alice", amountPaise: 10000 });
   assert.deepEqual(transfers[1], { fromMemberId: "carol", toMemberId: "alice", amountPaise: 5000 });
+
+  const exactPairTransfers = simplifyDebts({
+    creditorA: 50000,
+    creditorB: 40000,
+    debtorX: -40000,
+    debtorY: -30000,
+    debtorZ: -20000
+  });
+  assert.equal(exactPairTransfers.length, 3);
+  assert.deepEqual(exactPairTransfers[0], { fromMemberId: "debtorX", toMemberId: "creditorB", amountPaise: 40000 });
+  assert.deepEqual(exactPairTransfers[1], { fromMemberId: "debtorY", toMemberId: "creditorA", amountPaise: 30000 });
+  assert.deepEqual(exactPairTransfers[2], { fromMemberId: "debtorZ", toMemberId: "creditorA", amountPaise: 20000 });
 });
 
 test("monthly rollover summary preserves double-entry zero-sum invariant", () => {
@@ -197,4 +211,39 @@ test("Dec -> Jan -> Feb carry-forward stays balanced when Dec expense is reverse
   assert.deepEqual(janSummary.carryForwardBalancesPaise, {});
   assert.deepEqual(febSummary.closingBalancesPaise, { a: 0, b: 0 });
   assert.equal(febSummary.closingZeroSumPaise, 0);
+
+  const expectedFebOpening = computeExpectedOpeningBalances({
+    targetCycleId: "2027-02",
+    closedCycles: ["2026-12", "2027-01"],
+    storedOpeningsByCycle: { "2027-02": { a: 99999, b: -99999 } },
+    memberIds: ["a", "b"],
+    expenses: [decExp],
+    settlements: [],
+    adjustments: [janReversal]
+  });
+  assert.deepEqual(expectedFebOpening, {});
+});
+
+test("isFinalExpenseReversal distinguishes in-place edit from permanent reversal", () => {
+  const openExp = { id: "e1", cycleId: "2027-01" };
+  const editRev = {
+    id: "adj_edit",
+    cycleId: "2027-01",
+    type: "EXPENSE_REVERSAL",
+    idempotencyKey: "late-expense-reversal:e1:aud1"
+  };
+  const sameCycleLate = { id: "adj_late", cycleId: "2027-01", type: "LATE_EXPENSE" };
+  assert.equal(isFinalExpenseReversal(openExp, editRev, [editRev, sameCycleLate]), false);
+
+  const delRev = {
+    id: "rev_del_e1",
+    cycleId: "2027-01",
+    type: "EXPENSE_REVERSAL",
+    idempotencyKey: "late-expense-delete:e1:aud2"
+  };
+  assert.equal(isFinalExpenseReversal(openExp, delRev, [delRev, sameCycleLate]), true);
+  assert.equal(
+    isFinalExpenseReversal({ id: "e1", cycleId: "2026-12" }, editRev, [editRev, sameCycleLate]),
+    true
+  );
 });

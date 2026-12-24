@@ -233,14 +233,6 @@ class PanguMainViewModel(
                         group.parsedOpeningBalances(cycle)
                     }
                     val openingForCycle = storedOpenings[viewingCycle].orEmpty()
-                    val summary = MonthlyRolloverManager.computeCycleSummary(
-                        cycleId = viewingCycle,
-                        memberIds = group.members.keys,
-                        openingBalancesPaise = openingForCycle,
-                        expenses = ledgerExpenses,
-                        settlements = ledgerSettlements,
-                        adjustments = ledgerAdjustments
-                    )
                     val expectedOpening = runCatching {
                         MonthlyRolloverManager.computeExpectedOpeningBalances(
                             targetCycleId = viewingCycle,
@@ -254,6 +246,15 @@ class PanguMainViewModel(
                     }.getOrElse { openingForCycle.filterValues { v -> v != 0L } }
                     val hasCarryForwardDrift =
                         expectedOpening.filterValues { it != 0L } != openingForCycle.filterValues { it != 0L }
+                    val effectiveOpening = if (hasCarryForwardDrift) expectedOpening else openingForCycle
+                    val summary = MonthlyRolloverManager.computeCycleSummary(
+                        cycleId = viewingCycle,
+                        memberIds = group.members.keys,
+                        openingBalancesPaise = effectiveOpening,
+                        expenses = ledgerExpenses,
+                        settlements = ledgerSettlements,
+                        adjustments = ledgerAdjustments
+                    )
                     val hasBalanceMismatch = viewingCycle == group.activeCycleId &&
                         group.parsedMemberBalances().filterValues { it != 0L } !=
                         summary.closingBalancesPaise.filterValues { it != 0L }
@@ -269,7 +270,7 @@ class PanguMainViewModel(
 
                     val deletedExpensesById = expenses.filter { it.deleted }.associateBy { it.id }
                     val netDeltasBySource = adjustments
-                        .filter { it.cycleId == viewingCycle && it.sourceExpenseId.isNotBlank() }
+                        .filter { it.sourceExpenseId.isNotBlank() }
                         .groupBy { it.sourceExpenseId }
                         .mapValues { (_, list) ->
                             val totals = mutableMapOf<String, Long>()
@@ -282,12 +283,12 @@ class PanguMainViewModel(
                         }
                     val orphanedLateAdjustments = adjustments
                         .filter { adj ->
-                            adj.cycleId == viewingCycle &&
-                                adj.type == "LATE_EXPENSE" &&
+                            adj.type == "LATE_EXPENSE" &&
                                 adj.sourceExpenseId.isNotBlank() &&
                                 adj.sourceExpenseId in deletedExpensesById &&
                                 (netDeltasBySource[adj.sourceExpenseId] == true)
                         }
+                        .distinctBy { it.sourceExpenseId }
                         .mapNotNull { adj -> deletedExpensesById[adj.sourceExpenseId]?.let { it to adj } }
 
                     val state: UiState<GroupDetailState?> = UiState.Success(
@@ -735,18 +736,30 @@ class PanguMainViewModel(
         }
     }
 
-    fun reconcileCarryForwardAndBalances(groupId: String) {
+    fun reconcileCarryForwardAndBalances(
+        groupId: String,
+        activeCycleId: String = "",
+        silent: Boolean = false
+    ) {
+        val syncKey = "cf:$groupId:$activeCycleId"
+        if (silent && !autoBalanceSyncAttempted.add(syncKey)) return
         viewModelScope.launch {
-            _isBusy.value = true
+            if (!silent) _isBusy.value = true
             val result = repository.reconcileCarryForwardAndBalances(groupId)
-            _isBusy.value = false
+            if (!silent) _isBusy.value = false
             result.onSuccess { changed ->
-                emitMessage(
-                    if (changed) "Carry-forward openings & stored balances reconciled cleanly."
-                    else "Carry-forward openings & balances are already in sync."
-                )
+                if (!silent) {
+                    emitMessage(
+                        if (changed) "Carry-forward openings & stored balances reconciled cleanly."
+                        else "Carry-forward openings & balances are already in sync."
+                    )
+                }
             }.onFailure { err ->
-                emitMessage(err.message ?: "Unable to reconcile carry-forward balances right now.")
+                if (silent) {
+                    autoBalanceSyncAttempted.remove(syncKey)
+                } else {
+                    emitMessage(err.message ?: "Unable to reconcile carry-forward balances right now.")
+                }
             }
         }
     }

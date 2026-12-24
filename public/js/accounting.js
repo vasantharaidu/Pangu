@@ -203,9 +203,27 @@ export function simplifyDebts(netBalancesPaise) {
     .sort((a, b) => (b.amountPaise - a.amountPaise) || a.memberId.localeCompare(b.memberId));
 
   const transfers = [];
+
+  for (const debtor of debtors) {
+    if (debtor.amountPaise <= 0) continue;
+    const exactCreditor = creditors.find((c) => c.amountPaise === debtor.amountPaise);
+    if (exactCreditor) {
+      const amount = debtor.amountPaise;
+      transfers.push({
+        fromMemberId: debtor.memberId,
+        toMemberId: exactCreditor.memberId,
+        amountPaise: amount
+      });
+      debtor.amountPaise = 0;
+      exactCreditor.amountPaise = 0;
+    }
+  }
+
   let d = 0;
   let c = 0;
   while (d < debtors.length && c < creditors.length) {
+    if (debtors[d].amountPaise === 0) { d++; continue; }
+    if (creditors[c].amountPaise === 0) { c++; continue; }
     const amount = Math.min(debtors[d].amountPaise, creditors[c].amountPaise);
     if (amount > 0) {
       transfers.push({
@@ -417,6 +435,52 @@ export function computeCycleSummary({
     openingZeroSumPaise,
     closingZeroSumPaise
   };
+}
+
+export function computeExpectedOpeningBalances({
+  targetCycleId,
+  closedCycles = [],
+  storedOpeningsByCycle = {},
+  memberIds = [],
+  expenses = [],
+  settlements = [],
+  adjustments = []
+}) {
+  const cleanMap = (m) => Object.fromEntries(
+    Object.entries(m || {})
+      .map(([k, v]) => [k, Math.round(Number(v) || 0)])
+      .filter(([, v]) => v !== 0)
+  );
+  const relevantClosed = [...new Set(closedCycles || [])]
+    .filter((c) => CYCLE_REGEX.test(c) && compareCycles(c, targetCycleId) < 0)
+    .sort((a, b) => compareCycles(a, b));
+  if (relevantClosed.length === 0) {
+    return cleanMap(storedOpeningsByCycle?.[targetCycleId]);
+  }
+  let carry = cleanMap(storedOpeningsByCycle?.[relevantClosed[0]]);
+  for (const cycle of relevantClosed) {
+    const summary = computeCycleSummary({
+      cycleId: cycle,
+      memberIds,
+      openingBalancesPaise: carry,
+      expenses,
+      settlements,
+      adjustments
+    });
+    carry = summary.carryForwardBalancesPaise;
+  }
+  return carry;
+}
+
+export function isFinalExpenseReversal(expense, reversalAdj, sameSourceAdjustments = []) {
+  if (!expense || !reversalAdj || reversalAdj.type !== "EXPENSE_REVERSAL") return false;
+  if (reversalAdj.id === `rev_del_${expense.id}`) return true;
+  const key = String(reversalAdj.idempotencyKey || "");
+  if (key.startsWith("late-expense-delete:") || key.startsWith("late-expense-reconcile-delete:")) {
+    return true;
+  }
+  if (reversalAdj.cycleId !== expense.cycleId) return true;
+  return !sameSourceAdjustments.some((a) => a && a.type === "LATE_EXPENSE");
 }
 
 export function buildCarryForwardSummaryBody(summary, memberNames = {}) {

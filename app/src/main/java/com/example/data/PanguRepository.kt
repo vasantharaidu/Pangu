@@ -725,7 +725,6 @@ class PanguRepository(
                         hasPendingWrites = snap.metadata.hasPendingWrites()
                     )
                     snap.toObjects(PanguExpense::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
-                        .filter { !it.deleted }
                         .sortedByDescending { it.createdAt ?: Timestamp(0, 0) }
                 }
                 .catch { error ->
@@ -2057,7 +2056,6 @@ class PanguRepository(
                 .get()
                 .await()
                 .toObjects(PanguLedgerAdjustment::class.java)
-            val existingReversal = existingExpenseAdjustments.any { it.type == "EXPENSE_REVERSAL" }
             val hasLateExpenseAdjustment = existingExpenseAdjustments.any { it.type == "LATE_EXPENSE" }
 
             trackWrite("TX_CORRECT_EXPENSE", expenseRef.path, cleanTitle) {
@@ -2073,12 +2071,22 @@ class PanguRepository(
                 val rawIsLateEntry = expenseSnap.getBoolean("isLateEntry") == true || existingExpense.isLateEntry
                 val isCrossCycleLate = originalCycleId.isNotBlank() && originalCycleId != existingExpense.cycleId
                 val needsLateAdjustment = rawIsLateEntry || isFromClosedCycle || isCrossCycleLate || hasLateExpenseAdjustment
+                val hasFinalReversal = existingExpenseAdjustments.any {
+                    it.type == "EXPENSE_REVERSAL" && MonthlyRolloverManager.isFinalExpenseReversal(
+                        expenseId = existingExpense.id,
+                        expenseCycleId = existingExpense.cycleId,
+                        reversalId = it.id,
+                        reversalCycleId = it.cycleId,
+                        reversalIdempotencyKey = it.idempotencyKey,
+                        sameSourceHasLateExpense = hasLateExpenseAdjustment
+                    )
+                }
                 require(
                     existingExpense.cycleId == group.activeCycleId ||
                         isFromClosedCycle ||
                         needsLateAdjustment
                 ) { "Expense is not part of an open or settled accounting cycle." }
-                require(!(isFromClosedCycle && existingReversal)) {
+                require(!(isFromClosedCycle && hasFinalReversal)) {
                     "This closed-month expense already has a reversal adjustment in the active cycle. Edit the replacement late-entry expense instead."
                 }
                 val postedCycleId = if (needsLateAdjustment) group.activeCycleId else existingExpense.cycleId
@@ -2293,7 +2301,6 @@ class PanguRepository(
                 .get()
                 .await()
                 .toObjects(PanguLedgerAdjustment::class.java)
-            val legacyAlreadyReversed = existingExpenseAdjustments.any { it.type == "EXPENSE_REVERSAL" }
             val hasLateExpenseAdjustment = existingExpenseAdjustments.any { it.type == "LATE_EXPENSE" }
 
             trackWrite("TX_DELETE_EXPENSE", expenseRef.path, cleanReason) {
@@ -2310,12 +2317,22 @@ class PanguRepository(
                 val rawIsLateEntry = expenseSnap.getBoolean("isLateEntry") == true || existingExpense.isLateEntry
                 val isCrossCycleLate = originalCycleId.isNotBlank() && originalCycleId != existingExpense.cycleId
                 val needsLateAdjustment = rawIsLateEntry || isFromClosedCycle || isCrossCycleLate || hasLateExpenseAdjustment
+                val hasFinalReversal = existingExpenseAdjustments.any {
+                    it.type == "EXPENSE_REVERSAL" && MonthlyRolloverManager.isFinalExpenseReversal(
+                        expenseId = existingExpense.id,
+                        expenseCycleId = existingExpense.cycleId,
+                        reversalId = it.id,
+                        reversalCycleId = it.cycleId,
+                        reversalIdempotencyKey = it.idempotencyKey,
+                        sameSourceHasLateExpense = hasLateExpenseAdjustment
+                    )
+                }
                 require(
                     existingExpense.cycleId == group.activeCycleId ||
                         isFromClosedCycle ||
                         needsLateAdjustment
                 ) { "Expense is not part of an open or settled accounting cycle." }
-                require(!(reversalSnap.exists() || (isFromClosedCycle && legacyAlreadyReversed))) {
+                require(!(reversalSnap.exists() || (isFromClosedCycle && hasFinalReversal))) {
                     "This closed-month expense has already been reversed in the active cycle."
                 }
                 val postedCycleId = if (needsLateAdjustment) group.activeCycleId else existingExpense.cycleId
@@ -2457,7 +2474,8 @@ class PanguRepository(
             val uid = requireUserId()
             val actorName = currentActorName()
             val cleanReason = reason.trim().ifBlank { "Reconcile missing reversal for deleted late expense" }.take(300)
-            val reversalAdjustmentRef = groupRef.collection("adjustments").document("rev_del_$expenseId")
+            val defaultReversalRef = groupRef.collection("adjustments").document("rev_del_$expenseId")
+            val fallbackReversalRef = groupRef.collection("adjustments").document()
             val auditRef = groupRef.collection("audit_logs").document()
             val msgRef = groupRef.collection("messages").document()
 
@@ -2474,66 +2492,107 @@ class PanguRepository(
             }.getOrElse { groupRef.collection("adjustments").get().await() }
                 .toObjects(PanguLedgerAdjustment::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
 
-            val lateAdjustments = freshAdjustments.filter {
-                it.sourceExpenseId == expenseId && it.type == "LATE_EXPENSE"
-            }
-            val alreadyReversed = freshAdjustments.any {
-                it.sourceExpenseId == expenseId && it.type == "EXPENSE_REVERSAL"
-            }
+            val allSourceAdjs = freshAdjustments.filter { it.sourceExpenseId == expenseId }
+            val lateAdjustments = allSourceAdjs.filter { it.type == "LATE_EXPENSE" }
             require(lateAdjustments.isNotEmpty()) { "No late-expense adjustment found for this expense." }
-            if (alreadyReversed) return Result.success(Unit)
-            val lateAdj = lateAdjustments.first()
-            val reversedDeltas = lateAdj.parsedMemberDeltasPaise().mapValues { -it.value }
+
+            val netDeltas = mutableMapOf<String, Long>()
+            allSourceAdjs.forEach { adj ->
+                adj.parsedMemberDeltasPaise().forEach { (mId, delta) ->
+                    netDeltas[mId] = (netDeltas[mId] ?: 0L) + delta
+                }
+            }
+            val reversedDeltas = netDeltas
+                .mapValues { -it.value }
+                .filterValues { it != 0L }
+            if (reversedDeltas.isEmpty()) return Result.success(Unit)
             check(reversedDeltas.values.sum() == 0L) { "Reversal adjustment violates zero-sum invariant." }
 
-            trackWrite("TX_RECONCILE_LATE_REVERSAL", reversalAdjustmentRef.path, cleanReason) {
+            val latestLateAdj = lateAdjustments.last()
+            val netAmountPaise = kotlin.math.abs(reversedDeltas.values.filter { it > 0L }.sum()).coerceAtLeast(1L)
+
+            trackWrite("TX_RECONCILE_LATE_REVERSAL", defaultReversalRef.path, cleanReason) {
                 db.runTransaction { tx ->
                     val group = tx.get(groupRef).toObject(PanguGroup::class.java)
                         ?: throw IllegalStateException("Group not found")
                     val expense = tx.get(expenseRef).toObject(PanguExpense::class.java)
                         ?: throw IllegalStateException("Expense not found")
-                    val reversalSnap = tx.get(reversalAdjustmentRef)
+                    val defaultSnap = tx.get(defaultReversalRef)
                     require(expense.deleted) { "Only deleted late-entry expenses can be reconciled here." }
-                    if (reversalSnap.exists()) return@runTransaction
 
-                    val idempotencyKey = "late-expense-reconcile-delete:$expenseId"
+                    val useFallbackDoc = defaultSnap.exists()
+                    val targetAdjustmentRef = if (useFallbackDoc) fallbackReversalRef else defaultReversalRef
+                    val targetCycleId = if (latestLateAdj.cycleId in group.closedCycles) {
+                        group.activeCycleId
+                    } else {
+                        latestLateAdj.cycleId.ifBlank { group.activeCycleId }
+                    }
+                    val origCycle = latestLateAdj.originalCycleId
+                        .ifBlank { expense.originalCycleId }
+                        .ifBlank { targetCycleId }
+                    val idempotencyKey = if (useFallbackDoc) {
+                        "late-expense-reconcile-delete:$expenseId:${auditRef.id}"
+                    } else {
+                        "late-expense-reconcile-delete:$expenseId"
+                    }
                     val syntheticReversal = com.example.domain.accounting.LedgerAdjustmentEntry(
-                        id = reversalAdjustmentRef.id,
-                        cycleId = lateAdj.cycleId,
-                        originalCycleId = lateAdj.originalCycleId,
+                        id = targetAdjustmentRef.id,
+                        cycleId = targetCycleId,
+                        originalCycleId = origCycle,
                         type = "EXPENSE_REVERSAL",
                         memberDeltasPaise = reversedDeltas,
                         idempotencyKey = idempotencyKey
                     )
+                    val allLedgerExpenses = freshExpenses.map { it.toLedgerEntry() }
+                    val allLedgerSettlements = freshSettlements.map { it.toLedgerEntry() }
+                    val allLedgerAdjustments = freshAdjustments.map { it.toLedgerEntry() } + syntheticReversal
+                    val storedOpenings = group.openingBalancesByCycle.mapValues { (cycle, _) ->
+                        group.parsedOpeningBalances(cycle)
+                    }
+                    val expectedActiveOpening = MonthlyRolloverManager.computeExpectedOpeningBalances(
+                        targetCycleId = group.activeCycleId,
+                        closedCycles = group.closedCycles,
+                        storedOpeningsByCycle = storedOpenings,
+                        memberIds = group.members.keys,
+                        expenses = allLedgerExpenses,
+                        settlements = allLedgerSettlements,
+                        adjustments = allLedgerAdjustments
+                    )
+                    val updatedOpeningsByCycle = storedOpenings
+                        .mapValues { (_, map) -> map.filterValues { it != 0L } }
+                        .toMutableMap()
+                    updatedOpeningsByCycle[group.activeCycleId] = expectedActiveOpening
+
                     val activeSummary = MonthlyRolloverManager.computeCycleSummary(
                         cycleId = group.activeCycleId,
                         memberIds = group.members.keys,
-                        openingBalancesPaise = group.parsedOpeningBalances(group.activeCycleId),
-                        expenses = freshExpenses.map { it.toLedgerEntry() },
-                        settlements = freshSettlements.map { it.toLedgerEntry() },
-                        adjustments = freshAdjustments.map { it.toLedgerEntry() } + syntheticReversal
+                        openingBalancesPaise = expectedActiveOpening,
+                        expenses = allLedgerExpenses,
+                        settlements = allLedgerSettlements,
+                        adjustments = allLedgerAdjustments
                     )
-                    tx.set(reversalAdjustmentRef, mapOf(
+                    tx.set(targetAdjustmentRef, mapOf(
                         "groupId" to groupId,
-                        "cycleId" to lateAdj.cycleId,
-                        "originalCycleId" to lateAdj.originalCycleId,
+                        "cycleId" to targetCycleId,
+                        "originalCycleId" to origCycle,
                         "type" to "EXPENSE_REVERSAL",
                         "sourceExpenseId" to expenseId,
-                        "amountPaise" to -kotlin.math.abs(lateAdj.amountPaise),
+                        "amountPaise" to -netAmountPaise,
                         "memberDeltasPaise" to reversedDeltas,
                         "idempotencyKey" to idempotencyKey,
-                        "reason" to "Reverse previously deleted late expense \"${expense.title}\" from ${MonthlyRolloverManager.formatCycleLabel(lateAdj.originalCycleId)}",
+                        "reason" to "Reverse previously deleted late expense \"${expense.title}\" from ${MonthlyRolloverManager.formatCycleLabel(origCycle)}".take(300),
                         "createdBy" to uid,
                         "memberUids" to group.memberUids,
                         "createdAt" to FieldValue.serverTimestamp()
                     ))
                     tx.update(groupRef, mapOf(
+                        "openingBalancesByCycle" to updatedOpeningsByCycle,
                         "memberBalancesPaise" to activeSummary.closingBalancesPaise,
                         "updatedAt" to FieldValue.serverTimestamp()
                     ))
                     tx.set(auditRef, buildAuditPayload(
                         groupId = groupId,
-                        cycleId = lateAdj.cycleId,
+                        cycleId = targetCycleId,
                         actionType = AuditActionType.EXPENSE_DELETED,
                         targetId = expenseId,
                         targetLabel = "Reconciled reversal: ${expense.title}",
@@ -2542,26 +2601,26 @@ class PanguRepository(
                         reason = cleanReason,
                         beforeState = mapOf(
                             "sourceExpenseId" to expenseId,
-                            "unreversedLateAdjustmentPaise" to lateAdj.amountPaise.toString()
+                            "unreversedLateAdjustmentPaise" to netAmountPaise.toString()
                         ),
                         afterState = mapOf(
-                            "reversalAdjustmentId" to reversalAdjustmentRef.id,
-                            "reversalAmountPaise" to (-kotlin.math.abs(lateAdj.amountPaise)).toString(),
+                            "reversalAdjustmentId" to targetAdjustmentRef.id,
+                            "reversalAmountPaise" to (-netAmountPaise).toString(),
                             "memberDeltasPaise" to reversedDeltas.entries.joinToString { "${it.key}:${it.value}" }
                         ),
                         memberUids = group.memberUids
                     ))
                     tx.set(msgRef, mapOf(
                         "groupId" to groupId,
-                        "cycleId" to lateAdj.cycleId,
+                        "cycleId" to targetCycleId,
                         "type" to "LATE_EXPENSE_ADJUSTMENT",
                         "senderId" to uid,
                         "senderName" to actorName,
-                        "body" to "Reconciled missing reversal for deleted late expense \"${expense.title}\" (${PaiseFormatter.formatInr(kotlin.math.abs(lateAdj.amountPaise))}). Balances are now synced.",
+                        "body" to "Reconciled missing reversal for deleted late expense \"${expense.title}\" (${PaiseFormatter.formatInr(netAmountPaise)}). Balances are now synced.",
                         "metadata" to mapOf(
                             "expenseId" to expenseId,
-                            "reversalAdjustmentId" to reversalAdjustmentRef.id,
-                            "originalCycleId" to lateAdj.originalCycleId
+                            "reversalAdjustmentId" to targetAdjustmentRef.id,
+                            "originalCycleId" to origCycle
                         ),
                         "memberUids" to group.memberUids,
                         "createdAt" to FieldValue.serverTimestamp()
@@ -2578,66 +2637,11 @@ class PanguRepository(
     }
 
     /**
-     * Recomputes the group's active-cycle double-entry closing balances from server ledger collections
-     * and atomically updates `memberBalancesPaise` when stored summary balances have drifted.
+     * Recomputes the group's carry-forward chain and active-cycle double-entry closing balances from server ledger collections
+     * and atomically updates `openingBalancesByCycle` and `memberBalancesPaise` when stored summary balances have drifted.
      */
-    suspend fun reconcileGroupBalances(groupId: String): Result<Boolean> {
-        val groupRef = db.collection("groups").document(groupId)
-        return try {
-            requireUserId()
-            val freshExpenses = runCatching {
-                groupRef.collection("expenses").get(Source.SERVER).await()
-            }.getOrElse { groupRef.collection("expenses").get().await() }
-                .toObjects(PanguExpense::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
-            val freshSettlements = runCatching {
-                groupRef.collection("settlements").get(Source.SERVER).await()
-            }.getOrElse { groupRef.collection("settlements").get().await() }
-                .toObjects(PanguSettlement::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
-            val freshAdjustments = runCatching {
-                groupRef.collection("adjustments").get(Source.SERVER).await()
-            }.getOrElse { groupRef.collection("adjustments").get().await() }
-                .toObjects(PanguLedgerAdjustment::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
-
-            val ledgerExpenses = freshExpenses.map { it.toLedgerEntry() }
-            val ledgerSettlements = freshSettlements.map { it.toLedgerEntry() }
-            val ledgerAdjustments = freshAdjustments.map { it.toLedgerEntry() }
-
-            val updated = trackWrite("TX_RECONCILE_BALANCES", groupRef.path, "memberBalancesPaise") {
-                db.runTransaction { tx ->
-                    val group = tx.get(groupRef).toObject(PanguGroup::class.java)
-                        ?: throw IllegalStateException("Group not found")
-                    val activeSummary = MonthlyRolloverManager.computeCycleSummary(
-                        cycleId = group.activeCycleId,
-                        memberIds = group.members.keys,
-                        openingBalancesPaise = group.parsedOpeningBalances(group.activeCycleId),
-                        expenses = ledgerExpenses,
-                        settlements = ledgerSettlements,
-                        adjustments = ledgerAdjustments
-                    )
-                    val storedNonZero = group.parsedMemberBalances().filterValues { it != 0L }
-                    val computedNonZero = activeSummary.closingBalancesPaise.filterValues { it != 0L }
-                    if (storedNonZero == computedNonZero) {
-                        false
-                    } else {
-                        tx.update(
-                            groupRef,
-                            mapOf(
-                                "memberBalancesPaise" to activeSummary.closingBalancesPaise,
-                                "updatedAt" to FieldValue.serverTimestamp()
-                            )
-                        )
-                        true
-                    }
-                }.await()
-            }
-            Result.success(updated)
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            handleFirestoreError(e, OperationType.UPDATE, groupRef.path)
-            Result.failure(e)
-        }
-    }
+    suspend fun reconcileGroupBalances(groupId: String): Result<Boolean> =
+        reconcileCarryForwardAndBalances(groupId)
 
     /**
      * Reconstructs the carry-forward chain across every closed cycle -> active cycle and heals both
@@ -3217,7 +3221,22 @@ class PanguRepository(
                 require(cycleId !in group.closedCycles) { "Cycle $cycleId is already closed." }
 
                 val memberIds = group.members.keys
-                val openingBalances = group.parsedOpeningBalances(cycleId)
+                val storedOpenings = group.openingBalancesByCycle.mapValues { (c, _) ->
+                    group.parsedOpeningBalances(c)
+                }
+                val openingBalances = if (group.closedCycles.isNotEmpty()) {
+                    MonthlyRolloverManager.computeExpectedOpeningBalances(
+                        targetCycleId = cycleId,
+                        closedCycles = group.closedCycles,
+                        storedOpeningsByCycle = storedOpenings,
+                        memberIds = memberIds,
+                        expenses = ledgerExpenses,
+                        settlements = ledgerSettlements,
+                        adjustments = ledgerAdjustments
+                    )
+                } else {
+                    group.parsedOpeningBalances(cycleId)
+                }
 
                 val summary = MonthlyRolloverManager.computeCycleSummary(
                     cycleId = cycleId,
@@ -3238,9 +3257,10 @@ class PanguRepository(
                 )
 
                 val memberNames = group.memberNamesMap()
-                val updatedOpeningsByCycle = group.openingBalancesByCycle
-                    .mapValues { (_, map) -> map.mapValues { (_, v) -> (v as? Number)?.toLong() ?: 0L } }
+                val updatedOpeningsByCycle = storedOpenings
+                    .mapValues { (_, map) -> map.filterValues { it != 0L } }
                     .toMutableMap()
+                updatedOpeningsByCycle[cycleId] = openingBalances.filterValues { it != 0L }
                 updatedOpeningsByCycle[summary.nextCycleId] = summary.carryForwardBalancesPaise
 
                 val updatedClosedCycles = (group.closedCycles + cycleId).distinct()
@@ -3601,6 +3621,10 @@ class PanguRepository(
         }
 
         // 3) Migrate or fold active-cycle adjustments & close-cycle reversals cleanly
+        val targetCycleLateSourceIds = freshAdjustments
+            .filter { it.cycleId == targetCycle && it.type == "LATE_EXPENSE" && it.sourceExpenseId.isNotBlank() }
+            .map { it.sourceExpenseId }
+            .toSet()
         val updatedAdjustments = mutableListOf<PanguLedgerAdjustment>()
         val deletedExpenseIdsMarked = mutableSetOf<String>()
         freshAdjustments.forEach { adj ->
@@ -3616,9 +3640,8 @@ class PanguRepository(
                     tx.delete(adjRef)
                     migratedAdjustmentsCount++
                 }
-                // Reversal of a deleted expense whose cycle is the reopened targetCycle (fold directly)
+                // Reversal of a deleted expense whose cycle is the reopened targetCycle
                 adj.type == "EXPENSE_REVERSAL" && srcExp != null && srcExp.cycleId == targetCycle -> {
-                    tx.delete(adjRef)
                     if (!srcExp.deleted && deletedExpenseIdsMarked.add(srcExp.id)) {
                         tx.update(
                             groupRef.collection("expenses").document(srcExp.id),
@@ -3630,7 +3653,18 @@ class PanguRepository(
                         )
                         updatedExpenseById[srcExp.id] = srcExp.copy(deleted = true)
                     }
-                    foldedReversalsCount++
+                    if (srcExp.id in targetCycleLateSourceIds) {
+                        // Keep EXPENSE_REVERSAL paired with its targetCycle LATE_EXPENSE adjustment so they cancel cleanly to ₹0.00
+                        tx.update(
+                            adjRef,
+                            mapOf("cycleId" to targetCycle)
+                        )
+                        updatedAdjustments.add(adj.copy(cycleId = targetCycle))
+                        migratedAdjustmentsCount++
+                    } else {
+                        tx.delete(adjRef)
+                        foldedReversalsCount++
+                    }
                 }
                 else -> {
                     // Preserve adjustments / reversals from even earlier closed cycles (e.g., Dec reversal in Jan)
@@ -3648,19 +3682,37 @@ class PanguRepository(
         val finalSettlementsList = updatedSettlements.map { it.toLedgerEntry() }
         val finalAdjustmentsList = updatedAdjustments.map { it.toLedgerEntry() }
 
+        val updatedClosedCycles = group.closedCycles.dropLast(1)
+        val storedOpenings = group.openingBalancesByCycle.mapValues { (cycle, _) ->
+            group.parsedOpeningBalances(cycle)
+        }
+        val targetOpening = if (updatedClosedCycles.isNotEmpty()) {
+            MonthlyRolloverManager.computeExpectedOpeningBalances(
+                targetCycleId = targetCycle,
+                closedCycles = updatedClosedCycles,
+                storedOpeningsByCycle = storedOpenings,
+                memberIds = group.members.keys,
+                expenses = finalExpensesList,
+                settlements = finalSettlementsList,
+                adjustments = finalAdjustmentsList
+            )
+        } else {
+            group.parsedOpeningBalances(targetCycle).filterValues { it != 0L }
+        }
+
         val reopenedSummary = MonthlyRolloverManager.computeCycleSummary(
             cycleId = targetCycle,
             memberIds = group.members.keys,
-            openingBalancesPaise = group.parsedOpeningBalances(targetCycle),
+            openingBalancesPaise = targetOpening,
             expenses = finalExpensesList,
             settlements = finalSettlementsList,
             adjustments = finalAdjustmentsList
         )
 
-        val updatedClosedCycles = group.closedCycles.dropLast(1)
-        val updatedOpeningsByCycle = group.openingBalancesByCycle
-            .mapValues { (_, map) -> map.mapValues { (_, v) -> (v as? Number)?.toLong() ?: 0L } }
+        val updatedOpeningsByCycle = storedOpenings
+            .mapValues { (_, map) -> map.filterValues { it != 0L } }
             .toMutableMap()
+        updatedOpeningsByCycle[targetCycle] = targetOpening
         updatedOpeningsByCycle.remove(fromActive)
 
         val fromLabel = MonthlyRolloverManager.formatCycleLabel(fromActive)
@@ -3767,8 +3819,43 @@ class PanguRepository(
             require(uid in group.memberUids) { "Only active group members can send a settlement reminder." }
 
             val activeMembers = group.parsedMembers().filter { it.active }
-            val balances = group.parsedMemberBalances()
-            val debts = SettlementEngine.simplifyDebts(balances)
+            val freshExpenses = runCatching {
+                groupRef.collection("expenses").get(Source.SERVER).await()
+            }.getOrElse { groupRef.collection("expenses").get().await() }
+                .toObjects(PanguExpense::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+            val freshSettlements = runCatching {
+                groupRef.collection("settlements").get(Source.SERVER).await()
+            }.getOrElse { groupRef.collection("settlements").get().await() }
+                .toObjects(PanguSettlement::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+            val freshAdjustments = runCatching {
+                groupRef.collection("adjustments").get(Source.SERVER).await()
+            }.getOrElse { groupRef.collection("adjustments").get().await() }
+                .toObjects(PanguLedgerAdjustment::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+
+            val ledgerExpenses = freshExpenses.map { it.toLedgerEntry() }
+            val ledgerSettlements = freshSettlements.map { it.toLedgerEntry() }
+            val ledgerAdjustments = freshAdjustments.map { it.toLedgerEntry() }
+            val storedOpenings = group.openingBalancesByCycle.mapValues { (cycle, _) ->
+                group.parsedOpeningBalances(cycle)
+            }
+            val expectedOpening = MonthlyRolloverManager.computeExpectedOpeningBalances(
+                targetCycleId = group.activeCycleId,
+                closedCycles = group.closedCycles,
+                storedOpeningsByCycle = storedOpenings,
+                memberIds = group.members.keys,
+                expenses = ledgerExpenses,
+                settlements = ledgerSettlements,
+                adjustments = ledgerAdjustments
+            )
+            val activeSummary = MonthlyRolloverManager.computeCycleSummary(
+                cycleId = group.activeCycleId,
+                memberIds = group.members.keys,
+                openingBalancesPaise = expectedOpening,
+                expenses = ledgerExpenses,
+                settlements = ledgerSettlements,
+                adjustments = ledgerAdjustments
+            )
+            val debts = SettlementEngine.simplifyDebts(activeSummary.closingBalancesPaise)
             require(debts.isNotEmpty()) { "Everyone in this group is settled. No reminder is needed." }
 
             val unsettledIds = debts.flatMap { listOf(it.fromMemberId, it.toMemberId) }.toSet()

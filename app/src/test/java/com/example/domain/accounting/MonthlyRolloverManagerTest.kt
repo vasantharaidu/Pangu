@@ -722,4 +722,80 @@ class MonthlyRolloverManagerTest {
         )
         assertTrue(expectedFebOpening.isEmpty())
     }
+
+    @Test
+    fun `isFinalExpenseReversal distinguishes in-place edit from permanent delete or cross-cycle reversal`() {
+        assertFalse(
+            MonthlyRolloverManager.isFinalExpenseReversal(
+                expenseId = "exp1",
+                expenseCycleId = "2027-01",
+                reversalId = "adj_edit_rev",
+                reversalCycleId = "2027-01",
+                reversalIdempotencyKey = "late-expense-reversal:exp1:aud1",
+                sameSourceHasLateExpense = true
+            )
+        )
+        assertTrue(
+            MonthlyRolloverManager.isFinalExpenseReversal(
+                expenseId = "exp1",
+                expenseCycleId = "2026-12",
+                reversalId = "adj_rev_closed",
+                reversalCycleId = "2027-01",
+                reversalIdempotencyKey = "late-expense-reversal:exp1:aud2",
+                sameSourceHasLateExpense = true
+            )
+        )
+        assertTrue(
+            MonthlyRolloverManager.isFinalExpenseReversal(
+                expenseId = "exp1",
+                expenseCycleId = "2027-01",
+                reversalId = "rev_del_exp1",
+                reversalCycleId = "2027-01",
+                reversalIdempotencyKey = "late-expense-delete:exp1:aud3",
+                sameSourceHasLateExpense = true
+            )
+        )
+    }
+
+    @Test
+    fun `moving EXPENSE_REVERSAL alongside target LATE_EXPENSE on revert nets to zero cleanly`() {
+        val lateExp = ExpenseLedgerEntry(
+            id = "e_late_jan",
+            cycleId = "2027-01",
+            amountPaise = 300_000L,
+            paidByMemberId = "alice",
+            splitsPaise = mapOf("alice" to 150_000L, "bob" to 150_000L),
+            deleted = true,
+            isLateEntry = true
+        )
+        val adjustments = listOf(
+            LedgerAdjustmentEntry(
+                id = "adj_late_jan",
+                cycleId = "2027-01",
+                originalCycleId = "2026-12",
+                type = "LATE_EXPENSE",
+                memberDeltasPaise = mapOf("alice" to 150_000L, "bob" to -150_000L),
+                idempotencyKey = "late-expense:e_late_jan"
+            ),
+            LedgerAdjustmentEntry(
+                id = "rev_del_e_late_jan",
+                cycleId = "2027-01",
+                originalCycleId = "2026-12",
+                type = "EXPENSE_REVERSAL",
+                memberDeltasPaise = mapOf("alice" to -150_000L, "bob" to 150_000L),
+                idempotencyKey = "late-expense-delete:e_late_jan:aud"
+            )
+        )
+        val summary = MonthlyRolloverManager.computeCycleSummary(
+            cycleId = "2027-01",
+            memberIds = listOf("alice", "bob"),
+            openingBalancesPaise = emptyMap(),
+            expenses = listOf(lateExp),
+            settlements = emptyList(),
+            adjustments = adjustments
+        )
+        assertEquals(0L, summary.closingBalancesPaise["alice"])
+        assertEquals(0L, summary.closingBalancesPaise["bob"])
+        assertFalse(MonthlyRolloverManager.hasActiveCycleEntries("2027-01", listOf(lateExp), emptyList(), adjustments))
+    }
 }

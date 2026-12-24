@@ -365,6 +365,27 @@ object MonthlyRolloverManager {
     }
 
     /**
+     * Returns true when an `EXPENSE_REVERSAL` permanently removes an expense's effect (deletion
+     * or cross-cycle closing correction) vs. an intermediate in-place edit that is paired with a
+     * replacement `LATE_EXPENSE` adjustment in the same cycle.
+     */
+    fun isFinalExpenseReversal(
+        expenseId: String,
+        expenseCycleId: String,
+        reversalId: String,
+        reversalCycleId: String,
+        reversalIdempotencyKey: String,
+        sameSourceHasLateExpense: Boolean
+    ): Boolean {
+        if (reversalId == "rev_del_$expenseId") return true
+        if (reversalIdempotencyKey.startsWith("late-expense-delete:") ||
+            reversalIdempotencyKey.startsWith("late-expense-reconcile-delete:")
+        ) return true
+        if (reversalCycleId != expenseCycleId) return true
+        return !sameSourceHasLateExpense
+    }
+
+    /**
      * Generates a human-readable CARRY_FORWARD summary message for Group Chat and Activity cards.
      */
     fun buildCarryForwardSummaryBody(
