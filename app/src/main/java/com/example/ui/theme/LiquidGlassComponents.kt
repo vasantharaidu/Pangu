@@ -560,6 +560,7 @@ fun PanguAnimatedTonalButton(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
+    shape: androidx.compose.ui.graphics.Shape = androidx.compose.material3.ButtonDefaults.filledTonalShape,
     colors: androidx.compose.material3.ButtonColors = androidx.compose.material3.ButtonDefaults.filledTonalButtonColors(),
     content: @Composable androidx.compose.foundation.layout.RowScope.() -> Unit
 ) {
@@ -567,6 +568,7 @@ fun PanguAnimatedTonalButton(
     androidx.compose.material3.FilledTonalButton(
         onClick = onClick,
         enabled = enabled,
+        shape = shape,
         colors = colors,
         interactionSource = interaction,
         modifier = modifier.panguPressScale(interaction, pressedScale = 0.94f),

@@ -3621,10 +3621,30 @@ class PanguRepository(
         }
 
         // 3) Migrate or fold active-cycle adjustments & close-cycle reversals cleanly
-        val targetCycleLateSourceIds = freshAdjustments
-            .filter { it.cycleId == targetCycle && it.type == "LATE_EXPENSE" && it.sourceExpenseId.isNotBlank() }
-            .map { it.sourceExpenseId }
-            .toSet()
+        val adjustmentDecisions = MonthlyRolloverManager.planRevertAdjustments(
+            fromActiveCycleId = fromActive,
+            targetCycleId = targetCycle,
+            preRevertExpenses = freshExpenses.map { exp ->
+                MonthlyRolloverManager.RevertExpenseSnapshot(
+                    id = exp.id,
+                    cycleId = exp.cycleId,
+                    originalCycleId = exp.originalCycleId,
+                    deleted = exp.deleted
+                )
+            },
+            migratedExpenseIds = migratedExpenseIds,
+            adjustments = freshAdjustments.map { adj ->
+                MonthlyRolloverManager.RevertAdjustmentSnapshot(
+                    id = adj.id,
+                    cycleId = adj.cycleId,
+                    type = adj.type,
+                    sourceExpenseId = adj.sourceExpenseId,
+                    memberDeltasPaise = adj.parsedMemberDeltasPaise(),
+                    idempotencyKey = adj.idempotencyKey
+                )
+            }
+        ).associateBy { it.adjustmentId }
+
         val updatedAdjustments = mutableListOf<PanguLedgerAdjustment>()
         val deletedExpenseIdsMarked = mutableSetOf<String>()
         freshAdjustments.forEach { adj ->
@@ -3633,48 +3653,28 @@ class PanguRepository(
                 return@forEach
             }
             val adjRef = groupRef.collection("adjustments").document(adj.id)
+            val decision = adjustmentDecisions[adj.id]
             val srcExp = adj.sourceExpenseId.takeIf { it.isNotBlank() }?.let { updatedExpenseById[it] }
-            when {
-                // Late-entry adjustment for an expense that just returned into its own targetCycle
-                adj.type == "LATE_EXPENSE" && adj.sourceExpenseId in migratedExpenseIds && srcExp?.originalCycleId == targetCycle -> {
-                    tx.delete(adjRef)
-                    migratedAdjustmentsCount++
-                }
-                // Reversal of a deleted expense whose cycle is the reopened targetCycle
-                adj.type == "EXPENSE_REVERSAL" && srcExp != null && srcExp.cycleId == targetCycle -> {
-                    if (!srcExp.deleted && deletedExpenseIdsMarked.add(srcExp.id)) {
-                        tx.update(
-                            groupRef.collection("expenses").document(srcExp.id),
-                            mapOf(
-                                "deleted" to true,
-                                "updatedBy" to approverUid,
-                                "updatedAt" to FieldValue.serverTimestamp()
-                            )
-                        )
-                        updatedExpenseById[srcExp.id] = srcExp.copy(deleted = true)
-                    }
-                    if (srcExp.id in targetCycleLateSourceIds) {
-                        // Keep EXPENSE_REVERSAL paired with its targetCycle LATE_EXPENSE adjustment so they cancel cleanly to ₹0.00
-                        tx.update(
-                            adjRef,
-                            mapOf("cycleId" to targetCycle)
-                        )
-                        updatedAdjustments.add(adj.copy(cycleId = targetCycle))
-                        migratedAdjustmentsCount++
-                    } else {
-                        tx.delete(adjRef)
-                        foldedReversalsCount++
-                    }
-                }
-                else -> {
-                    // Preserve adjustments / reversals from even earlier closed cycles (e.g., Dec reversal in Jan)
-                    tx.update(
-                        adjRef,
-                        mapOf("cycleId" to targetCycle)
+            if (decision?.markSourceExpenseDeleted == true && srcExp != null &&
+                !srcExp.deleted && deletedExpenseIdsMarked.add(srcExp.id)
+            ) {
+                tx.update(
+                    groupRef.collection("expenses").document(srcExp.id),
+                    mapOf(
+                        "deleted" to true,
+                        "updatedBy" to approverUid,
+                        "updatedAt" to FieldValue.serverTimestamp()
                     )
-                    updatedAdjustments.add(adj.copy(cycleId = targetCycle))
-                    migratedAdjustmentsCount++
-                }
+                )
+                updatedExpenseById[srcExp.id] = srcExp.copy(deleted = true)
+            }
+            if (decision?.disposition == MonthlyRolloverManager.RevertAdjustmentDisposition.DELETE_ADJUSTMENT) {
+                tx.delete(adjRef)
+                foldedReversalsCount++
+            } else {
+                tx.update(adjRef, mapOf("cycleId" to targetCycle))
+                updatedAdjustments.add(adj.copy(cycleId = targetCycle))
+                migratedAdjustmentsCount++
             }
         }
 

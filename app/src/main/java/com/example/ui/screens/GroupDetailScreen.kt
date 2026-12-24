@@ -29,7 +29,11 @@ import androidx.compose.material.icons.rounded.Autorenew
 import androidx.compose.material.icons.rounded.Cancel
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.UploadFile
+import androidx.compose.material3.LinearProgressIndicator
+import com.example.data.PanguCsvTemplateImporter
 import androidx.compose.material.icons.rounded.Payment
 import androidx.compose.material.icons.rounded.PersonAdd
 import androidx.compose.material.icons.rounded.ReceiptLong
@@ -160,7 +164,10 @@ fun GroupDetailScreen(
     onReconcileBalances: (silent: Boolean) -> Unit = {},
     onReconcileCarryForwardAndBalances: () -> Unit = {},
     onOwnerArchiveAndStartFresh: (reason: String) -> Unit = {},
-    onOwnerResetGroupFresh: (reason: String) -> Unit = {}
+    onOwnerResetGroupFresh: (reason: String) -> Unit = {},
+    csvImportProgress: Pair<Int, Int>? = null,
+    onImportCsvIntoGroup: (csvText: String) -> Unit = {},
+    onImportCsvAsNewGroup: (csvText: String) -> Unit = {}
 ) {
     BackHandler(onBack = onBack)
     val context = LocalContext.current
@@ -250,6 +257,77 @@ fun GroupDetailScreen(
     var showRevertCloseMonthDialog by remember { mutableStateOf(false) }
     var showOwnerArchiveFreshDialog by remember { mutableStateOf(false) }
     var showOwnerResetFreshDialog by remember { mutableStateOf(false) }
+    var pendingBackupCsvText by remember { mutableStateOf<String?>(null) }
+    var backupExportedForDialog by remember { mutableStateOf(false) }
+    var pendingImportCsvText by remember { mutableStateOf<String?>(null) }
+    var pendingImportParsed by remember { mutableStateOf<PanguCsvTemplateImporter.ParsedImport?>(null) }
+    var pendingImportError by remember { mutableStateOf<String?>(null) }
+    val saveBackupCsvLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("text/csv")
+    ) { uri ->
+        val content = pendingBackupCsvText
+        pendingBackupCsvText = null
+        if (uri != null && content != null) {
+            runCatching {
+                context.contentResolver.openOutputStream(uri)?.use { out ->
+                    out.write("\uFEFF".toByteArray(Charsets.UTF_8))
+                    out.write(content.toByteArray(Charsets.UTF_8))
+                }
+            }.onSuccess {
+                backupExportedForDialog = true
+                Toast.makeText(context, "Backup CSV exported! You can edit and re-import it anytime.", Toast.LENGTH_LONG).show()
+            }.onFailure { err ->
+                Toast.makeText(context, err.message ?: "Could not save backup CSV.", Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+    val openCorrectedCsvLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            runCatching {
+                context.contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }
+            }.onSuccess { text ->
+                if (text.isNullOrBlank()) {
+                    Toast.makeText(context, "Selected CSV file is empty.", Toast.LENGTH_SHORT).show()
+                } else {
+                    val res = PanguCsvTemplateImporter.parseAndValidate(
+                        csvText = text,
+                        fallbackGroupName = detail.group.name,
+                        allowMissingContacts = true,
+                        allowMultiCycle = true
+                    )
+                    res.onSuccess { parsed ->
+                        pendingImportCsvText = text
+                        pendingImportParsed = parsed
+                        pendingImportError = null
+                    }.onFailure { err ->
+                        pendingImportCsvText = null
+                        pendingImportParsed = null
+                        pendingImportError = err.message ?: "Invalid CSV file."
+                    }
+                }
+            }.onFailure {
+                Toast.makeText(context, "Could not read CSV file.", Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
+    val distinctExpenseCycles = remember(detail.expenses) {
+        detail.expenses.filter { !it.deleted }.map { it.cycleId }.distinct().sorted()
+    }
+    fun launchBackupExport(cycleFilter: String?) {
+        val activeMembersList = detail.group.parsedMembers()
+        val csvText = PanguCsvTemplateImporter.buildReimportableCsv(
+            groupName = detail.group.name,
+            currency = groupCurrency,
+            cycleFilter = cycleFilter,
+            members = activeMembersList,
+            expenses = detail.expenses,
+            settlements = detail.settlements
+        )
+        pendingBackupCsvText = csvText
+        saveBackupCsvLauncher.launch(PanguCsvTemplateImporter.backupFileName(detail.group.name, cycleFilter))
+    }
     var showAddMemberDialog by remember { mutableStateOf(false) }
     var removingMember by remember { mutableStateOf<GroupMember?>(null) }
     val groupFestivalTheme = remember(groupCurrency, seasonalConfig) {
@@ -512,8 +590,23 @@ fun GroupDetailScreen(
                     onReconcileOrphanedLateExpense = onReconcileOrphanedLateExpense,
                     onReconcileBalances = { onReconcileBalances(false) },
                     onReconcileCarryForwardAndBalances = onReconcileCarryForwardAndBalances,
-                    onOpenOwnerArchiveFresh = { showOwnerArchiveFreshDialog = true },
-                    onOpenOwnerResetFresh = { showOwnerResetFreshDialog = true }
+                    onOpenOwnerArchiveFresh = {
+                        backupExportedForDialog = false
+                        showOwnerArchiveFreshDialog = true
+                    },
+                    onOpenOwnerResetFresh = {
+                        backupExportedForDialog = false
+                        showOwnerResetFreshDialog = true
+                    },
+                    csvImportProgress = csvImportProgress,
+                    onExportBackupCsv = {
+                        launchBackupExport(if (isViewingActiveCycle) detail.viewingCycleId else null)
+                    },
+                    onImportCorrectedCsv = {
+                        openCorrectedCsvLauncher.launch(
+                            arrayOf("text/csv", "text/comma-separated-values", "application/csv", "text/plain")
+                        )
+                    }
                 )
                 1 -> GroupActivityTab(detail = detail)
                 2 -> GroupMembersTab(
@@ -913,6 +1006,10 @@ fun GroupDetailScreen(
     // Owner Mode (a): Archive Old Group & Create Fresh Copy at ₹0.00
     if (showOwnerArchiveFreshDialog) {
         var archiveReason by remember { mutableStateOf("Restarting clean ledger cycle") }
+        var exportAllCycles by remember { mutableStateOf(false) }
+        val activeExportCount = remember(detail.expenses, detail.viewingCycleId, exportAllCycles) {
+            detail.expenses.count { !it.deleted && (exportAllCycles || it.cycleId == detail.viewingCycleId) }
+        }
         AlertDialog(
             onDismissRequest = { showOwnerArchiveFreshDialog = false },
             title = { Text("Archive & Start Fresh Copy") },
@@ -923,6 +1020,52 @@ fun GroupDetailScreen(
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = if (backupExportedForDialog) panguCreditBg() else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(10.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Text(
+                                text = if (backupExportedForDialog) {
+                                    "✓ Backup CSV exported — edit in Excel/Sheets & re-import anytime."
+                                } else {
+                                    "Optional backup before archiving (re-importable CSV):"
+                                },
+                                style = MaterialTheme.typography.labelSmall,
+                                color = if (backupExportedForDialog) panguCreditFg() else MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            if (distinctExpenseCycles.size > 1) {
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    FilterChip(
+                                        selected = !exportAllCycles,
+                                        onClick = { exportAllCycles = false },
+                                        label = { Text(MonthlyRolloverManager.formatCycleLabel(detail.viewingCycleId)) }
+                                    )
+                                    FilterChip(
+                                        selected = exportAllCycles,
+                                        onClick = { exportAllCycles = true },
+                                        label = { Text("All Months") }
+                                    )
+                                }
+                            }
+                            PanguAnimatedOutlinedButton(
+                                onClick = {
+                                    launchBackupExport(if (exportAllCycles) null else detail.viewingCycleId)
+                                },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("export_backup_before_archive_button")
+                            ) {
+                                Icon(Icons.Rounded.Download, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("Export Backup CSV ($activeExportCount txns)")
+                            }
+                        }
+                    }
                     OutlinedTextField(
                         value = archiveReason,
                         onValueChange = { if (it.length <= 240) archiveReason = it },
@@ -954,6 +1097,10 @@ fun GroupDetailScreen(
     if (showOwnerResetFreshDialog) {
         var resetReason by remember { mutableStateOf("") }
         var confirmKeyword by remember { mutableStateOf("") }
+        var exportAllCycles by remember { mutableStateOf(false) }
+        val activeExportCount = remember(detail.expenses, detail.viewingCycleId, exportAllCycles) {
+            detail.expenses.count { !it.deleted && (exportAllCycles || it.cycleId == detail.viewingCycleId) }
+        }
         val isConfirmed = resetReason.trim().isNotEmpty() && confirmKeyword.trim().equals("RESET", ignoreCase = true)
         AlertDialog(
             onDismissRequest = { showOwnerResetFreshDialog = false },
@@ -971,6 +1118,52 @@ fun GroupDetailScreen(
                             color = panguDeficitFg(),
                             modifier = Modifier.padding(10.dp)
                         )
+                    }
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = if (backupExportedForDialog) panguCreditBg() else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(10.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Text(
+                                text = if (backupExportedForDialog) {
+                                    "✓ Backup CSV saved — fix entries in Excel/Sheets & import after reset."
+                                } else {
+                                    "Recommended: export a re-importable backup CSV before erasing."
+                                },
+                                style = MaterialTheme.typography.labelSmall,
+                                color = if (backupExportedForDialog) panguCreditFg() else MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            if (distinctExpenseCycles.size > 1) {
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    FilterChip(
+                                        selected = !exportAllCycles,
+                                        onClick = { exportAllCycles = false },
+                                        label = { Text(MonthlyRolloverManager.formatCycleLabel(detail.viewingCycleId)) }
+                                    )
+                                    FilterChip(
+                                        selected = exportAllCycles,
+                                        onClick = { exportAllCycles = true },
+                                        label = { Text("All Months") }
+                                    )
+                                }
+                            }
+                            PanguAnimatedOutlinedButton(
+                                onClick = {
+                                    launchBackupExport(if (exportAllCycles) null else detail.viewingCycleId)
+                                },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("export_backup_before_reset_button")
+                            ) {
+                                Icon(Icons.Rounded.Download, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("Export Backup CSV ($activeExportCount txns)")
+                            }
+                        }
                     }
                     OutlinedTextField(
                         value = resetReason,
@@ -1007,6 +1200,97 @@ fun GroupDetailScreen(
             },
             dismissButton = {
                 TextButton(onClick = { showOwnerResetFreshDialog = false }) { Text("Cancel") }
+            }
+        )
+    }
+
+    // Preview & Confirm Import Corrected CSV Dialog
+    val parsedImportPreview = pendingImportParsed
+    val importCsvRaw = pendingImportCsvText
+    if (parsedImportPreview != null && importCsvRaw != null) {
+        val activeCycle = detail.group.activeCycleId
+        val closedSet = detail.group.closedCycles.toSet()
+        val hasCycleMismatch = parsedImportPreview.expenses.any {
+            val cmp = MonthlyRolloverManager.compareCycles(it.cycleId, activeCycle)
+            cmp > 0 || (cmp < 0 && it.cycleId !in closedSet)
+        }
+        AlertDialog(
+            onDismissRequest = {
+                pendingImportParsed = null
+                pendingImportCsvText = null
+            },
+            title = { Text("Import Corrected CSV") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = "${parsedImportPreview.expenses.size} transaction(s) • ${com.example.domain.accounting.PanguCurrency.format(parsedImportPreview.totalPaise, groupCurrency)} • Month(s): ${parsedImportPreview.distinctCycles.joinToString(", ")}",
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    Text(
+                        text = "Members in file: ${parsedImportPreview.members.size}. Importing into \"${detail.group.name}\" matches existing members automatically by email or name.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    if (hasCycleMismatch) {
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = panguWarningBg(),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(
+                                text = "Some rows are dated outside this group's open cycle ($activeCycle). Import as a New Group instead, or update those dates in the CSV.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = panguWarningFg(),
+                                modifier = Modifier.padding(10.dp)
+                            )
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    if (!hasCycleMismatch) {
+                        PanguAnimatedButton(
+                            onClick = {
+                                onImportCsvIntoGroup(importCsvRaw)
+                                pendingImportParsed = null
+                                pendingImportCsvText = null
+                            },
+                            modifier = Modifier.testTag("confirm_import_into_current_group_button")
+                        ) {
+                            Text("Import Into This Group")
+                        }
+                    }
+                    TextButton(
+                        onClick = {
+                            onImportCsvAsNewGroup(importCsvRaw)
+                            pendingImportParsed = null
+                            pendingImportCsvText = null
+                        },
+                        modifier = Modifier.testTag("confirm_import_as_new_group_button")
+                    ) {
+                        Text("Import As New Group")
+                    }
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = {
+                    pendingImportParsed = null
+                    pendingImportCsvText = null
+                }) { Text("Cancel") }
+            }
+        )
+    }
+
+    val importErrMsg = pendingImportError
+    if (importErrMsg != null) {
+        AlertDialog(
+            onDismissRequest = { pendingImportError = null },
+            title = { Text("CSV Validation Error") },
+            text = { Text(importErrMsg, style = MaterialTheme.typography.bodySmall) },
+            confirmButton = {
+                TextButton(onClick = { pendingImportError = null }) { Text("OK") }
             }
         )
     }
@@ -1166,7 +1450,10 @@ private fun GroupOverviewTab(
     onReconcileBalances: () -> Unit = {},
     onReconcileCarryForwardAndBalances: () -> Unit = {},
     onOpenOwnerArchiveFresh: () -> Unit = {},
-    onOpenOwnerResetFresh: () -> Unit = {}
+    onOpenOwnerResetFresh: () -> Unit = {},
+    csvImportProgress: Pair<Int, Int>? = null,
+    onExportBackupCsv: () -> Unit = {},
+    onImportCorrectedCsv: () -> Unit = {}
 ) {
     val layout = LocalPanguLayout.current
     val context = LocalContext.current
@@ -1476,6 +1763,50 @@ private fun GroupOverviewTab(
                                     fontWeight = FontWeight.SemiBold
                                 )
                             }
+                        }
+                    }
+
+                    val hasNetAdjustmentShift = detail.cycleSummary.breakdowns.values.any { it.adjustmentsPaise != 0L }
+                    if (hasNetAdjustmentShift) {
+                        val netAdjustmentShiftPaise = detail.cycleSummary.breakdowns.values
+                            .sumOf { kotlin.math.abs(it.adjustmentsPaise) } / 2L
+                        val signedExpenseAdjPaise = detail.cycleAdjustments
+                            .filter { it.type == "LATE_EXPENSE" || it.type == "EXPENSE_REVERSAL" }
+                            .sumOf { it.amountPaise }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Ledger Adjustments (${detail.cycleAdjustments.size})",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                Text(
+                                    text = "Net balance effect applied to settlements",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f)
+                                )
+                            }
+                            PanguAmountText(
+                                text = if (signedExpenseAdjPaise != 0L) {
+                                    com.example.domain.accounting.PanguCurrency.format(
+                                        signedExpenseAdjPaise,
+                                        detail.group.currency,
+                                        showPlusSign = true
+                                    )
+                                } else {
+                                    com.example.domain.accounting.PanguCurrency.format(
+                                        netAdjustmentShiftPaise,
+                                        detail.group.currency
+                                    )
+                                },
+                                style = MaterialTheme.typography.titleSmall,
+                                color = if (signedExpenseAdjPaise < 0L) panguDeficitFg() else panguWarningFg(),
+                                fontWeight = FontWeight.Bold
+                            )
                         }
                     }
 
@@ -1986,10 +2317,50 @@ private fun GroupOverviewTab(
                             fontWeight = FontWeight.Bold
                         )
                         Text(
-                            text = "Reset this group either by archiving old cycles into a clean ₹0.00 copy, or permanently erasing this group's entries back to ₹0.00.",
+                            text = "Export a re-importable backup CSV before archiving or erasing, fix entries in Excel/Sheets, and re-import cleanly.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
+                        if (csvImportProgress != null) {
+                            val (done, total) = csvImportProgress
+                            LinearProgressIndicator(
+                                progress = { if (total > 0) done.toFloat() / total.toFloat() else 0f },
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                            Text(
+                                text = "Importing $done / $total transaction(s)…",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                        } else {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                PanguAnimatedOutlinedButton(
+                                    onClick = onExportBackupCsv,
+                                    shape = RoundedCornerShape(12.dp),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .testTag("owner_export_backup_csv_button")
+                                ) {
+                                    Icon(Icons.Rounded.Download, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(Modifier.width(4.dp))
+                                    Text("Export CSV", maxLines = 1)
+                                }
+                                PanguAnimatedTonalButton(
+                                    onClick = onImportCorrectedCsv,
+                                    shape = RoundedCornerShape(12.dp),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .testTag("owner_import_corrected_csv_button")
+                                ) {
+                                    Icon(Icons.Rounded.UploadFile, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(Modifier.width(4.dp))
+                                    Text("Import CSV", maxLines = 1)
+                                }
+                            }
+                        }
                         PanguAnimatedOutlinedButton(
                             onClick = onOpenOwnerArchiveFresh,
                             shape = RoundedCornerShape(12.dp),

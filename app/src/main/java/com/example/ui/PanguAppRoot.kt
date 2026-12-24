@@ -704,6 +704,13 @@ private fun AuthenticatedPanguShell(
                                     },
                                     onOwnerResetGroupFresh = { reason ->
                                         viewModel.ownerResetGroupFresh(detail.group.id, reason)
+                                    },
+                                    csvImportProgress = csvImportProgress,
+                                    onImportCsvIntoGroup = { csvText ->
+                                        viewModel.importCsvIntoGroup(detail.group, csvText)
+                                    },
+                                    onImportCsvAsNewGroup = { csvText ->
+                                        viewModel.importCsvTemplate(csvText, detail.group.name)
                                     }
                                 )
                             }

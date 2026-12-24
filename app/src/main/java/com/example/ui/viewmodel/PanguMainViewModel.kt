@@ -903,6 +903,42 @@ class PanguMainViewModel(
         }
     }
 
+    fun importCsvIntoGroup(group: PanguGroup, csvText: String) {
+        if (_csvImportProgress.value != null) return
+        val parsed = com.example.data.PanguCsvTemplateImporter.parseAndValidate(
+            csvText = csvText,
+            fallbackGroupName = group.name,
+            allowMissingContacts = true,
+            allowMultiCycle = true
+        ).getOrElse { err ->
+            emitMessage(err.message ?: "Invalid backup CSV")
+            return
+        }
+        viewModelScope.launch {
+            _csvImportProgress.value = 0 to parsed.expenses.size
+            val result = com.example.data.PanguCsvTemplateImporter.importIntoExistingGroup(
+                repository = repository,
+                targetGroup = group,
+                parsed = parsed
+            ) { done, total ->
+                _csvImportProgress.value = done to total
+            }
+            _csvImportProgress.value = null
+            result.onSuccess { count ->
+                _soundEvents.tryEmit(
+                    PanguActionFeedback(
+                        event = PanguSoundEvent.EXPENSE_ADDED,
+                        label = "CSV Imported",
+                        subtitle = "$count transaction(s) restored cleanly"
+                    )
+                )
+                emitMessage("Imported $count corrected transaction(s) into ${group.name}!")
+            }.onFailure { err ->
+                emitMessage(err.message ?: "Failed to import CSV into group")
+            }
+        }
+    }
+
     fun updateTheme(theme: PanguColorTheme) {
         viewModelScope.launch {
             preferencesRepository.setTheme(theme)

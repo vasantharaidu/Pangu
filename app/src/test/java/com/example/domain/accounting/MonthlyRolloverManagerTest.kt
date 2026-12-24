@@ -798,4 +798,157 @@ class MonthlyRolloverManagerTest {
         assertEquals(0L, summary.closingBalancesPaise["bob"])
         assertFalse(MonthlyRolloverManager.hasActiveCycleEntries("2027-01", listOf(lateExp), emptyList(), adjustments))
     }
+
+    @Test
+    fun `planRevertAdjustments deletes orphaned adjustments of already-deleted late expenses instead of leaking into targetCycle`() {
+        val decisions = MonthlyRolloverManager.planRevertAdjustments(
+            fromActiveCycleId = "2027-01",
+            targetCycleId = "2026-12",
+            preRevertExpenses = listOf(
+                MonthlyRolloverManager.RevertExpenseSnapshot(
+                    id = "exp_test_del",
+                    cycleId = "2027-01",
+                    originalCycleId = "2026-12",
+                    deleted = true
+                )
+            ),
+            migratedExpenseIds = emptySet(),
+            adjustments = listOf(
+                MonthlyRolloverManager.RevertAdjustmentSnapshot(
+                    id = "adj_orphan_late",
+                    cycleId = "2027-01",
+                    type = "LATE_EXPENSE",
+                    sourceExpenseId = "exp_test_del",
+                    memberDeltasPaise = mapOf("alice" to 250_000L, "bob" to -250_000L),
+                    idempotencyKey = "late-expense:exp_test_del"
+                )
+            )
+        )
+        assertEquals(1, decisions.size)
+        assertEquals(MonthlyRolloverManager.RevertAdjustmentDisposition.DELETE_ADJUSTMENT, decisions.first().disposition)
+        assertFalse(decisions.first().markSourceExpenseDeleted)
+    }
+
+    @Test
+    fun `planRevertAdjustments never marks active edited late expenses deleted and folds returned-home adjustments`() {
+        val homeDecisions = MonthlyRolloverManager.planRevertAdjustments(
+            fromActiveCycleId = "2027-01",
+            targetCycleId = "2026-12",
+            preRevertExpenses = listOf(
+                MonthlyRolloverManager.RevertExpenseSnapshot(
+                    id = "exp_edited_late",
+                    cycleId = "2027-01",
+                    originalCycleId = "2026-12",
+                    deleted = false
+                )
+            ),
+            migratedExpenseIds = setOf("exp_edited_late"),
+            adjustments = listOf(
+                MonthlyRolloverManager.RevertAdjustmentSnapshot(
+                    id = "adj_orig_late",
+                    cycleId = "2027-01",
+                    type = "LATE_EXPENSE",
+                    sourceExpenseId = "exp_edited_late",
+                    memberDeltasPaise = mapOf("alice" to 10_000L, "bob" to -10_000L),
+                    idempotencyKey = "late-expense:exp_edited_late"
+                ),
+                MonthlyRolloverManager.RevertAdjustmentSnapshot(
+                    id = "adj_edit_rev",
+                    cycleId = "2027-01",
+                    type = "EXPENSE_REVERSAL",
+                    sourceExpenseId = "exp_edited_late",
+                    memberDeltasPaise = mapOf("alice" to -10_000L, "bob" to 10_000L),
+                    idempotencyKey = "late-expense-reversal:exp_edited_late:aud1"
+                ),
+                MonthlyRolloverManager.RevertAdjustmentSnapshot(
+                    id = "adj_edit_new",
+                    cycleId = "2027-01",
+                    type = "LATE_EXPENSE",
+                    sourceExpenseId = "exp_edited_late",
+                    memberDeltasPaise = mapOf("alice" to 15_000L, "bob" to -15_000L),
+                    idempotencyKey = "late-expense-revision:exp_edited_late:aud1"
+                )
+            )
+        ).associateBy { it.adjustmentId }
+
+        assertEquals(3, homeDecisions.size)
+        homeDecisions.values.forEach { d ->
+            assertEquals(MonthlyRolloverManager.RevertAdjustmentDisposition.DELETE_ADJUSTMENT, d.disposition)
+            assertFalse(d.markSourceExpenseDeleted)
+        }
+
+        // If the expense belongs to an even earlier cycle (Nov 2026), keep adjustments moved to Dec 2026 and never delete expense
+        val priorMonthDecisions = MonthlyRolloverManager.planRevertAdjustments(
+            fromActiveCycleId = "2027-01",
+            targetCycleId = "2026-12",
+            preRevertExpenses = listOf(
+                MonthlyRolloverManager.RevertExpenseSnapshot(
+                    id = "exp_nov_late",
+                    cycleId = "2027-01",
+                    originalCycleId = "2026-11",
+                    deleted = false
+                )
+            ),
+            migratedExpenseIds = setOf("exp_nov_late"),
+            adjustments = listOf(
+                MonthlyRolloverManager.RevertAdjustmentSnapshot(
+                    id = "adj_nov_rev",
+                    cycleId = "2027-01",
+                    type = "EXPENSE_REVERSAL",
+                    sourceExpenseId = "exp_nov_late",
+                    memberDeltasPaise = mapOf("alice" to -10_000L, "bob" to 10_000L),
+                    idempotencyKey = "late-expense-reversal:exp_nov_late:aud1"
+                ),
+                MonthlyRolloverManager.RevertAdjustmentSnapshot(
+                    id = "adj_nov_new",
+                    cycleId = "2027-01",
+                    type = "LATE_EXPENSE",
+                    sourceExpenseId = "exp_nov_late",
+                    memberDeltasPaise = mapOf("alice" to 15_000L, "bob" to -15_000L),
+                    idempotencyKey = "late-expense-revision:exp_nov_late:aud1"
+                )
+            )
+        )
+        assertTrue(priorMonthDecisions.all {
+            it.disposition == MonthlyRolloverManager.RevertAdjustmentDisposition.MOVE_TO_TARGET && !it.markSourceExpenseDeleted
+        })
+    }
+
+    @Test
+    fun `planRevertAdjustments preserves reversal when deleted expense has uncancelled adjustment in targetCycle`() {
+        val decisions = MonthlyRolloverManager.planRevertAdjustments(
+            fromActiveCycleId = "2027-01",
+            targetCycleId = "2026-12",
+            preRevertExpenses = listOf(
+                MonthlyRolloverManager.RevertExpenseSnapshot(
+                    id = "exp_dec_late",
+                    cycleId = "2026-12",
+                    originalCycleId = "2026-11",
+                    deleted = true
+                )
+            ),
+            migratedExpenseIds = emptySet(),
+            adjustments = listOf(
+                MonthlyRolloverManager.RevertAdjustmentSnapshot(
+                    id = "adj_dec_late",
+                    cycleId = "2026-12",
+                    type = "LATE_EXPENSE",
+                    sourceExpenseId = "exp_dec_late",
+                    memberDeltasPaise = mapOf("alice" to 50_000L, "bob" to -50_000L),
+                    idempotencyKey = "late-expense:exp_dec_late"
+                ),
+                MonthlyRolloverManager.RevertAdjustmentSnapshot(
+                    id = "rev_jan_del",
+                    cycleId = "2027-01",
+                    type = "EXPENSE_REVERSAL",
+                    sourceExpenseId = "exp_dec_late",
+                    memberDeltasPaise = mapOf("alice" to -50_000L, "bob" to 50_000L),
+                    idempotencyKey = "late-expense-delete:exp_dec_late:aud"
+                )
+            )
+        )
+        assertEquals(1, decisions.size)
+        assertEquals("rev_jan_del", decisions.first().adjustmentId)
+        assertEquals(MonthlyRolloverManager.RevertAdjustmentDisposition.MOVE_TO_TARGET, decisions.first().disposition)
+    }
 }

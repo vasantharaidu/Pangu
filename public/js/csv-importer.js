@@ -1,4 +1,5 @@
-import { createGroup, createExpense, getGroupById, parsedMembers } from "./repository.js";
+import { createGroup, createExpense, addGroupMember, getGroupById, parsedMembers } from "./repository.js";
+import { formatUpiDecimal } from "./accounting.js";
 
 /**
  * Unified CSV template generator, RFC-4180 parser, validator, and Firestore importer.
@@ -13,6 +14,142 @@ const DATE_RE = /^(\d{4})-(\d{2})-(\d{2})$/;
 function csvEscape(v) {
   const s = String(v ?? "");
   return /[,"\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+}
+
+function formatDateIsoKol(epochMs) {
+  const ms = Number(epochMs) || Date.now();
+  const shifted = new Date(ms + 5.5 * 60 * 60 * 1000);
+  const y = shifted.getUTCFullYear();
+  const m = String(shifted.getUTCMonth() + 1).padStart(2, "0");
+  const d = String(shifted.getUTCDate()).padStart(2, "0");
+  return `${y}-${m}-${d}`;
+}
+
+export function backupCsvFileName(groupName, cycleFilter = null) {
+  const safe = String(groupName || "Group").replace(/[^A-Za-z0-9_-]+/g, "_").replace(/^_+|_+$/g, "") || "Group";
+  const suffix = cycleFilter && String(cycleFilter).toUpperCase() !== "ALL" ? cycleFilter : "ALL";
+  return `Pangu_${safe}_${suffix}_backup.csv`;
+}
+
+export function buildReimportableCsv({
+  groupName = "Group",
+  currency = "INR",
+  cycleFilter = null,
+  members = [],
+  expenses = [],
+  settlements = []
+}) {
+  const cleanGroup = String(groupName || "Group").trim() || "Group";
+  const cleanCycle = cycleFilter && String(cycleFilter).toUpperCase() !== "ALL" ? String(cycleFilter).trim() : null;
+  const activeExpenses = (expenses || [])
+    .filter((e) => !e.deleted && (!cleanCycle || e.cycleId === cleanCycle))
+    .sort((a, b) => (Number(a.expenseDateMillis) || a.createdAt?.toMillis?.() || 0) - (Number(b.expenseDateMillis) || b.createdAt?.toMillis?.() || 0));
+  const activeSettlements = (settlements || [])
+    .filter((s) => s.status !== "CANCELLED" && (!cleanCycle || s.cycleId === cleanCycle));
+
+  const referencedIds = new Set();
+  for (const exp of activeExpenses) {
+    referencedIds.add(exp.paidByMemberId);
+    Object.keys(exp.splitsPaise || {}).forEach((id) => referencedIds.add(id));
+  }
+  for (const s of activeSettlements) {
+    referencedIds.add(s.fromMemberId);
+    referencedIds.add(s.toMemberId);
+  }
+  const exportMembers = (members || [])
+    .filter((m) => m.active || referencedIds.has(m.memberId))
+    .sort((a, b) => String(a.name || "").localeCompare(String(b.name || "")));
+  const memberById = Object.fromEntries(exportMembers.map((m) => [m.memberId, m]));
+  const nameCounts = {};
+  for (const m of exportMembers) {
+    const k = normKey(m.name);
+    nameCounts[k] = (nameCounts[k] || 0) + 1;
+  }
+  const memberToken = (memberId) => {
+    const m = memberById[memberId];
+    if (!m) return String(memberId || "");
+    const dup = nameCounts[normKey(m.name)] > 1;
+    return dup && m.email ? String(m.email).toLowerCase() : String(m.name || memberId).trim();
+  };
+  const allExportIds = new Set(exportMembers.map((m) => m.memberId));
+  const missingContactCount = exportMembers.filter(
+    (m) => !m.email || !EMAIL_RE.test(String(m.email).toLowerCase()) || normPhone(m.phone).length < 10 || normPhone(m.phone).length > 13
+  ).length;
+  const totalPaise = activeExpenses.reduce((acc, e) => acc + Math.round(Number(e.amountPaise) || 0), 0);
+
+  const lines = [
+    "# Pangu Re-importable Backup CSV",
+    `# Group: ${cleanGroup} | Currency: ${currency || "INR"} | Scope: ${cleanCycle || "ALL CYCLES"} | Exported: ${formatDateIsoKol(Date.now())}`,
+    `# Expenses: ${activeExpenses.length} | Total: ${formatUpiDecimal(totalPaise)}`,
+    "# Edit titles, dates, payers, amounts, or splits in Excel/Sheets, then use Import Corrected CSV in Pangu."
+  ];
+  if (missingContactCount > 0) {
+    lines.push(`# Note: ${missingContactCount} member(s) have incomplete email/phone. Importing back into the SAME group matches existing members automatically.`);
+  }
+  lines.push(CSV_TEMPLATE_HEADER);
+
+  for (const m of exportMembers) {
+    lines.push([
+      "MEMBER",
+      cleanGroup,
+      String(m.name || "").trim(),
+      String(m.email || "").trim().toLowerCase(),
+      normPhone(m.phone),
+      String(m.upiId || "").trim(),
+      "", "", "", ""
+    ].map(csvEscape).join(","));
+  }
+  for (const exp of activeExpenses) {
+    const rawMs = Number(exp.expenseDateMillis) || exp.createdAt?.toMillis?.() || 0;
+    const dateIso = rawMs > 0
+      ? formatDateIsoKol(rawMs)
+      : (/^\d{4}-\d{2}$/.test(String(exp.cycleId || "")) ? `${exp.cycleId}-01` : formatDateIsoKol(Date.now()));
+    const amountPaise = Math.round(Number(exp.amountPaise) || 0);
+    const splits = Object.fromEntries(
+      Object.entries(exp.splitsPaise || {})
+        .map(([k, v]) => [k, Math.round(Number(v) || 0)])
+        .filter(([, v]) => v > 0)
+    );
+    const participantIds = Object.keys(splits);
+    let matchesEqual = String(exp.splitType || "").toUpperCase() === "EQUAL" && participantIds.length > 0;
+    if (matchesEqual) {
+      const expected = equalSplits(amountPaise, participantIds);
+      matchesEqual = participantIds.every((id) => expected[id] === splits[id]);
+    }
+    const exportIdsInOrder = exportMembers.map((m) => m.memberId);
+    const matchesOrder = participantIds.length === exportIdsInOrder.length && participantIds.every((id, i) => id === exportIdsInOrder[i]);
+    const canUseAllShorthand = participantIds.length === allExportIds.size &&
+      participantIds.every((id) => allExportIds.has(id)) &&
+      (amountPaise % participantIds.length === 0 || matchesOrder);
+    const outSplitType = matchesEqual ? "EQUAL" : "EXACT";
+    const outShares = matchesEqual
+      ? (canUseAllShorthand
+          ? "ALL"
+          : participantIds.map(memberToken).join(";"))
+      : Object.entries(splits).map(([id, paise]) => `${memberToken(id)}:${formatUpiDecimal(paise)}`).join(";");
+
+    lines.push([
+      "EXPENSE",
+      cleanGroup,
+      String(exp.title || "").trim(),
+      String(exp.category || "Other").trim(),
+      dateIso,
+      memberToken(exp.paidByMemberId),
+      formatUpiDecimal(amountPaise),
+      outSplitType,
+      outShares,
+      String(exp.notes || "").trim()
+    ].map(csvEscape).join(","));
+  }
+  if (activeSettlements.length > 0) {
+    lines.push("# --- Reference Settlement History (not re-imported as expenses) ---");
+    for (const s of activeSettlements) {
+      const fromLabel = memberById[s.fromMemberId]?.name || s.fromMemberId;
+      const toLabel = memberById[s.toMemberId]?.name || s.toMemberId;
+      lines.push(`# SETTLEMENT | ${s.cycleId} | ${fromLabel} -> ${toLabel} | ${formatUpiDecimal(s.actualPaidPaise)} | ${s.status} | ${s.upiTxnId || ""}`);
+    }
+  }
+  return lines.join("\n") + "\n";
 }
 
 export function buildBlankTemplateCsv() {
@@ -102,7 +239,11 @@ function equalSplits(amountPaise, ids) {
 const normKey = (s) => String(s || "").trim().toLowerCase();
 const normPhone = (s) => String(s || "").replace(/\D/g, "");
 
-export function parseAndValidateCsv(csvText, fallbackGroupName = "Imported Group") {
+export function parseAndValidateCsv(
+  csvText,
+  fallbackGroupName = "Imported Group",
+  { allowMissingContacts = false, allowMultiCycle = false } = {}
+) {
   const rows = parseCsvRows(csvText);
   if (rows.length === 0) throw new Error("CSV file is empty.");
   const dataRows = rows[0].cols[0]?.toUpperCase() === "ROW_TYPE" ? rows.slice(1) : rows;
@@ -128,16 +269,25 @@ export function parseAndValidateCsv(csvText, fallbackGroupName = "Imported Group
       const phone = normPhone(col(4));
       const upiId = col(5).slice(0, 120);
       if (!name) throw new Error(`Row ${lineNo}: Member name is required.`);
-      if (!email || !EMAIL_RE.test(email)) throw new Error(`Row ${lineNo} (${name}): Valid email address is required.`);
-      if (phone.length < 10 || phone.length > 13) throw new Error(`Row ${lineNo} (${name}): Valid 10–13 digit mobile number is required.`);
-      if (seenEmails.has(email)) throw new Error(`Row ${lineNo} (${name}): Duplicate email ${email}.`);
-      if (seenPhones.has(phone)) throw new Error(`Row ${lineNo} (${name}): Duplicate mobile ${phone}.`);
-      seenEmails.add(email);
-      seenPhones.add(phone);
-      const member = { name: name.slice(0, 80), email, phone, upiId };
+      if (!allowMissingContacts) {
+        if (!email || !EMAIL_RE.test(email)) throw new Error(`Row ${lineNo} (${name}): Valid email address is required.`);
+        if (phone.length < 10 || phone.length > 13) throw new Error(`Row ${lineNo} (${name}): Valid 10–13 digit mobile number is required.`);
+        if (seenEmails.has(email)) throw new Error(`Row ${lineNo} (${name}): Duplicate email ${email}.`);
+        if (seenPhones.has(phone)) throw new Error(`Row ${lineNo} (${name}): Duplicate mobile ${phone}.`);
+      } else {
+        if (email && !EMAIL_RE.test(email)) throw new Error(`Row ${lineNo} (${name}): Invalid email address '${email}'.`);
+        if (email && seenEmails.has(email)) throw new Error(`Row ${lineNo} (${name}): Duplicate email ${email}.`);
+        if (phone && phone.length >= 10 && phone.length <= 13 && seenPhones.has(phone)) {
+          throw new Error(`Row ${lineNo} (${name}): Duplicate mobile ${phone}.`);
+        }
+      }
+      if (email) seenEmails.add(email);
+      if (phone && phone.length >= 10 && phone.length <= 13) seenPhones.add(phone);
+      const slug = name.toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_+|_+$/g, "").slice(0, 24) || "member";
+      const member = { memberId: `csv_${slug}_${members.length + 1}`, name: name.slice(0, 80), email, phone, upiId };
       members.push(member);
       memberByKey.set(normKey(name), member);
-      memberByKey.set(email, member);
+      if (email) memberByKey.set(email, member);
     } else if (rowType === "EXPENSE") {
       expenseRaw.push({ lineNo, cols });
     } else {
@@ -149,6 +299,7 @@ export function parseAndValidateCsv(csvText, fallbackGroupName = "Imported Group
   if (expenseRaw.length === 0) throw new Error("CSV must include at least one EXPENSE row.");
 
   let sharedCycleId = null;
+  const distinctCycles = new Set();
   const expenses = [];
   for (const { lineNo, cols } of expenseRaw) {
     const col = (i) => String(cols[i] ?? "").trim();
@@ -167,8 +318,9 @@ export function parseAndValidateCsv(csvText, fallbackGroupName = "Imported Group
     const epochMs = Date.parse(`${dateIso}T12:00:00+05:30`);
     if (Number.isNaN(epochMs)) throw new Error(`Row ${lineNo} (${title}): Invalid date '${dateIso}'.`);
     const cycleId = `${dm[1]}-${dm[2]}`;
+    distinctCycles.add(cycleId);
     if (!sharedCycleId) sharedCycleId = cycleId;
-    else if (sharedCycleId !== cycleId) {
+    else if (!allowMultiCycle && sharedCycleId !== cycleId) {
       throw new Error(`Row ${lineNo} (${title}): All expenses in one CSV import must share month ${sharedCycleId} (found ${cycleId}).`);
     }
     const payer = memberByKey.get(normKey(paidByRaw));
@@ -183,22 +335,27 @@ export function parseAndValidateCsv(csvText, fallbackGroupName = "Imported Group
         participants = [...members];
       } else if (sharesRaw.toUpperCase().startsWith("ALL EXCEPT ")) {
         const excluded = new Set(sharesRaw.slice(11).split(";").map(normKey).filter(Boolean));
-        participants = members.filter((m) => !excluded.has(normKey(m.name)) && !excluded.has(m.email));
+        participants = members.filter((m) => !excluded.has(normKey(m.name)) && (!m.email || !excluded.has(m.email)));
       } else {
         const tokens = sharesRaw.split(";").map((t) => t.trim()).filter(Boolean);
-        const seen = new Set();
+        const seenIds = new Set();
         for (const tok of tokens) {
           const m = memberByKey.get(normKey(tok));
           if (!m) throw new Error(`Row ${lineNo} (${title}): Unknown participant '${tok}'.`);
-          if (!seen.has(m.email)) { seen.add(m.email); participants.push(m); }
+          if (!seenIds.has(m.memberId)) { seenIds.add(m.memberId); participants.push(m); }
         }
       }
       if (participants.length === 0) throw new Error(`Row ${lineNo} (${title}): No participants resolved.`);
-      splitSpec = { type: "EQUAL", emails: participants.map((m) => m.email) };
+      splitSpec = {
+        type: "EQUAL",
+        emails: participants.map((m) => m.email),
+        memberIds: participants.map((m) => m.memberId)
+      };
     } else if (splitType === "EXACT") {
       const pairs = sharesRaw.split(";").map((t) => t.trim()).filter(Boolean);
       if (pairs.length === 0) throw new Error(`Row ${lineNo} (${title}): EXACT split requires 'Name:Amount;Name:Amount'.`);
       const byEmail = {};
+      const byMemberId = {};
       let sum = 0;
       for (const pair of pairs) {
         const idx = pair.indexOf(":");
@@ -207,13 +364,14 @@ export function parseAndValidateCsv(csvText, fallbackGroupName = "Imported Group
         if (!m) throw new Error(`Row ${lineNo} (${title}): Unknown participant '${pair.slice(0, idx).trim()}'.`);
         const sharePaise = parseRupeesToPaise(pair.slice(idx + 1));
         if (sharePaise === null) throw new Error(`Row ${lineNo} (${title}): Invalid share amount for ${m.name}.`);
-        byEmail[m.email] = (byEmail[m.email] || 0) + sharePaise;
+        if (m.email) byEmail[m.email] = (byEmail[m.email] || 0) + sharePaise;
+        byMemberId[m.memberId] = (byMemberId[m.memberId] || 0) + sharePaise;
         sum += sharePaise;
       }
       if (sum !== amountPaise) {
         throw new Error(`Row ${lineNo} (${title}): EXACT shares sum to ₹${(sum / 100).toFixed(2)}, expected ₹${(amountPaise / 100).toFixed(2)}.`);
       }
-      splitSpec = { type: "EXACT", byEmail };
+      splitSpec = { type: "EXACT", byEmail, byMemberId };
     } else {
       throw new Error(`Row ${lineNo} (${title}): SPLIT_TYPE must be EQUAL or EXACT (found '${splitType}').`);
     }
@@ -223,8 +381,10 @@ export function parseAndValidateCsv(csvText, fallbackGroupName = "Imported Group
       title,
       category,
       dateIso,
+      cycleId,
       epochMs,
       paidByEmail: payer.email,
+      paidByMemberId: payer.memberId,
       amountPaise,
       splitType,
       splitSpec,
@@ -232,9 +392,11 @@ export function parseAndValidateCsv(csvText, fallbackGroupName = "Imported Group
     });
   }
 
+  const sortedCycles = [...distinctCycles].sort();
   return {
     groupName,
-    cycleId: sharedCycleId,
+    cycleId: sortedCycles[sortedCycles.length - 1] || sharedCycleId,
+    distinctCycles: sortedCycles,
     members,
     expenses,
     totalPaise: expenses.reduce((a, e) => a + e.amountPaise, 0)
@@ -282,4 +444,85 @@ export async function importParsedCsvToFirestore(parsed, onProgress = () => {}) 
     onProgress(i + 1, total);
   }
   return groupId;
+}
+
+export async function importParsedCsvIntoExistingGroup(group, parsed, onProgress = () => {}) {
+  const activeCycle = group.activeCycleId;
+  const closedSet = new Set(group.closedCycles || []);
+  for (const exp of parsed.expenses) {
+    if (exp.cycleId > activeCycle) {
+      throw new Error(`Row ${exp.rowNumber} (${exp.title}): date ${exp.dateIso} is in a future month (${exp.cycleId}) after active cycle ${activeCycle}.`);
+    }
+    if (exp.cycleId < activeCycle && !closedSet.has(exp.cycleId)) {
+      throw new Error(`Row ${exp.rowNumber} (${exp.title}): date ${exp.dateIso} is in ${exp.cycleId}, while this group is on ${activeCycle}. Update dates to ${activeCycle} in the CSV, or import as a new group from Profile → Settings.`);
+    }
+  }
+
+  const existingList = parsedMembers(group);
+  const matchExisting = (csvMember, list) => {
+    const email = String(csvMember.email || "").trim().toLowerCase();
+    if (email) {
+      const byEmail = list.find((m) => String(m.email || "").trim().toLowerCase() === email);
+      if (byEmail) return byEmail;
+    }
+    const nameKey = normKey(csvMember.name);
+    return list.find((m) => normKey(m.name) === nameKey) || null;
+  };
+
+  const idByCsvId = {};
+  const missingMembers = [];
+  for (const csvM of parsed.members) {
+    const matched = matchExisting(csvM, existingList);
+    if (matched) idByCsvId[csvM.memberId] = matched.memberId;
+    else missingMembers.push(csvM);
+  }
+
+  if (missingMembers.length > 0) {
+    for (const nm of missingMembers) {
+      const phone = normPhone(nm.phone);
+      if (!nm.email || !EMAIL_RE.test(nm.email) || phone.length < 10 || phone.length > 13) {
+        throw new Error(`Member '${nm.name}' is not in this group and is missing a valid email/10-digit mobile number.`);
+      }
+      await addGroupMember(group.id, { name: nm.name, phone, email: nm.email, upiId: nm.upiId || "" });
+    }
+    const refreshed = await getGroupById(group.id);
+    if (!refreshed) throw new Error("Could not refresh group members.");
+    const refreshedList = parsedMembers(refreshed);
+    for (const nm of missingMembers) {
+      const matched = matchExisting(nm, refreshedList);
+      if (!matched) throw new Error(`Could not resolve newly added member '${nm.name}'.`);
+      idByCsvId[nm.memberId] = matched.memberId;
+    }
+  }
+
+  const total = parsed.expenses.length;
+  for (let i = 0; i < total; i++) {
+    const exp = parsed.expenses[i];
+    const paidByMemberId = idByCsvId[exp.paidByMemberId];
+    if (!paidByMemberId) throw new Error(`Missing member mapping for payer on row ${exp.rowNumber} (${exp.title}).`);
+    let splitsPaise = {};
+    if (exp.splitSpec.type === "EQUAL") {
+      const ids = (exp.splitSpec.memberIds || []).map((cid) => idByCsvId[cid]);
+      if (ids.some((x) => !x)) throw new Error(`Missing participant mapping on row ${exp.rowNumber} (${exp.title}).`);
+      splitsPaise = equalSplits(exp.amountPaise, ids);
+    } else {
+      Object.entries(exp.splitSpec.byMemberId || {}).forEach(([cid, paise]) => {
+        const realId = idByCsvId[cid];
+        if (!realId) throw new Error(`Missing split participant mapping on row ${exp.rowNumber} (${exp.title}).`);
+        splitsPaise[realId] = (splitsPaise[realId] || 0) + paise;
+      });
+    }
+    await createExpense(group.id, {
+      title: exp.title,
+      category: exp.category,
+      amountPaise: exp.amountPaise,
+      paidByMemberId,
+      splitType: exp.splitType,
+      splitsPaise,
+      notes: exp.notes,
+      expenseDateMillis: exp.epochMs
+    });
+    onProgress(i + 1, total);
+  }
+  return total;
 }

@@ -60,8 +60,14 @@ import {
   openCloseMonthModal,
   openRevertCloseMonthModal,
   openOwnerArchiveFreshModal,
-  openOwnerResetFreshModal
+  openOwnerResetFreshModal,
+  openImportCorrectedCsvModal
 } from "./modals.js";
+import {
+  backupCsvFileName,
+  buildReimportableCsv,
+  triggerCsvDownload
+} from "./csv-importer.js";
 
 const TABS = [
   { id: "overview", label: "Overview" },
@@ -483,17 +489,39 @@ function renderOverviewTab({ group, user, expenses = [], settlements = [], adjus
           )
         )
     ) : null,
-    h("div", { className: "card card-primary col" },
-      h("div", { className: "row-between" },
-        h("span", { className: "small", style: { opacity: "0.9", fontWeight: "700" } }, `TOTAL SPEND · ${formatCycleLabel(summary.cycleId).toUpperCase()}`),
-        h("span", { className: "badge", style: { background: "rgba(255,255,255,0.2)", color: "#fff" } }, `${currencyCode} · Σ = 0`)
-      ),
-      h("div", { className: "amount-lg" }, formatMoney(summary.totalSpendPaise, group.currency)),
-      h("div", { className: "row-wrap small", style: { opacity: "0.92" } },
-        h("span", null, `Confirmed Settlements: ${formatMoney(summary.totalConfirmedSettlementsPaise, group.currency)}`),
-        summary.totalPendingSettlementsPaise > 0 ? h("span", null, `· Pending: ${formatMoney(summary.totalPendingSettlementsPaise, group.currency)}`) : null
-      )
-    ),
+    (() => {
+      const breakdowns = Object.values(summary.breakdowns || {});
+      const hasNetAdjShift = breakdowns.some((b) => (b.adjustmentsPaise || 0) !== 0);
+      const netAdjShiftPaise = Math.trunc(breakdowns.reduce((acc, b) => acc + Math.abs(b.adjustmentsPaise || 0), 0) / 2);
+      const signedExpenseAdjPaise = cycleAdjustments
+        .filter((a) => a.type === "LATE_EXPENSE" || a.type === "EXPENSE_REVERSAL")
+        .reduce((acc, a) => acc + Math.round(Number(a.amountPaise) || 0), 0);
+      const adjText = signedExpenseAdjPaise !== 0
+        ? formatMoney(signedExpenseAdjPaise, group.currency, true)
+        : formatMoney(netAdjShiftPaise, group.currency);
+      return h("div", { className: "card card-primary col" },
+        h("div", { className: "row-between" },
+          h("span", { className: "small", style: { opacity: "0.9", fontWeight: "700" } }, `TOTAL SPEND · ${formatCycleLabel(summary.cycleId).toUpperCase()}`),
+          h("span", { className: "badge", style: { background: "rgba(255,255,255,0.2)", color: "#fff" } }, `${currencyCode} · Σ = 0`)
+        ),
+        h("div", { className: "amount-lg" }, formatMoney(summary.totalSpendPaise, group.currency)),
+        summary.lateSpendPaise > 0
+          ? h("div", { className: "row-wrap small", style: { opacity: "0.92" } },
+              h("span", null, `Current Month: ${formatMoney(summary.regularSpendPaise, group.currency)}`),
+              h("span", null, `· Late Entries: ${formatMoney(summary.lateSpendPaise, group.currency)}`)
+            )
+          : null,
+        h("div", { className: "row-wrap small", style: { opacity: "0.92" } },
+          h("span", null, `Confirmed Settlements: ${formatMoney(summary.totalConfirmedSettlementsPaise, group.currency)}`),
+          summary.totalPendingSettlementsPaise > 0 ? h("span", null, `· Pending: ${formatMoney(summary.totalPendingSettlementsPaise, group.currency)}`) : null
+        ),
+        hasNetAdjShift
+          ? h("div", { className: "row-wrap small", style: { opacity: "0.95", fontWeight: "600" } },
+              h("span", null, `Ledger Adjustments (${cycleAdjustments.length}): ${adjText}`)
+            )
+          : null
+      );
+    })(),
     ...(isActiveCycle ? orphanedLateAdjustments.map(({ expense, adj }) =>
       h("div", { className: "card col", style: { borderColor: "var(--warning, #d97706)", background: "rgba(217, 119, 6, 0.08)" } },
         h("strong", { style: { color: "var(--warning, #b45309)" } },
@@ -633,12 +661,62 @@ function renderOverviewTab({ group, user, expenses = [], settlements = [], adjus
     isOwner ? h("div", { className: "card col", style: { gap: "8px", borderColor: "var(--outline)" } },
       h("h3", { style: { margin: "0" } }, "Owner Group Reset Controls"),
       h("p", { className: "small muted", style: { margin: "0" } },
-        "Start clean at ₹0.00 whenever needed — keep an archived backup copy or wipe & reset this group in place."),
+        "Export a re-importable backup CSV before archiving or erasing, fix entries in Excel/Sheets, and re-import cleanly."),
+      h("div", { className: "grid-2" },
+        h("button", {
+          type: "button",
+          className: "btn btn-outline btn-sm",
+          onClick: () => {
+            try {
+              const scope = isActiveCycle ? summary.cycleId : null;
+              const csvText = buildReimportableCsv({
+                groupName: group.name,
+                currency: group.currency || "INR",
+                cycleFilter: scope,
+                members,
+                expenses,
+                settlements
+              });
+              const name = backupCsvFileName(group.name, scope);
+              triggerCsvDownload(name, csvText);
+              showToast(`Backup CSV saved: ${name}`, "success");
+            } catch (err) {
+              showToast(err?.message || "Could not export backup CSV.", "error");
+            }
+          }
+        }, "Export CSV"),
+        h("button", {
+          type: "button",
+          className: "btn btn-tonal btn-sm",
+          onClick: () => {
+            const input = document.createElement("input");
+            input.type = "file";
+            input.accept = ".csv,text/csv";
+            input.onchange = async () => {
+              const file = input.files?.[0];
+              if (!file) return;
+              const csvText = await file.text();
+              openImportCorrectedCsvModal({
+                group,
+                csvText,
+                onImportedNewGroup: (newGroupId) => {
+                  if (actions.onSelectGroup && newGroupId) actions.onSelectGroup(newGroupId);
+                }
+              });
+            };
+            input.click();
+          }
+        }, "Import CSV")
+      ),
       h("button", {
         type: "button",
         className: "btn btn-tonal btn-sm btn-full",
         onClick: () => openOwnerArchiveFreshModal({
           group,
+          members,
+          expenses,
+          settlements,
+          cycleId: summary.cycleId,
           onArchived: (newGroupId) => {
             if (actions.onSelectGroup && newGroupId) actions.onSelectGroup(newGroupId);
             else if (actions.onBack) actions.onBack();
@@ -648,7 +726,13 @@ function renderOverviewTab({ group, user, expenses = [], settlements = [], adjus
       h("button", {
         type: "button",
         className: "btn btn-danger btn-sm btn-full",
-        onClick: () => openOwnerResetFreshModal({ group })
+        onClick: () => openOwnerResetFreshModal({
+          group,
+          members,
+          expenses,
+          settlements,
+          cycleId: summary.cycleId
+        })
       }, "Erase & Reset Same Group to ₹0.00")
     ) : null
   );

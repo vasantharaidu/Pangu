@@ -13,7 +13,8 @@ import {
   countActiveCycleEntries,
   hasActiveCycleEntries,
   computeExpectedOpeningBalances,
-  isFinalExpenseReversal
+  isFinalExpenseReversal,
+  planRevertAdjustments
 } from "../public/js/accounting.js";
 import { parseUpiQrPayload, suggestUpiCategory } from "../public/js/upi-qr.js";
 
@@ -246,4 +247,46 @@ test("isFinalExpenseReversal distinguishes in-place edit from permanent reversal
     isFinalExpenseReversal({ id: "e1", cycleId: "2026-12" }, editRev, [editRev, sameCycleLate]),
     true
   );
+});
+
+test("planRevertAdjustments deletes deleted-late orphans, protects active edited late entries, and preserves external offsets", () => {
+  const orphanDecision = planRevertAdjustments({
+    fromActiveCycleId: "2027-01",
+    targetCycleId: "2026-12",
+    preRevertExpenses: [{ id: "e_del", cycleId: "2027-01", originalCycleId: "2026-12", deleted: true }],
+    migratedExpenseIds: new Set(),
+    adjustments: [
+      { id: "adj_orphan", cycleId: "2027-01", type: "LATE_EXPENSE", sourceExpenseId: "e_del", memberDeltasPaise: { a: 300000, b: -300000 } }
+    ]
+  });
+  assert.equal(orphanDecision.adj_orphan.disposition, "DELETE_ADJUSTMENT");
+  assert.equal(orphanDecision.adj_orphan.markSourceExpenseDeleted, false);
+
+  const editedHomeDecisions = planRevertAdjustments({
+    fromActiveCycleId: "2027-01",
+    targetCycleId: "2026-12",
+    preRevertExpenses: [{ id: "e_edit", cycleId: "2027-01", originalCycleId: "2026-12", deleted: false }],
+    migratedExpenseIds: new Set(["e_edit"]),
+    adjustments: [
+      { id: "adj1", cycleId: "2027-01", type: "LATE_EXPENSE", sourceExpenseId: "e_edit", memberDeltasPaise: { a: 10000, b: -10000 } },
+      { id: "adj2", cycleId: "2027-01", type: "EXPENSE_REVERSAL", sourceExpenseId: "e_edit", memberDeltasPaise: { a: -10000, b: 10000 } },
+      { id: "adj3", cycleId: "2027-01", type: "LATE_EXPENSE", sourceExpenseId: "e_edit", memberDeltasPaise: { a: 15000, b: -15000 } }
+    ]
+  });
+  for (const d of Object.values(editedHomeDecisions)) {
+    assert.equal(d.disposition, "DELETE_ADJUSTMENT");
+    assert.equal(d.markSourceExpenseDeleted, false);
+  }
+
+  const pairedTargetDecisions = planRevertAdjustments({
+    fromActiveCycleId: "2027-01",
+    targetCycleId: "2026-12",
+    preRevertExpenses: [{ id: "e_dec_late", cycleId: "2026-12", originalCycleId: "2026-11", deleted: true }],
+    migratedExpenseIds: new Set(),
+    adjustments: [
+      { id: "adj_dec", cycleId: "2026-12", type: "LATE_EXPENSE", sourceExpenseId: "e_dec_late", memberDeltasPaise: { a: 50000, b: -50000 } },
+      { id: "rev_jan", cycleId: "2027-01", type: "EXPENSE_REVERSAL", sourceExpenseId: "e_dec_late", memberDeltasPaise: { a: -50000, b: 50000 } }
+    ]
+  });
+  assert.equal(pairedTargetDecisions.rev_jan.disposition, "MOVE_TO_TARGET");
 });

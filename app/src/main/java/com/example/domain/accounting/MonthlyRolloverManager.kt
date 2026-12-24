@@ -385,6 +385,140 @@ object MonthlyRolloverManager {
         return !sameSourceHasLateExpense
     }
 
+    enum class RevertAdjustmentDisposition {
+        DELETE_ADJUSTMENT,
+        MOVE_TO_TARGET
+    }
+
+    data class RevertAdjustmentDecision(
+        val adjustmentId: String,
+        val disposition: RevertAdjustmentDisposition,
+        val markSourceExpenseDeleted: Boolean = false
+    )
+
+    data class RevertExpenseSnapshot(
+        val id: String,
+        val cycleId: String,
+        val originalCycleId: String,
+        val deleted: Boolean
+    )
+
+    data class RevertAdjustmentSnapshot(
+        val id: String,
+        val cycleId: String,
+        val type: String,
+        val sourceExpenseId: String,
+        val memberDeltasPaise: Map<String, Long>,
+        val idempotencyKey: String = ""
+    )
+
+    /**
+     * Pure planner for Step 3 of `executeRevertCloseMonthTransaction`:
+     * - Active expenses just migrated from `fromActiveCycleId` to `targetCycleId` (`migratedExpenseIds`)
+     *   are NEVER marked deleted; if they returned to their `originalCycleId`, their `fromActive`
+     *   `LATE_EXPENSE` / `EXPENSE_REVERSAL` adjustments are deleted so only the expense itself counts.
+     * - Already-deleted expenses (`preExp.deleted == true`) without any remaining non-zero external
+     *   adjustment in earlier cycles (`targetCycleId` or prior) have their orphaned/cancelled adjustments
+     *   deleted instead of leaking into `targetCycleId`.
+     * - Reversals for active non-deleted expenses sitting in `targetCycleId` mark the expense
+     *   deleted and fold/pair cleanly with any `targetCycleId` `LATE_EXPENSE` adjustment.
+     */
+    fun planRevertAdjustments(
+        fromActiveCycleId: String,
+        targetCycleId: String,
+        preRevertExpenses: Collection<RevertExpenseSnapshot>,
+        migratedExpenseIds: Set<String>,
+        adjustments: Collection<RevertAdjustmentSnapshot>
+    ): List<RevertAdjustmentDecision> {
+        val preExpenseById = preRevertExpenses.associateBy { it.id }
+        val targetCycleLateSourceIds = adjustments
+            .filter { it.cycleId == targetCycleId && it.type == "LATE_EXPENSE" && it.sourceExpenseId.isNotBlank() }
+            .map { it.sourceExpenseId }
+            .toSet()
+
+        val externalDeltasBySource = mutableMapOf<String, MutableMap<String, Long>>()
+        adjustments
+            .filter { it.cycleId != fromActiveCycleId && it.sourceExpenseId.isNotBlank() }
+            .forEach { adj ->
+                val map = externalDeltasBySource.getOrPut(adj.sourceExpenseId) { mutableMapOf() }
+                adj.memberDeltasPaise.forEach { (memberId, delta) ->
+                    map[memberId] = (map[memberId] ?: 0L) + delta
+                }
+            }
+        val externalNetNonZeroSourceIds = externalDeltasBySource
+            .filterValues { deltas -> deltas.values.any { it != 0L } }
+            .keys
+
+        val fromActiveSameSourceHasLate = adjustments
+            .filter { it.cycleId == fromActiveCycleId && it.type == "LATE_EXPENSE" && it.sourceExpenseId.isNotBlank() }
+            .map { it.sourceExpenseId }
+            .toSet()
+
+        return adjustments
+            .filter { it.cycleId == fromActiveCycleId }
+            .map { adj ->
+                val srcId = adj.sourceExpenseId
+                val preExp = if (srcId.isNotBlank()) preExpenseById[srcId] else null
+
+                when {
+                    // 1) Active expense migrated from `fromActive` back into `targetCycle`
+                    srcId.isNotBlank() && srcId in migratedExpenseIds && preExp != null -> {
+                        val isReturnedHomeExpenseAdj = preExp.originalCycleId == targetCycleId &&
+                            (adj.type == "LATE_EXPENSE" || adj.type == "EXPENSE_REVERSAL")
+                        RevertAdjustmentDecision(
+                            adjustmentId = adj.id,
+                            disposition = if (isReturnedHomeExpenseAdj && srcId !in externalNetNonZeroSourceIds) {
+                                RevertAdjustmentDisposition.DELETE_ADJUSTMENT
+                            } else {
+                                RevertAdjustmentDisposition.MOVE_TO_TARGET
+                            },
+                            markSourceExpenseDeleted = false
+                        )
+                    }
+                    // 2) Already-deleted expense: delete orphaned/cancelled adjustments unless an external cycle holds an uncancelled net delta
+                    preExp != null && preExp.deleted -> {
+                        val keepForExternalOffset = srcId in externalNetNonZeroSourceIds
+                        RevertAdjustmentDecision(
+                            adjustmentId = adj.id,
+                            disposition = if (keepForExternalOffset) {
+                                RevertAdjustmentDisposition.MOVE_TO_TARGET
+                            } else {
+                                RevertAdjustmentDisposition.DELETE_ADJUSTMENT
+                            },
+                            markSourceExpenseDeleted = false
+                        )
+                    }
+                    // 3) Permanent reversal in `fromActive` of an active expense whose home is `targetCycle`
+                    adj.type == "EXPENSE_REVERSAL" && preExp != null && preExp.cycleId == targetCycleId -> {
+                        val isFinal = isFinalExpenseReversal(
+                            expenseId = preExp.id,
+                            expenseCycleId = preExp.cycleId,
+                            reversalId = adj.id,
+                            reversalCycleId = adj.cycleId,
+                            reversalIdempotencyKey = adj.idempotencyKey,
+                            sameSourceHasLateExpense = srcId in fromActiveSameSourceHasLate
+                        )
+                        val keepPairedInTarget = srcId in targetCycleLateSourceIds || srcId in externalNetNonZeroSourceIds
+                        RevertAdjustmentDecision(
+                            adjustmentId = adj.id,
+                            disposition = if (keepPairedInTarget || !isFinal) {
+                                RevertAdjustmentDisposition.MOVE_TO_TARGET
+                            } else {
+                                RevertAdjustmentDisposition.DELETE_ADJUSTMENT
+                            },
+                            markSourceExpenseDeleted = isFinal
+                        )
+                    }
+                    // 4) Adjustments from even earlier closed cycles (< targetCycle) or settlement corrections
+                    else -> RevertAdjustmentDecision(
+                        adjustmentId = adj.id,
+                        disposition = RevertAdjustmentDisposition.MOVE_TO_TARGET,
+                        markSourceExpenseDeleted = false
+                    )
+                }
+            }
+    }
+
     /**
      * Generates a human-readable CARRY_FORWARD summary message for Group Chat and Activity cards.
      */

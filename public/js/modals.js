@@ -47,6 +47,14 @@ import {
   ownerResetGroupFresh,
   parsedMembers
 } from "./repository.js";
+import {
+  backupCsvFileName,
+  buildReimportableCsv,
+  triggerCsvDownload,
+  parseAndValidateCsv,
+  importParsedCsvIntoExistingGroup,
+  importParsedCsvToFirestore
+} from "./csv-importer.js";
 
 function withBusy(btn, fn) {
   return async (ev) => {
@@ -858,7 +866,56 @@ export function openRevertCloseMonthModal({ group, targetCycleId, expenses = [],
   });
 }
 
-export function openOwnerArchiveFreshModal({ group, onArchived }) {
+function buildBackupExportBox({ group, members = [], expenses = [], settlements = [], cycleId }) {
+  const activeCycles = [...new Set((expenses || []).filter((e) => !e.deleted).map((e) => e.cycleId))].sort();
+  let exportAll = false;
+  const statusEl = h("span", { className: "small muted" },
+    "Export a re-importable CSV before archiving or erasing so you can fix data and import it back cleanly.");
+  const countLabel = () => (expenses || []).filter((e) => !e.deleted && (exportAll || e.cycleId === cycleId)).length;
+  const exportBtn = h("button", { type: "button", className: "btn btn-outline btn-sm btn-full" },
+    `Export Backup CSV (${countLabel()} txns)`);
+  const box = h("div", { className: "card col", style: { gap: "8px", padding: "12px", background: "var(--surface-variant, rgba(148,163,184,0.12))" } });
+
+  exportBtn.addEventListener("click", () => {
+    try {
+      const scope = exportAll ? null : cycleId;
+      const csvText = buildReimportableCsv({
+        groupName: group.name,
+        currency: group.currency || "INR",
+        cycleFilter: scope,
+        members,
+        expenses,
+        settlements
+      });
+      const fileName = backupCsvFileName(group.name, scope);
+      triggerCsvDownload(fileName, csvText);
+      statusEl.textContent = `✓ Exported ${fileName} — edit in Excel/Sheets and re-import anytime.`;
+      statusEl.style.color = "var(--credit, #059669)";
+      box.style.background = "rgba(16, 185, 129, 0.12)";
+      showToast(`Backup CSV saved: ${fileName}`, "success");
+    } catch (err) {
+      showToast(err?.message || "Could not export backup CSV.", "error");
+    }
+  });
+
+  box.appendChild(statusEl);
+  if (activeCycles.length > 1) {
+    const curBtn = h("button", { type: "button", className: "btn btn-primary btn-sm" }, formatCycleLabel(cycleId));
+    const allBtn = h("button", { type: "button", className: "btn btn-outline btn-sm" }, "All Months");
+    const syncScope = () => {
+      curBtn.className = `btn btn-sm ${!exportAll ? "btn-primary" : "btn-outline"}`;
+      allBtn.className = `btn btn-sm ${exportAll ? "btn-primary" : "btn-outline"}`;
+      exportBtn.textContent = `Export Backup CSV (${countLabel()} txns)`;
+    };
+    curBtn.addEventListener("click", () => { exportAll = false; syncScope(); });
+    allBtn.addEventListener("click", () => { exportAll = true; syncScope(); });
+    box.appendChild(h("div", { className: "grid-2" }, curBtn, allBtn));
+  }
+  box.appendChild(exportBtn);
+  return box;
+}
+
+export function openOwnerArchiveFreshModal({ group, members = [], expenses = [], settlements = [], cycleId = group.activeCycleId, onArchived }) {
   const reasonInput = h("textarea", {
     className: "input",
     rows: 3,
@@ -880,13 +937,14 @@ export function openOwnerArchiveFreshModal({ group, onArchived }) {
     content: h("div", { className: "col-lg" },
       h("div", { className: "inline-banner banner-info" },
         "Archives this group in read-only history and creates a brand-new ₹0.00 group keeping the same name, currency, and active members."),
+      buildBackupExportBox({ group, members, expenses, settlements, cycleId }),
       h("div", { className: "field" }, h("label", null, "Reason *"), reasonInput),
       btn
     )
   });
 }
 
-export function openOwnerResetFreshModal({ group, onResetDone }) {
+export function openOwnerResetFreshModal({ group, members = [], expenses = [], settlements = [], cycleId = group.activeCycleId, onResetDone }) {
   const reasonInput = h("textarea", {
     className: "input",
     rows: 2,
@@ -916,9 +974,77 @@ export function openOwnerResetFreshModal({ group, onResetDone }) {
     content: h("div", { className: "col-lg" },
       h("div", { className: "inline-banner banner-deficit" },
         "Warning: Permanently deletes all expenses, settlements, adjustments, and chat messages in this group, resets closed cycles, and sets every member's balance to ₹0.00 (Audit Log keeps a permanent GROUP_RESET entry)."),
+      buildBackupExportBox({ group, members, expenses, settlements, cycleId }),
       h("div", { className: "field" }, h("label", null, "Reason *"), reasonInput),
       h("div", { className: "field" }, h("label", null, "Confirmation (type RESET) *"), confirmInput),
       btn
+    )
+  });
+}
+
+export function openImportCorrectedCsvModal({ group, csvText, onImportedNewGroup }) {
+  let parsed;
+  try {
+    parsed = parseAndValidateCsv(csvText, group.name, { allowMissingContacts: true, allowMultiCycle: true });
+  } catch (err) {
+    showToast(err?.message || "Invalid CSV file.", "error", 5500);
+    return;
+  }
+  const activeCycle = group.activeCycleId;
+  const closedSet = new Set(group.closedCycles || []);
+  const hasCycleMismatch = parsed.expenses.some(
+    (e) => e.cycleId > activeCycle || (e.cycleId < activeCycle && !closedSet.has(e.cycleId))
+  );
+  const progressBar = h("div", { className: "bar-fill", style: { width: "0%" } });
+  const progressWrap = h("div", { className: "col", style: { gap: "6px", display: "none" } },
+    h("div", { className: "bar-track" }, progressBar),
+    h("span", { className: "small muted" }, "Importing transactions…")
+  );
+  const intoCurrentBtn = !hasCycleMismatch
+    ? h("button", { type: "button", className: "btn btn-primary btn-full" }, `Import Into "${group.name}"`)
+    : null;
+  const asNewBtn = h("button", { type: "button", className: "btn btn-outline btn-full" }, "Import As New Group");
+  let close = () => {};
+
+  const updateProgress = (done, total) => {
+    progressWrap.style.display = "flex";
+    const pct = total > 0 ? Math.round((done / total) * 100) : 0;
+    progressBar.style.width = `${pct}%`;
+    progressWrap.lastChild.textContent = `Importing ${done} / ${total} transaction(s)…`;
+  };
+
+  if (intoCurrentBtn) {
+    intoCurrentBtn.addEventListener("click", withBusy(intoCurrentBtn, async () => {
+      asNewBtn.disabled = true;
+      const count = await importParsedCsvIntoExistingGroup(group, parsed, updateProgress);
+      triggerPackFeedback("EXPENSE_ADDED", null, false, `${count} CSV txns imported`);
+      showToast(`Imported ${count} corrected transaction(s) into ${group.name}!`, "success", 4500);
+      close();
+    }));
+  }
+  asNewBtn.addEventListener("click", withBusy(asNewBtn, async () => {
+    if (intoCurrentBtn) intoCurrentBtn.disabled = true;
+    const strictParsed = parseAndValidateCsv(csvText, group.name);
+    const newGroupId = await importParsedCsvToFirestore(strictParsed, updateProgress);
+    triggerPackFeedback("EXPENSE_ADDED", null, false, `${strictParsed.expenses.length} txns imported`);
+    showToast(`Imported '${strictParsed.groupName}' as a new group!`, "success", 4500);
+    close();
+    if (onImportedNewGroup) onImportedNewGroup(newGroupId);
+  }));
+
+  close = openModal({
+    title: "Import Corrected CSV",
+    subtitle: `${parsed.expenses.length} txn(s) · ${formatMoney(parsed.totalPaise, group.currency)} · ${(parsed.distinctCycles || [parsed.cycleId]).join(", ")}`,
+    content: h("div", { className: "col-lg" },
+      h("p", { className: "small muted", style: { margin: "0" } },
+        `Members in file: ${parsed.members.length}. Importing into "${group.name}" matches existing members automatically by email or name.`),
+      hasCycleMismatch
+        ? h("div", { className: "inline-banner banner-amber" },
+            `Some rows are dated outside this group's open cycle (${activeCycle}). Import as a New Group instead, or update those dates in the CSV.`)
+        : null,
+      progressWrap,
+      intoCurrentBtn,
+      asNewBtn
     )
   });
 }

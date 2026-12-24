@@ -44,7 +44,8 @@ import {
   simplifyDebts,
   countActiveCycleEntries,
   computeExpectedOpeningBalances,
-  isFinalExpenseReversal
+  isFinalExpenseReversal,
+  planRevertAdjustments
 } from "./accounting.js";
 import { normalizeEmail, isMissingOrPlaceholderEmail, isValidGroupId } from "./dom.js";
 
@@ -2090,12 +2091,14 @@ function executeRevertCloseMonthTransaction({
     return stl;
   });
 
-  // 3) Migrate or fold active-cycle adjustments & close-cycle reversals
-  const targetCycleLateSourceIds = new Set(
+  // 3) Migrate or fold active-cycle adjustments & close-cycle reversals cleanly
+  const adjustmentDecisions = planRevertAdjustments({
+    fromActiveCycleId: fromActive,
+    targetCycleId: targetCycle,
+    preRevertExpenses: expenses,
+    migratedExpenseIds,
     adjustments
-      .filter((a) => a.cycleId === targetCycle && a.type === "LATE_EXPENSE" && a.sourceExpenseId)
-      .map((a) => a.sourceExpenseId)
-  );
+  });
   const updatedAdjustments = [];
   const deletedExpenseIdsMarked = new Set();
   for (const adj of adjustments) {
@@ -2104,28 +2107,20 @@ function executeRevertCloseMonthTransaction({
       continue;
     }
     const adjRef = doc(db, "groups", groupRef.id, "adjustments", adj.id);
+    const decision = adjustmentDecisions[adj.id];
     const srcExp = adj.sourceExpenseId ? updatedExpenseById[adj.sourceExpenseId] : null;
-    if (adj.type === "LATE_EXPENSE" && adj.sourceExpenseId && migratedExpenseIds.has(adj.sourceExpenseId) && srcExp?.originalCycleId === targetCycle) {
+    if (decision?.markSourceExpenseDeleted && srcExp && !srcExp.deleted && !deletedExpenseIdsMarked.has(srcExp.id)) {
+      deletedExpenseIdsMarked.add(srcExp.id);
+      tx.update(doc(db, "groups", groupRef.id, "expenses", srcExp.id), {
+        deleted: true,
+        updatedBy: approverUid,
+        updatedAt: serverTimestamp()
+      });
+      updatedExpenseById[srcExp.id] = { ...srcExp, deleted: true };
+    }
+    if (decision?.disposition === "DELETE_ADJUSTMENT") {
       tx.delete(adjRef);
-      migratedAdjustmentsCount += 1;
-    } else if (adj.type === "EXPENSE_REVERSAL" && srcExp && srcExp.cycleId === targetCycle) {
-      if (!srcExp.deleted && !deletedExpenseIdsMarked.has(srcExp.id)) {
-        deletedExpenseIdsMarked.add(srcExp.id);
-        tx.update(doc(db, "groups", groupRef.id, "expenses", srcExp.id), {
-          deleted: true,
-          updatedBy: approverUid,
-          updatedAt: serverTimestamp()
-        });
-        updatedExpenseById[srcExp.id] = { ...srcExp, deleted: true };
-      }
-      if (targetCycleLateSourceIds.has(srcExp.id)) {
-        tx.update(adjRef, { cycleId: targetCycle });
-        updatedAdjustments.push({ ...adj, cycleId: targetCycle });
-        migratedAdjustmentsCount += 1;
-      } else {
-        tx.delete(adjRef);
-        foldedReversalsCount += 1;
-      }
+      foldedReversalsCount += 1;
     } else {
       tx.update(adjRef, { cycleId: targetCycle });
       updatedAdjustments.push({ ...adj, cycleId: targetCycle });

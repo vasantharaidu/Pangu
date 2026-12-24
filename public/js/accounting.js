@@ -483,6 +483,96 @@ export function isFinalExpenseReversal(expense, reversalAdj, sameSourceAdjustmen
   return !sameSourceAdjustments.some((a) => a && a.type === "LATE_EXPENSE");
 }
 
+export function planRevertAdjustments({
+  fromActiveCycleId,
+  targetCycleId,
+  preRevertExpenses = [],
+  migratedExpenseIds = new Set(),
+  adjustments = []
+}) {
+  const migratedSet = migratedExpenseIds instanceof Set
+    ? migratedExpenseIds
+    : new Set(migratedExpenseIds || []);
+  const preExpenseById = {};
+  for (const exp of preRevertExpenses || []) {
+    if (exp?.id) preExpenseById[exp.id] = exp;
+  }
+
+  const targetCycleLateSourceIds = new Set(
+    (adjustments || [])
+      .filter((a) => a && a.cycleId === targetCycleId && a.type === "LATE_EXPENSE" && a.sourceExpenseId)
+      .map((a) => a.sourceExpenseId)
+  );
+
+  const externalDeltasBySource = {};
+  for (const adj of adjustments || []) {
+    if (!adj || adj.cycleId === fromActiveCycleId || !adj.sourceExpenseId) continue;
+    const map = externalDeltasBySource[adj.sourceExpenseId] || (externalDeltasBySource[adj.sourceExpenseId] = {});
+    Object.entries(adj.memberDeltasPaise || {}).forEach(([memberId, delta]) => {
+      map[memberId] = (map[memberId] || 0) + Math.round(Number(delta) || 0);
+    });
+  }
+  const externalNetNonZeroSourceIds = new Set(
+    Object.entries(externalDeltasBySource)
+      .filter(([, deltas]) => Object.values(deltas).some((v) => v !== 0))
+      .map(([srcId]) => srcId)
+  );
+
+  const fromActiveSameSourceHasLate = new Set(
+    (adjustments || [])
+      .filter((a) => a && a.cycleId === fromActiveCycleId && a.type === "LATE_EXPENSE" && a.sourceExpenseId)
+      .map((a) => a.sourceExpenseId)
+  );
+
+  const decisions = {};
+  for (const adj of adjustments || []) {
+    if (!adj || adj.cycleId !== fromActiveCycleId) continue;
+    const srcId = String(adj.sourceExpenseId || "");
+    const preExp = srcId ? preExpenseById[srcId] : null;
+
+    if (srcId && migratedSet.has(srcId) && preExp) {
+      const isReturnedHomeExpenseAdj = preExp.originalCycleId === targetCycleId &&
+        (adj.type === "LATE_EXPENSE" || adj.type === "EXPENSE_REVERSAL");
+      decisions[adj.id] = {
+        adjustmentId: adj.id,
+        disposition: (isReturnedHomeExpenseAdj && !externalNetNonZeroSourceIds.has(srcId))
+          ? "DELETE_ADJUSTMENT"
+          : "MOVE_TO_TARGET",
+        markSourceExpenseDeleted: false
+      };
+    } else if (preExp && preExp.deleted) {
+      decisions[adj.id] = {
+        adjustmentId: adj.id,
+        disposition: externalNetNonZeroSourceIds.has(srcId)
+          ? "MOVE_TO_TARGET"
+          : "DELETE_ADJUSTMENT",
+        markSourceExpenseDeleted: false
+      };
+    } else if (adj.type === "EXPENSE_REVERSAL" && preExp && preExp.cycleId === targetCycleId) {
+      const isFinal = isFinalExpenseReversal(
+        preExp,
+        adj,
+        fromActiveSameSourceHasLate.has(srcId) ? [{ type: "LATE_EXPENSE" }] : []
+      );
+      const keepPairedInTarget = targetCycleLateSourceIds.has(srcId) || externalNetNonZeroSourceIds.has(srcId);
+      decisions[adj.id] = {
+        adjustmentId: adj.id,
+        disposition: (keepPairedInTarget || !isFinal)
+          ? "MOVE_TO_TARGET"
+          : "DELETE_ADJUSTMENT",
+        markSourceExpenseDeleted: isFinal
+      };
+    } else {
+      decisions[adj.id] = {
+        adjustmentId: adj.id,
+        disposition: "MOVE_TO_TARGET",
+        markSourceExpenseDeleted: false
+      };
+    }
+  }
+  return decisions;
+}
+
 export function buildCarryForwardSummaryBody(summary, memberNames = {}) {
   const fromLabel = formatCycleLabel(summary.cycleId);
   const toLabel = formatCycleLabel(summary.nextCycleId);
