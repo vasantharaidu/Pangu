@@ -1173,7 +1173,7 @@ fun ProfileTabScreen(
                                 style = MaterialTheme.typography.titleMedium
                             )
                             Text(
-                                text = "Share free links for Android APK, iPhone & Web",
+                                text = "Share latest Pangu v${com.example.BuildConfig.VERSION_NAME} APK file directly",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -1210,6 +1210,7 @@ fun ProfileTabScreen(
                             )
                         }
                     }
+                    var sharingApk by remember { mutableStateOf(false) }
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -1217,24 +1218,42 @@ fun ProfileTabScreen(
                     ) {
                         Button(
                             onClick = {
-                                if (!PanguIntentHelper.launchShareApp(context)) {
-                                    Toast.makeText(context, "Could not open share sheet.", Toast.LENGTH_SHORT).show()
+                                if (sharingApk) return@Button
+                                sharingApk = true
+                                scope.launch {
+                                    val apkUri = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                                        PanguIntentHelper.prepareLatestApkUri(context)
+                                    }
+                                    sharingApk = false
+                                    if (!PanguIntentHelper.launchShareApk(context, apkUri)) {
+                                        Toast.makeText(context, "Could not open share sheet.", Toast.LENGTH_SHORT).show()
+                                    }
                                 }
                             },
+                            enabled = !sharingApk,
                             modifier = Modifier
                                 .weight(1f)
                                 .testTag("share_app_button")
                         ) {
                             Icon(Icons.Rounded.Share, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(Modifier.width(6.dp))
-                            Text("Share App")
+                            Text(if (sharingApk) "Preparing…" else "Share APK")
                         }
                         OutlinedButton(
                             onClick = {
-                                if (!PanguIntentHelper.launchShareAppWhatsApp(context)) {
-                                    Toast.makeText(context, "WhatsApp is unavailable.", Toast.LENGTH_SHORT).show()
+                                if (sharingApk) return@OutlinedButton
+                                sharingApk = true
+                                scope.launch {
+                                    val apkUri = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                                        PanguIntentHelper.prepareLatestApkUri(context)
+                                    }
+                                    sharingApk = false
+                                    if (!PanguIntentHelper.launchShareApkWhatsApp(context, apkUri)) {
+                                        Toast.makeText(context, "WhatsApp is unavailable.", Toast.LENGTH_SHORT).show()
+                                    }
                                 }
                             },
+                            enabled = !sharingApk,
                             modifier = Modifier
                                 .weight(1f)
                                 .testTag("share_app_whatsapp_button")

@@ -5,8 +5,11 @@ import android.content.Context
 import android.content.ClipData
 import android.content.Intent
 import android.net.Uri
+import androidx.core.content.FileProvider
+import com.example.BuildConfig
 import com.example.domain.accounting.MonthlyRolloverManager
 import com.example.domain.accounting.PaiseFormatter
+import java.io.File
 import java.net.URLEncoder
 import java.nio.charset.StandardCharsets
 
@@ -254,6 +257,88 @@ object PanguIntentHelper {
         append("Android APK (free, with in-app updates):")
         append("\n")
         append(APP_RELEASES_URL)
+    }
+
+    /**
+     * Copies the currently installed Pangu APK to app cache and returns a content:// URI
+     * via FileProvider. Zero storage permissions required. Call from Dispatchers.IO.
+     */
+    fun prepareLatestApkUri(context: Context): Uri? = runCatching {
+        val sourcePath = context.applicationInfo.sourceDir ?: return@runCatching null
+        val sourceFile = File(sourcePath)
+        if (!sourceFile.isFile || !sourceFile.canRead()) return@runCatching null
+
+        val shareDir = File(context.cacheDir, "shared_apk").apply { mkdirs() }
+        val targetName = "Pangu-v${BuildConfig.VERSION_NAME}.apk"
+        shareDir.listFiles()?.forEach { old ->
+            if (old.name != targetName) runCatching { old.delete() }
+        }
+        val targetFile = File(shareDir, targetName)
+        if (!targetFile.isFile || targetFile.length() != sourceFile.length()) {
+            sourceFile.inputStream().use { input ->
+                targetFile.outputStream().use { output ->
+                    input.copyTo(output, bufferSize = 64 * 1024)
+                }
+            }
+        }
+        FileProvider.getUriForFile(
+            context,
+            "${context.packageName}.fileprovider",
+            targetFile
+        )
+    }.getOrNull()
+
+    /** Shares the latest Pangu APK file via Android's native share sheet (falls back to link if unavailable). */
+    fun launchShareApk(context: Context, apkUri: Uri?, newTask: Boolean = false): Boolean {
+        if (apkUri == null) return launchShareApp(context, newTask)
+        val launchContext = unwrapActivity(context) ?: context
+        val needsNewTask = newTask || launchContext !is android.app.Activity
+        val caption = "Pangu (பங்கு) v${BuildConfig.VERSION_NAME} — install this APK to split group expenses, settle via UPI & sync in real time."
+        val intent = Intent(Intent.ACTION_SEND).apply {
+            type = "application/vnd.android.package-archive"
+            putExtra(Intent.EXTRA_STREAM, apkUri)
+            putExtra(Intent.EXTRA_SUBJECT, "Pangu v${BuildConfig.VERSION_NAME} APK")
+            putExtra(Intent.EXTRA_TEXT, caption)
+            clipData = ClipData.newRawUri("Pangu APK", apkUri)
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            if (needsNewTask) addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        return try {
+            val chooser = Intent.createChooser(intent, "Share Pangu v${BuildConfig.VERSION_NAME} APK").apply {
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                if (needsNewTask) addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            launchContext.startActivity(chooser)
+            true
+        } catch (_: Exception) {
+            launchShareApp(launchContext, needsNewTask)
+        }
+    }
+
+    /** Shares the latest Pangu APK file directly via WhatsApp / WhatsApp Business, falling back to the chooser. */
+    fun launchShareApkWhatsApp(context: Context, apkUri: Uri?, newTask: Boolean = false): Boolean {
+        if (apkUri == null) return launchShareAppWhatsApp(context, newTask)
+        val launchContext = unwrapActivity(context) ?: context
+        val needsNewTask = newTask || launchContext !is android.app.Activity
+        val caption = "Pangu (பங்கு) v${BuildConfig.VERSION_NAME} APK — install directly on Android."
+        for (pkg in listOf("com.whatsapp", "com.whatsapp.w4b")) {
+            val directIntent = Intent(Intent.ACTION_SEND).apply {
+                type = "application/vnd.android.package-archive"
+                setPackage(pkg)
+                putExtra(Intent.EXTRA_STREAM, apkUri)
+                putExtra(Intent.EXTRA_TEXT, caption)
+                clipData = ClipData.newRawUri("Pangu APK", apkUri)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                if (needsNewTask) addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            try {
+                launchContext.startActivity(directIntent)
+                return true
+            } catch (_: Exception) {
+                // Try next WhatsApp package or chooser fallback.
+            }
+        }
+        return launchShareApk(launchContext, apkUri, needsNewTask)
     }
 
     /** Shares the Pangu app links through Android's native share sheet. */
