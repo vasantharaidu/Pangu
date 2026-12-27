@@ -89,6 +89,10 @@ import {
   saveThemeAdminConfig,
   formatDateWindow
 } from "./themes.js";
+import {
+  mountStartupSplash,
+  hasSplashBeenShown
+} from "./startup-splash.js";
 
 const appRoot = document.getElementById("app");
 
@@ -1414,6 +1418,13 @@ function renderProfileTab() {
     ) : null,
     sec === "WHATS_NEW" ? h("div", { className: "col", style: { gap: "12px" } },
       h("div", { className: "card col" },
+        h("div", { className: "row-between" }, h("h2", null, "v1.0.49"), h("span", { className: "badge" }, "NEW")),
+        h("span", { className: "body-sm" }, "• 6-scene Pangu (பங்கு) warm frosted Liquid Glass startup splash with Skip, progress bar & Replay in Profile → Theme Packs"),
+        h("span", { className: "body-sm" }, "• Re-importable backup CSV export before archiving/clearing a cycle so corrected data can be imported cleanly"),
+        h("span", { className: "body-sm" }, "• Clearer Group Email reports with settlement suggestions & Monthly Wrap PNG card attachment (plus WhatsApp image share)"),
+        h("span", { className: "body-sm" }, "• Simplified app launcher name to plain \"Pangu\"")
+      ),
+      h("div", { className: "card col" },
         h("div", { className: "row-between" }, h("h2", null, "v1.0.48"), h("span", { className: "badge" }, "NEW")),
         h("span", { className: "body-sm" }, "• Owner Group Reset controls: Archive & Start Fresh (₹0.00) or double-confirm Erase & Reset"),
         h("span", { className: "body-sm" }, "• Unblocked Revert Close Month even with active entries, with direct Owner revert, active member confirmation & email notices"),
@@ -1434,12 +1445,7 @@ function renderProfileTab() {
         h("span", { className: "body-sm" }, "• Scoped Monthly Wrap to the active cycle with exact percentages and automatic Sync Stored Balances")
       ),
       h("div", { className: "card col" },
-        h("div", { className: "row-between" }, h("h2", null, "v1.0.45"), h("span", { className: "badge" }, "NEW")),
-        h("span", { className: "body-sm" }, "• Two-person Revert Close Month with mandatory reason, auto-rollover pause & zero-sum verification"),
-        h("span", { className: "body-sm" }, "• Currency-aware worldwide festivals across all 12 currencies with Christmas bells, stars & Santa sleigh")
-      ),
-      h("div", { className: "card col" },
-        h("strong", { className: "body-sm" }, "Full Version Archive (v1.0.0 – v1.0.48)"),
+        h("strong", { className: "body-sm" }, "Full Version Archive (v1.0.0 – v1.0.49)"),
         h("span", { className: "small muted" }, "Older release notes from v1.0.0 onward are stored cleanly in changelog/README.md inside the Pangu repository.")
       )
     ) : null,
@@ -1473,6 +1479,18 @@ function renderProfileTab() {
           className: `chip${state.themeMode === m.id ? " active" : ""}`,
           onClick: () => { applyThemeMode(m.id); render(); }
         }, m.label))
+      ),
+      h("div", { className: "row-between", style: { marginTop: "8px", paddingTop: "10px", borderTop: "1px solid var(--border)" } },
+        h("div", { className: "col", style: { gap: "1px" } },
+          h("strong", { className: "body-sm" }, "Replay Startup Animation"),
+          h("span", { className: "small muted" }, "Preview the 6-scene intro with playback controls")
+        ),
+        h("button", {
+          type: "button",
+          className: "btn btn-outline btn-sm",
+          "data-testid": "replay-startup-animation-btn",
+          onClick: () => mountStartupSplash({ autoPlay: true, showDebugControls: true })
+        }, "Replay")
       )
     ) : null,
     sec === "THEME_PACKS" ? h("div", { className: "card col" },
@@ -2387,3 +2405,15 @@ subscribeAuth(async (user) => {
   }
   render();
 });
+
+// Auto-play the 6-scene startup splash once per cold session unless opening a join/invite deep link.
+(function maybeShowColdLaunchSplash() {
+  try {
+    const search = window.location.search || "";
+    const hash = window.location.hash || "";
+    const isDeepLink = /[?&](?:join|invite)=/i.test(search) || /#join/i.test(hash);
+    if (!isDeepLink && !hasSplashBeenShown()) {
+      mountStartupSplash({ autoPlay: true, showDebugControls: false });
+    }
+  } catch {}
+})();

@@ -277,6 +277,16 @@ private data class ReleaseNoteEntry(
 
 private val WHATS_NEW_ENTRIES = listOf(
     ReleaseNoteEntry(
+        version = "v1.0.49",
+        tag = "NEW",
+        items = listOf(
+            "6-scene Pangu (பங்கு) warm frosted Liquid Glass startup splash animation with Skip, progress bar, and Replay Startup Animation in Profile → Theme Packs",
+            "Re-importable backup CSV export before archiving/clearing a cycle so corrected data can be imported cleanly",
+            "Improved Group Email reports with clear current-month data, settlement suggestions & attached Monthly Wrap PNG card (plus WhatsApp image share)",
+            "App launcher title simplified to plain \"Pangu\""
+        )
+    ),
+    ReleaseNoteEntry(
         version = "v1.0.48",
         tag = "NEW",
         items = listOf(
@@ -304,15 +314,6 @@ private val WHATS_NEW_ENTRIES = listOf(
             "Unblocked Revert Close Month when deleted late entries net out to zero",
             "Fixed Monthly Wrap to scope to the selected cycle with exact category percentages and regular/late/reversal breakdown",
             "Added Reversed badges on closed-cycle expenses and automatic + manual Sync Stored Balances"
-        )
-    ),
-    ReleaseNoteEntry(
-        version = "v1.0.45",
-        tag = "NEW",
-        items = listOf(
-            "Two-person Revert Close Month with mandatory reason, auto-rollover pause & zero-sum verification",
-            "Currency-aware worldwide festivals across all 12 currencies with Christmas bells, stars, Santa sleigh & reindeer",
-            "Chai Kadai animated update showcase (pure Compose Canvas — 0 KB raster bloat, APK under 20 MB)"
         )
     )
 )
@@ -377,7 +378,7 @@ fun WhatsNewSectionContent(modifier: Modifier = Modifier) {
         PanguCard(modifier = Modifier.fillMaxWidth()) {
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text(
-                    text = "Full Version Archive (v1.0.0 – v1.0.48)",
+                    text = "Full Version Archive (v1.0.0 – v1.0.49)",
                     style = MaterialTheme.typography.titleSmall,
                     fontWeight = FontWeight.Bold
                 )

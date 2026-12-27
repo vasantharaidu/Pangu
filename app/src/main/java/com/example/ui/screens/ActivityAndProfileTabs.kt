@@ -59,6 +59,7 @@ import android.widget.Toast
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Dataset
 import androidx.compose.material.icons.rounded.Palette
+import androidx.compose.material.icons.rounded.Replay
 import androidx.compose.material.icons.rounded.Save
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Star
@@ -318,6 +319,7 @@ fun ProfileTabScreen(
     onSelectThemeMode: (com.example.ui.theme.PanguThemeMode) -> Unit = {},
     onToggleDynamicColor: (Boolean) -> Unit = {},
     onResetDefaultTheme: () -> Unit = {},
+    onReplayStartupSplash: () -> Unit = {},
     onOpenSystemUpgrade: () -> Unit = {},
     onSubmitAnonymousFeedback: (
         category: String,
@@ -788,6 +790,42 @@ fun ProfileTabScreen(
                                 colors = com.example.ui.theme.panguSwitchColors(),
                                 modifier = Modifier.testTag("dynamic_color_switch")
                             )
+                        }
+                    }
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(14.dp))
+                            .clickable(onClick = onReplayStartupSplash)
+                            .testTag("replay_startup_animation_row")
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Replay,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(20.dp)
+                            )
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Replay Startup Animation",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                                Text(
+                                    text = "Preview the 6-scene tea shop to UPI intro with controls",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
                         }
                     }
                 }

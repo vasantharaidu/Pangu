@@ -138,7 +138,18 @@ fun PanguAppRoot(
         themeMode = prefs.themeMode,
         systemIsDark = systemIsDark
     )
-    var showLaunchSplash by remember { mutableStateOf(true) }
+    val hasInitialDeepLink = !pendingGroupId.isNullOrBlank() ||
+        !pendingInviteToken.isNullOrBlank() ||
+        quickAddTrigger ||
+        openUpdateScreenTrigger
+    var showLaunchSplash by remember { mutableStateOf(!hasInitialDeepLink) }
+    var replaySplashWithDebug by remember { mutableStateOf(false) }
+
+    LaunchedEffect(pendingGroupId, pendingInviteToken, quickAddTrigger, openUpdateScreenTrigger) {
+        if (!pendingGroupId.isNullOrBlank() || !pendingInviteToken.isNullOrBlank() || quickAddTrigger || openUpdateScreenTrigger) {
+            showLaunchSplash = false
+        }
+    }
 
     val firebaseReady = remember(context) {
         FirebaseApp.getApps(context).isNotEmpty() ||
@@ -191,15 +202,23 @@ fun PanguAppRoot(
                             onCheckPlayUpdate = onCheckPlayUpdate,
                             onStartPlayUpdate = onStartPlayUpdate,
                             onCompletePlayUpdate = onCompletePlayUpdate,
-                            onOpenPlayStore = onOpenPlayStore
+                            onOpenPlayStore = onOpenPlayStore,
+                            onReplayStartupSplash = {
+                                replaySplashWithDebug = true
+                                showLaunchSplash = true
+                            }
                         )
                     }
                 }
             }
         }
         if (showLaunchSplash) {
-            com.example.ui.components.PanguLaunchSplash(
-                onFinished = { showLaunchSplash = false }
+            com.example.ui.screens.StartupSplashScreen(
+                onComplete = {
+                    showLaunchSplash = false
+                    replaySplashWithDebug = false
+                },
+                showDebugControls = replaySplashWithDebug
             )
         }
         }
@@ -285,7 +304,8 @@ private fun AuthenticatedPanguShell(
     onCheckPlayUpdate: () -> Unit,
     onStartPlayUpdate: () -> Unit,
     onCompletePlayUpdate: () -> Unit,
-    onOpenPlayStore: () -> Unit
+    onOpenPlayStore: () -> Unit,
+    onReplayStartupSplash: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -952,6 +972,7 @@ private fun AuthenticatedPanguShell(
                         onOpenDiagnostics = {
                             showDiagnosticsScreen = true
                         },
+                        onReplayStartupSplash = onReplayStartupSplash,
                         playUpdateState = playUpdateState,
                         isGitHubUpdateChannel = isGitHubUpdateChannel,
                         onCheckPlayUpdate = onCheckPlayUpdate,

@@ -1,9 +1,10 @@
-const CACHE_NAME = "pangu-pwa-v1.0.48-r1";
+const CACHE_NAME = "pangu-pwa-v1.0.49-r1";
 const APP_SHELL = [
   "/",
   "/index.html",
   "/manifest.webmanifest",
   "/css/styles.css",
+  "/css/startup-splash.css",
   "/js/firebase-config.js",
   "/js/themes.js",
   "/js/accounting.js",
@@ -16,6 +17,7 @@ const APP_SHELL = [
   "/js/csv-importer.js",
   "/js/upi-qr.js",
   "/js/sound-engine.js",
+  "/js/startup-splash.js",
   "/js/app.js",
   "/assets/themes/doomsday-symbols-bg.jpg",
   "/assets/themes/christmas-winter-bg.jpg",
