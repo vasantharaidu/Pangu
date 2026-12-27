@@ -288,9 +288,9 @@ object PanguIntentHelper {
         )
     }.getOrNull()
 
-    /** Shares the latest Pangu APK file via Android's native share sheet (falls back to link if unavailable). */
+    /** Shares the latest Pangu APK file via Android's native share sheet. */
     fun launchShareApk(context: Context, apkUri: Uri?, newTask: Boolean = false): Boolean {
-        if (apkUri == null) return launchShareApp(context, newTask)
+        if (apkUri == null) return false
         val launchContext = unwrapActivity(context) ?: context
         val needsNewTask = newTask || launchContext !is android.app.Activity
         val caption = "Pangu (பங்கு) v${BuildConfig.VERSION_NAME} — install this APK to split group expenses, settle via UPI & sync in real time."
@@ -311,13 +311,13 @@ object PanguIntentHelper {
             launchContext.startActivity(chooser)
             true
         } catch (_: Exception) {
-            launchShareApp(launchContext, needsNewTask)
+            false
         }
     }
 
-    /** Shares the latest Pangu APK file directly via WhatsApp / WhatsApp Business, falling back to the chooser. */
+    /** Shares the latest Pangu APK file directly via WhatsApp / WhatsApp Business, falling back to the APK chooser. */
     fun launchShareApkWhatsApp(context: Context, apkUri: Uri?, newTask: Boolean = false): Boolean {
-        if (apkUri == null) return launchShareAppWhatsApp(context, newTask)
+        if (apkUri == null) return false
         val launchContext = unwrapActivity(context) ?: context
         val needsNewTask = newTask || launchContext !is android.app.Activity
         val caption = "Pangu (பங்கு) v${BuildConfig.VERSION_NAME} APK — install directly on Android."
