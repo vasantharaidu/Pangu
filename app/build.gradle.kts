@@ -56,7 +56,7 @@ android {
     targetSdk = 36
     versionCode = panguVersionCode
     versionName = panguVersionName
-    manifestPlaceholders["appLabel"] = "Pangu $panguVersionName"
+    manifestPlaceholders["appLabel"] = "Pangu"
     buildConfigField("String", "PANGU_REMINDER_WORKER_URL", buildConfigString(panguReminderWorkerUrl))
     buildConfigField("String", "PANGU_SUPABASE_URL", buildConfigString(panguSupabaseUrl))
     buildConfigField("String", "PANGU_SUPABASE_PUBLISHABLE_KEY", buildConfigString(panguSupabasePublishableKey))
