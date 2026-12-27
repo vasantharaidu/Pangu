@@ -93,6 +93,10 @@ import {
   mountStartupSplash,
   hasSplashBeenShown
 } from "./startup-splash.js";
+import {
+  mountChangelogVideo,
+  CHANGELOG_REEL_CHAPTERS
+} from "./changelog-video.js";
 
 const appRoot = document.getElementById("app");
 
@@ -1417,6 +1421,34 @@ function renderProfileTab() {
       ) : null
     ) : null,
     sec === "WHATS_NEW" ? h("div", { className: "col", style: { gap: "12px" } },
+      h("div", { className: "cv-banner-card" },
+        h("div", { className: "cv-banner-top" },
+          h("div", { className: "cv-banner-left" },
+            h("div", { className: "cv-play-icon-box", "aria-hidden": "true" }, "▶"),
+            h("div", { className: "col", style: { gap: "2px", minWidth: "0" } },
+              h("div", { className: "cv-banner-title" }, "Release Changelog Video"),
+              h("div", { className: "cv-banner-sub" }, "v1.0.44 → v1.0.49 • Animated reel with BGM")
+            )
+          ),
+          h("span", { className: "cv-eq cv-active", "aria-hidden": "true" },
+            h("span"), h("span"), h("span"), h("span")
+          )
+        ),
+        h("div", { className: "cv-banner-actions" },
+          h("button", {
+            type: "button",
+            className: "cv-banner-play-btn",
+            "data-testid": "play-full-changelog-video-btn",
+            onClick: () => mountChangelogVideo({ startIndex: 0, autoPlay: true })
+          }, "▶ Play Full Reel"),
+          h("button", {
+            type: "button",
+            className: "cv-banner-latest-btn",
+            "data-testid": "play-latest-changelog-video-btn",
+            onClick: () => mountChangelogVideo({ startIndex: CHANGELOG_REEL_CHAPTERS.length - 1, autoPlay: true })
+          }, "48 → 49")
+        )
+      ),
       h("div", { className: "card col" },
         h("div", { className: "row-between" }, h("h2", null, "v1.0.49"), h("span", { className: "badge" }, "NEW")),
         h("span", { className: "body-sm" }, "• 6-scene Pangu (பங்கு) warm frosted Liquid Glass startup splash with Skip, progress bar & Replay in Profile → Theme Packs"),

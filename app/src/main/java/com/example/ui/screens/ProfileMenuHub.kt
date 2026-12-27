@@ -320,10 +320,30 @@ private val WHATS_NEW_ENTRIES = listOf(
 
 @Composable
 fun WhatsNewSectionContent(modifier: Modifier = Modifier) {
+    var showChangelogVideo by remember { mutableStateOf(false) }
+    var videoStartIndex by remember { mutableStateOf(0) }
+
+    if (showChangelogVideo) {
+        ChangelogVideoDialog(
+            initialChapterIndex = videoStartIndex,
+            onDismiss = { showChangelogVideo = false }
+        )
+    }
+
     Column(
         modifier = modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
+        ChangelogVideoBannerCard(
+            onPlayFullReel = {
+                videoStartIndex = 0
+                showChangelogVideo = true
+            },
+            onPlayLatestUpgrade = {
+                videoStartIndex = (DEFAULT_CHANGELOG_CHAPTERS.lastIndex).coerceAtLeast(0)
+                showChangelogVideo = true
+            }
+        )
         WHATS_NEW_ENTRIES.forEachIndexed { idx, entry ->
             PanguCard(modifier = Modifier.fillMaxWidth()) {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
