@@ -1,0 +1,112 @@
+<!doctype html>
+<html lang="en-IN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover">
+  <meta name="description" content="Pangu (பங்கு) — Shared group expenses, exact INR paise ledger, variable UPI settlements, monthly carry-forward, and immutable audit trail for iOS, Android &amp; Web.">
+  <meta name="theme-color" content="#0A66FF" id="meta-theme-color">
+
+  <!-- iOS Safari PWA standalone support -->
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default" id="meta-apple-status-bar">
+  <meta name="apple-mobile-web-app-title" content="Pangu">
+  <link rel="apple-touch-icon" sizes="180x180" href="/icons/icon-180.png">
+
+  <link rel="icon" type="image/png" sizes="192x192" href="/icons/icon-192.png">
+  <link rel="manifest" href="/manifest.webmanifest">
+
+  <title>Pangu · பங்கு — Shared Expense Ledger</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@500;600;700&family=JetBrains+Mono:wght@500;700&family=Lora:wght@400;600;700&family=Oswald:wght@500;600;700&family=Outfit:wght@400;600;700&family=Playfair+Display:wght@600;700&family=Plus+Jakarta+Sans:wght@400;600;700&family=Rajdhani:wght@500;600;700&family=Roboto+Mono:wght@400;600;700&family=Space+Grotesk:wght@500;700&display=swap">
+  <link rel="stylesheet" href="/css/styles.css">
+</head>
+<body data-theme="LIQUID_GLASS" data-layout="PILL_MODERN">
+  <div class="glass-backdrop" aria-hidden="true">
+    <span class="orb orb-1"></span>
+    <span class="orb orb-2"></span>
+    <span class="orb orb-3"></span>
+  </div>
+
+  <div id="app" class="app-root">
+    <div class="boot-screen" id="pangu-boot-screen">
+      <img src="/icons/icon-192.png" alt="Pangu" class="boot-logo">
+      <div class="boot-title">Pangu · பங்கு</div>
+      <div class="boot-sub" id="pangu-boot-status">Loading shared expense ledger…</div>
+      <button type="button" id="pangu-repair-btn" style="display:none;margin-top:14px;padding:10px 18px;border-radius:12px;border:none;background:#0A66FF;color:#fff;font-weight:700;cursor:pointer;font-size:14px;">
+        Repair &amp; Reload
+      </button>
+    </div>
+  </div>
+
+  <div id="modal-root" class="modal-root" aria-live="polite"></div>
+  <div id="toast-root" class="toast-root" aria-live="polite"></div>
+
+  <noscript>
+    <div style="padding:24px;font-family:system-ui,sans-serif;text-align:center;">
+      Pangu requires JavaScript enabled to sync your shared expense groups securely.
+    </div>
+  </noscript>
+
+  <script>
+    (function () {
+      window.__PANGU_BOOTED__ = false;
+      function repairAndReload() {
+        var tasks = [];
+        try {
+          if ("caches" in window) {
+            tasks.push(caches.keys().then(function (keys) {
+              return Promise.all(keys.map(function (k) { return caches.delete(k); }));
+            }));
+          }
+          if ("serviceWorker" in navigator) {
+            tasks.push(navigator.serviceWorker.getRegistrations().then(function (regs) {
+              return Promise.all(regs.map(function (r) { return r.unregister(); }));
+            }));
+          }
+        } catch (e) {}
+        Promise.allSettled(tasks).finally(function () {
+          var url = window.location.pathname + "?repair=" + Date.now() + window.location.hash;
+          window.location.replace(url);
+        });
+      }
+      function showRepairUi(msg) {
+        if (window.__PANGU_BOOTED__) return;
+        var st = document.getElementById("pangu-boot-status");
+        var btn = document.getElementById("pangu-repair-btn");
+        if (st && msg) st.textContent = msg;
+        if (btn) {
+          btn.style.display = "inline-block";
+          btn.onclick = repairAndReload;
+        }
+      }
+      window.addEventListener("error", function (ev) {
+        if (!window.__PANGU_BOOTED__) {
+          var detail = ev && ev.message ? (" (" + String(ev.message).slice(0, 120) + ")") : "";
+          showRepairUi("Startup error detected" + detail + ". Tap below to clear stale cache and reload.");
+        }
+      });
+      window.addEventListener("unhandledrejection", function (ev) {
+        if (!window.__PANGU_BOOTED__) {
+          var reason = ev && ev.reason && (ev.reason.message || String(ev.reason));
+          var detail = reason ? (" (" + String(reason).slice(0, 120) + ")") : "";
+          showRepairUi("Connection or cache issue detected" + detail + ". Tap below to repair.");
+        }
+      });
+      setTimeout(function () {
+        if (window.__PANGU_BOOTED__) return;
+        var tried = false;
+        try { tried = sessionStorage.getItem("pangu_auto_repaired") === "1"; } catch (e) {}
+        if (!tried) {
+          try { sessionStorage.setItem("pangu_auto_repaired", "1"); } catch (e) {}
+          repairAndReload();
+        } else {
+          showRepairUi("Taking longer than expected. Tap below to refresh cache.");
+        }
+      }, 15000);
+    })();
+  </script>
+  <script type="module" src="/js/app.js"></script>
+</body>
+</html>

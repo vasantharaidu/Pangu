@@ -11,6 +11,15 @@ service cloud.firestore {
       return request.auth != null;
     }
 
+    function isAppOwner() {
+      return isSignedIn() &&
+             ('email_verified' in request.auth.token) &&
+             request.auth.token.email_verified == true &&
+             ('email' in request.auth.token) &&
+             request.auth.token.email is string &&
+             request.auth.token.email.lower() == 'vasantharaidu@gmail.com';
+    }
+
     function isValidId(id) {
       return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
     }
@@ -39,11 +48,238 @@ service cloud.firestore {
       return val is timestamp && val <= request.time;
     }
 
-    function isGroupMemberAfter(groupId) {
-      return existsAfter(/databases/$(database)/documents/groups/$(groupId)) &&
-             (request.auth.uid in getAfter(/databases/$(database)/documents/groups/$(groupId)).data.memberUids);
+    function hasVerifiedGroupEmail(groupData) {
+      return isSignedIn() &&
+             ('email_verified' in request.auth.token) && request.auth.token.email_verified == true &&
+             ('email' in request.auth.token) &&
+             request.auth.token.email is string &&
+             ('memberEmails' in groupData) &&
+             request.auth.token.email.lower() in groupData.memberEmails;
     }
 
+    function isUidOrCreatorInGroupData(groupData) {
+      return isSignedIn() &&
+             (!('archived' in groupData) || groupData.archived == false) &&
+             (
+               ('memberUids' in groupData && groupData.memberUids is list && request.auth.uid in groupData.memberUids) ||
+               ('createdBy' in groupData && groupData.createdBy == request.auth.uid)
+             );
+    }
+
+    function isGroupMemberData(groupData) {
+      return isUidOrCreatorInGroupData(groupData) ||
+             (
+               isSignedIn() &&
+               (!('archived' in groupData) || groupData.archived == false) &&
+               hasVerifiedGroupEmail(groupData)
+             );
+    }
+
+    function isGroupMemberAfter(groupId) {
+      return existsAfter(/databases/$(database)/documents/groups/$(groupId)) &&
+             isGroupMemberData(getAfter(/databases/$(database)/documents/groups/$(groupId)).data);
+    }
+
+    function isGroupMember(groupId) {
+      return isGroupMemberData(get(/databases/$(database)/documents/groups/$(groupId)).data);
+    }
+
+    function canApproveGroupRevert(beforeGrp, afterGrp) {
+      return (beforeGrp.memberUids is list && beforeGrp.memberUids.size() <= 1) ||
+             beforeGrp.createdBy == request.auth.uid ||
+             (
+               ('pendingRolloverRevert' in beforeGrp) &&
+               beforeGrp.pendingRolloverRevert != null &&
+               beforeGrp.pendingRolloverRevert.requestedByUid != request.auth.uid &&
+               (!('pendingRolloverRevert' in afterGrp) || afterGrp.pendingRolloverRevert == null)
+             );
+    }
+
+    function isValidRolloverRevertTransition(beforeGrp, afterGrp) {
+      return isUidOrCreatorInGroupData(beforeGrp) &&
+             afterGrp.activeCycleId != beforeGrp.activeCycleId &&
+             afterGrp.closedCycles is list &&
+             beforeGrp.closedCycles is list &&
+             afterGrp.closedCycles.size() < beforeGrp.closedCycles.size() &&
+             canApproveGroupRevert(beforeGrp, afterGrp);
+    }
+
+    function isOwnerResettingGroup(groupId) {
+      let beforeGrp = get(/databases/$(database)/documents/groups/$(groupId)).data;
+      let afterGrp = getAfter(/databases/$(database)/documents/groups/$(groupId)).data;
+      let prevCount = ('resetCount' in beforeGrp && beforeGrp.resetCount is int) ? beforeGrp.resetCount : 0;
+      return isSignedIn() &&
+             (!('archived' in beforeGrp) || beforeGrp.archived == false) &&
+             beforeGrp.createdBy == request.auth.uid &&
+             afterGrp.createdBy == beforeGrp.createdBy &&
+             afterGrp.closedCycles is list && afterGrp.closedCycles.size() == 0 &&
+             afterGrp.openingBalancesByCycle is map && afterGrp.openingBalancesByCycle.size() == 0 &&
+             afterGrp.processedTransactions is list && afterGrp.processedTransactions.size() == 0 &&
+             (!('pendingRolloverRevert' in afterGrp) || afterGrp.pendingRolloverRevert == null) &&
+             ('resetCount' in afterGrp) && afterGrp.resetCount is int && afterGrp.resetCount > prevCount;
+    }
+
+    function isSelfLeftMember(groupData) {
+      return isSignedIn() &&
+             (!('archived' in groupData) || groupData.archived == false) &&
+             ('leftMemberByUid' in groupData) &&
+             groupData.leftMemberByUid is map &&
+             (request.auth.uid in groupData.leftMemberByUid);
+    }
+
+    function canRejoinSelfLeftMember() {
+      let before = existing();
+      let after = incoming();
+      let memberId = before.leftMemberByUid[request.auth.uid];
+      let beforeMember = before.members[memberId];
+      let afterMember = after.members[memberId];
+      let hasVerifiedEmail = ('email_verified' in request.auth.token) &&
+                             request.auth.token.email_verified == true &&
+                             ('email' in request.auth.token) &&
+                             request.auth.token.email is string;
+      return isSelfLeftMember(before) &&
+             !(request.auth.uid in before.memberUids) &&
+             (memberId in before.members) &&
+             beforeMember.uid == request.auth.uid &&
+             beforeMember.active == false &&
+             ('removedBy' in beforeMember) &&
+             beforeMember.removedBy == request.auth.uid &&
+             after.members.diff(before.members).affectedKeys().hasOnly([memberId]) &&
+             afterMember.active == true &&
+             afterMember.uid == request.auth.uid &&
+             afterMember.memberId == memberId &&
+             (afterMember.email == beforeMember.email ||
+              (hasVerifiedEmail && afterMember.email is string && afterMember.email.lower() == request.auth.token.email.lower())) &&
+             after.memberUids.size() == before.memberUids.size() + 1 &&
+             after.memberUids.hasAll(before.memberUids) &&
+             (request.auth.uid in after.memberUids) &&
+             after.activeMemberIds.size() == before.activeMemberIds.size() + 1 &&
+             after.activeMemberIds.hasAll(before.activeMemberIds) &&
+             (memberId in after.activeMemberIds) &&
+             after.leftMemberByUid is map &&
+             !(request.auth.uid in after.leftMemberByUid) &&
+             after.leftMemberByUid.diff(before.leftMemberByUid).affectedKeys().hasOnly([request.auth.uid]) &&
+             after.diff(before).affectedKeys().hasOnly([
+               'members', 'memberUids', 'activeMemberIds', 'memberEmails',
+               'memberIdentityByEmail', 'leftMemberByUid', 'updatedAt'
+             ]);
+    }
+
+    function isPublicGroupJoin() {
+      let before = existing();
+      let after = incoming();
+      let diffKeys = after.diff(before).affectedKeys();
+      let memberId = after.lastJoinedMemberId;
+      let hasVerifiedEmail = ('email_verified' in request.auth.token) &&
+                             request.auth.token.email_verified == true &&
+                             ('email' in request.auth.token) &&
+                             request.auth.token.email is string &&
+                             request.auth.token.email.size() >= 3 &&
+                             request.auth.token.email.size() <= 160;
+      let normalizedAuthEmail = hasVerifiedEmail ? request.auth.token.email.lower() : '';
+      return isSignedIn() &&
+             diffKeys.hasAny(['lastJoinedMemberId']) &&
+             !(request.auth.uid in before.memberUids) &&
+             // Verified users with an existing manual-email match must use the identity-link path.
+             !hasVerifiedGroupEmail(before) &&
+             // Self-left members must reactivate their original member record instead of duplicating.
+             !isSelfLeftMember(before) &&
+             before.memberUids.size() < 50 &&
+             before.activeMemberIds.size() < 50 &&
+             before.members.size() < 50 &&
+             before.memberBalancesPaise.size() < 50 &&
+             memberId is string &&
+             memberId.size() == 12 &&
+             memberId.matches('mem_[a-fA-F0-9]+') &&
+             !(memberId in before.activeMemberIds) &&
+             !(memberId in before.members) &&
+             !(memberId in before.memberBalancesPaise) &&
+             after.activeMemberIds.size() <= 50 &&
+             after.members.size() <= 50 &&
+             after.memberBalancesPaise.size() <= 50 &&
+             after.memberUids.size() == before.memberUids.size() + 1 &&
+             after.memberUids.hasAll(before.memberUids) &&
+             after.memberUids.hasAll([request.auth.uid]) &&
+             after.activeMemberIds is list &&
+             before.activeMemberIds is list &&
+             after.activeMemberIds.size() == before.activeMemberIds.size() + 1 &&
+             after.activeMemberIds.hasAll(before.activeMemberIds) &&
+             after.activeMemberIds.hasAll([memberId]) &&
+             after.members.size() == before.members.size() + 1 &&
+             after.members.diff(before.members).affectedKeys().hasOnly([memberId]) &&
+             after.members[memberId].memberId == memberId &&
+             after.members[memberId].uid == request.auth.uid &&
+             after.members[memberId].active == true &&
+             after.members[memberId].name is string &&
+             after.members[memberId].name.size() >= 1 &&
+             after.members[memberId].name.size() <= 80 &&
+             after.members[memberId].phone == '' &&
+             after.members[memberId].upiId == '' &&
+             after.memberBalancesPaise.size() == before.memberBalancesPaise.size() + 1 &&
+             after.memberBalancesPaise.diff(before.memberBalancesPaise).affectedKeys().hasOnly([memberId]) &&
+             after.memberBalancesPaise[memberId] == 0 &&
+             (
+               (
+                 after.members[memberId].email == '' &&
+                 diffKeys.hasOnly([
+                   'members', 'memberUids', 'activeMemberIds', 'memberBalancesPaise',
+                   'lastJoinedMemberId', 'updatedAt'
+                 ])
+               ) ||
+               (
+                 hasVerifiedEmail &&
+                 after.members[memberId].email is string &&
+                 after.members[memberId].email.lower() == normalizedAuthEmail &&
+                 after.memberEmails is list &&
+                 (normalizedAuthEmail in after.memberEmails) &&
+                 (
+                   (!('memberEmails' in before) && after.memberEmails.size() == 1) ||
+                   (('memberEmails' in before) && after.memberEmails.hasAll(before.memberEmails) && after.memberEmails.size() == before.memberEmails.size() + 1)
+                 ) &&
+                 after.memberIdentityByEmail is map &&
+                 (normalizedAuthEmail in after.memberIdentityByEmail) &&
+                 after.memberIdentityByEmail[normalizedAuthEmail].memberId == memberId &&
+                 after.memberIdentityByEmail[normalizedAuthEmail].uid == request.auth.uid &&
+                 (
+                   (!('memberIdentityByEmail' in before) && after.memberIdentityByEmail.size() == 1) ||
+                   (('memberIdentityByEmail' in before) && after.memberIdentityByEmail.size() == before.memberIdentityByEmail.size() + 1 && after.memberIdentityByEmail.diff(before.memberIdentityByEmail).affectedKeys().hasOnly([normalizedAuthEmail]))
+                 ) &&
+                 diffKeys.hasOnly([
+                   'members', 'memberUids', 'activeMemberIds', 'memberEmails', 'memberIdentityByEmail',
+                   'memberBalancesPaise', 'lastJoinedMemberId', 'updatedAt'
+                 ])
+               )
+             );
+    }
+
+    function canClaimManualMemberWithEmail(before, after) {
+      let normalizedEmail = request.auth.token.email.lower();
+      let identity = before.memberIdentityByEmail[normalizedEmail];
+      return ('memberIdentityByEmail' in before) &&
+             ('memberEmails' in before) &&
+             normalizedEmail in before.memberEmails &&
+             normalizedEmail in before.memberIdentityByEmail &&
+             identity.uid == '' &&
+             after.memberIdentityByEmail[normalizedEmail].uid == request.auth.uid &&
+             after.memberIdentityByEmail[normalizedEmail].memberId == identity.memberId &&
+             after.members[identity.memberId].uid == request.auth.uid &&
+             after.members[identity.memberId].email.lower() == normalizedEmail &&
+             request.auth.uid in after.memberUids &&
+             after.diff(before).affectedKeys().hasOnly([
+               'members', 'memberUids', 'memberEmails', 'memberIdentityByEmail', 'updatedAt'
+             ]) &&
+             after.createdBy == before.createdBy &&
+             after.createdAt == before.createdAt &&
+             after.currency == before.currency &&
+             isValidGroup(after);
+    }
+
+    function canClaimManualMember(before, after) {
+      return isSignedIn() &&
+             ('email_verified' in request.auth.token) && request.auth.token.email_verified == true &&
+             ('email' in request.auth.token) && request.auth.token.email is string &&
+             canClaimManualMemberWithEmail(before, after);
+    }
     // --- Validation Blueprints ---
 
     function isValidUserProfile(data, userId) {
@@ -52,11 +288,18 @@ service cloud.firestore {
              isBoundedString(data.email, 3, 160) &&
              isOptionalString(data, 'phone', 20) &&
              isOptionalString(data, 'upiId', 120) &&
+             isOptionalString(data, 'photoDataUrl', 20000) &&
              (!('notificationsEnabled' in data) || data.notificationsEnabled is bool) &&
              (!('quietStartHour' in data) || (data.quietStartHour is int && data.quietStartHour >= 0 && data.quietStartHour <= 23)) &&
              (!('quietEndHour' in data) || (data.quietEndHour is int && data.quietEndHour >= 0 && data.quietEndHour <= 23)) &&
              isOptionalString(data, 'selectedTheme', 40) &&
              isOptionalString(data, 'selectedLayout', 40) &&
+             isOptionalString(data, 'planTier', 24) &&
+             isOptionalString(data, 'planStatus', 24) &&
+             isOptionalString(data, 'planSource', 40) &&
+             (!('isFounder' in data) || data.isFounder is bool) &&
+             (!('planStartsAt' in data) || data.planStartsAt == null || data.planStartsAt is timestamp) &&
+             (!('planExpiresAt' in data) || data.planExpiresAt == null || data.planExpiresAt is timestamp) &&
              isValidTimestamp(data.createdAt) &&
              isValidTimestamp(data.updatedAt);
     }
@@ -64,12 +307,17 @@ service cloud.firestore {
     function isValidGroup(data) {
       return isBoundedString(data.name, 1, 80) &&
              isOptionalString(data, 'description', 240) &&
-             data.currency == 'INR' &&
+             isOptionalString(data, 'photoDataUrl', 20000) &&
+             data.currency in ['INR', 'USD', 'EUR', 'GBP', 'AED', 'SGD', 'MYR', 'SAR', 'QAR', 'JPY', 'AUD', 'CAD'] &&
              isBoundedString(data.createdBy, 1, 128) &&
              data.memberUids is list &&
-             data.memberUids.size() >= 1 &&
              data.memberUids.size() <= 50 &&
-             data.memberUids[0] is string &&
+             (data.memberUids.size() == 0 || data.memberUids[0] is string) &&
+             (!('activeMemberIds' in data) || (data.activeMemberIds is list && data.activeMemberIds.size() <= 50)) &&
+             (!('memberEmails' in data) || (data.memberEmails is list && data.memberEmails.size() <= 50)) &&
+             (!('memberIdentityByEmail' in data) || data.memberIdentityByEmail is map) &&
+             (!('leftMemberByUid' in data) || data.leftMemberByUid is map) &&
+             (!('archived' in data) || data.archived is bool) &&
              data.members is map &&
              data.members.size() >= 1 &&
              data.members.size() <= 50 &&
@@ -82,6 +330,22 @@ service cloud.firestore {
              (data.processedTransactions.size() == 0 || data.processedTransactions[0] is string) &&
              data.openingBalancesByCycle is map &&
              data.memberBalancesPaise is map &&
+             (!('pendingRolloverRevert' in data) || data.pendingRolloverRevert == null ||
+               (data.pendingRolloverRevert is map &&
+                data.pendingRolloverRevert.keys().hasAll([
+                  'targetCycleId', 'fromActiveCycleId', 'reason',
+                  'requestedByUid', 'requestedByName', 'requestedAtMillis'
+                ]) &&
+                isCycleId(data.pendingRolloverRevert.targetCycleId) &&
+                isCycleId(data.pendingRolloverRevert.fromActiveCycleId) &&
+                isBoundedString(data.pendingRolloverRevert.reason, 1, 300) &&
+                isBoundedString(data.pendingRolloverRevert.requestedByUid, 1, 128) &&
+                isBoundedString(data.pendingRolloverRevert.requestedByName, 1, 80) &&
+                data.pendingRolloverRevert.requestedAtMillis is int)) &&
+             (!('autoRolloverPausedCycle' in data) || data.autoRolloverPausedCycle == null || isCycleId(data.autoRolloverPausedCycle)) &&
+             (!('resetCount' in data) || (data.resetCount is int && data.resetCount >= 0)) &&
+             (!('lastResetAt' in data) || data.lastResetAt == null || data.lastResetAt is timestamp) &&
+             isOptionalString(data, 'lastResetBy', 128) &&
              isValidTimestamp(data.createdAt) &&
              isValidTimestamp(data.updatedAt);
     }
@@ -101,11 +365,10 @@ service cloud.firestore {
              data.splitsPaise.size() <= 50 &&
              data.deleted is bool &&
              isOptionalString(data, 'notes', 300) &&
-             (!data.keys().hasAny(['originalCycleId', 'expenseDateMillis', 'isLateEntry']) ||
-               (isCycleId(data.originalCycleId) &&
-                data.expenseDateMillis is int &&
-                data.expenseDateMillis > 0 &&
-                data.isLateEntry is bool)) &&
+             (!('originalCycleId' in data) || data.originalCycleId == null || data.originalCycleId == '' || isCycleId(data.originalCycleId)) &&
+             (!('expenseDateMillis' in data) || data.expenseDateMillis == null || (data.expenseDateMillis is int && data.expenseDateMillis >= 0)) &&
+             (!('isLateEntry' in data) || data.isLateEntry is bool) &&
+             (!('isLateEntry' in data) || data.isLateEntry == false || (isCycleId(data.originalCycleId) && data.expenseDateMillis is int && data.expenseDateMillis > 0)) &&
              isBoundedString(data.createdBy, 1, 128) &&
              isBoundedString(data.updatedBy, 1, 128) &&
              data.memberUids is list &&
@@ -149,7 +412,14 @@ service cloud.firestore {
     function isValidGroupMessage(data, groupId) {
       return data.groupId == groupId &&
              isCycleId(data.cycleId) &&
-             data.type in ['TEXT', 'CARRY_FORWARD', 'SETTLEMENT_UPDATE', 'EXPENSE_UPDATE'] &&
+             data.type in [
+               'TEXT',
+               'CARRY_FORWARD',
+               'SETTLEMENT_UPDATE',
+               'EXPENSE_UPDATE',
+               'LATE_EXPENSE_ADJUSTMENT',
+               'SETTLEMENT_ADJUSTMENT'
+             ] &&
              isBoundedString(data.senderId, 1, 128) &&
              isBoundedString(data.senderName, 1, 80) &&
              isBoundedString(data.body, 1, 1500) &&
@@ -171,7 +441,9 @@ service cloud.firestore {
                'SETTLEMENT_INITIATED',
                'SETTLEMENT_CONFIRMED',
                'SETTLEMENT_UPDATED',
-               'MONTHLY_ROLLOVER'
+               'MONTHLY_ROLLOVER',
+               'MONTHLY_ROLLOVER_REVERTED',
+               'GROUP_RESET'
              ] &&
              isBoundedString(data.targetId, 1, 128) &&
              isBoundedString(data.targetLabel, 1, 160) &&
@@ -189,33 +461,50 @@ service cloud.firestore {
 
     // --- Collection Rules ---
 
-    // 1. User Profiles (Strict PII Isolation: owner-only)
+    // 1. User Profiles (Strict PII Isolation: owner-only, plus verified app owner for subscription management)
     match /users/{userId} {
-      allow get: if isSignedIn() && isValidId(userId) && request.auth.uid == userId;
-      allow list: if isSignedIn() && request.auth.uid == userId;
+      allow get: if isSignedIn() && isValidId(userId) && (request.auth.uid == userId || isAppOwner());
+      allow list: if isSignedIn() && (request.auth.uid == userId || isAppOwner());
 
       allow create: if isSignedIn() &&
                        isValidId(userId) &&
                        request.auth.uid == userId &&
                        incoming().keys().hasAll(['userId', 'displayName', 'email', 'createdAt', 'updatedAt']) &&
                        incoming().keys().hasOnly([
-                         'userId', 'displayName', 'email', 'phone', 'upiId',
+                         'userId', 'displayName', 'email', 'phone', 'upiId', 'photoDataUrl',
                          'notificationsEnabled', 'quietStartHour', 'quietEndHour',
                          'selectedTheme', 'selectedLayout', 'createdAt', 'updatedAt'
                        ]) &&
                        isValidUserProfile(incoming(), userId);
 
-      allow update: if isSignedIn() &&
-                       isValidId(userId) &&
-                       request.auth.uid == userId &&
-                       isValidUserProfile(incoming(), userId) &&
-                       incoming().userId == existing().userId &&
-                       incoming().createdAt == existing().createdAt &&
-                       incoming().diff(existing()).affectedKeys().hasOnly([
-                         'displayName', 'email', 'phone', 'upiId',
-                         'notificationsEnabled', 'quietStartHour', 'quietEndHour',
-                         'selectedTheme', 'selectedLayout', 'updatedAt'
-                       ]);
+      allow update: if (
+                         isSignedIn() &&
+                         isValidId(userId) &&
+                         request.auth.uid == userId &&
+                         isValidUserProfile(incoming(), userId) &&
+                         incoming().userId == existing().userId &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().diff(existing()).affectedKeys().hasOnly([
+                           'displayName', 'email', 'phone', 'upiId', 'photoDataUrl',
+                           'notificationsEnabled', 'quietStartHour', 'quietEndHour',
+                           'selectedTheme', 'selectedLayout', 'updatedAt'
+                         ])
+                       ) || (
+                         isAppOwner() &&
+                         isValidId(userId) &&
+                         incoming().userId == existing().userId &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().diff(existing()).affectedKeys().hasOnly([
+                           'planTier', 'planStatus', 'planSource', 'isFounder', 'planStartsAt', 'planExpiresAt', 'updatedAt'
+                         ]) &&
+                         isOptionalString(incoming(), 'planTier', 24) &&
+                         isOptionalString(incoming(), 'planStatus', 24) &&
+                         isOptionalString(incoming(), 'planSource', 40) &&
+                         (!('isFounder' in incoming()) || incoming().isFounder is bool) &&
+                         (!('planStartsAt' in incoming()) || incoming().planStartsAt == null || incoming().planStartsAt is timestamp) &&
+                         (!('planExpiresAt' in incoming()) || incoming().planExpiresAt == null || incoming().planExpiresAt is timestamp) &&
+                         isValidTimestamp(incoming().updatedAt)
+                       );
 
       match /fcm_tokens/{tokenId} {
         allow get, list: if false;
@@ -233,10 +522,169 @@ service cloud.firestore {
       allow delete: if isSignedIn() && isValidId(userId) && request.auth.uid == userId;
     }
 
+    // 1b. Premium Access Requests (Testing / Owner-Approval Flow)
+    match /premium_requests/{userId} {
+      allow get: if isSignedIn() && isValidId(userId) && (request.auth.uid == userId || isAppOwner());
+      allow list: if isAppOwner();
+
+      allow create: if isSignedIn() &&
+                       isValidId(userId) &&
+                       request.auth.uid == userId &&
+                       incoming().keys().hasAll(['userId', 'displayName', 'email', 'status', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['userId', 'displayName', 'email', 'note', 'status', 'createdAt', 'updatedAt']) &&
+                       incoming().userId == userId &&
+                       isBoundedString(incoming().displayName, 1, 80) &&
+                       isBoundedString(incoming().email, 3, 160) &&
+                       isOptionalString(incoming(), 'note', 300) &&
+                       incoming().status == 'PENDING' &&
+                       isValidTimestamp(incoming().createdAt) &&
+                       isValidTimestamp(incoming().updatedAt);
+
+      allow update: if (
+                         isSignedIn() &&
+                         isValidId(userId) &&
+                         request.auth.uid == userId &&
+                         incoming().userId == existing().userId &&
+                         incoming().status == 'PENDING' &&
+                         isBoundedString(incoming().displayName, 1, 80) &&
+                         isBoundedString(incoming().email, 3, 160) &&
+                         isOptionalString(incoming(), 'note', 300) &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'email', 'note', 'status', 'updatedAt']) &&
+                         isValidTimestamp(incoming().updatedAt)
+                       ) || (
+                         isAppOwner() &&
+                         isValidId(userId) &&
+                         incoming().userId == existing().userId &&
+                         incoming().status in ['PENDING', 'APPROVED', 'REJECTED', 'REVOKED'] &&
+                         isOptionalString(incoming(), 'adminNote', 300) &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['status', 'adminNote', 'reviewedAt', 'updatedAt']) &&
+                         isValidTimestamp(incoming().updatedAt)
+                       );
+
+      allow delete: if isSignedIn() && isValidId(userId) && (request.auth.uid == userId || isAppOwner());
+    }
+
+    // 1c. Anonymous Feedback (No uid, email, or name ever stored — readable only by app owner)
+    match /anonymous_feedback/{feedbackId} {
+      allow get, list, delete: if isAppOwner();
+      allow update: if false;
+      allow create: if isSignedIn() &&
+                       isValidId(feedbackId) &&
+                       incoming().keys().hasAll(['category', 'message', 'platform', 'appVersion', 'createdAt']) &&
+                       incoming().keys().hasOnly(['category', 'message', 'rating', 'platform', 'appVersion', 'createdAt']) &&
+                       incoming().category in ['Bug', 'Feature Idea', 'Good', 'Other'] &&
+                       isBoundedString(incoming().message, 1, 1000) &&
+                       incoming().platform in ['ANDROID', 'WEB'] &&
+                       isBoundedString(incoming().appVersion, 1, 40) &&
+                       (!('rating' in incoming()) || (incoming().rating is int && incoming().rating >= 1 && incoming().rating <= 5)) &&
+                       isValidTimestamp(incoming().createdAt);
+    }
+
+    function canMemberResetGroup(before, after, diffKeys) {
+      let prevReset = ('resetCount' in before && before.resetCount is int) ? before.resetCount : 0;
+      return before.createdBy == request.auth.uid &&
+             ('resetCount' in diffKeys) &&
+             diffKeys.hasOnly([
+               'activeCycleId', 'closedCycles', 'openingBalancesByCycle',
+               'memberBalancesPaise', 'processedTransactions', 'pendingRolloverRevert',
+               'autoRolloverPausedCycle', 'resetCount', 'lastResetAt', 'lastResetBy', 'updatedAt'
+             ]) &&
+             after.closedCycles.size() == 0 &&
+             after.openingBalancesByCycle.size() == 0 &&
+             after.processedTransactions.size() == 0 &&
+             (!('pendingRolloverRevert' in after) || after.pendingRolloverRevert == null) &&
+             after.resetCount is int &&
+             after.resetCount > prevReset &&
+             after.lastResetBy == request.auth.uid;
+    }
+
+    function canMemberArchiveGroup(before, after, diffKeys) {
+      return ('archived' in diffKeys) &&
+             after.archived == true &&
+             after.archivedBy == request.auth.uid &&
+             (
+               (
+                 diffKeys.hasOnly(['activeMemberIds', 'archived', 'archivedAt', 'archivedBy', 'updatedAt']) &&
+                 after.activeMemberIds is list && after.activeMemberIds.size() == 1 &&
+                 before.activeMemberIds is list && before.activeMemberIds.size() == 1 &&
+                 (
+                   request.auth.uid in after.activeMemberIds ||
+                   ((after.activeMemberIds[0] in after.members) &&
+                    after.members[after.activeMemberIds[0]].uid == request.auth.uid &&
+                    after.members[after.activeMemberIds[0]].active == true)
+                 )
+               ) ||
+               (
+                 before.createdBy == request.auth.uid &&
+                 diffKeys.hasOnly(['archived', 'archivedAt', 'archivedBy', 'updatedAt']) &&
+                 before.memberUids is list && before.memberUids.size() == 1 &&
+                 request.auth.uid in before.memberUids
+               ) ||
+               (
+                 before.createdBy == request.auth.uid &&
+                 diffKeys.hasOnly(['archived', 'archivedAt', 'archivedBy', 'ownerArchiveReason', 'updatedAt']) &&
+                 ('ownerArchiveReason' in after) &&
+                 isBoundedString(after.ownerArchiveReason, 1, 300)
+               )
+             );
+    }
+
+    function canMemberMutateGroupFields(before, after) {
+      let diffKeys = after.diff(before).affectedKeys();
+      return after.createdBy == before.createdBy &&
+             after.createdAt == before.createdAt &&
+             (
+               (
+                 diffKeys.hasOnly([
+                   'memberBalancesPaise', 'processedTransactions', 'activeCycleId',
+                   'closedCycles', 'openingBalancesByCycle', 'pendingRolloverRevert',
+                   'autoRolloverPausedCycle', 'updatedAt'
+                 ]) &&
+                 (
+                   after.closedCycles.size() >= before.closedCycles.size() ||
+                   canApproveGroupRevert(before, after)
+                 )
+               ) ||
+               (
+                 diffKeys.hasOnly(['pendingRolloverRevert', 'updatedAt']) &&
+                 (
+                   (after.pendingRolloverRevert != null && after.pendingRolloverRevert.requestedByUid == request.auth.uid) ||
+                   after.pendingRolloverRevert == null
+                 )
+               ) ||
+               diffKeys.hasOnly(['photoDataUrl', 'updatedAt']) ||
+               diffKeys.hasOnly(['currency', 'updatedAt']) ||
+               (
+                 diffKeys.hasOnly([
+                   'name', 'description', 'photoDataUrl', 'currency', 'memberUids', 'activeMemberIds',
+                   'memberEmails', 'memberIdentityByEmail', 'leftMemberByUid', 'members',
+                   'memberBalancesPaise', 'openingBalancesByCycle', 'updatedAt'
+                 ]) &&
+                 after.memberUids.size() >= 1 &&
+                 (!('activeMemberIds' in after) || after.activeMemberIds.size() >= 1)
+               ) ||
+               canMemberResetGroup(before, after, diffKeys) ||
+               canMemberArchiveGroup(before, after, diffKeys)
+             ) &&
+             isValidGroup(after);
+    }
+
+    function canNonMemberUpdateGroup(before, after) {
+      return isSelfLeftMember(before) ? canRejoinSelfLeftMember() :
+             (('lastJoinedMemberId' in after) ? isPublicGroupJoin() : canClaimManualMember(before, after));
+    }
+
     // 2. Collaborative Groups
     match /groups/{groupId} {
-      allow get: if isSignedIn() && isValidId(groupId) && (request.auth.uid in existing().memberUids);
-      allow list: if isSignedIn() && (request.auth.uid in resource.data.memberUids);
+      allow get: if isSignedIn() && isValidId(groupId) && (
+        ('memberUids' in existing() && existing().memberUids is list && request.auth.uid in existing().memberUids) ||
+        ('createdBy' in existing() && existing().createdBy == request.auth.uid) ||
+        hasVerifiedGroupEmail(existing()) ||
+        isSelfLeftMember(existing())
+      );
+      allow list: if isSignedIn() && request.auth.uid in resource.data.memberUids;
+      allow list: if isSignedIn() && resource.data.createdBy == request.auth.uid;
+      allow list: if hasVerifiedGroupEmail(resource.data);
 
       allow create: if isSignedIn() &&
                        isValidId(groupId) &&
@@ -246,9 +694,9 @@ service cloud.firestore {
                          'openingBalancesByCycle', 'memberBalancesPaise', 'createdAt', 'updatedAt'
                        ]) &&
                        incoming().keys().hasOnly([
-                         'name', 'description', 'currency', 'createdBy', 'memberUids', 'members',
+                         'name', 'description', 'photoDataUrl', 'currency', 'createdBy', 'memberUids', 'activeMemberIds', 'memberEmails', 'memberIdentityByEmail', 'archived', 'members',
                          'activeCycleId', 'closedCycles', 'processedTransactions',
-                         'openingBalancesByCycle', 'memberBalancesPaise', 'createdAt', 'updatedAt'
+                         'openingBalancesByCycle', 'memberBalancesPaise', 'resetCount', 'createdAt', 'updatedAt'
                        ]) &&
                        incoming().createdBy == request.auth.uid &&
                        (request.auth.uid in incoming().memberUids) &&
@@ -256,33 +704,100 @@ service cloud.firestore {
 
       allow update: if isSignedIn() &&
                        isValidId(groupId) &&
-                       isValidGroup(incoming()) &&
-                       (request.auth.uid in existing().memberUids) &&
-                       incoming().createdBy == existing().createdBy &&
-                       incoming().createdAt == existing().createdAt &&
-                       incoming().currency == existing().currency && (
-                         // Action A: Ledger, Settlement, or Monthly Rollover update
-                         incoming().diff(existing()).affectedKeys().hasOnly([
-                           'memberBalancesPaise', 'processedTransactions', 'activeCycleId',
-                           'closedCycles', 'openingBalancesByCycle', 'updatedAt'
-                         ]) ||
-                         // Action B: Group metadata or member roster update
-                         (
-                           (request.auth.uid in incoming().memberUids) &&
-                           incoming().diff(existing()).affectedKeys().hasOnly([
-                             'name', 'description', 'memberUids', 'members',
-                             'memberBalancesPaise', 'openingBalancesByCycle', 'updatedAt'
-                           ])
-                         )
+                       (!('archived' in existing()) || existing().archived == false) &&
+                       (
+                         (existing().memberUids is list && request.auth.uid in existing().memberUids)
+                           ? canMemberMutateGroupFields(existing(), incoming())
+                           : canNonMemberUpdateGroup(existing(), incoming())
                        );
 
-      allow delete: if isSignedIn() && isValidId(groupId) && existing().createdBy == request.auth.uid;
+      // Preserve subcollection history; the app archives a one-member group instead.
+      allow delete: if false;
+
+      function canUpdateExpenseInGroup(groupId) {
+        let beforeGrp = get(/databases/$(database)/documents/groups/$(groupId)).data;
+        let afterGrp = getAfter(/databases/$(database)/documents/groups/$(groupId)).data;
+        let expDiff = incoming().diff(existing()).affectedKeys();
+        return isGroupMemberData(beforeGrp) &&
+               isGroupMemberData(afterGrp) &&
+               (
+                 (
+                   existing().cycleId == beforeGrp.activeCycleId &&
+                   incoming().cycleId == existing().cycleId &&
+                   expDiff.hasOnly([
+                     'title', 'category', 'amountPaise', 'paidByMemberId',
+                     'splitType', 'splitsPaise', 'notes', 'deleted',
+                     'updatedBy', 'updatedAt', 'memberUids',
+                     'cycleId', 'originalCycleId', 'expenseDateMillis', 'isLateEntry'
+                   ])
+                 ) ||
+                 (
+                   isValidRolloverRevertTransition(beforeGrp, afterGrp) &&
+                   (existing().cycleId == beforeGrp.activeCycleId || existing().cycleId == afterGrp.activeCycleId) &&
+                   incoming().cycleId == afterGrp.activeCycleId &&
+                   expDiff.hasOnly([
+                     'cycleId', 'originalCycleId', 'isLateEntry', 'deleted', 'updatedBy', 'updatedAt'
+                   ])
+                 )
+               );
+      }
+
+      function canUpdateSettlementInGroup(groupId) {
+        let beforeGrp = get(/databases/$(database)/documents/groups/$(groupId)).data;
+        let afterGrp = getAfter(/databases/$(database)/documents/groups/$(groupId)).data;
+        let stlDiff = incoming().diff(existing()).affectedKeys();
+        return isGroupMemberData(beforeGrp) &&
+               isGroupMemberData(afterGrp) &&
+               (
+                 (
+                   incoming().cycleId == existing().cycleId &&
+                   existing().status == 'PENDING_CONFIRMATION' &&
+                   (
+                     (
+                       incoming().status == 'CONFIRMED' &&
+                       incoming().confirmedBy == request.auth.uid &&
+                       stlDiff.hasOnly([
+                         'status', 'confirmedBy', 'actualPaidPaise', 'variancePaise',
+                         'varianceType', 'note', 'updatedAt'
+                       ])
+                     ) ||
+                     (
+                       incoming().status == 'CANCELLED' &&
+                       stlDiff.hasOnly(['status', 'note', 'updatedAt'])
+                     )
+                   )
+                 ) ||
+                 (
+                   isValidRolloverRevertTransition(beforeGrp, afterGrp) &&
+                   existing().cycleId == beforeGrp.activeCycleId &&
+                   incoming().cycleId == afterGrp.activeCycleId &&
+                   incoming().status == existing().status &&
+                   stlDiff.hasOnly(['cycleId', 'updatedAt'])
+                 )
+               );
+      }
+
+      function canUpdateAdjustmentOnRevert(groupId) {
+        let beforeGrp = get(/databases/$(database)/documents/groups/$(groupId)).data;
+        let afterGrp = getAfter(/databases/$(database)/documents/groups/$(groupId)).data;
+        return isValidRolloverRevertTransition(beforeGrp, afterGrp) &&
+               isGroupMemberData(afterGrp) &&
+               existing().cycleId == beforeGrp.activeCycleId &&
+               incoming().cycleId == afterGrp.activeCycleId &&
+               incoming().diff(existing()).affectedKeys().hasOnly(['cycleId']);
+      }
+
+      function canDeleteAdjustmentOnRevertOrReset(groupId) {
+        let beforeGrp = get(/databases/$(database)/documents/groups/$(groupId)).data;
+        let afterGrp = getAfter(/databases/$(database)/documents/groups/$(groupId)).data;
+        return (isValidRolloverRevertTransition(beforeGrp, afterGrp) && existing().cycleId == beforeGrp.activeCycleId) ||
+               isOwnerResettingGroup(groupId);
+      }
 
       // 2a. Expenses Subcollection (All active members can create & correct)
       match /expenses/{expenseId} {
-        allow get: if isSignedIn() && isValidId(groupId) && isValidId(expenseId) &&
-                      (request.auth.uid in existing().memberUids);
-        allow list: if isSignedIn() && (request.auth.uid in resource.data.memberUids);
+        allow get: if isValidId(groupId) && isGroupMember(groupId);
+        allow list: if isGroupMember(groupId);
 
         allow create: if isSignedIn() &&
                          isValidId(groupId) &&
@@ -308,40 +823,19 @@ service cloud.firestore {
                          isValidId(groupId) &&
                          isValidId(expenseId) &&
                          isValidExpense(incoming(), groupId) &&
-                         (request.auth.uid in existing().memberUids) &&
                          incoming().groupId == existing().groupId &&
-                         (
-                           (
-                             existing().cycleId == get(/databases/$(database)/documents/groups/$(groupId)).data.activeCycleId &&
-                             incoming().cycleId == existing().cycleId
-                           ) ||
-                           (
-                             existing().cycleId in get(/databases/$(database)/documents/groups/$(groupId)).data.closedCycles &&
-                             incoming().cycleId == get(/databases/$(database)/documents/groups/$(groupId)).data.activeCycleId &&
-                             incoming().originalCycleId == existing().cycleId &&
-                             incoming().isLateEntry == true
-                           )
-                         ) &&
                          incoming().createdBy == existing().createdBy &&
                          incoming().createdAt == existing().createdAt &&
                          incoming().updatedBy == request.auth.uid &&
-                         (request.auth.uid in incoming().memberUids) &&
-                         incoming().diff(existing()).affectedKeys().hasOnly([
-                           'title', 'category', 'amountPaise', 'paidByMemberId',
-                           'splitType', 'splitsPaise', 'notes', 'deleted',
-                           'updatedBy', 'updatedAt', 'memberUids',
-                           'cycleId', 'originalCycleId', 'expenseDateMillis', 'isLateEntry'
-                         ]) &&
-                         isGroupMemberAfter(groupId);
+                         canUpdateExpenseInGroup(groupId);
 
-        allow delete: if false;
+        allow delete: if isValidId(groupId) && isOwnerResettingGroup(groupId);
       }
 
       // 2b. Settlements Subcollection (Strict PENDING_CONFIRMATION vs CONFIRMED separation)
       match /settlements/{settlementId} {
-        allow get: if isSignedIn() && isValidId(groupId) && isValidId(settlementId) &&
-                      (request.auth.uid in existing().memberUids);
-        allow list: if isSignedIn() && (request.auth.uid in resource.data.memberUids);
+        allow get: if isValidId(groupId) && isGroupMember(groupId);
+        allow list: if isGroupMember(groupId);
         allow create: if isSignedIn() &&
                          isValidId(groupId) && isValidId(settlementId) &&
                          incoming().keys().hasAll([
@@ -367,44 +861,24 @@ service cloud.firestore {
                          ) &&
                          isGroupMemberAfter(groupId);
 
-        // Confirmed settlements are permanently immutable.
+        // Confirmed settlements are immutable except when migrating back into a reverted cycle.
         allow update: if isSignedIn() &&
                          isValidId(groupId) && isValidId(settlementId) &&
                          isValidSettlement(incoming(), groupId) &&
-                         (request.auth.uid in existing().memberUids) &&
                          incoming().groupId == existing().groupId &&
-                         incoming().cycleId == existing().cycleId &&
                          incoming().fromMemberId == existing().fromMemberId &&
                          incoming().toMemberId == existing().toMemberId &&
                          incoming().expectedAmountPaise == existing().expectedAmountPaise &&
                          incoming().upiTxnId == existing().upiTxnId &&
                          incoming().initiatedBy == existing().initiatedBy &&
                          incoming().createdAt == existing().createdAt &&
-                         existing().status == 'PENDING_CONFIRMATION' &&
-                         (
-                           (
-                             incoming().status == 'CONFIRMED' &&
-                             incoming().confirmedBy == request.auth.uid &&
-                             incoming().diff(existing()).affectedKeys().hasOnly([
-                               'status', 'confirmedBy', 'actualPaidPaise', 'variancePaise',
-                               'varianceType', 'note', 'updatedAt'
-                             ])
-                           ) ||
-                           (
-                             incoming().status == 'CANCELLED' &&
-                             incoming().diff(existing()).affectedKeys().hasOnly([
-                               'status', 'note', 'updatedAt'
-                             ])
-                           )
-                         ) &&
-                         isGroupMemberAfter(groupId);
-        allow delete: if false;
+                         canUpdateSettlementInGroup(groupId);
+        allow delete: if isValidId(groupId) && isOwnerResettingGroup(groupId);
       }
 
       match /adjustments/{adjustmentId} {
-        allow get: if isSignedIn() && isValidId(groupId) && isValidId(adjustmentId) &&
-                      (request.auth.uid in existing().memberUids);
-        allow list: if isSignedIn() && (request.auth.uid in resource.data.memberUids);
+        allow get: if isValidId(groupId) && isGroupMember(groupId);
+        allow list: if isGroupMember(groupId);
         allow create: if isSignedIn() &&
                          isValidId(groupId) && isValidId(adjustmentId) &&
                          incoming().keys().hasAll([
@@ -435,14 +909,14 @@ service cloud.firestore {
                          request.auth.uid in incoming().memberUids &&
                          incoming().memberUids == get(/databases/$(database)/documents/groups/$(groupId)).data.memberUids &&
                          isGroupMemberAfter(groupId);
-        allow update, delete: if false;
+        allow update: if isSignedIn() && isValidId(groupId) && canUpdateAdjustmentOnRevert(groupId);
+        allow delete: if isSignedIn() && isValidId(groupId) && canDeleteAdjustmentOnRevertOrReset(groupId);
       }
 
       // 2c. Group Chat & CARRY_FORWARD System Cards (Immutable append-only)
       match /messages/{messageId} {
-        allow get: if isSignedIn() && isValidId(groupId) && isValidId(messageId) &&
-                      (request.auth.uid in existing().memberUids);
-        allow list: if isSignedIn() && (request.auth.uid in resource.data.memberUids);
+        allow get: if isValidId(groupId) && isGroupMember(groupId);
+        allow list: if isGroupMember(groupId);
 
         allow create: if isSignedIn() &&
                          isValidId(groupId) &&
@@ -460,14 +934,14 @@ service cloud.firestore {
                          (request.auth.uid in incoming().memberUids) &&
                          isGroupMemberAfter(groupId);
 
-        allow update, delete: if false;
+        allow update: if false;
+        allow delete: if isValidId(groupId) && isOwnerResettingGroup(groupId);
       }
 
       // 2d. Immutable Activity Audit Logs (Append-only, strictly non-modifiable)
       match /audit_logs/{logId} {
-        allow get: if isSignedIn() && isValidId(groupId) && isValidId(logId) &&
-                      (request.auth.uid in existing().memberUids);
-        allow list: if isSignedIn() && (request.auth.uid in resource.data.memberUids);
+        allow get: if isValidId(groupId) && isGroupMember(groupId);
+        allow list: if isGroupMember(groupId);
 
         allow create: if isSignedIn() &&
                          isValidId(groupId) &&

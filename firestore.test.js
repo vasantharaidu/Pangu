@@ -5,7 +5,7 @@ const {
 } = require("@firebase/rules-unit-testing");
 const { test, before, after, beforeEach } = require("node:test");
 const fs = require("node:fs");
-const { serverTimestamp } = require("firebase/firestore");
+const { serverTimestamp, writeBatch } = require("firebase/firestore");
 
 let testEnv;
 const PROJECT_ID = process.env.GCP_PROJECT || "demo-no-project";
@@ -30,6 +30,10 @@ function validGroupPayload(memberUids = [ALICE_UID, BOB_UID], createdBy = ALICE_
     currency: "INR",
     createdBy,
     memberUids,
+    activeMemberIds: memberUids,
+    memberEmails: [],
+    memberIdentityByEmail: {},
+    archived: false,
     members: {
       [ALICE_UID]: { memberId: ALICE_UID, name: "Ananya", phone: "9876543210", upiId: "ananya@upi", uid: ALICE_UID, active: true },
       [BOB_UID]: { memberId: BOB_UID, name: "Karthik", phone: "9876501234", upiId: "karthik@okhdfcbank", uid: BOB_UID, active: true },
@@ -152,6 +156,16 @@ test("Groups enforce memberUids query alignment and block outsiders", async () =
     aliceDb.collection("groups").doc("grp_adyar").set(validGroupPayload())
   );
 
+  // Released v1.0.23 clients may still create groups without the new optional identity fields.
+  const legacyPayload = validGroupPayload();
+  delete legacyPayload.activeMemberIds;
+  delete legacyPayload.memberEmails;
+  delete legacyPayload.memberIdentityByEmail;
+  delete legacyPayload.archived;
+  await assertSucceeds(
+    aliceDb.collection("groups").doc("grp_legacy_create").set(legacyPayload)
+  );
+
   // Aligned client query succeeds for members
   await assertSucceeds(
     aliceDb.collection("groups").where("memberUids", "array-contains", ALICE_UID).get()
@@ -178,6 +192,398 @@ test("Groups enforce memberUids query alignment and block outsiders", async () =
       isVerified: true,
       updatedAt: pastDate(),
     })
+  );
+});
+
+// Reusable group-link join regression coverage.
+test("Verified email matching an existing manual member cannot create a duplicate public-join member", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const charlieDb = testEnv.authenticatedContext(CHARLIE_UID, {
+    name: "Charlie",
+    email: "manual@example.com",
+    email_verified: true,
+  }).firestore();
+  const group = validGroupPayload();
+  group.members.manual_member = {
+    memberId: "manual_member",
+    name: "Charlie",
+    phone: "9876500000",
+    email: "manual@example.com",
+    upiId: "",
+    uid: "",
+    active: true,
+  };
+  group.activeMemberIds.push("manual_member");
+  group.memberEmails = ["manual@example.com"];
+  group.memberIdentityByEmail = {
+    "manual@example.com": { memberId: "manual_member", uid: "" },
+  };
+  group.memberBalancesPaise.manual_member = 0;
+  const groupRef = aliceDb.collection("groups").doc("grp_public_join_existing_email");
+  await assertSucceeds(groupRef.set(group));
+
+  // The matching verified email can read and must preserve the existing Member ID.
+  await assertSucceeds(charlieDb.collection("groups").doc("grp_public_join_existing_email").get());
+  await assertFails(charlieDb.collection("groups").doc("grp_public_join_existing_email").update({
+    "members.mem_duplicate": {
+      memberId: "mem_duplicate",
+      name: "Charlie Duplicate",
+      phone: "",
+      email: "",
+      upiId: "",
+      uid: CHARLIE_UID,
+      active: true,
+    },
+    memberUids: [...group.memberUids, CHARLIE_UID],
+    activeMemberIds: [...group.activeMemberIds, "mem_duplicate"],
+    "memberBalancesPaise.mem_duplicate": 0,
+    lastJoinedMemberId: "mem_duplicate",
+    updatedAt: pastDate(),
+  }));
+});
+
+test("Anyone with a permanent group link can join without reading private group data", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const charlieDb = testEnv.authenticatedContext(CHARLIE_UID, {
+    name: "Charlie New",
+    email: "charlie@example.com",
+  }).firestore();
+  const groupRef = aliceDb.collection("groups").doc("grp_public_join");
+  await assertSucceeds(groupRef.set(validGroupPayload()));
+
+  // The invitee cannot read the private group document before joining.
+  await assertFails(charlieDb.collection("groups").doc("grp_public_join").get());
+
+  // A link holder can add only their own new member record. No Cloud Function or
+  // read of the existing roster is required.
+  await assertSucceeds(
+    charlieDb.collection("groups").doc("grp_public_join").update({
+      "members.mem_c0000001": {
+        memberId: "mem_c0000001",
+        name: "Charlie New",
+        phone: "",
+        email: "",
+        upiId: "",
+        uid: CHARLIE_UID,
+        active: true,
+      },
+      memberUids: [ALICE_UID, BOB_UID, CHARLIE_UID],
+      activeMemberIds: [ALICE_UID, BOB_UID, "mem_c0000001"],
+      "memberBalancesPaise.mem_c0000001": 0,
+      lastJoinedMemberId: "mem_c0000001",
+      updatedAt: pastDate(),
+    })
+  );
+
+  // After joining, normal member access applies.
+  await assertSucceeds(charlieDb.collection("groups").doc("grp_public_join").get());
+  await assertSucceeds(
+    charlieDb.collection("groups").doc("grp_public_join")
+      .collection("expenses").get()
+  );
+});
+
+test("Public group-link join cannot alter existing members or balances", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const charlieDb = testEnv.authenticatedContext(CHARLIE_UID).firestore();
+  const groupRef = aliceDb.collection("groups").doc("grp_public_join_tamper");
+  const group = validGroupPayload();
+  await assertSucceeds(groupRef.set(group));
+
+  await assertFails(
+    charlieDb.collection("groups").doc("grp_public_join_tamper").update({
+      "members.mem_c0000002": {
+        memberId: "mem_c0000002",
+        name: "Charlie",
+        phone: "",
+        email: "",
+        upiId: "",
+        uid: CHARLIE_UID,
+        active: true,
+      },
+      members: {
+        ...group.members,
+        mem_c0000002: {
+          memberId: "mem_c0000002",
+          name: "Charlie",
+          phone: "",
+          email: "",
+          upiId: "",
+          uid: CHARLIE_UID,
+          active: true,
+        },
+        [ALICE_UID]: { ...group.members[ALICE_UID], name: "Hijacked" },
+      },
+      memberUids: [ALICE_UID, BOB_UID, CHARLIE_UID],
+      activeMemberIds: [ALICE_UID, BOB_UID, "mem_c0000002"],
+      memberBalancesPaise: { ...group.memberBalancesPaise, mem_c0000002: 0 },
+      lastJoinedMemberId: "mem_c0000002",
+      updatedAt: pastDate(),
+    })
+  );
+});
+
+test("Public group-link join rejects reuse of an existing active member ID", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const charlieDb = testEnv.authenticatedContext(CHARLIE_UID).firestore();
+  const group = validGroupPayload();
+  // Simulate a legacy/inconsistent roster where an ID is already listed as active.
+  group.activeMemberIds.push("mem_c0000003");
+  const groupRef = aliceDb.collection("groups").doc("grp_public_join_duplicate_id");
+  await assertSucceeds(groupRef.set(group));
+
+  await assertFails(
+    charlieDb.collection("groups").doc("grp_public_join_duplicate_id").update({
+      "members.mem_c0000003": {
+        memberId: "mem_c0000003",
+        name: "Charlie",
+        phone: "",
+        email: "",
+        upiId: "",
+        uid: CHARLIE_UID,
+        active: true,
+      },
+      memberUids: [ALICE_UID, BOB_UID, CHARLIE_UID],
+      activeMemberIds: [...group.activeMemberIds, "mem_c0000003"],
+      "memberBalancesPaise.mem_c0000003": 0,
+      lastJoinedMemberId: "mem_c0000003",
+      updatedAt: pastDate(),
+    })
+  );
+});
+
+test("Legacy groups without archived field remain readable to their members", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const charlieDb = testEnv.authenticatedContext(CHARLIE_UID).firestore();
+  const legacyGroup = validGroupPayload();
+  delete legacyGroup.archived;
+
+  await testEnv.withSecurityRulesDisabled(async (context) => {
+    await context.firestore().collection("groups").doc("grp_legacy_archived_missing").set(legacyGroup);
+  });
+
+  // Older groups did not always store the optional archived field.
+  await assertSucceeds(
+    aliceDb.collection("groups").doc("grp_legacy_archived_missing").collection("audit_logs").get()
+  );
+  await assertSucceeds(
+    aliceDb.collection("groups").doc("grp_legacy_archived_missing").collection("settlements").get()
+  );
+
+  // Missing archived must not grant access to non-members.
+  await assertFails(
+    charlieDb.collection("groups").doc("grp_legacy_archived_missing").collection("audit_logs").get()
+  );
+});
+
+test("A group can be archived only when exactly one active member remains", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+
+  await assertSucceeds(
+    aliceDb.collection("groups").doc("grp_many").set(validGroupPayload())
+  );
+  await assertFails(
+    aliceDb.collection("groups").doc("grp_many").update({
+      activeMemberIds: [ALICE_UID],
+      archived: true,
+      archivedAt: pastDate(),
+      archivedBy: ALICE_UID,
+      updatedAt: pastDate(),
+    })
+  );
+
+  const singleMemberGroup = validGroupPayload([ALICE_UID]);
+  delete singleMemberGroup.members[BOB_UID];
+  delete singleMemberGroup.memberBalancesPaise[BOB_UID];
+  await assertSucceeds(
+    aliceDb.collection("groups").doc("grp_single").set(singleMemberGroup)
+  );
+  await assertSucceeds(
+    aliceDb.collection("groups").doc("grp_single").update({
+      activeMemberIds: [ALICE_UID],
+      archived: true,
+      archivedAt: pastDate(),
+      archivedBy: ALICE_UID,
+      updatedAt: pastDate(),
+    })
+  );
+  await assertFails(aliceDb.collection("groups").doc("grp_single").delete());
+});
+
+test("Every active group member can add, edit, and remove roster members", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const groupRef = aliceDb.collection("groups").doc("grp_roster_equal");
+  const group = validGroupPayload();
+  await assertSucceeds(groupRef.set(group));
+
+  // Bob is not a group creator/admin, but has the same roster permissions as Alice.
+  const manualId = "manual_member_2";
+  const membersAfterAdd = {
+    ...group.members,
+    [manualId]: {
+      memberId: manualId,
+      name: "Meena",
+      phone: "9876501111",
+      email: "meena@example.com",
+      upiId: "meena@upi",
+      uid: "",
+      active: true,
+    },
+  };
+  await assertSucceeds(
+    bobDb.collection("groups").doc("grp_roster_equal").update({
+      members: membersAfterAdd,
+      activeMemberIds: [...group.activeMemberIds, manualId],
+      memberEmails: ["meena@example.com"],
+      memberIdentityByEmail: {
+        "meena@example.com": { memberId: manualId, uid: "" },
+      },
+      memberBalancesPaise: { ...group.memberBalancesPaise, [manualId]: 0 },
+      updatedAt: pastDate(),
+    })
+  );
+
+  // Alice can edit a manually added member created by another member.
+  await assertSucceeds(
+    groupRef.update({
+      members: {
+        ...membersAfterAdd,
+        [manualId]: { ...membersAfterAdd[manualId], name: "Meena R" },
+      },
+      updatedAt: pastDate(),
+    })
+  );
+
+  // Bob can mark the zero-balance member inactive; historical member data remains.
+  await assertSucceeds(
+    bobDb.collection("groups").doc("grp_roster_equal").update({
+      members: {
+        ...membersAfterAdd,
+        [manualId]: { ...membersAfterAdd[manualId], active: false, removedBy: BOB_UID, removalReason: "Duplicate entry" },
+      },
+      activeMemberIds: group.activeMemberIds,
+      memberEmails: [],
+      memberIdentityByEmail: {},
+      updatedAt: pastDate(),
+    })
+  );
+  await assertFails(
+    testEnv.authenticatedContext(CHARLIE_UID).firestore()
+      .collection("groups").doc("grp_roster_equal").update({ name: "Outsider edit", updatedAt: pastDate() })
+  );
+});
+
+test("Group roster updates cannot remove the final active member", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const group = validGroupPayload([ALICE_UID]);
+  delete group.members[BOB_UID];
+  delete group.memberBalancesPaise[BOB_UID];
+  const groupRef = aliceDb.collection("groups").doc("grp_last_active");
+  await assertSucceeds(groupRef.set(group));
+
+  await assertFails(groupRef.update({
+    members: {
+      [ALICE_UID]: { ...group.members[ALICE_UID], active: false },
+    },
+    memberUids: [],
+    activeMemberIds: [],
+    memberEmails: [],
+    memberIdentityByEmail: {},
+    updatedAt: pastDate(),
+  }));
+});
+
+test("Verified mixed-case login email can claim a legacy lowercase manual member", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const verifiedDb = testEnv.authenticatedContext("manual_uid_mixed_case", {
+    email: "Manual@Example.com",
+    email_verified: true,
+  }).firestore();
+
+  const group = validGroupPayload();
+  group.members.manual_member_case = {
+    memberId: "manual_member_case",
+    name: "Manual Member",
+    email: "manual@example.com",
+    phone: "9876500000",
+    uid: "",
+    active: true,
+  };
+  group.activeMemberIds.push("manual_member_case");
+  // Legacy/manual edits may have stored only the normalized lowercase key.
+  // A verified mixed-case Firebase email must still be able to discover the group.
+  group.memberEmails = ["manual@example.com"];
+  group.memberIdentityByEmail = {
+    "manual@example.com": { memberId: "manual_member_case", uid: "" },
+  };
+  group.memberBalancesPaise.manual_member_case = 0;
+
+  await assertSucceeds(aliceDb.collection("groups").doc("grp_claim_mixed_case").set(group));
+  await assertSucceeds(verifiedDb.collection("groups").doc("grp_claim_mixed_case").get());
+
+  await assertSucceeds(verifiedDb.collection("groups").doc("grp_claim_mixed_case").update({
+    members: {
+      ...group.members,
+      manual_member_case: { ...group.members.manual_member_case, uid: "manual_uid_mixed_case" },
+    },
+    memberUids: [...group.memberUids, "manual_uid_mixed_case"],
+    memberEmails: ["manual@example.com"],
+    memberIdentityByEmail: {
+      "manual@example.com": { memberId: "manual_member_case", uid: "manual_uid_mixed_case" },
+    },
+    updatedAt: pastDate(),
+  }));
+});
+
+test("Verified email can claim a manually added member without changing its member ID", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const verifiedDb = testEnv.authenticatedContext("manual_uid_001", {
+    email: "manual@example.com",
+    email_verified: true,
+  }).firestore();
+  const unverifiedDb = testEnv.authenticatedContext("unverified_uid_001", {
+    email: "manual@example.com",
+    email_verified: false,
+  }).firestore();
+
+  const group = validGroupPayload();
+  group.members.manual_member_1 = {
+    memberId: "manual_member_1",
+    name: "Manual Member",
+    email: "manual@example.com",
+    phone: "9876500000",
+    uid: "",
+    active: true,
+  };
+  group.activeMemberIds.push("manual_member_1");
+  group.memberEmails = ["manual@example.com"];
+  group.memberIdentityByEmail = {
+    "manual@example.com": { memberId: "manual_member_1", uid: "" },
+  };
+  group.memberBalancesPaise.manual_member_1 = 0;
+
+  await assertSucceeds(aliceDb.collection("groups").doc("grp_claim").set(group));
+  await assertSucceeds(
+    verifiedDb.collection("groups").where("memberEmails", "array-contains", "manual@example.com").get()
+  );
+  await assertSucceeds(verifiedDb.collection("groups").doc("grp_claim").get());
+  await assertFails(unverifiedDb.collection("groups").doc("grp_claim").get());
+
+  const claimed = { ...group.members.manual_member_1, uid: "manual_uid_001" };
+  await assertSucceeds(
+    verifiedDb.collection("groups").doc("grp_claim").update({
+      members: { ...group.members, manual_member_1: claimed },
+      memberUids: [...group.memberUids, "manual_uid_001"],
+      memberEmails: ["manual@example.com"],
+      memberIdentityByEmail: {
+        "manual@example.com": { memberId: "manual_member_1", uid: "manual_uid_001" },
+      },
+      updatedAt: pastDate(),
+    })
+  );
+  await assertSucceeds(
+    verifiedDb.collection("groups").doc("grp_claim").collection("expenses").get()
   );
 });
 
@@ -371,8 +777,9 @@ test("Variable UPI settlements enforce PENDING_CONFIRMATION first and variance m
     updatedBy: ALICE_UID,
     updatedAt: pastDate(400),
   }));
-  // The same correction is allowed only when it is moved to the open cycle and marked late.
-  await assertSucceeds(closedExpenseRef.update({
+  // Closed-period expenses are strictly immutable and cannot be moved or altered in place;
+  // late corrections/entries must be appended as new docs + adjustments in the active cycle.
+  await assertFails(closedExpenseRef.update({
     cycleId: "2027-01",
     originalCycleId: "2026-12",
     expenseDateMillis: new Date("2026-12-05T12:00:00Z").getTime(),
@@ -416,3 +823,766 @@ test("Variable UPI settlements enforce PENDING_CONFIRMATION first and variance m
     })
   );
 });
+
+test("Public group-link join captures verified login email and blocks spoofed emails", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const charlieDb = testEnv.authenticatedContext(CHARLIE_UID, {
+    email: "Charlie@Example.com",
+    email_verified: true,
+  }).firestore();
+  const groupRef = aliceDb.collection("groups").doc("grp_public_join_email");
+  await assertSucceeds(groupRef.set(validGroupPayload()));
+
+  // Spoofed email rejected.
+  await assertFails(
+    charlieDb.collection("groups").doc("grp_public_join_email").update({
+      "members.mem_e0000001": {
+        memberId: "mem_e0000001",
+        name: "Charlie",
+        phone: "",
+        email: "spoof@example.com",
+        upiId: "",
+        uid: CHARLIE_UID,
+        active: true,
+      },
+      memberUids: [ALICE_UID, BOB_UID, CHARLIE_UID],
+      activeMemberIds: [ALICE_UID, BOB_UID, "mem_e0000001"],
+      memberEmails: ["spoof@example.com"],
+      memberIdentityByEmail: {
+        "spoof@example.com": { memberId: "mem_e0000001", uid: CHARLIE_UID },
+      },
+      "memberBalancesPaise.mem_e0000001": 0,
+      lastJoinedMemberId: "mem_e0000001",
+      updatedAt: pastDate(),
+    })
+  );
+
+  // Matching verified login email succeeds and populates the identity index.
+  await assertSucceeds(
+    charlieDb.collection("groups").doc("grp_public_join_email").update({
+      "members.mem_e0000001": {
+        memberId: "mem_e0000001",
+        name: "Charlie",
+        phone: "",
+        email: "Charlie@Example.com",
+        upiId: "",
+        uid: CHARLIE_UID,
+        active: true,
+      },
+      memberUids: [ALICE_UID, BOB_UID, CHARLIE_UID],
+      activeMemberIds: [ALICE_UID, BOB_UID, "mem_e0000001"],
+      memberEmails: ["charlie@example.com"],
+      memberIdentityByEmail: {
+        "charlie@example.com": { memberId: "mem_e0000001", uid: CHARLIE_UID },
+      },
+      "memberBalancesPaise.mem_e0000001": 0,
+      lastJoinedMemberId: "mem_e0000001",
+      updatedAt: pastDate(),
+    })
+  );
+});
+
+test("Self-left member can reactivate original record and cannot create a duplicate; kicked member cannot self-rejoin", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID, {
+    email: "bob@example.com",
+    email_verified: true,
+  }).firestore();
+  const groupRef = aliceDb.collection("groups").doc("grp_self_rejoin");
+  const group = validGroupPayload();
+  await assertSucceeds(groupRef.set(group));
+
+  // Bob leaves voluntarily (removedBy == BOB_UID), so leftMemberByUid records Bob.
+  await assertSucceeds(
+    bobDb.collection("groups").doc("grp_self_rejoin").update({
+      members: {
+        ...group.members,
+        [BOB_UID]: { ...group.members[BOB_UID], active: false, removedBy: BOB_UID, removalReason: "Left group" },
+      },
+      memberUids: [ALICE_UID],
+      activeMemberIds: [ALICE_UID],
+      memberEmails: [],
+      memberIdentityByEmail: {},
+      leftMemberByUid: { [BOB_UID]: BOB_UID },
+      updatedAt: pastDate(2000),
+    })
+  );
+
+  // Self-left Bob cannot join as a brand-new duplicate member.
+  await assertFails(
+    bobDb.collection("groups").doc("grp_self_rejoin").update({
+      "members.mem_b0000009": {
+        memberId: "mem_b0000009",
+        name: "Bob Dup",
+        phone: "",
+        email: "",
+        upiId: "",
+        uid: BOB_UID,
+        active: true,
+      },
+      memberUids: [ALICE_UID, BOB_UID],
+      activeMemberIds: [ALICE_UID, "mem_b0000009"],
+      "memberBalancesPaise.mem_b0000009": 0,
+      lastJoinedMemberId: "mem_b0000009",
+      updatedAt: pastDate(1500),
+    })
+  );
+
+  // Self-left Bob can read and reactivate his original member record.
+  await assertSucceeds(bobDb.collection("groups").doc("grp_self_rejoin").get());
+  await assertSucceeds(
+    bobDb.collection("groups").doc("grp_self_rejoin").update({
+      members: {
+        ...group.members,
+        [BOB_UID]: {
+          ...group.members[BOB_UID],
+          email: "bob@example.com",
+          active: true,
+          removedBy: BOB_UID,
+          removalReason: "Left group",
+          restoredBy: BOB_UID,
+        },
+      },
+      memberUids: [ALICE_UID, BOB_UID],
+      activeMemberIds: [ALICE_UID, BOB_UID],
+      memberEmails: ["bob@example.com"],
+      memberIdentityByEmail: {
+        "bob@example.com": { memberId: BOB_UID, uid: BOB_UID },
+      },
+      leftMemberByUid: {},
+      updatedAt: pastDate(1000),
+    })
+  );
+
+  // Alice removes Bob (not self-leave): Bob cannot read or rejoin on his own.
+  await assertSucceeds(
+    aliceDb.collection("groups").doc("grp_self_rejoin").update({
+      members: {
+        ...group.members,
+        [BOB_UID]: { ...group.members[BOB_UID], active: false, removedBy: ALICE_UID, removalReason: "Removed" },
+      },
+      memberUids: [ALICE_UID],
+      activeMemberIds: [ALICE_UID],
+      memberEmails: [],
+      memberIdentityByEmail: {},
+      leftMemberByUid: {},
+      updatedAt: pastDate(500),
+    })
+  );
+  await assertFails(bobDb.collection("groups").doc("grp_self_rejoin").get());
+});
+
+test("Sole remaining invited member (mem_... ID) can archive the group while non-members cannot", async () => {
+  const charlieDb = testEnv.authenticatedContext(CHARLIE_UID).firestore();
+  const outsiderDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const memberId = "mem_8d339629";
+
+  await testEnv.withSecurityRulesDisabled(async (context) => {
+    await context.firestore().collection("groups").doc("grp_archive_invited").set({
+      ...validGroupPayload(),
+      createdBy: ALICE_UID,
+      memberUids: [CHARLIE_UID],
+      activeMemberIds: [memberId],
+      memberEmails: ["charlie@example.com"],
+      memberIdentityByEmail: {
+        "charlie@example.com": { memberId, uid: CHARLIE_UID },
+      },
+      members: {
+        [ALICE_UID]: {
+          memberId: ALICE_UID,
+          name: "Alice",
+          phone: "",
+          email: "alice@example.com",
+          upiId: "",
+          uid: ALICE_UID,
+          active: false,
+          removedBy: ALICE_UID,
+        },
+        [memberId]: {
+          memberId,
+          name: "Charlie",
+          phone: "",
+          email: "charlie@example.com",
+          upiId: "",
+          uid: CHARLIE_UID,
+          active: true,
+        },
+      },
+      memberBalancesPaise: { [ALICE_UID]: 0, [memberId]: 0 },
+    });
+  });
+
+  await assertFails(
+    outsiderDb.collection("groups").doc("grp_archive_invited").update({
+      archived: true,
+      archivedAt: pastDate(500),
+      archivedBy: ALICE_UID,
+      updatedAt: pastDate(500),
+    })
+  );
+
+  await assertSucceeds(
+    charlieDb.collection("groups").doc("grp_archive_invited").update({
+      archived: true,
+      archivedAt: pastDate(500),
+      archivedBy: CHARLIE_UID,
+      updatedAt: pastDate(500),
+    })
+  );
+});
+
+test("Anonymous feedback allows PII-free submissions and restricts reads/deletes to verified owner", async () => {
+  const unauthDb = testEnv.unauthenticatedContext().firestore();
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const ownerDb = testEnv.authenticatedContext("owner_uid_001", {
+    email: "vasantharaidu@gmail.com",
+    email_verified: true,
+  }).firestore();
+
+  const validFeedback = {
+    category: "Good",
+    message: "Tea Master animation and faster sign out feel great!",
+    rating: 5,
+    platform: "ANDROID",
+    appVersion: "1.0.47",
+    createdAt: serverTimestamp(),
+  };
+
+  // Unauthenticated submission blocked.
+  await assertFails(unauthDb.collection("anonymous_feedback").doc("fb_unauth").set(validFeedback));
+
+  // Signed-in valid anonymous feedback succeeds.
+  await assertSucceeds(aliceDb.collection("anonymous_feedback").doc("fb_1").set(validFeedback));
+
+  // Any PII field (userId / email / displayName) must be rejected.
+  await assertFails(aliceDb.collection("anonymous_feedback").doc("fb_pii_1").set({
+    ...validFeedback,
+    email: "alice@example.com",
+  }));
+  await assertFails(aliceDb.collection("anonymous_feedback").doc("fb_pii_2").set({
+    ...validFeedback,
+    userId: ALICE_UID,
+  }));
+
+  // Regular signed-in users cannot read, list, update, or delete feedback.
+  await assertFails(aliceDb.collection("anonymous_feedback").doc("fb_1").get());
+  await assertFails(aliceDb.collection("anonymous_feedback").get());
+  await assertFails(aliceDb.collection("anonymous_feedback").doc("fb_1").update({ message: "Edited" }));
+  await assertFails(aliceDb.collection("anonymous_feedback").doc("fb_1").delete());
+
+  // Verified app owner can read, list, and delete anonymous feedback (but not edit).
+  await assertSucceeds(ownerDb.collection("anonymous_feedback").doc("fb_1").get());
+  await assertSucceeds(ownerDb.collection("anonymous_feedback").get());
+  await assertFails(ownerDb.collection("anonymous_feedback").doc("fb_1").update({ message: "Tamper" }));
+  await assertSucceeds(ownerDb.collection("anonymous_feedback").doc("fb_1").delete());
+});
+
+test("Revert close month allows owner direct revert & non-requester member revert while migrating active entries", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const now = pastDate(5000);
+
+  await testEnv.withSecurityRulesDisabled(async (context) => {
+    const adminDb = context.firestore();
+    await adminDb.collection("groups").doc("grp_revert_flow").set({
+      ...validGroupPayload([ALICE_UID, BOB_UID], ALICE_UID),
+      activeCycleId: "2027-01",
+      closedCycles: ["2026-12"],
+      openingBalancesByCycle: { "2026-12": {}, "2027-01": { [ALICE_UID]: 5000, [BOB_UID]: -5000 } },
+      memberBalancesPaise: { [ALICE_UID]: 15000, [BOB_UID]: -15000 },
+    });
+    await adminDb.collection("groups").doc("grp_revert_flow").collection("expenses").doc("exp_jan_1").set({
+      groupId: "grp_revert_flow",
+      cycleId: "2027-01",
+      title: "Jan Snacks",
+      category: "Food & Dining",
+      amountPaise: 20000,
+      paidByMemberId: ALICE_UID,
+      splitType: "EQUAL",
+      splitsPaise: { [ALICE_UID]: 10000, [BOB_UID]: 10000 },
+      deleted: false,
+      originalCycleId: "2027-01",
+      expenseDateMillis: now.getTime(),
+      isLateEntry: false,
+      createdBy: ALICE_UID,
+      updatedBy: ALICE_UID,
+      memberUids: [ALICE_UID, BOB_UID],
+      createdAt: now,
+      updatedAt: now,
+    });
+  });
+
+  // Non-owner Bob cannot revert without a pending request from Alice, nor approve his own request.
+  await assertSucceeds(
+    bobDb.collection("groups").doc("grp_revert_flow").update({
+      pendingRolloverRevert: {
+        targetCycleId: "2026-12",
+        fromActiveCycleId: "2027-01",
+        reason: "Closed Dec by mistake",
+        requestedByUid: BOB_UID,
+        requestedByName: "Karthik",
+        requestedAtMillis: Date.now(),
+      },
+      updatedAt: pastDate(1000),
+    })
+  );
+
+  // Self-approval by non-owner Bob fails.
+  const bobSelfBatch = writeBatch(bobDb);
+  bobSelfBatch.update(bobDb.collection("groups").doc("grp_revert_flow"), {
+    activeCycleId: "2026-12",
+    closedCycles: [],
+    openingBalancesByCycle: { "2026-12": {} },
+    pendingRolloverRevert: null,
+    autoRolloverPausedCycle: "2026-12",
+    memberBalancesPaise: { [ALICE_UID]: 15000, [BOB_UID]: -15000 },
+    updatedAt: pastDate(500),
+  });
+  await assertFails(bobSelfBatch.commit());
+
+  // Owner Alice can directly revert & migrate active-cycle expense back to reopened Dec 2026.
+  const aliceRevertBatch = writeBatch(aliceDb);
+  aliceRevertBatch.update(aliceDb.collection("groups").doc("grp_revert_flow").collection("expenses").doc("exp_jan_1"), {
+    cycleId: "2026-12",
+    isLateEntry: false,
+    updatedBy: ALICE_UID,
+    updatedAt: pastDate(400),
+  });
+  aliceRevertBatch.update(aliceDb.collection("groups").doc("grp_revert_flow"), {
+    activeCycleId: "2026-12",
+    closedCycles: [],
+    openingBalancesByCycle: { "2026-12": {} },
+    pendingRolloverRevert: null,
+    autoRolloverPausedCycle: "2026-12",
+    memberBalancesPaise: { [ALICE_UID]: 15000, [BOB_UID]: -15000 },
+    updatedAt: pastDate(400),
+  });
+  await assertSucceeds(aliceRevertBatch.commit());
+});
+
+test("Revert close month full batch: owner direct revert & non-owner member approval migrate adjustments, legacy/stale expenses, settlements, chat & audit", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID, { email: "alice@example.com", email_verified: true }).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID, { email: "bob@example.com", email_verified: true }).firestore();
+  const charlieDb = testEnv.authenticatedContext(CHARLIE_UID, { email: "charlie@example.com", email_verified: true }).firestore();
+  const now = pastDate(8000);
+
+  const seedFullGroup = async (groupId, includeMultipleEntries = false) => {
+    await testEnv.withSecurityRulesDisabled(async (context) => {
+      const adminDb = context.firestore();
+      await adminDb.collection("groups").doc(groupId).set({
+        ...validGroupPayload([ALICE_UID, BOB_UID, CHARLIE_UID], ALICE_UID),
+        activeCycleId: "2027-02",
+        closedCycles: ["2026-12", "2027-01"],
+        openingBalancesByCycle: {
+          "2026-12": {},
+          "2027-01": { [ALICE_UID]: 5000, [BOB_UID]: -5000, [CHARLIE_UID]: 0 },
+          "2027-02": { [ALICE_UID]: 10000, [BOB_UID]: -10000, [CHARLIE_UID]: 0 },
+        },
+        memberBalancesPaise: { [ALICE_UID]: -90000, [BOB_UID]: 90000, [CHARLIE_UID]: 0 },
+      });
+      // Reversal adjustment from Dec 2026 living in Feb 2027 (matches screenshot 2212026)
+      await adminDb.collection("groups").doc(groupId).collection("adjustments").doc("adj_dec_rev").set({
+        groupId,
+        cycleId: "2027-02",
+        originalCycleId: "2026-12",
+        type: "EXPENSE_REVERSAL",
+        sourceExpenseId: "exp_dec_deleted",
+        amountPaise: -300000,
+        memberDeltasPaise: { [ALICE_UID]: -100000, [BOB_UID]: 200000, [CHARLIE_UID]: -100000 },
+        idempotencyKey: "rev_exp_dec_deleted_2027-02",
+        reason: "Reverse deleted expense: Test",
+        createdBy: ALICE_UID,
+        memberUids: [ALICE_UID, BOB_UID, CHARLIE_UID],
+        createdAt: now,
+      });
+      // Legacy expense in 2027-02 missing originalCycleId/expenseDateMillis & missing Charlie in memberUids
+      await adminDb.collection("groups").doc(groupId).collection("expenses").doc("exp_feb_legacy").set({
+        groupId,
+        cycleId: "2027-02",
+        title: "Feb Chai Legacy",
+        category: "Food & Dining",
+        amountPaise: 6000,
+        paidByMemberId: ALICE_UID,
+        splitType: "EQUAL",
+        splitsPaise: { [ALICE_UID]: 3000, [BOB_UID]: 3000 },
+        deleted: false,
+        isLateEntry: false,
+        createdBy: ALICE_UID,
+        updatedBy: ALICE_UID,
+        memberUids: [ALICE_UID, BOB_UID],
+        createdAt: now,
+        updatedAt: now,
+      });
+      if (includeMultipleEntries) {
+        for (let i = 1; i <= 15; i++) {
+          await adminDb.collection("groups").doc(groupId).collection("expenses").doc(`exp_feb_${i}`).set({
+            groupId,
+            cycleId: "2027-02",
+            title: `Feb Item ${i}`,
+            category: "Groceries",
+            amountPaise: 3000,
+            paidByMemberId: ALICE_UID,
+            splitType: "EQUAL",
+            splitsPaise: { [ALICE_UID]: 1500, [BOB_UID]: 1500 },
+            deleted: false,
+            originalCycleId: "2027-02",
+            expenseDateMillis: now.getTime(),
+            isLateEntry: false,
+            createdBy: ALICE_UID,
+            updatedBy: ALICE_UID,
+            memberUids: [ALICE_UID, BOB_UID, CHARLIE_UID],
+            createdAt: now,
+            updatedAt: now,
+          });
+        }
+      }
+      await adminDb.collection("groups").doc(groupId).collection("settlements").doc("stl_feb_1").set({
+        groupId,
+        cycleId: "2027-02",
+        fromMemberId: BOB_UID,
+        toMemberId: ALICE_UID,
+        expectedAmountPaise: 5000,
+        actualPaidPaise: 5000,
+        variancePaise: 0,
+        varianceType: "EXACT",
+        status: "CONFIRMED",
+        paymentMethod: "MANUAL",
+        upiTxnId: "MANUAL123456",
+        initiatedBy: BOB_UID,
+        confirmedBy: BOB_UID,
+        memberUids: [ALICE_UID, BOB_UID, CHARLIE_UID],
+        createdAt: now,
+        updatedAt: now,
+      });
+    });
+  };
+
+  // Case A: Group Owner Alice directly reverts full batch (15 expenses + 1 legacy + 1 settlement + 1 adjustment + group + msg + audit)
+  await seedFullGroup("grp_revert_owner_full", true);
+  const ownerBatch = writeBatch(aliceDb);
+  const ownerGrpRef = aliceDb.collection("groups").doc("grp_revert_owner_full");
+  ownerBatch.update(ownerGrpRef.collection("adjustments").doc("adj_dec_rev"), { cycleId: "2027-01" });
+  ownerBatch.update(ownerGrpRef.collection("expenses").doc("exp_feb_legacy"), {
+    cycleId: "2027-01",
+    updatedBy: ALICE_UID,
+    updatedAt: serverTimestamp(),
+  });
+  for (let i = 1; i <= 15; i++) {
+    ownerBatch.update(ownerGrpRef.collection("expenses").doc(`exp_feb_${i}`), {
+      cycleId: "2027-01",
+      isLateEntry: true,
+      updatedBy: ALICE_UID,
+      updatedAt: serverTimestamp(),
+    });
+  }
+  ownerBatch.update(ownerGrpRef.collection("settlements").doc("stl_feb_1"), {
+    cycleId: "2027-01",
+    updatedAt: serverTimestamp(),
+  });
+  ownerBatch.update(ownerGrpRef, {
+    activeCycleId: "2027-01",
+    closedCycles: ["2026-12"],
+    openingBalancesByCycle: {
+      "2026-12": {},
+      "2027-01": { [ALICE_UID]: 5000, [BOB_UID]: -5000, [CHARLIE_UID]: 0 },
+    },
+    memberBalancesPaise: { [ALICE_UID]: -90000, [BOB_UID]: 90000, [CHARLIE_UID]: 0 },
+    pendingRolloverRevert: null,
+    autoRolloverPausedCycle: "2027-01",
+    updatedAt: serverTimestamp(),
+  });
+  ownerBatch.set(ownerGrpRef.collection("messages").doc("msg_revert_1"), {
+    groupId: "grp_revert_owner_full",
+    cycleId: "2027-01",
+    type: "CARRY_FORWARD",
+    senderId: ALICE_UID,
+    senderName: "Alice",
+    body: "Month close reverted: Feb 2027 → Jan 2027",
+    metadata: { revertedFromCycle: "2027-02", reopenedCycle: "2027-01" },
+    memberUids: [ALICE_UID, BOB_UID, CHARLIE_UID],
+    createdAt: serverTimestamp(),
+  });
+  ownerBatch.set(ownerGrpRef.collection("audit_logs").doc("audit_revert_1"), {
+    groupId: "grp_revert_owner_full",
+    cycleId: "2027-01",
+    actionType: "MONTHLY_ROLLOVER_REVERTED",
+    targetId: "2027-01",
+    targetLabel: "Feb 2027 ↩ Jan 2027",
+    actorId: ALICE_UID,
+    actorName: "Alice",
+    reason: "Reverted by Owner Alice: Wrong close",
+    beforeState: { activeCycleId: "2027-02", closedCycle: "2027-01" },
+    afterState: { activeCycleId: "2027-01", approvedBy: "Alice" },
+    memberUids: [ALICE_UID, BOB_UID, CHARLIE_UID],
+    timestamp: serverTimestamp(),
+  });
+  await assertSucceeds(ownerBatch.commit());
+
+  // Case B: Non-owner Bob requests revert -> Non-owner member Charlie (with stale exp_feb_legacy.memberUids) approves!
+  await seedFullGroup("grp_revert_member_approve", false);
+  const reqBatch = writeBatch(bobDb);
+  const memberGrpRefBob = bobDb.collection("groups").doc("grp_revert_member_approve");
+  reqBatch.update(memberGrpRefBob, {
+    pendingRolloverRevert: {
+      targetCycleId: "2027-01",
+      fromActiveCycleId: "2027-02",
+      reason: "Need to edit Jan 2027 entries",
+      requestedByUid: BOB_UID,
+      requestedByName: "Bob",
+      requestedAtMillis: Date.now(),
+    },
+    updatedAt: serverTimestamp(),
+  });
+  reqBatch.set(memberGrpRefBob.collection("messages").doc("msg_req_1"), {
+    groupId: "grp_revert_member_approve",
+    cycleId: "2027-02",
+    type: "CARRY_FORWARD",
+    senderId: BOB_UID,
+    senderName: "Bob",
+    body: "Revert Close Month requested by Bob",
+    metadata: { revertRequestTarget: "2027-01", revertRequestFrom: "2027-02", requestedBy: "Bob" },
+    memberUids: [ALICE_UID, BOB_UID, CHARLIE_UID],
+    createdAt: serverTimestamp(),
+  });
+  await assertSucceeds(reqBatch.commit());
+
+  const charlieBatch = writeBatch(charlieDb);
+  const memberGrpRefCharlie = charlieDb.collection("groups").doc("grp_revert_member_approve");
+  charlieBatch.update(memberGrpRefCharlie.collection("adjustments").doc("adj_dec_rev"), { cycleId: "2027-01" });
+  charlieBatch.update(memberGrpRefCharlie.collection("expenses").doc("exp_feb_legacy"), {
+    cycleId: "2027-01",
+    updatedBy: CHARLIE_UID,
+    updatedAt: serverTimestamp(),
+  });
+  charlieBatch.update(memberGrpRefCharlie.collection("settlements").doc("stl_feb_1"), {
+    cycleId: "2027-01",
+    updatedAt: serverTimestamp(),
+  });
+  charlieBatch.update(memberGrpRefCharlie, {
+    activeCycleId: "2027-01",
+    closedCycles: ["2026-12"],
+    openingBalancesByCycle: {
+      "2026-12": {},
+      "2027-01": { [ALICE_UID]: 5000, [BOB_UID]: -5000, [CHARLIE_UID]: 0 },
+    },
+    memberBalancesPaise: { [ALICE_UID]: -90000, [BOB_UID]: 90000, [CHARLIE_UID]: 0 },
+    pendingRolloverRevert: null,
+    autoRolloverPausedCycle: "2027-01",
+    updatedAt: serverTimestamp(),
+  });
+  charlieBatch.set(memberGrpRefCharlie.collection("messages").doc("msg_revert_2"), {
+    groupId: "grp_revert_member_approve",
+    cycleId: "2027-01",
+    type: "CARRY_FORWARD",
+    senderId: CHARLIE_UID,
+    senderName: "Charlie",
+    body: "Month close reverted by Bob & Charlie",
+    metadata: { revertedFromCycle: "2027-02", reopenedCycle: "2027-01" },
+    memberUids: [ALICE_UID, BOB_UID, CHARLIE_UID],
+    createdAt: serverTimestamp(),
+  });
+  charlieBatch.set(memberGrpRefCharlie.collection("audit_logs").doc("audit_revert_2"), {
+    groupId: "grp_revert_member_approve",
+    cycleId: "2027-01",
+    actionType: "MONTHLY_ROLLOVER_REVERTED",
+    targetId: "2027-01",
+    targetLabel: "Feb 2027 ↩ Jan 2027",
+    actorId: CHARLIE_UID,
+    actorName: "Charlie",
+    reason: "Reverted by Bob & Charlie: Need to edit Jan 2027 entries",
+    beforeState: { activeCycleId: "2027-02", closedCycle: "2027-01" },
+    afterState: { activeCycleId: "2027-01", approvedBy: "Charlie" },
+    memberUids: [ALICE_UID, BOB_UID, CHARLIE_UID],
+    timestamp: serverTimestamp(),
+  });
+  await assertSucceeds(charlieBatch.commit());
+
+  // Case C: Non-owner Bob requests revert -> Group Owner Alice approves (including folding LATE_EXPENSE adjustment)!
+  await seedFullGroup("grp_revert_owner_approves", false);
+  await testEnv.withSecurityRulesDisabled(async (context) => {
+    await context.firestore().collection("groups").doc("grp_revert_owner_approves").collection("adjustments").doc("adj_late_jan").set({
+      groupId: "grp_revert_owner_approves",
+      cycleId: "2027-02",
+      originalCycleId: "2027-01",
+      type: "LATE_EXPENSE",
+      sourceExpenseId: "exp_feb_legacy",
+      amountPaise: 6000,
+      memberDeltasPaise: { [ALICE_UID]: 3000, [BOB_UID]: -3000 },
+      idempotencyKey: "late_exp_feb_legacy_2027-01",
+      reason: "Late entry from Jan 2027",
+      createdBy: ALICE_UID,
+      memberUids: [ALICE_UID, BOB_UID, CHARLIE_UID],
+      createdAt: now,
+    });
+  });
+  await assertSucceeds(
+    bobDb.collection("groups").doc("grp_revert_owner_approves").update({
+      pendingRolloverRevert: {
+        targetCycleId: "2027-01",
+        fromActiveCycleId: "2027-02",
+        reason: "Bob requests revert for Jan",
+        requestedByUid: BOB_UID,
+        requestedByName: "Bob",
+        requestedAtMillis: Date.now(),
+      },
+      updatedAt: serverTimestamp(),
+    })
+  );
+  const ownerApproveBatch = writeBatch(aliceDb);
+  const oaGrpRef = aliceDb.collection("groups").doc("grp_revert_owner_approves");
+  ownerApproveBatch.delete(oaGrpRef.collection("adjustments").doc("adj_late_jan"));
+  ownerApproveBatch.update(oaGrpRef.collection("adjustments").doc("adj_dec_rev"), { cycleId: "2027-01" });
+  ownerApproveBatch.update(oaGrpRef, {
+    activeCycleId: "2027-01",
+    closedCycles: ["2026-12"],
+    openingBalancesByCycle: {
+      "2026-12": {},
+      "2027-01": { [ALICE_UID]: 5000, [BOB_UID]: -5000, [CHARLIE_UID]: 0 },
+    },
+    memberBalancesPaise: { [ALICE_UID]: -90000, [BOB_UID]: 90000, [CHARLIE_UID]: 0 },
+    pendingRolloverRevert: null,
+    autoRolloverPausedCycle: "2027-01",
+    updatedAt: serverTimestamp(),
+  });
+  await assertSucceeds(ownerApproveBatch.commit());
+
+  // Case D: Owner Alice sends request to members -> Non-owner Bob approves!
+  await seedFullGroup("grp_revert_owner_reqs_member_approves", false);
+  await assertSucceeds(
+    aliceDb.collection("groups").doc("grp_revert_owner_reqs_member_approves").update({
+      pendingRolloverRevert: {
+        targetCycleId: "2027-01",
+        fromActiveCycleId: "2027-02",
+        reason: "Owner asks member to double check & confirm",
+        requestedByUid: ALICE_UID,
+        requestedByName: "Alice",
+        requestedAtMillis: Date.now(),
+      },
+      updatedAt: serverTimestamp(),
+    })
+  );
+  const bobApproveBatch = writeBatch(bobDb);
+  const baGrpRef = bobDb.collection("groups").doc("grp_revert_owner_reqs_member_approves");
+  bobApproveBatch.update(baGrpRef.collection("adjustments").doc("adj_dec_rev"), { cycleId: "2027-01" });
+  bobApproveBatch.update(baGrpRef, {
+    activeCycleId: "2027-01",
+    closedCycles: ["2026-12"],
+    openingBalancesByCycle: {
+      "2026-12": {},
+      "2027-01": { [ALICE_UID]: 5000, [BOB_UID]: -5000, [CHARLIE_UID]: 0 },
+    },
+    memberBalancesPaise: { [ALICE_UID]: -90000, [BOB_UID]: 90000, [CHARLIE_UID]: 0 },
+    pendingRolloverRevert: null,
+    autoRolloverPausedCycle: "2027-01",
+    updatedAt: serverTimestamp(),
+  });
+  bobApproveBatch.set(baGrpRef.collection("audit_logs").doc("audit_ba_1"), {
+    groupId: "grp_revert_owner_reqs_member_approves",
+    cycleId: "2027-01",
+    actionType: "MONTHLY_ROLLOVER_REVERTED",
+    targetId: "2027-01",
+    targetLabel: "Feb 2027 ↩ Jan 2027",
+    actorId: BOB_UID,
+    actorName: "Bob",
+    reason: "Reverted by Alice & Bob",
+    beforeState: { activeCycleId: "2027-02", closedCycle: "2027-01" },
+    afterState: { activeCycleId: "2027-01", approvedBy: "Bob" },
+    memberUids: [ALICE_UID, BOB_UID, CHARLIE_UID],
+    timestamp: serverTimestamp(),
+  });
+  await assertSucceeds(bobApproveBatch.commit());
+});
+
+test("Group owner can reset group fresh to zero while non-owner cannot, and owner can archive multi-member group with reason", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const now = pastDate(5000);
+
+  await testEnv.withSecurityRulesDisabled(async (context) => {
+    const adminDb = context.firestore();
+    await adminDb.collection("groups").doc("grp_owner_reset").set({
+      ...validGroupPayload([ALICE_UID, BOB_UID], ALICE_UID),
+      activeCycleId: "2027-01",
+      closedCycles: ["2026-12"],
+      openingBalancesByCycle: { "2026-12": {}, "2027-01": { [ALICE_UID]: 5000, [BOB_UID]: -5000 } },
+      memberBalancesPaise: { [ALICE_UID]: 5000, [BOB_UID]: -5000 },
+    });
+    await adminDb.collection("groups").doc("grp_owner_reset").collection("expenses").doc("exp_reset_1").set({
+      groupId: "grp_owner_reset",
+      cycleId: "2027-01",
+      title: "Old Tea",
+      category: "Food & Dining",
+      amountPaise: 10000,
+      paidByMemberId: ALICE_UID,
+      splitType: "EQUAL",
+      splitsPaise: { [ALICE_UID]: 5000, [BOB_UID]: 5000 },
+      deleted: false,
+      createdBy: ALICE_UID,
+      updatedBy: ALICE_UID,
+      memberUids: [ALICE_UID, BOB_UID],
+      createdAt: now,
+      updatedAt: now,
+    });
+    await adminDb.collection("groups").doc("grp_owner_archive").set({
+      ...validGroupPayload([ALICE_UID, BOB_UID], ALICE_UID),
+    });
+  });
+
+  // Non-owner Bob cannot reset group or archive multi-member group.
+  const bobResetBatch = writeBatch(bobDb);
+  bobResetBatch.delete(bobDb.collection("groups").doc("grp_owner_reset").collection("expenses").doc("exp_reset_1"));
+  bobResetBatch.update(bobDb.collection("groups").doc("grp_owner_reset"), {
+    activeCycleId: "2027-01",
+    closedCycles: [],
+    openingBalancesByCycle: {},
+    memberBalancesPaise: { [ALICE_UID]: 0, [BOB_UID]: 0 },
+    processedTransactions: [],
+    pendingRolloverRevert: null,
+    autoRolloverPausedCycle: null,
+    resetCount: 1,
+    lastResetAt: serverTimestamp(),
+    lastResetBy: BOB_UID,
+    updatedAt: serverTimestamp(),
+  });
+  await assertFails(bobResetBatch.commit());
+  await assertFails(
+    bobDb.collection("groups").doc("grp_owner_archive").update({
+      archived: true,
+      archivedAt: serverTimestamp(),
+      archivedBy: BOB_UID,
+      ownerArchiveReason: "Trying to archive",
+      updatedAt: serverTimestamp(),
+    })
+  );
+
+  // Owner Alice resets same group to ₹0.00 and deletes ledger subcollection docs in the same batch.
+  const aliceResetBatch = writeBatch(aliceDb);
+  aliceResetBatch.delete(aliceDb.collection("groups").doc("grp_owner_reset").collection("expenses").doc("exp_reset_1"));
+  aliceResetBatch.update(aliceDb.collection("groups").doc("grp_owner_reset"), {
+    activeCycleId: "2027-01",
+    closedCycles: [],
+    openingBalancesByCycle: {},
+    memberBalancesPaise: { [ALICE_UID]: 0, [BOB_UID]: 0 },
+    processedTransactions: [],
+    pendingRolloverRevert: null,
+    autoRolloverPausedCycle: null,
+    resetCount: 1,
+    lastResetAt: serverTimestamp(),
+    lastResetBy: ALICE_UID,
+    updatedAt: serverTimestamp(),
+  });
+  await assertSucceeds(aliceResetBatch.commit());
+
+  // Owner Alice archives multi-member group with explicit reason, preserving activeMemberIds.
+  await assertSucceeds(
+    aliceDb.collection("groups").doc("grp_owner_archive").update({
+      archived: true,
+      archivedAt: serverTimestamp(),
+      archivedBy: ALICE_UID,
+      ownerArchiveReason: "Starting fresh ledger for New Year",
+      updatedAt: serverTimestamp(),
+    })
+  );
+});
+
+

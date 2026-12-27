@@ -17,6 +17,34 @@ val panguVersion = Properties().apply {
 val panguVersionCode = panguVersion.getProperty("VERSION_CODE").toInt()
 val panguVersionName = panguVersion.getProperty("VERSION_NAME")
 
+// Read only the Pangu-specific public configuration from .env. The file itself is gitignored;
+// no secret values are printed or committed. Gradle properties and environment variables override it.
+val panguEnvProperties = Properties().apply {
+  rootProject.file(".env").takeIf { it.isFile }?.inputStream()?.use { load(it) }
+}
+fun panguConfigValue(name: String, fallback: String = ""): String {
+  val values = sequenceOf(
+    providers.gradleProperty(name).orNull,
+    providers.environmentVariable(name).orNull,
+    panguEnvProperties.getProperty(name)
+  )
+  return values.firstOrNull { !it.isNullOrBlank() } ?: fallback
+}
+fun buildConfigString(value: String): String =
+  "\"" + value.replace("\\", "\\\\").replace("\"", "\\\"") + "\""
+
+val panguReminderWorkerUrl = panguConfigValue("PANGU_REMINDER_WORKER_URL")
+val panguSupabaseUrl = panguConfigValue(
+  "PANGU_SUPABASE_URL",
+  "https://zeipzwpjvnkncbkijjdl.supabase.co"
+)
+val panguSupabasePublishableKey = panguConfigValue(
+  "PANGU_SUPABASE_PUBLISHABLE_KEY",
+  "sb_publishable_K_jNILXHvUDE4FkRzVygoQ_bnSXRIow"
+)
+val panguSupabaseRemindersEnabled =
+  panguConfigValue("PANGU_SUPABASE_REMINDERS_ENABLED", "false").toBooleanStrictOrNull() ?: false
+
 
 android {
   namespace = "com.example"
@@ -28,6 +56,11 @@ android {
     targetSdk = 36
     versionCode = panguVersionCode
     versionName = panguVersionName
+    manifestPlaceholders["appLabel"] = "Pangu $panguVersionName"
+    buildConfigField("String", "PANGU_REMINDER_WORKER_URL", buildConfigString(panguReminderWorkerUrl))
+    buildConfigField("String", "PANGU_SUPABASE_URL", buildConfigString(panguSupabaseUrl))
+    buildConfigField("String", "PANGU_SUPABASE_PUBLISHABLE_KEY", buildConfigString(panguSupabasePublishableKey))
+    buildConfigField("String", "PANGU_SUPABASE_REMINDERS_ENABLED", buildConfigString(panguSupabaseRemindersEnabled.toString()))
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }
@@ -53,7 +86,8 @@ android {
   buildTypes {
     release {
       isCrunchPngs = false
-      isMinifyEnabled = false
+      isMinifyEnabled = true
+      isShrinkResources = true
       proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
       // Do not remove or modify this signingConfig assignment. It is necessary for Android apps in
       // AI Studio.
@@ -97,10 +131,10 @@ dependencies {
   implementation(platform(libs.firebase.bom))
   // implementation(libs.accompanist.permissions)
   implementation(libs.androidx.activity.compose)
-  // implementation(libs.androidx.camera.camera2)
-  // implementation(libs.androidx.camera.core)
-  // implementation(libs.androidx.camera.lifecycle)
-  // implementation(libs.androidx.camera.view)
+  implementation(libs.androidx.camera.camera2)
+  implementation(libs.androidx.camera.core)
+  implementation(libs.androidx.camera.lifecycle)
+  implementation(libs.androidx.camera.view)
   implementation(libs.androidx.compose.material.icons.core)
   implementation(libs.androidx.compose.material.icons.extended)
   implementation(libs.androidx.compose.material3)
@@ -120,6 +154,7 @@ dependencies {
   // implementation(libs.firebase.ai)
   implementation(libs.firebase.firestore)
   implementation(libs.firebase.auth)
+  implementation(libs.firebase.functions)
   implementation("com.google.firebase:firebase-messaging")
   implementation(libs.androidx.credentials)
   implementation(libs.androidx.credentials.play.services)
@@ -127,6 +162,7 @@ dependencies {
   implementation(libs.androidx.work.runtime.ktx)
   implementation(libs.play.app.update)
   implementation(libs.play.app.update.ktx)
+  implementation(libs.mlkit.barcode.scanning)
   // implementation(libs.firebase.appcheck.recaptcha)
   // implementation(libs.firebase.appcheck.debug)
   implementation(libs.kotlinx.coroutines.android)
