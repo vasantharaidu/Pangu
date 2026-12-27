@@ -312,7 +312,7 @@ export function renderGroupDetailScreen({ state, actions }) {
 
   let body;
   if (detailTab === "overview") {
-    body = renderOverviewTab({ group, user, expenses, settlements, adjustments, summary, simplifiedDebts, members, names, isActiveCycle, currentMemberId, reportDetail, recipientEmails, hasBalanceMismatch, hasCarryForwardDrift, orphanedLateAdjustments, actions });
+    body = renderOverviewTab({ group, user, expenses, settlements, adjustments, cycleAdjustments, summary, simplifiedDebts, members, names, isActiveCycle, currentMemberId, reportDetail, recipientEmails, hasBalanceMismatch, hasCarryForwardDrift, orphanedLateAdjustments, actions });
   } else if (detailTab === "activity") {
     body = renderActivityTab({ group, cycleExpenses, cycleSettlements, cycleAdjustments, allAdjustments: adjustments, allExpenses: expenses, names, currentMemberId, isActiveCycle });
   } else if (detailTab === "members") {
@@ -382,7 +382,7 @@ function renderReportExportCard(reportDetail, recipientEmails, { showCloseMonth 
   );
 }
 
-function renderOverviewTab({ group, user, expenses = [], settlements = [], adjustments = [], summary, simplifiedDebts, members, names, isActiveCycle, currentMemberId, reportDetail, recipientEmails, hasBalanceMismatch, hasCarryForwardDrift = false, orphanedLateAdjustments = [], actions = {} }) {
+function renderOverviewTab({ group, user, expenses = [], settlements = [], adjustments = [], cycleAdjustments = [], summary, simplifiedDebts, members, names, isActiveCycle, currentMemberId, reportDetail, recipientEmails, hasBalanceMismatch, hasCarryForwardDrift = false, orphanedLateAdjustments = [], actions = {} }) {
   const membersById = Object.fromEntries(members.map((m) => [m.memberId, m]));
   const currencyCode = String(group.currency || "INR").trim().toUpperCase() || "INR";
   const festival = resolveThemeForCurrency(currencyCode);
