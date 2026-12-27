@@ -334,6 +334,7 @@ private fun AuthenticatedPanguShell(
     val userProfile by viewModel.userProfile.collectAsStateWithLifecycle()
     val groupsState by viewModel.groupsState.collectAsStateWithLifecycle()
     val allAuditLogsState by viewModel.allAuditLogsState.collectAsStateWithLifecycle()
+    val allMessagesState by viewModel.allMessagesState.collectAsStateWithLifecycle()
     val pendingSettlementsState by viewModel.pendingSettlementsState.collectAsStateWithLifecycle()
     val selectedGroupId by viewModel.selectedGroupId.collectAsStateWithLifecycle()
     val groupDetailState by viewModel.groupDetailState.collectAsStateWithLifecycle()
@@ -439,9 +440,12 @@ private fun AuthenticatedPanguShell(
     // as in-app alerts while Pangu is open. This uses the existing Firestore stream only.
     val seenActivityIds = remember(currentUserId) { mutableSetOf<String>() }
     var activityBaselineReady by remember(currentUserId) { mutableStateOf(false) }
+    val seenMessageIds = remember(currentUserId) { mutableSetOf<String>() }
+    var messageBaselineReady by remember(currentUserId) { mutableStateOf(false) }
 
     LaunchedEffect(Unit) {
         OverdueReminderWorker.ensureNotificationChannel(context)
+        com.example.notifications.PanguActivityNotifier.ensureChannels(context)
         OverdueReminderWorker.schedulePeriodic(context, preferences.remindersEnabled)
     }
 
@@ -527,6 +531,30 @@ private fun AuthenticatedPanguShell(
         seenActivityIds.addAll(unseen.map { it.second.id })
         val remoteUpdates = unseen.filter { (_, log) -> log.actorId != currentUserId }
         if (remoteUpdates.isNotEmpty()) {
+            remoteUpdates.forEach { (group, log) ->
+                when (log.actionType) {
+                    com.example.data.model.AuditActionType.EXPENSE_CREATED -> {
+                        com.example.notifications.PanguActivityNotifier.notifyExpenseAdded(
+                            context = context,
+                            groupId = group.id,
+                            groupName = group.name,
+                            actorName = log.actorName,
+                            label = log.targetLabel,
+                            eventId = log.targetId.ifBlank { log.id }
+                        )
+                    }
+                    com.example.data.model.AuditActionType.EXPENSE_DELETED -> {
+                        com.example.notifications.PanguActivityNotifier.notifyExpenseRemoved(
+                            context = context,
+                            groupId = group.id,
+                            groupName = group.name,
+                            actorName = log.actorName,
+                            label = log.targetLabel,
+                            eventId = log.targetId.ifBlank { log.id }
+                        )
+                    }
+                }
+            }
             val (group, latest) = remoteUpdates.first()
             val message = if (remoteUpdates.size == 1) {
                 "${latest.actorName} updated ${group.name}: ${latest.targetLabel}"
@@ -534,6 +562,38 @@ private fun AuthenticatedPanguShell(
                 "${remoteUpdates.size} new group updates. Latest: ${latest.actorName} • ${group.name}"
             }
             snackbarHostState.showSnackbar(message, duration = SnackbarDuration.Short)
+        }
+    }
+
+    LaunchedEffect(allMessagesState) {
+        val messages = (allMessagesState as? UiState.Success)?.data ?: return@LaunchedEffect
+        val unseen = messages.filter { (_, msg) -> msg.id.isNotBlank() && msg.id !in seenMessageIds }
+
+        if (!messageBaselineReady) {
+            seenMessageIds.addAll(messages.map { it.second.id }.filter { it.isNotBlank() })
+            messageBaselineReady = true
+            return@LaunchedEffect
+        }
+
+        seenMessageIds.addAll(unseen.map { it.second.id })
+        val remoteMessages = unseen.filter { (_, msg) -> msg.senderId != currentUserId }
+        if (remoteMessages.isNotEmpty()) {
+            remoteMessages.forEach { (group, msg) ->
+                com.example.notifications.PanguActivityNotifier.notifyChatMessage(
+                    context = context,
+                    groupId = group.id,
+                    groupName = group.name,
+                    senderName = msg.senderName,
+                    body = msg.body,
+                    messageId = msg.id
+                )
+            }
+            val (group, latest) = remoteMessages.first()
+            val preview = latest.body.trim().take(72)
+            snackbarHostState.showSnackbar(
+                "${latest.senderName} (${group.name}): $preview",
+                duration = SnackbarDuration.Short
+            )
         }
     }
 

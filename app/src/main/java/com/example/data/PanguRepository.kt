@@ -874,6 +874,28 @@ class PanguRepository(
         }
 
     /**
+     * Combines chat messages across all groups so incoming remote messages can trigger
+     * real-time Android notifications and in-app alerts.
+     */
+    @OptIn(ExperimentalCoroutinesApi::class)
+    fun observeAllMessages(userId: String): Flow<List<Pair<PanguGroup, GroupMessage>>> =
+        observeGroups(userId).flatMapLatest { groups ->
+            if (groups.isEmpty()) {
+                flowOf(emptyList())
+            } else {
+                val perGroupFlows = groups.map { group ->
+                    observeMessages(group.id, userId)
+                        .map { msgs -> msgs.map { msg -> group to msg } }
+                        .catch { emit(emptyList()) }
+                }
+                combine(perGroupFlows) { arrays ->
+                    arrays.flatMap { it }
+                        .sortedByDescending { (_, msg) -> msg.createdAt ?: Timestamp(0, 0) }
+                }
+            }
+        }
+
+    /**
      * Combines all pending settlements across all groups for the Home dashboard alert strip.
      */
     @OptIn(ExperimentalCoroutinesApi::class)

@@ -1,4 +1,4 @@
-const { onDocumentCreated } = require("firebase-functions/v2/firestore");
+const { onDocumentCreated, onDocumentWritten } = require("firebase-functions/v2/firestore");
 const { initializeApp } = require("firebase-admin/app");
 const { getFirestore } = require("firebase-admin/firestore");
 const { getMessaging } = require("firebase-admin/messaging");
@@ -16,6 +16,49 @@ function chunks(values, size) {
   return result;
 }
 
+async function sendGroupNotification({ recipients, title, body, channelId, data }) {
+  if (!recipients || recipients.length === 0) return;
+  const tokenSnapshots = await Promise.all(
+    recipients.map((uid) =>
+      db.collection("users").doc(uid).collection("fcm_tokens").get()
+    )
+  );
+  const tokenOwners = [];
+  tokenSnapshots.forEach((snapshot) => {
+    snapshot.forEach((doc) => {
+      const token = doc.get("token");
+      if (typeof token === "string" && token.length > 20) {
+        tokenOwners.push({ token, ref: doc.ref });
+      }
+    });
+  });
+  if (tokenOwners.length === 0) return;
+
+  for (const batch of chunks(tokenOwners, 500)) {
+    const response = await getMessaging().sendEachForMulticast({
+      tokens: batch.map((entry) => entry.token),
+      notification: { title, body },
+      data,
+      android: {
+        priority: "high",
+        notification: { channelId },
+      },
+    });
+    const deletions = [];
+    response.responses.forEach((result, index) => {
+      if (
+        !result.success &&
+        ["messaging/registration-token-not-registered", "messaging/invalid-registration-token"].includes(
+          result.error?.code
+        )
+      ) {
+        deletions.push(batch[index].ref.delete());
+      }
+    });
+    if (deletions.length) await Promise.all(deletions);
+  }
+}
+
 exports.notifyGroupMembers = onDocumentCreated(
   { document: "groups/{groupId}/messages/{messageId}", database: DATABASE_ID },
   async (event) => {
@@ -31,56 +74,71 @@ exports.notifyGroupMembers = onDocumentCreated(
 
     const groupSnapshot = await db.collection("groups").doc(groupId).get();
     const groupName = groupSnapshot.get("name") || "Pangu group";
-    const title = `${groupName} update`;
+    const msgType = String(message.type || "TEXT").toUpperCase();
+    const isChat = msgType === "TEXT" || msgType === "CHAT" || msgType === "CHAT_MESSAGE";
+    const senderName = String(message.senderName || "Member").trim();
+    const title = isChat ? `${senderName} • ${groupName}` : `${groupName} update`;
     const body = String(message.body || "A group ledger was updated.").slice(0, 180);
 
-    const tokenSnapshots = await Promise.all(
-      recipients.map((uid) =>
-        db.collection("users").doc(uid).collection("fcm_tokens").get()
-      )
-    );
-    const tokenOwners = [];
-    tokenSnapshots.forEach((snapshot, index) => {
-      snapshot.forEach((doc) => {
-        const token = doc.get("token");
-        if (typeof token === "string" && token.length > 20) {
-          tokenOwners.push({ token, ref: doc.ref });
-        }
-      });
-    });
-    if (tokenOwners.length === 0) return;
-
-    const data = {
+    await sendGroupNotification({
+      recipients,
       title,
       body,
-      groupId: String(groupId),
-      messageId: String(event.params.messageId),
-      type: String(message.type || "GROUP_UPDATE"),
-    };
+      channelId: isChat ? "pangu_chat_messages" : "pangu_group_updates",
+      data: {
+        title,
+        body,
+        groupId: String(groupId),
+        messageId: String(event.params.messageId),
+        type: msgType,
+      },
+    });
+  }
+);
 
-    for (const batch of chunks(tokenOwners, 500)) {
-      const response = await getMessaging().sendEachForMulticast({
-        tokens: batch.map((entry) => entry.token),
-        notification: { title, body },
-        data,
-        android: {
-          priority: "high",
-          notification: { channelId: "pangu_group_updates" },
-        },
-      });
-      const deletions = [];
-      response.responses.forEach((result, index) => {
-        if (
-          !result.success &&
-          ["messaging/registration-token-not-registered", "messaging/invalid-registration-token"].includes(
-            result.error?.code
-          )
-        ) {
-          deletions.push(batch[index].ref.delete());
-        }
-      });
-      if (deletions.length) await Promise.all(deletions);
-    }
+exports.notifyGroupExpenses = onDocumentWritten(
+  { document: "groups/{groupId}/expenses/{expenseId}", database: DATABASE_ID },
+  async (event) => {
+    const before = event.data?.before?.exists ? event.data.before.data() : null;
+    const after = event.data?.after?.exists ? event.data.after.data() : null;
+    if (!after) return;
+
+    const wasCreated = !before;
+    const wasRemoved = Boolean(before && before.deleted !== true && after.deleted === true);
+    if (!wasCreated && !wasRemoved) return;
+
+    const groupId = event.params.groupId;
+    const actorId = String(wasRemoved ? (after.updatedBy || after.createdBy || "") : (after.createdBy || ""));
+    const recipients = [...new Set(after.memberUids || [])].filter(
+      (uid) => typeof uid === "string" && uid.length > 0 && uid !== actorId
+    );
+    if (recipients.length === 0) return;
+
+    const groupSnapshot = await db.collection("groups").doc(groupId).get();
+    const groupName = groupSnapshot.get("name") || "Pangu group";
+    const expenseTitle = String(after.title || "Expense").trim();
+    const amountPaise = Number(after.amountPaise || 0);
+    const currency = String(groupSnapshot.get("currency") || "INR");
+    const amountStr = `${currency === "INR" ? "₹" : `${currency} `}${(amountPaise / 100).toFixed(2)}`;
+    const eventType = wasRemoved ? "EXPENSE_DELETED" : "EXPENSE_CREATED";
+    const title = wasRemoved ? `Expense removed • ${groupName}` : `Expense added • ${groupName}`;
+    const body = wasRemoved
+      ? `Removed: ${expenseTitle} (${amountStr})`
+      : `Added: ${expenseTitle} (${amountStr})`;
+
+    await sendGroupNotification({
+      recipients,
+      title,
+      body,
+      channelId: "pangu_expense_alerts",
+      data: {
+        title,
+        body,
+        groupId: String(groupId),
+        expenseId: String(event.params.expenseId),
+        type: eventType,
+      },
+    });
   }
 );
 

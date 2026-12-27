@@ -125,6 +125,10 @@ class PanguMainViewModel(
         repository.observeAllAuditLogs(currentUserId)
             .toUiState("allAuditLogs")
 
+    val allMessagesState: StateFlow<UiState<List<Pair<PanguGroup, GroupMessage>>>> =
+        repository.observeAllMessages(currentUserId)
+            .toUiState("allMessages")
+
     val pendingSettlementsState: StateFlow<UiState<List<Pair<PanguGroup, PanguSettlement>>>> =
         repository.observeAllPendingSettlements(currentUserId)
             .toUiState("pendingSettlements")

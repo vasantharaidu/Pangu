@@ -27,52 +27,17 @@ class PanguFirebaseMessagingService : FirebaseMessagingService() {
 
     override fun onMessageReceived(message: RemoteMessage) {
         val data = message.data
+        val type = data["type"]
         val title = message.notification?.title ?: data["title"] ?: "Pangu group update"
         val body = message.notification?.body ?: data["body"] ?: "A group ledger was updated."
-        showNotification(title, body, data["groupId"])
-    }
-
-    private fun showNotification(title: String, body: String, groupId: String?) {
-        if (Build.VERSION.SDK_INT >= 33 &&
-            ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
-        ) return
-
-        val channelId = "pangu_group_updates"
-        val manager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            manager.createNotificationChannel(
-                NotificationChannel(
-                    channelId,
-                    "Pangu group updates",
-                    NotificationManager.IMPORTANCE_DEFAULT
-                )
-            )
-        }
-
-        val launchIntent = Intent(this, MainActivity::class.java).apply {
-            flags = Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
-            if (!groupId.isNullOrBlank()) {
-                data = Uri.parse("pangu://join?groupId=${Uri.encode(groupId)}")
-            }
-        }
-        val pendingIntent = PendingIntent.getActivity(
-            this,
-            groupId?.hashCode() ?: 0,
-            launchIntent,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-        )
-        val icon = packageManager.getApplicationInfo(packageName, 0).icon
-        val notification = NotificationCompat.Builder(this, channelId)
-            .setSmallIcon(icon)
-            .setContentTitle(title)
-            .setContentText(body)
-            .setStyle(NotificationCompat.BigTextStyle().bigText(body))
-            .setContentIntent(pendingIntent)
-            .setAutoCancel(true)
-            .build()
-        NotificationManagerCompat.from(this).notify(
-            (System.currentTimeMillis() % Int.MAX_VALUE).toInt(),
-            notification
+        val eventId = data["messageId"] ?: data["expenseId"] ?: data["eventId"]
+        PanguActivityNotifier.notifyFromPush(
+            context = this,
+            eventType = type,
+            title = title,
+            body = body,
+            groupId = data["groupId"],
+            eventId = eventId
         )
     }
 }
