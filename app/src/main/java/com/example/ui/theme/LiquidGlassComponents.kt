@@ -542,6 +542,8 @@ fun PanguAnimatedOutlinedButton(
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
     shape: Shape = androidx.compose.material3.ButtonDefaults.outlinedShape,
+    colors: androidx.compose.material3.ButtonColors = androidx.compose.material3.ButtonDefaults.outlinedButtonColors(),
+    border: androidx.compose.foundation.BorderStroke? = androidx.compose.material3.ButtonDefaults.outlinedButtonBorder(enabled),
     content: @Composable androidx.compose.foundation.layout.RowScope.() -> Unit
 ) {
     val interaction = remember { MutableInteractionSource() }
@@ -549,6 +551,8 @@ fun PanguAnimatedOutlinedButton(
         onClick = onClick,
         enabled = enabled,
         shape = shape,
+        colors = colors,
+        border = border,
         interactionSource = interaction,
         modifier = modifier.panguPressScale(interaction, pressedScale = 0.94f),
         content = content

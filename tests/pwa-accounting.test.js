@@ -17,6 +17,7 @@ import {
   planRevertAdjustments
 } from "../public/js/accounting.js";
 import { parseUpiQrPayload, suggestUpiCategory } from "../public/js/upi-qr.js";
+import { buildGroupEmailSubject, buildGroupEmailBody } from "../public/js/reports.js";
 
 test("formats INR with Indian numbering grouping", () => {
   assert.equal(formatInr(12345678), "₹1,23,456.78");
@@ -290,3 +291,72 @@ test("planRevertAdjustments deletes deleted-late orphans, protects active edited
   });
   assert.equal(pairedTargetDecisions.rev_jan.disposition, "MOVE_TO_TARGET");
 });
+
+test("buildGroupEmailBody includes current-month data, settlement suggestions, UPI IDs, and attachments", () => {
+  const detail = {
+    group: {
+      name: "Team Lunch",
+      currency: "INR",
+      members: {
+        m1: { memberId: "m1", name: "Asha", email: "asha@example.com", upiId: "asha@upi", active: true },
+        m2: { memberId: "m2", name: "Ravi", email: "ravi@example.com", upiId: "ravi@upi", active: true }
+      }
+    },
+    cycleId: "2026-12",
+    names: { m1: "Asha", m2: "Ravi" },
+    cycleExpenses: [
+      {
+        id: "e1",
+        cycleId: "2026-12",
+        title: "Biryani Feast",
+        category: "Food & Dining",
+        amountPaise: 100000,
+        paidByMemberId: "m1",
+        splitType: "EQUAL",
+        splitsPaise: { m1: 50000, m2: 50000 },
+        expenseDateMillis: 1764916200000,
+        deleted: false
+      },
+      {
+        id: "e2",
+        cycleId: "2026-12",
+        title: "Deleted Duplicate",
+        amountPaise: 99900,
+        paidByMemberId: "m2",
+        splitType: "EQUAL",
+        splitsPaise: { m1: 49950, m2: 49950 },
+        deleted: true
+      }
+    ],
+    cycleSettlements: [],
+    cycleAdjustments: [],
+    summary: {
+      totalSpendPaise: 100000,
+      totalConfirmedSettlementsPaise: 0,
+      totalPendingSettlementsPaise: 0,
+      openingBalancesPaise: { m1: 0, m2: 0 },
+      closingBalancesPaise: { m1: 50000, m2: -50000 },
+      breakdowns: {
+        m1: { memberId: "m1", openingPaise: 0, paidInMonthPaise: 100000, shareInMonthPaise: 50000, settlementsPaidPaise: 0, settlementsReceivedPaise: 0, adjustmentsPaise: 0, closingPaise: 50000 },
+        m2: { memberId: "m2", openingPaise: 0, paidInMonthPaise: 0, shareInMonthPaise: 50000, settlementsPaidPaise: 0, settlementsReceivedPaise: 0, adjustmentsPaise: 0, closingPaise: -50000 }
+      }
+    }
+  };
+  const subject = buildGroupEmailSubject(detail);
+  const body = buildGroupEmailBody(detail, new Date(1765000000000));
+
+  assert.equal(subject, "Pangu Monthly Report — Team Lunch (Dec 2026)");
+  assert.ok(body.includes("QUICK SUMMARY (Dec 2026)"));
+  assert.ok(body.includes("₹1,000.00"));
+  assert.ok(body.includes("SUGGESTED SETTLEMENTS (Who Pays Whom)"));
+  assert.ok(body.includes("Ravi  →  Asha : ₹500.00"));
+  assert.ok(body.includes("UPI ID: asha@upi"));
+  assert.ok(body.includes("Asha — Gets back ₹500.00"));
+  assert.ok(body.includes("Ravi — Owes ₹500.00"));
+  assert.ok(body.includes("Biryani Feast"));
+  assert.ok(!body.includes("Deleted Duplicate"));
+  assert.ok(body.includes("Monthly Wrap Card (PNG"));
+  assert.ok(body.includes("Excel Workbook (.xlsx)"));
+  assert.ok(body.includes("Statement PDF (.pdf"));
+});
+

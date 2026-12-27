@@ -390,6 +390,66 @@ object PanguIntentHelper {
         }
     }
 
+    /** Shares a generated PNG image (e.g., Monthly Wrap card) via Android's native share sheet. */
+    fun launchShareImage(
+        context: Context,
+        imageUri: Uri,
+        caption: String,
+        chooserTitle: String = "Share image",
+        newTask: Boolean = false
+    ): Boolean {
+        val launchContext = unwrapActivity(context) ?: context
+        val needsNewTask = newTask || launchContext !is android.app.Activity
+        val intent = Intent(Intent.ACTION_SEND).apply {
+            type = "image/png"
+            putExtra(Intent.EXTRA_STREAM, imageUri)
+            if (caption.isNotBlank()) putExtra(Intent.EXTRA_TEXT, caption)
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            clipData = ClipData.newUri(context.contentResolver, chooserTitle, imageUri)
+            if (needsNewTask) addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        return try {
+            val chooser = Intent.createChooser(intent, chooserTitle).apply {
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                if (needsNewTask) addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            launchContext.startActivity(chooser)
+            true
+        } catch (_: ActivityNotFoundException) {
+            false
+        }
+    }
+
+    /** Shares a generated PNG image directly into WhatsApp / WhatsApp Business, falling back to the share sheet. */
+    fun launchShareImageWhatsApp(
+        context: Context,
+        imageUri: Uri,
+        caption: String,
+        chooserTitle: String = "Share Monthly Wrap",
+        newTask: Boolean = false
+    ): Boolean {
+        val launchContext = unwrapActivity(context) ?: context
+        val needsNewTask = newTask || launchContext !is android.app.Activity
+        for (pkg in listOf("com.whatsapp", "com.whatsapp.w4b")) {
+            val directIntent = Intent(Intent.ACTION_SEND).apply {
+                type = "image/png"
+                setPackage(pkg)
+                putExtra(Intent.EXTRA_STREAM, imageUri)
+                if (caption.isNotBlank()) putExtra(Intent.EXTRA_TEXT, caption)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                clipData = ClipData.newUri(context.contentResolver, chooserTitle, imageUri)
+                if (needsNewTask) addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            try {
+                launchContext.startActivity(directIntent)
+                return true
+            } catch (_: Exception) {
+                // Try next WhatsApp package or system share sheet fallback.
+            }
+        }
+        return launchShareImage(launchContext, imageUri, caption, chooserTitle, needsNewTask)
+    }
+
     /**
      * Builds the NPCI-compliant Indian UPI deep-link URI:
      * `upi://pay?pa=...&pn=...&am=...&cu=INR&tr=...&tn=...`

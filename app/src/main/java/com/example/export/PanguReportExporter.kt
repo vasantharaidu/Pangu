@@ -446,8 +446,177 @@ object PanguReportExporter {
             .mapValues { (_, deltas) -> deltas.sum() }
 
     internal fun simplifiedSettlements(detail: GroupDetailState): List<PairwiseDebt> =
-        runCatching { SettlementEngine.simplifyDebts(detail.cycleSummary.closingBalancesPaise) }
+        if (detail.simplifiedDebts.isNotEmpty()) detail.simplifiedDebts
+        else runCatching { SettlementEngine.simplifyDebts(detail.cycleSummary.closingBalancesPaise) }
             .getOrDefault(emptyList())
+
+    fun buildGroupEmailSubject(detail: GroupDetailState): String {
+        val label = MonthlyRolloverManager.formatCycleLabel(detail.viewingCycleId)
+        return "Pangu Monthly Report — ${detail.group.name} ($label)"
+    }
+
+    /**
+     * Produces a clean, scannable plain-text email report highlighting current-month figures,
+     * suggested settlements (with payee UPI IDs), member balances, and current-month expenses.
+     * Raw audit diffs remain in the attached Excel (.xlsx) and PDF (.pdf) reports.
+     */
+    fun buildGroupEmailBody(
+        detail: GroupDetailState,
+        generatedAt: Date = Date()
+    ): String {
+        val members = detail.group.parsedMembers()
+        val membersById = members.associateBy { it.memberId }
+        val memberNames = membersById.mapValues { it.value.name.ifBlank { it.key } }
+        fun memberName(id: String): String = memberNames[id] ?: id
+        fun money(value: Long): String =
+            com.example.domain.accounting.PanguCurrency.format(value, detail.group.currency, showPlusSign = false)
+        fun signedMoney(value: Long): String =
+            com.example.domain.accounting.PanguCurrency.format(value, detail.group.currency, showPlusSign = true)
+        fun dateLabel(millis: Long?): String = if (millis == null || millis <= 0L) "—" else
+            SimpleDateFormat("dd MMM", Locale.getDefault()).format(Date(millis))
+
+        val cycleLabel = MonthlyRolloverManager.formatCycleLabel(detail.viewingCycleId)
+        val divider = "────────────────────────────"
+        val expenses = detail.cycleExpenses
+            .filterNot { it.deleted }
+            .sortedBy { it.expenseDateMillis ?: it.createdAt?.toDate()?.time ?: 0L }
+        val postedTotal = postedExpenseTotalPaise(detail.cycleExpenses)
+        val lateTotal = lateExpenseTotalPaise(detail.cycleExpenses)
+        val currentMonthTotal = (postedTotal - lateTotal).coerceAtLeast(0L)
+        val openingVolume = detail.cycleSummary.openingBalancesPaise.values.filter { it > 0L }.sum()
+        val suggestions = simplifiedSettlements(detail)
+        val lateDeltas = lateExpenseMemberDeltas(detail)
+        val activeMemberIds = members.filter { it.active }.map { it.memberId }.toSet()
+
+        return buildString {
+            appendLine("PANGU (பங்கு) — MONTHLY GROUP REPORT")
+            appendLine(divider)
+            appendLine("Group     : ${detail.group.name}")
+            appendLine("Month     : $cycleLabel (${detail.viewingCycleId})")
+            appendLine("Currency  : ${detail.group.currency.ifBlank { "INR" }}")
+            appendLine("Generated : ${SimpleDateFormat("dd MMM yyyy, hh:mm a", Locale.getDefault()).format(generatedAt)}")
+            appendLine()
+
+            appendLine("QUICK SUMMARY ($cycleLabel)")
+            appendLine(divider)
+            appendLine("• Current-month spend : ${money(currentMonthTotal)} (${expenses.count { !it.isLateEntry }} entries)")
+            if (lateTotal > 0L) {
+                appendLine("• Late entries posted : ${money(lateTotal)} (${expenses.count { it.isLateEntry }} entries)")
+                appendLine("• Total posted spend  : ${money(postedTotal)}")
+            }
+            if (openingVolume > 0L) {
+                appendLine("• Opening carry-in    : ${money(openingVolume)}")
+            }
+            appendLine("• Confirmed settled   : ${money(detail.cycleSummary.totalConfirmedSettlementsPaise)}")
+            if (detail.cycleSummary.totalPendingSettlementsPaise > 0L) {
+                appendLine("• Pending settlements : ${money(detail.cycleSummary.totalPendingSettlementsPaise)} (not counted until confirmed)")
+            }
+            if (suggestions.isEmpty()) {
+                appendLine("• Status              : All settled up!")
+            } else {
+                appendLine("• Remaining to settle : ${money(suggestions.sumOf { it.amountPaise })} across ${suggestions.size} transfer(s)")
+            }
+            appendLine()
+
+            appendLine("SUGGESTED SETTLEMENTS (Who Pays Whom)")
+            appendLine(divider)
+            if (suggestions.isEmpty()) {
+                appendLine("All settled up! No payments needed this month.")
+            } else {
+                suggestions.forEachIndexed { idx, debt ->
+                    appendLine("${idx + 1}. ${memberName(debt.fromMemberId)}  →  ${memberName(debt.toMemberId)} : ${money(debt.amountPaise)}")
+                    val upi = membersById[debt.toMemberId]?.upiId.orEmpty().trim()
+                    if (upi.isNotBlank()) appendLine("   UPI ID: $upi")
+                }
+            }
+            appendLine()
+
+            appendLine("MEMBER BALANCES")
+            appendLine(divider)
+            val breakdowns = detail.cycleSummary.breakdowns.values
+                .sortedBy { memberName(it.memberId).lowercase(Locale.getDefault()) }
+            if (breakdowns.isEmpty()) {
+                appendLine("No member activity recorded yet.")
+            } else {
+                breakdowns.forEach { b ->
+                    val statusText = when {
+                        b.closingPaise > 0L -> "Gets back ${money(b.closingPaise)}"
+                        b.closingPaise < 0L -> "Owes ${money(-b.closingPaise)}"
+                        else -> "Settled (${money(0L)})"
+                    }
+                    appendLine("• ${memberName(b.memberId)} — $statusText")
+                    val parts = buildList {
+                        add("Paid ${money(b.paidInMonthPaise)}")
+                        add("Share ${money(b.shareInMonthPaise)}")
+                        if (b.openingPaise != 0L) add("Opening ${signedMoney(b.openingPaise)}")
+                        if (b.settlementsPaidPaise > 0L) add("Sent ${money(b.settlementsPaidPaise)}")
+                        if (b.settlementsReceivedPaise > 0L) add("Received ${money(b.settlementsReceivedPaise)}")
+                        val lateImpact = lateDeltas[b.memberId] ?: 0L
+                        val otherAdj = b.adjustmentsPaise - lateImpact
+                        if (lateImpact != 0L) add("Late adj ${signedMoney(lateImpact)}")
+                        if (otherAdj != 0L) add("Adj ${signedMoney(otherAdj)}")
+                    }
+                    appendLine("  ${parts.joinToString(" | ")}")
+                }
+            }
+            appendLine()
+
+            appendLine("CURRENT MONTH EXPENSES (${expenses.size})")
+            appendLine(divider)
+            if (expenses.isEmpty()) {
+                appendLine("No active expenses recorded for $cycleLabel.")
+            } else {
+                expenses.forEachIndexed { idx, exp ->
+                    val lateTag = if (exp.isLateEntry) " [Late entry]" else ""
+                    appendLine("${idx + 1}. ${dateLabel(exp.expenseDateMillis ?: exp.createdAt?.toDate()?.time)} • ${exp.title}$lateTag — ${money(exp.amountPaise)}")
+                    val splits = exp.parsedSplitsPaise().filterValues { it > 0L }
+                    val splitSummary = if (exp.splitType.equals("EQUAL", ignoreCase = true)) {
+                        val isAll = activeMemberIds.isNotEmpty() && splits.keys == activeMemberIds
+                        if (isAll) "Split equally (all ${splits.size})" else "Split equally (${splits.size} members)"
+                    } else {
+                        val shareList = splits.entries
+                            .sortedBy { memberName(it.key).lowercase(Locale.getDefault()) }
+                            .joinToString(", ") { "${memberName(it.key)} ${money(it.value)}" }
+                        "${exp.splitType}: $shareList"
+                    }
+                    appendLine("   Paid by ${memberName(exp.paidByMemberId)} • ${exp.category.ifBlank { "General" }} • $splitSummary")
+                    if (exp.notes.isNotBlank()) appendLine("   Note: ${exp.notes}")
+                }
+            }
+
+            if (detail.cycleSettlements.isNotEmpty()) {
+                appendLine()
+                appendLine("SETTLEMENTS RECORDED (${detail.cycleSettlements.size})")
+                appendLine(divider)
+                detail.cycleSettlements
+                    .sortedBy { it.createdAt?.toDate()?.time ?: 0L }
+                    .forEachIndexed { idx, s ->
+                        val ref = if (s.upiTxnId.isNotBlank()) " • Ref: ${s.upiTxnId}" else ""
+                        appendLine("${idx + 1}. ${memberName(s.fromMemberId)} → ${memberName(s.toMemberId)} : ${money(s.actualPaidPaise)} [${s.parsedStatus().name} • ${s.paymentMethod}$ref]")
+                        if (s.note.isNotBlank()) appendLine("   Note: ${s.note}")
+                    }
+            }
+
+            if (detail.cycleAdjustments.isNotEmpty()) {
+                appendLine()
+                appendLine("ADJUSTMENTS / CARRY-FORWARD (${detail.cycleAdjustments.size})")
+                appendLine(divider)
+                detail.cycleAdjustments.forEachIndexed { idx, adj ->
+                    val reason = adj.reason.ifBlank { adj.type.replace("_", " ") }
+                    appendLine("${idx + 1}. $reason — ${signedMoney(adj.amountPaise)}")
+                }
+            }
+
+            appendLine()
+            appendLine("ATTACHMENTS INCLUDED")
+            appendLine(divider)
+            appendLine("• Monthly Wrap Card (PNG image — easy to share on WhatsApp)")
+            appendLine("• Detailed Excel Workbook (.xlsx)")
+            appendLine("• Statement PDF (.pdf — includes full audit history)")
+            appendLine()
+            append("Please review and confirm payments in Pangu. A settlement is marked complete only once confirmed in the app.")
+        }
+    }
 
     internal fun buildCsv(detail: GroupDetailState): String =
         buildRows(detail).joinToString("\n") { row -> row.joinToString(",") { csvEscape(it) } }

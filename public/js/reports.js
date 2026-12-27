@@ -7,7 +7,7 @@
  *  - Native iOS/Android Web Share (Excel + PDF attachments) with mailto fallback
  */
 
-import { formatInr, formatIndianGrouping, simplifyDebts } from "./accounting.js";
+import { formatInr, formatMoney, formatCycleLabel, formatIndianGrouping, simplifyDebts } from "./accounting.js";
 
 // --- Small binary utilities (CRC-32 + uncompressed ZIP writer) ---
 
@@ -1077,34 +1077,585 @@ export function exportGroupCsv(detail) {
   return name;
 }
 
-export async function shareOrEmailGroupReport(detail, recipientEmails = []) {
+export function buildGroupEmailSubject(detail) {
+  const cycleLabel = formatCycleLabel(detail.cycleId);
+  return `Pangu Monthly Report — ${detail.group?.name || "Group"} (${cycleLabel})`;
+}
+
+export function buildGroupEmailBody(detail, generatedAt = new Date()) {
+  const group = detail.group || {};
+  const currency = group.currency || "INR";
+  const cycleId = detail.cycleId || "";
+  const cycleLabel = formatCycleLabel(cycleId);
+  const summary = detail.summary || {};
+  const names = detail.names || {};
+  const who = (id) => names[id] || id || "";
+  const money = (p, signed = false) => formatMoney(Math.round(Number(p) || 0), currency, signed);
+  const divider = "────────────────────────────";
+  const upis = memberUpiMap(group);
+
+  const expenses = (detail.cycleExpenses || [])
+    .filter((e) => !e.deleted)
+    .sort((a, b) => {
+      const am = Number(a.expenseDateMillis) || a.createdAt?.toMillis?.() || 0;
+      const bm = Number(b.expenseDateMillis) || b.createdAt?.toMillis?.() || 0;
+      return am - bm;
+    });
+  const settlements = detail.cycleSettlements || [];
+  const adjustments = detail.cycleAdjustments || [];
+  const lateTotal = expenses.filter((e) => e.isLateEntry).reduce((acc, e) => acc + Math.round(Number(e.amountPaise) || 0), 0);
+  const postedTotal = expenses.reduce((acc, e) => acc + Math.round(Number(e.amountPaise) || 0), 0);
+  const currentMonthTotal = Math.max(0, postedTotal - lateTotal);
+  const openingVolume = Object.values(summary.openingBalancesPaise || {}).filter((v) => v > 0).reduce((a, b) => a + b, 0);
+  const suggestions = computeSuggestedTransfers(summary);
+  const lateDeltas = lateExpenseMemberDeltas(adjustments, cycleId);
+  const activeMembers = Object.values(group.members || {}).filter((m) => m && m.active !== false);
+  const activeIds = new Set(activeMembers.map((m) => m.memberId));
+
+  const formatShortDate = (val) => {
+    if (!val) return "—";
+    const d = typeof val.toDate === "function" ? val.toDate() : new Date(val);
+    if (Number.isNaN(d.getTime())) return "—";
+    return d.toLocaleDateString("en-IN", { day: "2-digit", month: "short" });
+  };
+
+  const lines = [
+    "PANGU (பங்கு) — MONTHLY GROUP REPORT",
+    divider,
+    `Group     : ${group.name || "Group"}`,
+    `Month     : ${cycleLabel} (${cycleId})`,
+    `Currency  : ${currency}`,
+    `Generated : ${generatedAt.toLocaleString("en-IN", { day: "2-digit", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" })}`,
+    "",
+    `QUICK SUMMARY (${cycleLabel})`,
+    divider,
+    `• Current-month spend : ${money(currentMonthTotal)} (${expenses.filter((e) => !e.isLateEntry).length} entries)`
+  ];
+  if (lateTotal > 0) {
+    lines.push(`• Late entries posted : ${money(lateTotal)} (${expenses.filter((e) => e.isLateEntry).length} entries)`);
+    lines.push(`• Total posted spend  : ${money(postedTotal)}`);
+  }
+  if (openingVolume > 0) {
+    lines.push(`• Opening carry-in    : ${money(openingVolume)}`);
+  }
+  lines.push(`• Confirmed settled   : ${money(summary.totalConfirmedSettlementsPaise || 0)}`);
+  if ((summary.totalPendingSettlementsPaise || 0) > 0) {
+    lines.push(`• Pending settlements : ${money(summary.totalPendingSettlementsPaise)} (not counted until confirmed)`);
+  }
+  if (suggestions.length === 0) {
+    lines.push("• Status              : All settled up!");
+  } else {
+    const rem = suggestions.reduce((a, t) => a + Math.round(Number(t.amountPaise) || 0), 0);
+    lines.push(`• Remaining to settle : ${money(rem)} across ${suggestions.length} transfer(s)`);
+  }
+
+  lines.push("", "SUGGESTED SETTLEMENTS (Who Pays Whom)", divider);
+  if (suggestions.length === 0) {
+    lines.push("All settled up! No payments needed this month.");
+  } else {
+    suggestions.forEach((tr, idx) => {
+      lines.push(`${idx + 1}. ${who(tr.fromMemberId)}  →  ${who(tr.toMemberId)} : ${money(tr.amountPaise)}`);
+      const upi = upis[tr.toMemberId];
+      if (upi) lines.push(`   UPI ID: ${upi}`);
+    });
+  }
+
+  lines.push("", "MEMBER BALANCES", divider);
+  const breakdowns = Object.values(summary.breakdowns || {})
+    .sort((a, b) => who(a.memberId).localeCompare(who(b.memberId)));
+  if (breakdowns.length === 0) {
+    lines.push("No member activity recorded yet.");
+  } else {
+    breakdowns.forEach((b) => {
+      const closing = Math.round(Number(b.closingPaise) || 0);
+      const statusText = closing > 0
+        ? `Gets back ${money(closing)}`
+        : closing < 0
+          ? `Owes ${money(-closing)}`
+          : `Settled (${money(0)})`;
+      lines.push(`• ${who(b.memberId)} — ${statusText}`);
+      const parts = [
+        `Paid ${money(b.paidInMonthPaise)}`,
+        `Share ${money(b.shareInMonthPaise)}`
+      ];
+      if (b.openingPaise) parts.push(`Opening ${money(b.openingPaise, true)}`);
+      if (b.settlementsPaidPaise > 0) parts.push(`Sent ${money(b.settlementsPaidPaise)}`);
+      if (b.settlementsReceivedPaise > 0) parts.push(`Received ${money(b.settlementsReceivedPaise)}`);
+      const lateImpact = lateDeltas[b.memberId] || 0;
+      const otherAdj = Math.round(Number(b.adjustmentsPaise) || 0) - lateImpact;
+      if (lateImpact !== 0) parts.push(`Late adj ${money(lateImpact, true)}`);
+      if (otherAdj !== 0) parts.push(`Adj ${money(otherAdj, true)}`);
+      lines.push(`  ${parts.join(" | ")}`);
+    });
+  }
+
+  lines.push("", `CURRENT MONTH EXPENSES (${expenses.length})`, divider);
+  if (expenses.length === 0) {
+    lines.push(`No active expenses recorded for ${cycleLabel}.`);
+  } else {
+    expenses.forEach((exp, idx) => {
+      const lateTag = exp.isLateEntry ? " [Late entry]" : "";
+      lines.push(`${idx + 1}. ${formatShortDate(exp.expenseDateMillis || exp.createdAt)} • ${exp.title}${lateTag} — ${money(exp.amountPaise)}`);
+      const splits = Object.entries(parsedSplits(exp)).filter(([, v]) => v > 0);
+      let splitSummary;
+      if (String(exp.splitType || "").toUpperCase() === "EQUAL") {
+        const isAll = activeIds.size > 0 && splits.length === activeIds.size && splits.every(([id]) => activeIds.has(id));
+        splitSummary = isAll ? `Split equally (all ${splits.length})` : `Split equally (${splits.length} members)`;
+      } else {
+        const list = splits
+          .sort((a, b) => who(a[0]).localeCompare(who(b[0])))
+          .map(([id, v]) => `${who(id)} ${money(v)}`)
+          .join(", ");
+        splitSummary = `${exp.splitType || "EXACT"}: ${list}`;
+      }
+      lines.push(`   Paid by ${who(exp.paidByMemberId)} • ${exp.category || "General"} • ${splitSummary}`);
+      if (exp.notes) lines.push(`   Note: ${exp.notes}`);
+    });
+  }
+
+  if (settlements.length > 0) {
+    lines.push("", `SETTLEMENTS RECORDED (${settlements.length})`, divider);
+    [...settlements]
+      .sort((a, b) => (a.createdAt?.toMillis?.() || 0) - (b.createdAt?.toMillis?.() || 0))
+      .forEach((s, idx) => {
+        const ref = s.upiTxnId ? ` • Ref: ${s.upiTxnId}` : "";
+        lines.push(`${idx + 1}. ${who(s.fromMemberId)} → ${who(s.toMemberId)} : ${money(s.actualPaidPaise)} [${s.status || "PENDING"} • ${s.paymentMethod || "UPI"}${ref}]`);
+        if (s.note) lines.push(`   Note: ${s.note}`);
+      });
+  }
+
+  if (adjustments.length > 0) {
+    lines.push("", `ADJUSTMENTS / CARRY-FORWARD (${adjustments.length})`, divider);
+    adjustments.forEach((adj, idx) => {
+      const reason = adj.reason || String(adj.type || "ADJUSTMENT").replaceAll("_", " ");
+      lines.push(`${idx + 1}. ${reason} — ${money(adj.amountPaise, true)}`);
+    });
+  }
+
+  lines.push(
+    "",
+    "ATTACHMENTS INCLUDED",
+    divider,
+    "• Monthly Wrap Card (PNG image — easy to share on WhatsApp)",
+    "• Detailed Excel Workbook (.xlsx)",
+    "• Statement PDF (.pdf — includes full audit history)",
+    "",
+    "Please review and confirm payments in Pangu. A settlement is marked complete only once confirmed in the app."
+  );
+
+  return lines.join("\n");
+}
+
+function drawRoundedRectPath(ctx, x, y, w, h, r) {
+  const rad = Math.min(r, w / 2, h / 2);
+  ctx.beginPath();
+  ctx.moveTo(x + rad, y);
+  ctx.arcTo(x + w, y, x + w, y + h, rad);
+  ctx.arcTo(x + w, y + h, x, y + h, rad);
+  ctx.arcTo(x, y + h, x, y, rad);
+  ctx.arcTo(x, y, x + w, y, rad);
+  ctx.closePath();
+}
+
+function ellipsizeCanvas(ctx, text, maxWidth) {
+  const str = String(text ?? "");
+  if (ctx.measureText(str).width <= maxWidth) return str;
+  let lo = 0;
+  let hi = str.length;
+  while (lo < hi) {
+    const mid = Math.ceil((lo + hi) / 2);
+    if (ctx.measureText(str.slice(0, mid) + "…").width <= maxWidth) lo = mid;
+    else hi = mid - 1;
+  }
+  return str.slice(0, lo) + "…";
+}
+
+function hexToRgba(hex, alpha) {
+  const clean = String(hex || "").replace("#", "");
+  if (clean.length === 6) {
+    const r = parseInt(clean.slice(0, 2), 16);
+    const g = parseInt(clean.slice(2, 4), 16);
+    const b = parseInt(clean.slice(4, 6), 16);
+    if (!Number.isNaN(r) && !Number.isNaN(g) && !Number.isNaN(b)) {
+      return `rgba(${r},${g},${b},${alpha})`;
+    }
+  }
+  return `rgba(10,102,255,${alpha})`;
+}
+
+/**
+ * Renders a crisp 1080×1350 (4:5) Monthly Wrap PNG card matching Android's MonthlyWrapImageGenerator.
+ */
+export async function buildMonthlyWrapPngBlob(detail, { primaryHex = "#0A66FF", secondaryHex = "#14B8A6" } = {}) {
+  const W = 1080;
+  const H = 1350;
+  const pad = 56;
+  const innerW = W - pad * 2;
+  const canvas = document.createElement("canvas");
+  canvas.width = W;
+  canvas.height = H;
+  const ctx = canvas.getContext("2d");
+
+  const group = detail.group || {};
+  const currency = group.currency || "INR";
+  const cycleId = detail.cycleId || "";
+  const cycleLabel = formatCycleLabel(cycleId);
+  const summary = detail.summary || {};
+  const names = detail.names || {};
+  const who = (id) => names[id] || id || "";
+  const fmt = (p, signed = false) => formatMoney(Math.round(Number(p) || 0), currency, signed);
+
+  const activeExpenses = (detail.cycleExpenses || []).filter((e) => !e.deleted && (!e.cycleId || e.cycleId === cycleId));
+  const totalPaise = Math.round(Number(summary.totalSpendPaise) || activeExpenses.reduce((a, e) => a + (Number(e.amountPaise) || 0), 0));
+  const latePaise = Math.round(Number(summary.lateSpendPaise) || 0);
+  const openingVolume = Object.values(summary.openingBalancesPaise || {}).filter((v) => v > 0).reduce((a, b) => a + b, 0);
+  const confirmedSettled = Math.round(Number(summary.totalConfirmedSettlementsPaise) || 0);
+  const catTotals = {};
+  const payerTotals = {};
+  let biggest = null;
+  for (const exp of activeExpenses) {
+    const amt = Math.round(Number(exp.amountPaise) || 0);
+    const cat = exp.category || "General";
+    catTotals[cat] = (catTotals[cat] || 0) + amt;
+    payerTotals[exp.paidByMemberId] = (payerTotals[exp.paidByMemberId] || 0) + amt;
+    if (!biggest || amt > Math.round(Number(biggest.amountPaise) || 0)) biggest = exp;
+  }
+  const categories = Object.entries(catTotals)
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, 4)
+    .map(([name, amountPaise]) => ({
+      name,
+      amountPaise,
+      percent: totalPaise > 0 ? Math.round((amountPaise * 100) / totalPaise) : 0
+    }));
+  const topCat = categories[0] || null;
+  const topPayerEntry = Object.entries(payerTotals).sort((a, b) => b[1] - a[1])[0] || null;
+  const memberBalances = Object.entries(summary.closingBalancesPaise || {})
+    .sort((a, b) => Math.abs(b[1]) - Math.abs(a[1]))
+    .map(([mId, bal]) => ({ name: who(mId), bal: Math.round(Number(bal) || 0) }));
+  const transfers = computeSuggestedTransfers(summary);
+
+  const cssPrimary = getComputedStyle(document.documentElement).getPropertyValue("--primary").trim();
+  const accent1 = /^#[0-9a-fA-F]{6}$/.test(cssPrimary) ? cssPrimary : primaryHex;
+  const accent2 = secondaryHex;
+
+  // Background
+  const bg = ctx.createLinearGradient(0, 0, W, H);
+  bg.addColorStop(0, "rgb(8,13,24)");
+  bg.addColorStop(0.55, "rgb(12,19,34)");
+  bg.addColorStop(1, "rgb(9,15,27)");
+  ctx.fillStyle = bg;
+  ctx.fillRect(0, 0, W, H);
+
+  const glow1 = ctx.createRadialGradient(180, 140, 0, 180, 140, 520);
+  glow1.addColorStop(0, hexToRgba(accent1, 0.45));
+  glow1.addColorStop(1, "rgba(0,0,0,0)");
+  ctx.fillStyle = glow1;
+  ctx.fillRect(0, 0, W, H);
+
+  const glow2 = ctx.createRadialGradient(W - 140, H - 200, 0, W - 140, H - 200, 540);
+  glow2.addColorStop(0, hexToRgba(accent2, 0.36));
+  glow2.addColorStop(1, "rgba(0,0,0,0)");
+  ctx.fillStyle = glow2;
+  ctx.fillRect(0, 0, W, H);
+
+  // Outer frame
+  drawRoundedRectPath(ctx, 22, 22, W - 44, H - 44, 42);
+  ctx.strokeStyle = hexToRgba(accent1, 0.43);
+  ctx.lineWidth = 3;
+  ctx.stroke();
+
+  // Header badge + brand
+  let y = 78;
+  drawRoundedRectPath(ctx, pad, y, 260, 44, 22);
+  ctx.fillStyle = "rgba(251,191,36,0.16)";
+  ctx.fill();
+  ctx.strokeStyle = "rgba(251,191,36,0.6)";
+  ctx.lineWidth = 2;
+  ctx.stroke();
+
+  ctx.font = "bold 20px -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif";
+  ctx.fillStyle = "#FBBF24";
+  ctx.textAlign = "left";
+  ctx.fillText("MONTHLY WRAP", pad + 32, y + 29);
+
+  ctx.font = "bold 22px -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif";
+  ctx.fillStyle = "rgba(255,255,255,0.84)";
+  ctx.textAlign = "right";
+  ctx.fillText("PANGU • பங்கு", W - pad, y + 29);
+
+  // Group name & subtitle
+  ctx.textAlign = "left";
+  y += 108;
+  ctx.font = "bold 54px -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif";
+  ctx.fillStyle = "#FFFFFF";
+  ctx.fillText(ellipsizeCanvas(ctx, group.name || "Pangu Group", innerW), pad, y);
+
+  y += 42;
+  ctx.font = "25px -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif";
+  ctx.fillStyle = "rgba(255,255,255,0.74)";
+  ctx.fillText(`${cycleLabel}  •  ${activeExpenses.length} expense${activeExpenses.length === 1 ? "" : "s"}  •  ${currency}`, pad, y);
+
+  // Hero card
+  y += 34;
+  drawRoundedRectPath(ctx, pad, y, innerW, 210, 30);
+  const heroBg = ctx.createLinearGradient(pad, y, W - pad, y + 210);
+  heroBg.addColorStop(0, "rgba(255,255,255,0.10)");
+  heroBg.addColorStop(1, "rgba(255,255,255,0.05)");
+  ctx.fillStyle = heroBg;
+  ctx.fill();
+  ctx.strokeStyle = "rgba(255,255,255,0.18)";
+  ctx.lineWidth = 2;
+  ctx.stroke();
+
+  ctx.font = "bold 20px -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif";
+  ctx.fillStyle = "rgba(255,255,255,0.68)";
+  ctx.fillText(`TOTAL SPEND (${cycleLabel.toUpperCase()})`, pad + 34, y + 48);
+
+  ctx.font = "bold 72px -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif";
+  ctx.fillStyle = "#FFFFFF";
+  ctx.fillText(ellipsizeCanvas(ctx, fmt(totalPaise), innerW - 68), pad + 34, y + 130);
+
+  let chipX = pad + 34;
+  const chipY = y + 150;
+  const drawChip = (text, color, bgRgba) => {
+    ctx.font = "bold 19px -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif";
+    const tw = ctx.measureText(text).width;
+    if (chipX + tw + 30 > W - pad - 20) return;
+    drawRoundedRectPath(ctx, chipX, chipY, tw + 26, 36, 18);
+    ctx.fillStyle = bgRgba;
+    ctx.fill();
+    ctx.fillStyle = color;
+    ctx.fillText(text, chipX + 13, chipY + 25);
+    chipX += tw + 38;
+  };
+  drawChip(`Settled: ${fmt(confirmedSettled)}`, "#34D399", "rgba(52,211,153,0.14)");
+  if (latePaise > 0) drawChip(`Late: ${fmt(latePaise)}`, "#FBBF24", "rgba(251,191,36,0.14)");
+  if (openingVolume > 0) drawChip(`Carry-in: ${fmt(openingVolume)}`, "#93C5FD", "rgba(147,197,253,0.14)");
+
+  // 3 Highlight tiles
+  y += 236;
+  const gap = 18;
+  const tileW = (innerW - gap * 2) / 3;
+  const tileH = 122;
+  const tiles = [
+    ["TOP CATEGORY", topCat ? topCat.name : "—", topCat ? `${fmt(topCat.amountPaise)} (${topCat.percent}%)` : "No expenses"],
+    ["TOP PAYER", topPayerEntry ? who(topPayerEntry[0]) : "—", topPayerEntry ? fmt(topPayerEntry[1]) : "—"],
+    ["BIGGEST BILL", biggest ? biggest.title : "—", biggest ? fmt(biggest.amountPaise) : "—"]
+  ];
+  tiles.forEach(([title, val, sub], i) => {
+    const left = pad + i * (tileW + gap);
+    drawRoundedRectPath(ctx, left, y, tileW, tileH, 22);
+    ctx.fillStyle = "rgba(255,255,255,0.07)";
+    ctx.fill();
+    ctx.strokeStyle = "rgba(255,255,255,0.12)";
+    ctx.lineWidth = 1.5;
+    ctx.stroke();
+
+    ctx.font = "bold 16px -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif";
+    ctx.fillStyle = "rgba(255,255,255,0.62)";
+    ctx.fillText(title, left + 20, y + 34);
+    ctx.font = "bold 24px -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif";
+    ctx.fillStyle = "#FFFFFF";
+    ctx.fillText(ellipsizeCanvas(ctx, val, tileW - 38), left + 20, y + 72);
+    ctx.font = "19px -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif";
+    ctx.fillStyle = "#FBBF24";
+    ctx.fillText(ellipsizeCanvas(ctx, sub, tileW - 38), left + 20, y + 102);
+  });
+
+  // Category Breakdown
+  y += tileH + 38;
+  ctx.font = "bold 22px -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif";
+  ctx.fillStyle = "rgba(255,255,255,0.85)";
+  ctx.fillText("CATEGORY BREAKDOWN", pad, y);
+  y += 18;
+  const barPalette = [accent1, accent2, "#34D399", "#FBBF24"];
+  if (categories.length === 0 || totalPaise <= 0) {
+    y += 28;
+    ctx.font = "21px -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif";
+    ctx.fillStyle = "rgba(255,255,255,0.55)";
+    ctx.fillText(`No expenses recorded in ${cycleLabel}.`, pad, y);
+    y += 26;
+  } else {
+    categories.forEach((row, idx) => {
+      y += 32;
+      ctx.textAlign = "left";
+      ctx.font = "21px -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif";
+      ctx.fillStyle = "rgba(255,255,255,0.9)";
+      ctx.fillText(ellipsizeCanvas(ctx, row.name, innerW * 0.58), pad, y);
+      ctx.textAlign = "right";
+      ctx.font = "bold 20px -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif";
+      ctx.fillStyle = "rgba(255,255,255,0.78)";
+      ctx.fillText(`${fmt(row.amountPaise)}  (${row.percent}%)`, W - pad, y);
+      ctx.textAlign = "left";
+      y += 12;
+      drawRoundedRectPath(ctx, pad, y, innerW, 12, 6);
+      ctx.fillStyle = "rgba(255,255,255,0.12)";
+      ctx.fill();
+      const fillFrac = Math.max(0.03, Math.min(1, row.amountPaise / totalPaise));
+      drawRoundedRectPath(ctx, pad, y, innerW * fillFrac, 12, 6);
+      ctx.fillStyle = barPalette[idx % barPalette.length];
+      ctx.fill();
+      y += 14;
+    });
+  }
+
+  // Two-column bottom card
+  y += 32;
+  const colGap = 20;
+  const colW = (innerW - colGap) / 2;
+  const panelH = 320;
+
+  // Left: Closing Balances
+  drawRoundedRectPath(ctx, pad, y, colW, panelH, 24);
+  ctx.fillStyle = "rgba(255,255,255,0.06)";
+  ctx.fill();
+  ctx.strokeStyle = "rgba(255,255,255,0.11)";
+  ctx.lineWidth = 1.5;
+  ctx.stroke();
+  ctx.font = "bold 18px -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif";
+  ctx.fillStyle = "rgba(255,255,255,0.78)";
+  ctx.fillText("CLOSING BALANCES", pad + 24, y + 38);
+
+  let ly = y + 76;
+  if (memberBalances.length === 0) {
+    ctx.font = "bold 20px -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif";
+    ctx.fillStyle = "#34D399";
+    ctx.fillText("All members settled", pad + 24, ly);
+  } else {
+    memberBalances.slice(0, 6).forEach((m) => {
+      ctx.textAlign = "left";
+      ctx.font = "20px -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif";
+      ctx.fillStyle = "rgba(255,255,255,0.88)";
+      ctx.fillText(ellipsizeCanvas(ctx, m.name, colW * 0.56), pad + 24, ly);
+      ctx.textAlign = "right";
+      ctx.font = "bold 20px -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif";
+      ctx.fillStyle = m.bal > 0 ? "#34D399" : m.bal < 0 ? "#F87171" : "#93C5FD";
+      ctx.fillText(m.bal === 0 ? "Settled" : fmt(m.bal, true), pad + colW - 24, ly);
+      ly += 36;
+    });
+    ctx.textAlign = "left";
+    if (memberBalances.length > 6) {
+      ctx.font = "17px -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif";
+      ctx.fillStyle = "rgba(255,255,255,0.52)";
+      ctx.fillText(`+${memberBalances.length - 6} more in Excel/PDF`, pad + 24, ly + 4);
+    }
+  }
+
+  // Right: Settlement Plan
+  const rightX = pad + colW + colGap;
+  drawRoundedRectPath(ctx, rightX, y, colW, panelH, 24);
+  ctx.fillStyle = hexToRgba(accent2, 0.11);
+  ctx.fill();
+  ctx.strokeStyle = hexToRgba(accent2, 0.37);
+  ctx.lineWidth = 1.5;
+  ctx.stroke();
+  ctx.textAlign = "left";
+  ctx.font = "bold 18px -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif";
+  ctx.fillStyle = "#5EEAD4";
+  ctx.fillText("SETTLEMENT PLAN", rightX + 24, y + 38);
+
+  let ry = y + 78;
+  if (transfers.length === 0) {
+    ctx.font = "bold 26px -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif";
+    ctx.fillStyle = "#34D399";
+    ctx.fillText("All settled up!", rightX + 24, ry + 18);
+    ctx.font = "19px -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif";
+    ctx.fillStyle = "rgba(255,255,255,0.68)";
+    ctx.fillText("Zero pending transfers.", rightX + 24, ry + 52);
+  } else {
+    transfers.slice(0, 4).forEach((tr) => {
+      ctx.font = "bold 19px -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif";
+      ctx.fillStyle = "#FFFFFF";
+      ctx.fillText(ellipsizeCanvas(ctx, `${who(tr.fromMemberId)} → ${who(tr.toMemberId)}`, colW - 48), rightX + 24, ry);
+      ctx.font = "bold 20px -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif";
+      ctx.fillStyle = "#FBBF24";
+      ctx.fillText(fmt(tr.amountPaise), rightX + 24, ry + 26);
+      ry += 56;
+    });
+    if (transfers.length > 4) {
+      ctx.font = "17px -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif";
+      ctx.fillStyle = "rgba(255,255,255,0.58)";
+      ctx.fillText(`+${transfers.length - 4} more in email/PDF`, rightX + 24, y + panelH - 20);
+    }
+  }
+
+  // Footer
+  ctx.strokeStyle = "rgba(255,255,255,0.12)";
+  ctx.lineWidth = 1.5;
+  ctx.beginPath();
+  ctx.moveTo(pad, H - 86);
+  ctx.lineTo(W - pad, H - 86);
+  ctx.stroke();
+  ctx.textAlign = "center";
+  ctx.font = "19px -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif";
+  ctx.fillStyle = "rgba(255,255,255,0.58)";
+  ctx.fillText("Zero-sum verified ledger  •  Tracked with Pangu  •  Split fair. Settle fast.", W / 2, H - 48);
+
+  return new Promise((resolve, reject) => {
+    canvas.toBlob((blob) => {
+      if (blob) resolve(blob);
+      else reject(new Error("Could not render Monthly Wrap image."));
+    }, "image/png", 0.95);
+  });
+}
+
+export async function exportMonthlyWrapImage(detail, opts = {}) {
+  const blob = await buildMonthlyWrapPngBlob(detail, opts);
+  const name = `${safeFileBase(detail.group.name, detail.cycleId)}_Wrap.png`;
+  const bytes = new Uint8Array(await blob.arrayBuffer());
+  triggerDownload(bytes, "image/png", name);
+  return name;
+}
+
+export async function shareMonthlyWrapImage(detail, captionText = "", opts = {}) {
+  const blob = await buildMonthlyWrapPngBlob(detail, opts);
+  const fileName = `${safeFileBase(detail.group.name, detail.cycleId)}_Wrap.png`;
+  const pngFile = new File([blob], fileName, { type: "image/png" });
+  if (navigator.canShare && navigator.canShare({ files: [pngFile] })) {
+    try {
+      await navigator.share({
+        title: `${detail.group.name} — Monthly Wrap (${formatCycleLabel(detail.cycleId)})`,
+        text: captionText,
+        files: [pngFile]
+      });
+      return "shared";
+    } catch (err) {
+      if (err?.name === "AbortError") return "cancelled";
+    }
+  }
+  const bytes = new Uint8Array(await blob.arrayBuffer());
+  triggerDownload(bytes, "image/png", fileName);
+  return "downloaded";
+}
+
+export async function shareOrEmailGroupReport(detail, recipientEmails = [], wrapOpts = {}) {
   const base = safeFileBase(detail.group.name, detail.cycleId);
   const xlsxBytes = buildXlsxBytes(detail);
   const pdfBytes = buildPdfBytes(detail);
+  let wrapBlob = null;
+  try {
+    wrapBlob = await buildMonthlyWrapPngBlob(detail, wrapOpts);
+  } catch {
+    wrapBlob = null;
+  }
+
   const xlsxFile = new File([xlsxBytes], `${base}.xlsx`, {
     type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
   });
   const pdfFile = new File([pdfBytes], `${base}.pdf`, { type: "application/pdf" });
+  const wrapFile = wrapBlob ? new File([wrapBlob], `${base}_Wrap.png`, { type: "image/png" }) : null;
+  const shareFiles = wrapFile ? [wrapFile, xlsxFile, pdfFile] : [xlsxFile, pdfFile];
 
-  const who = (id) => detail.names[id] || id || "";
-  const summaryLines = [
-    `Pangu (பங்கு) Financial Report — ${detail.group.name}`,
-    `Cycle: ${detail.cycleId}`,
-    `Total Spend: ${formatInr(detail.summary.totalSpendPaise)}`,
-    `Confirmed Settlements: ${formatInr(detail.summary.totalConfirmedSettlementsPaise)}`,
-    "",
-    "Member Balances:",
-    ...Object.values(detail.summary.breakdowns || {}).map(
-      (b) => `• ${who(b.memberId)}: ${formatInr(b.closingPaise, true)}`
-    )
-  ].join("\n");
+  const subject = buildGroupEmailSubject(detail);
+  const body = buildGroupEmailBody(detail);
 
-  if (navigator.canShare && navigator.canShare({ files: [xlsxFile, pdfFile] })) {
+  if (navigator.canShare && navigator.canShare({ files: shareFiles })) {
     try {
       await navigator.share({
-        title: `Pangu Report — ${detail.group.name} (${detail.cycleId})`,
-        text: summaryLines,
-        files: [xlsxFile, pdfFile]
+        title: subject,
+        text: body,
+        files: shareFiles
       });
       return "shared";
     } catch (err) {
@@ -1112,11 +1663,16 @@ export async function shareOrEmailGroupReport(detail, recipientEmails = []) {
     }
   }
 
-  // Fallback: download both files and open email client with summary
+  // Fallback: download all files and open email client with clean readable body
   triggerDownload(xlsxBytes, xlsxFile.type, xlsxFile.name);
   window.setTimeout(() => triggerDownload(pdfBytes, pdfFile.type, pdfFile.name), 350);
+  if (wrapBlob) {
+    wrapBlob.arrayBuffer().then((buf) => {
+      window.setTimeout(() => triggerDownload(new Uint8Array(buf), "image/png", wrapFile.name), 700);
+    }).catch(() => {});
+  }
   const to = recipientEmails.filter(Boolean).join(",");
-  const mailto = `mailto:${encodeURIComponent(to)}?subject=${encodeURIComponent(`Pangu Financial Report — ${detail.group.name} (${detail.cycleId})`)}&body=${encodeURIComponent(`${summaryLines}\n\n(Excel .xlsx and PDF reports downloaded — attach them before sending.)`)}`;
+  const mailto = `mailto:${encodeURIComponent(to)}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(`${body}\n\n(Monthly Wrap PNG, Excel .xlsx, and PDF reports downloaded — attach them before sending.)`)}`;
   window.location.href = mailto;
   return "downloaded_mailto";
 }

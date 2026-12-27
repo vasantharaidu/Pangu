@@ -91,6 +91,8 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.runtime.rememberCoroutineScope
 import kotlinx.coroutines.launch
+import androidx.compose.ui.graphics.toArgb
+import com.example.export.MonthlyWrapImageGenerator
 import com.example.ui.components.AuditLogDiffCard
 import com.example.ui.components.ExpenseEditorSheet
 import com.example.ui.components.GroupAvatar
@@ -222,6 +224,7 @@ fun GroupDetailScreen(
             allAdjustments = detail.adjustments,
             storedMemberBalances = detail.group.parsedMemberBalances(),
             isActiveCycle = detail.viewingCycleId == detail.group.activeCycleId,
+            simplifiedDebts = detail.simplifiedDebts,
             onDismiss = { showMonthlyWrapDialog = false }
         )
     }
@@ -1871,6 +1874,7 @@ private fun GroupOverviewTab(
                         }
                     }
 
+                    val activeTheme = LocalPanguTheme.current
                     val reportRecipients = detail.group.parsedMembers()
                         .filter { it.active && it.email.isNotBlank() }
                         .map { it.email.trim() }
@@ -1880,13 +1884,19 @@ private fun GroupOverviewTab(
                             try {
                                 val excelUri = PanguReportExporter.exportExcelXlsx(context, detail)
                                 val pdfUri = PanguReportExporter.exportPdf(context, detail)
-                                val report = buildGroupCycleEmailReport(detail)
+                                val wrapUri = MonthlyWrapImageGenerator.exportWrapImage(
+                                    context = context,
+                                    detail = detail,
+                                    primaryArgb = activeTheme.swatchPrimary.toArgb(),
+                                    secondaryArgb = activeTheme.swatchAccent.toArgb()
+                                )
+                                val report = PanguReportExporter.buildGroupEmailBody(detail)
                                 val opened = PanguIntentHelper.launchEmailWithAttachments(
                                     context = context,
                                     recipients = reportRecipients,
-                                    subject = "Pangu group expense report - ${detail.group.name} - ${detail.viewingCycleId}",
+                                    subject = PanguReportExporter.buildGroupEmailSubject(detail),
                                     body = report,
-                                    attachments = listOf(excelUri, pdfUri)
+                                    attachments = listOf(wrapUri, excelUri, pdfUri)
                                 )
                                 if (!opened) {
                                     Toast.makeText(context, "No compatible email app found.", Toast.LENGTH_LONG).show()
@@ -1904,7 +1914,7 @@ private fun GroupOverviewTab(
                     ) {
                         Icon(Icons.AutoMirrored.Rounded.Send, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(8.dp))
-                        Text("Email Group Report • Excel + PDF (${reportRecipients.size})")
+                        Text("Email Group Report • Wrap + Excel + PDF (${reportRecipients.size})")
                     }
                     if (reportRecipients.isEmpty()) {
                         Text(
@@ -2396,115 +2406,6 @@ private fun GroupOverviewTab(
             }
         }
         item { Spacer(Modifier.height(72.dp)) }
-    }
-}
-
-private fun buildGroupCycleEmailReport(detail: GroupDetailState): String {
-    val memberNames = detail.group.parsedMembers().associate { it.memberId to it.name }
-    fun memberName(id: String): String = memberNames[id] ?: id
-    fun money(value: Long): String = com.example.domain.accounting.PanguCurrency.format(value, detail.group.currency, showPlusSign = false)
-    fun signedMoney(value: Long): String = com.example.domain.accounting.PanguCurrency.format(value, detail.group.currency, showPlusSign = true)
-    fun dateLabel(expense: PanguExpense): String {
-        val millis = expense.expenseDateMillis ?: expense.createdAt?.toDate()?.time
-        return if (millis == null) "Date not recorded" else
-            java.text.SimpleDateFormat("dd MMM yyyy", java.util.Locale.getDefault()).format(java.util.Date(millis))
-    }
-
-    val lateExpenseDeltas = PanguReportExporter.lateExpenseMemberDeltas(detail)
-
-    return buildString {
-        appendLine("PANGU (பங்கு) — GROUP EXPENSE REPORT")
-        appendLine("Group: ${detail.group.name}")
-        appendLine("Cycle: ${MonthlyRolloverManager.formatCycleLabel(detail.viewingCycleId)} (${detail.viewingCycleId})")
-        appendLine("Generated: ${java.text.SimpleDateFormat("dd MMM yyyy, hh:mm a", java.util.Locale.getDefault()).format(java.util.Date())}")
-        appendLine()
-        val postedExpenses = PanguReportExporter.postedExpenseTotalPaise(detail.cycleExpenses)
-        val lateExpensesTotal = PanguReportExporter.lateExpenseTotalPaise(detail.cycleExpenses)
-        appendLine("GROUP SUMMARY")
-        appendLine("Current-month expenses: ${money(postedExpenses - lateExpensesTotal)}")
-        appendLine("Late expenses posted this month: ${money(lateExpensesTotal)}")
-        appendLine("Total posted expenses: ${money(postedExpenses)}")
-        appendLine("Confirmed settlements: ${money(detail.cycleSummary.totalConfirmedSettlementsPaise)}")
-        appendLine("Pending settlements (excluded from balances): ${money(detail.cycleSummary.totalPendingSettlementsPaise)}")
-        appendLine()
-        appendLine("EXPENSE DETAILS")
-        val expenses = detail.cycleExpenses.filterNot { it.deleted }.sortedBy { it.expenseDateMillis ?: it.createdAt?.toDate()?.time ?: 0L }
-        if (expenses.isEmpty()) appendLine("No expenses recorded for this cycle.")
-        expenses.forEachIndexed { index, expense ->
-            appendLine("${index + 1}. ${dateLabel(expense)} — ${expense.title}")
-            appendLine("   Category: ${expense.category}")
-            appendLine("   Amount: ${money(expense.amountPaise)}")
-            appendLine("   Paid by: ${memberName(expense.paidByMemberId)}")
-            appendLine("   Split: ${expense.splitType}")
-            appendLine("   Member shares:")
-            expense.parsedSplitsPaise().toList().sortedBy { memberName(it.first).lowercase() }.forEach { (memberId, amount) ->
-                appendLine("     • ${memberName(memberId)}: ${money(amount)}")
-            }
-            if (expense.isLateEntry || expense.originalCycleId.isNotBlank() && expense.originalCycleId != detail.viewingCycleId) {
-                appendLine("   Late entry from: ${expense.originalCycleId.ifBlank { "Earlier cycle" }}")
-            }
-            if (expense.notes.isNotBlank()) appendLine("   Notes: ${expense.notes}")
-        }
-        appendLine()
-        appendLine("SETTLEMENTS")
-        if (detail.cycleSettlements.isEmpty()) appendLine("No settlements recorded.")
-        detail.cycleSettlements.sortedBy { it.createdAt?.toDate()?.time ?: 0L }.forEachIndexed { index, settlement ->
-            appendLine("${index + 1}. ${memberName(settlement.fromMemberId)} → ${memberName(settlement.toMemberId)}")
-            appendLine("   Amount paid: ${money(settlement.actualPaidPaise)} (expected: ${money(settlement.expectedAmountPaise)})")
-            appendLine("   Status: ${settlement.parsedStatus().name}")
-            appendLine("   Method: ${settlement.paymentMethod}")
-            if (settlement.upiTxnId.isNotBlank()) appendLine("   UPI transaction: ${settlement.upiTxnId}")
-            if (settlement.note.isNotBlank()) appendLine("   Note: ${settlement.note}")
-        }
-        appendLine()
-        appendLine("MEMBER BALANCES (Closing = Opening + Paid - Share + Settled Paid - Settled Received + Late Impact + Other Adjustments)")
-        detail.cycleSummary.breakdowns.toList().sortedBy { memberName(it.first).lowercase() }.forEach { (memberId, breakdown) ->
-            val lateImpact = lateExpenseDeltas[memberId] ?: 0L
-            val otherAdj = breakdown.adjustmentsPaise - lateImpact
-            appendLine(memberName(memberId))
-            appendLine("   Opening: ${signedMoney(breakdown.openingPaise)}")
-            appendLine("   Paid (current month): ${money(breakdown.paidInMonthPaise)}")
-            appendLine("   Actual share (current month): ${money(breakdown.shareInMonthPaise)}")
-            appendLine("   Settlements paid: ${money(breakdown.settlementsPaidPaise)}")
-            appendLine("   Settlements received: ${money(breakdown.settlementsReceivedPaise)}")
-            appendLine("   Late expense impact: ${signedMoney(lateImpact)}")
-            appendLine("   Other adjustments: ${signedMoney(otherAdj)}")
-            appendLine("   Closing: ${signedMoney(breakdown.closingPaise)}")
-        }
-        appendLine()
-        appendLine("MONTHLY CARRY-FORWARD")
-        appendLine("Opening balances from ${MonthlyRolloverManager.formatCycleLabel(MonthlyRolloverManager.previousCycleId(detail.viewingCycleId))}:")
-        detail.cycleSummary.breakdowns.values.sortedBy { memberName(it.memberId).lowercase() }.forEach { row ->
-            appendLine("   ${memberName(row.memberId)}: ${signedMoney(row.openingPaise)}")
-        }
-        appendLine("Closing balances to ${MonthlyRolloverManager.formatCycleLabel(MonthlyRolloverManager.nextCycleId(detail.viewingCycleId))}:")
-        detail.cycleSummary.breakdowns.values.sortedBy { memberName(it.memberId).lowercase() }.forEach { row ->
-            appendLine("   ${memberName(row.memberId)}: ${signedMoney(row.closingPaise)}")
-        }
-        appendLine()
-        appendLine("ADJUSTMENTS / CARRY-FORWARD")
-        if (detail.cycleAdjustments.isEmpty()) appendLine("No ledger adjustments for this cycle.")
-        detail.cycleAdjustments.forEachIndexed { index, adjustment ->
-            appendLine("${index + 1}. ${adjustment.type} — ${signedMoney(adjustment.amountPaise)}")
-            appendLine("   Original cycle: ${adjustment.originalCycleId.ifBlank { "Not specified" }}")
-            if (adjustment.reason.isNotBlank()) appendLine("   Reason: ${adjustment.reason}")
-            adjustment.parsedMemberDeltasPaise().toList().sortedBy { memberName(it.first).lowercase() }.forEach { (memberId, delta) ->
-                appendLine("   ${memberName(memberId)}: ${signedMoney(delta)}")
-            }
-        }
-        appendLine()
-        appendLine("ACTIVITY / AUDIT HISTORY")
-        val cycleAudit = detail.auditLogs.filter { it.cycleId == detail.viewingCycleId }.sortedBy { it.timestamp?.toDate()?.time ?: 0L }
-        if (cycleAudit.isEmpty()) appendLine("No activity log entries for this month.")
-        cycleAudit.forEach { log ->
-            val timestamp = log.timestamp?.toDate()?.let { java.text.SimpleDateFormat("dd MMM yyyy, hh:mm a", java.util.Locale.getDefault()).format(it) }.orEmpty()
-            appendLine("$timestamp | ${log.actionType} | ${log.actorName} | ${log.targetLabel}")
-            if (log.reason.isNotBlank()) appendLine("   Reason: ${log.reason}")
-            if (log.beforeState.isNotEmpty()) appendLine("   Before: ${log.beforeState}")
-            if (log.afterState.isNotEmpty()) appendLine("   After: ${log.afterState}")
-        }
-        appendLine()
-        appendLine("This report is generated from the Pangu group ledger for review by all members. Please report any discrepancy to the group members. A settlement is considered complete only after it is confirmed in Pangu.")
     }
 }
 

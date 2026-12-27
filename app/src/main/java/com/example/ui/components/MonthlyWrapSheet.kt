@@ -1,6 +1,5 @@
 package com.example.ui.components
 
-import android.content.Intent
 import android.widget.Toast
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
@@ -54,9 +53,16 @@ import com.example.data.model.PanguLedgerAdjustment
 import com.example.domain.accounting.MonthlyCycleSummary
 import com.example.domain.accounting.MonthlyRolloverManager
 import com.example.domain.accounting.PanguCurrency
+import androidx.compose.material.icons.rounded.Send
+import androidx.compose.ui.graphics.toArgb
+import com.example.domain.accounting.PairwiseDebt
+import com.example.domain.accounting.SettlementEngine
+import com.example.export.MonthlyWrapImageGenerator
 import com.example.ui.theme.LocalPanguTheme
 import com.example.ui.theme.PanguAmountText
 import com.example.ui.theme.PanguAnimatedButton
+import com.example.ui.theme.PanguAnimatedOutlinedButton
+import com.example.util.PanguIntentHelper
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
@@ -77,6 +83,7 @@ fun MonthlyWrapDialog(
     allAdjustments: List<PanguLedgerAdjustment> = emptyList(),
     storedMemberBalances: Map<String, Long> = emptyMap(),
     isActiveCycle: Boolean = true,
+    simplifiedDebts: List<PairwiseDebt> = emptyList(),
     onDismiss: () -> Unit
 ) {
     val context = LocalContext.current
@@ -153,45 +160,56 @@ fun MonthlyWrapDialog(
             .orEmpty()
     }
 
+    val effectiveDebts = remember(simplifiedDebts, cycleSummary) {
+        if (simplifiedDebts.isNotEmpty()) simplifiedDebts
+        else if (cycleSummary != null) {
+            runCatching { SettlementEngine.simplifyDebts(cycleSummary.closingBalancesPaise) }
+                .getOrDefault(emptyList())
+        } else {
+            emptyList()
+        }
+    }
+
+    val wrapCardData = remember(
+        groupName, currencyCode, cycleId, activeExpenses, members,
+        cycleSummary, cycleAdjustments, allAdjustments, effectiveDebts,
+        theme.swatchPrimary, theme.swatchAccent
+    ) {
+        MonthlyWrapImageGenerator.buildWrapCardData(
+            groupName = groupName,
+            currencyCode = currencyCode,
+            cycleId = cycleId,
+            expenses = activeExpenses,
+            members = members,
+            cycleSummary = cycleSummary,
+            cycleAdjustments = cycleAdjustments,
+            allAdjustments = allAdjustments,
+            simplifiedDebts = effectiveDebts,
+            primaryArgb = theme.swatchPrimary.toArgb(),
+            secondaryArgb = theme.swatchAccent.toArgb()
+        )
+    }
+
     val shareText = remember(
-        groupName, cycleLabel, totalPaise, topCategory, topPayer, biggestExpense,
-        netLabel, cycleSummary, inCycleReversals, laterCycleReversalsForThisCycle,
-        memberClosingRows, openingCarryNetMax, reversalTotalPaise
+        groupName, cycleLabel, totalPaise, activeExpenses.size, topCategory, topPayer,
+        biggestExpense, netLabel, cycleSummary, inCycleReversals,
+        laterCycleReversalsForThisCycle, effectiveDebts, membersById
     ) {
         buildString {
             appendLine("✨ Pangu Monthly Wrap — $groupName ($cycleLabel)")
-            appendLine("💰 Total Spend: ${fmt(totalPaise)} across ${activeExpenses.size} expenses")
-            if (openingCarryNetMax > 0L) {
-                appendLine("↪ Opening Carry-Forward Volume: ${fmt(openingCarryNetMax)}")
-            }
-            if (cycleSummary != null && cycleSummary.lateSpendPaise > 0L) {
-                appendLine("   (${fmt(cycleSummary.regularSpendPaise)} in-month + ${fmt(cycleSummary.lateSpendPaise)} late entries)")
-            }
+            appendLine("Total Spend: ${fmt(totalPaise)} (${activeExpenses.size} expenses)")
             if (cycleSummary != null && cycleSummary.totalConfirmedSettlementsPaise > 0L) {
-                appendLine("✅ Confirmed Settlements: ${fmt(cycleSummary.totalConfirmedSettlementsPaise)}")
+                appendLine("Confirmed Settled: ${fmt(cycleSummary.totalConfirmedSettlementsPaise)}")
             }
-            if (inCycleReversals.isNotEmpty()) {
-                appendLine("↩ Applied ${inCycleReversals.size} reversal/correction (${fmt(reversalTotalPaise)})")
-            }
-            if (laterCycleReversalsForThisCycle.isNotEmpty()) {
-                appendLine("↩ ${laterCycleReversalsForThisCycle.size} closed-cycle expense(s) reversed in later months")
-            }
-            if (topCategory != null) {
-                val pct = if (totalPaise > 0L) ((topCategory.value.toDouble() * 100.0) / totalPaise.toDouble()).roundToInt() else 0
-                appendLine("🏆 Top Category: ${topCategory.key} (${fmt(topCategory.value)} • $pct%)")
-            }
-            if (topPayer != null) {
-                appendLine("👑 Top Payer: ${topPayer.first} (${fmt(topPayer.second)})")
-            }
-            if (biggestExpense != null) {
-                appendLine("⚡ Biggest Expense: ${biggestExpense.title} (${fmt(biggestExpense.amountPaise)})")
-            }
-            appendLine("📊 Your Cycle Net Closing: $netLabel")
-            if (memberClosingRows.isNotEmpty()) {
-                appendLine("👥 Verified Member Closing Balances:")
-                memberClosingRows.forEach { (name, bal) ->
-                    appendLine("   • $name: ${fmtSigned(bal)}")
+            if (effectiveDebts.isNotEmpty()) {
+                appendLine("Settlement Plan:")
+                effectiveDebts.take(5).forEach { d ->
+                    val from = membersById[d.fromMemberId]?.name ?: d.fromMemberId
+                    val to = membersById[d.toMemberId]?.name ?: d.toMemberId
+                    appendLine("• $from → $to: ${fmt(d.amountPaise)}")
                 }
+            } else {
+                appendLine("All settled up! 🎉")
             }
             append("Tracked with Pangu • Split fair. Settle fast.")
         }
@@ -469,22 +487,107 @@ fun MonthlyWrapDialog(
                         }
                     }
 
+                    if (effectiveDebts.isNotEmpty()) {
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = theme.swatchAccent.copy(alpha = 0.14f),
+                            border = BorderStroke(1.dp, theme.swatchAccent.copy(alpha = 0.35f)),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(12.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Text(
+                                    text = "Settlement Plan (${effectiveDebts.size})",
+                                    color = Color(0xFF5EEAD4),
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                effectiveDebts.forEach { debt ->
+                                    val fromName = membersById[debt.fromMemberId]?.name ?: debt.fromMemberId
+                                    val toName = membersById[debt.toMemberId]?.name ?: debt.toMemberId
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween
+                                    ) {
+                                        Text(
+                                            text = "$fromName → $toName",
+                                            color = Color.White.copy(alpha = 0.92f),
+                                            fontSize = 12.sp,
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                        PanguAmountText(
+                                            text = fmt(debt.amountPaise),
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = Color(0xFFFBBF24),
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+
                     PanguAnimatedButton(
                         onClick = {
-                            val sendIntent = Intent(Intent.ACTION_SEND).apply {
-                                type = "text/plain"
-                                putExtra(Intent.EXTRA_TEXT, shareText)
-                            }
                             runCatching {
-                                context.startActivity(Intent.createChooser(sendIntent, "Share Monthly Wrap"))
-                            }.onFailure {
-                                Toast.makeText(context, "No sharing app available", Toast.LENGTH_SHORT).show()
+                                val imageUri = MonthlyWrapImageGenerator.exportWrapImage(context, wrapCardData)
+                                val ok = PanguIntentHelper.launchShareImageWhatsApp(
+                                    context = context,
+                                    imageUri = imageUri,
+                                    caption = shareText,
+                                    chooserTitle = "Share Monthly Wrap to WhatsApp"
+                                )
+                                if (!ok) {
+                                    Toast.makeText(context, "No sharing app available", Toast.LENGTH_SHORT).show()
+                                }
+                            }.onFailure { err ->
+                                Toast.makeText(
+                                    context,
+                                    "Could not generate wrap image: ${err.message ?: "Unknown error"}",
+                                    Toast.LENGTH_LONG
+                                ).show()
                             }
                         },
                         colors = ButtonDefaults.buttonColors(
-                            containerColor = Color.White,
-                            contentColor = Color(0xFF0A0B0E)
+                            containerColor = Color(0xFF22C55E),
+                            contentColor = Color(0xFF04210F)
                         ),
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(48.dp)
+                            .testTag("share_monthly_wrap_whatsapp_button")
+                    ) {
+                        Icon(Icons.Rounded.Send, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text("Share Image to WhatsApp", fontWeight = FontWeight.Bold)
+                    }
+
+                    PanguAnimatedOutlinedButton(
+                        onClick = {
+                            runCatching {
+                                val imageUri = MonthlyWrapImageGenerator.exportWrapImage(context, wrapCardData)
+                                val ok = PanguIntentHelper.launchShareImage(
+                                    context = context,
+                                    imageUri = imageUri,
+                                    caption = shareText,
+                                    chooserTitle = "Share Monthly Wrap Image"
+                                )
+                                if (!ok) {
+                                    Toast.makeText(context, "No sharing app available", Toast.LENGTH_SHORT).show()
+                                }
+                            }.onFailure { err ->
+                                Toast.makeText(
+                                    context,
+                                    "Could not generate wrap image: ${err.message ?: "Unknown error"}",
+                                    Toast.LENGTH_LONG
+                                ).show()
+                            }
+                        },
+                        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.28f)),
+                        colors = ButtonDefaults.outlinedButtonColors(contentColor = Color.White),
                         shape = RoundedCornerShape(14.dp),
                         modifier = Modifier
                             .fillMaxWidth()
@@ -493,7 +596,7 @@ fun MonthlyWrapDialog(
                     ) {
                         Icon(Icons.Rounded.Share, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(8.dp))
-                        Text("Share Monthly Wrap", fontWeight = FontWeight.Bold)
+                        Text("Share Image (Other Apps)", fontWeight = FontWeight.SemiBold)
                     }
                 }
             }

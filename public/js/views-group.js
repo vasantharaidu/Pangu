@@ -26,6 +26,8 @@ import {
   exportGroupExcel,
   exportGroupPdf,
   exportGroupCsv,
+  exportMonthlyWrapImage,
+  shareMonthlyWrapImage,
   shareOrEmailGroupReport
 } from "./reports.js";
 import {
@@ -246,11 +248,13 @@ export function renderGroupDetailScreen({ state, actions }) {
           group,
           cycleId,
           cycleExpenses,
+          cycleSettlements,
           cycleAdjustments,
           allAdjustments: adjustments,
           storedBalances: balances,
           hasAnyMismatch: hasBalanceMismatch || hasCarryForwardDrift,
           summary,
+          simplifiedDebts,
           names,
           currentMemberId
         })
@@ -350,8 +354,8 @@ function renderReportExportCard(reportDetail, recipientEmails, { showCloseMonth 
   const onShareEmail = async () => {
     try {
       const result = await shareOrEmailGroupReport(reportDetail, recipientEmails);
-      if (result === "shared") showToast("Shared Excel + PDF report!", "success");
-      else if (result === "downloaded_mailto") showToast("Excel + PDF downloaded. Attach them in your email draft.", "success", 4500);
+      if (result === "shared") showToast("Shared Wrap Image + Excel + PDF report!", "success");
+      else if (result === "downloaded_mailto") showToast("Wrap Image + Excel + PDF downloaded. Attach them in your email draft.", "success", 4500);
     } catch (err) {
       showToast(err?.message || "Could not share report.", "error");
     }
@@ -368,7 +372,7 @@ function renderReportExportCard(reportDetail, recipientEmails, { showCloseMonth 
       h("button", { type: "button", className: "btn btn-tonal btn-sm", onClick: onPdf }, "PDF Report")
     ),
     h("button", { type: "button", className: "btn btn-outline btn-sm btn-full", onClick: onShareEmail },
-      `Email / Share Report • Excel + PDF${recipientEmails.length ? ` (${recipientEmails.length})` : ""}`),
+      `Email / Share Report • Wrap + Excel + PDF${recipientEmails.length ? ` (${recipientEmails.length})` : ""}`),
     h("div", { className: showCloseMonth && isActiveCycle ? "grid-2" : "col" },
       h("button", { type: "button", className: "btn btn-ghost btn-sm", onClick: onCsv }, "CSV (.csv)"),
       showCloseMonth && isActiveCycle && onCloseMonth
@@ -1037,7 +1041,7 @@ function renderChartTab({ cycleExpenses, members, summary, reportDetail, recipie
   );
 }
 
-function openMonthlyWrapModal({ group, cycleId, cycleExpenses, cycleAdjustments = [], allAdjustments = [], storedBalances = null, hasAnyMismatch = false, summary, names, currentMemberId }) {
+function openMonthlyWrapModal({ group, cycleId, cycleExpenses, cycleSettlements = [], cycleAdjustments = [], allAdjustments = [], storedBalances = null, hasAnyMismatch = false, summary, simplifiedDebts = [], names, currentMemberId }) {
   const activeExpenses = cycleExpenses.filter((e) => !e.deleted && (!e.cycleId || e.cycleId === cycleId));
   const currency = group.currency || "INR";
   const categoryTotals = {};
@@ -1066,17 +1070,19 @@ function openMonthlyWrapModal({ group, cycleId, cycleExpenses, cycleAdjustments 
   const myClosing = summary.closingBalancesPaise?.[currentMemberId] || 0;
   const cycleLabel = formatCycleLabel(cycleId);
 
+  const effectiveDebts = simplifiedDebts.length > 0 ? simplifiedDebts : (() => {
+    try { return simplifyDebts(summary.closingBalancesPaise || {}); } catch { return []; }
+  })();
+  const wrapDetail = { group, cycleId, summary, names, cycleExpenses, cycleSettlements, cycleAdjustments };
+
   const shareText = [
-    `Pangu Monthly Wrap — ${group.name} (${cycleLabel})`,
-    `Total Spend: ${formatMoney(summary.totalSpendPaise, currency)} across ${activeExpenses.length} expenses`,
-    openingVolume > 0 ? `Opening Carry-Forward: ${formatMoney(openingVolume, currency)}` : null,
-    summary.totalConfirmedSettlementsPaise > 0 ? `Confirmed Settlements: ${formatMoney(summary.totalConfirmedSettlementsPaise, currency)}` : null,
-    summary.lateSpendPaise > 0 ? `(${formatMoney(summary.regularSpendPaise, currency)} current + ${formatMoney(summary.lateSpendPaise, currency)} late entries)` : null,
-    cycleReversals.length > 0 ? `Reversals / Corrections Captured: ${cycleReversals.length}` : null,
-    topCat ? `Top Category: ${topCat[0]} (${formatMoney(topCat[1], currency)} • ${Math.round((topCat[1] / totalSpend) * 100)}%)` : null,
-    topPayerEntry ? `Top Payer: ${topPayerName} (${formatMoney(topPayerEntry[1], currency)})` : null,
-    biggest ? `Biggest Expense: ${biggest.title} (${formatMoney(biggest.amountPaise, currency)})` : null,
-    `Cycle Net Closing: ${myClosing === 0 ? "All settled up" : formatMoney(myClosing, currency, true)}`
+    `✨ Pangu Monthly Wrap — ${group.name} (${cycleLabel})`,
+    `Total Spend: ${formatMoney(summary.totalSpendPaise, currency)} (${activeExpenses.length} expenses)`,
+    summary.totalConfirmedSettlementsPaise > 0 ? `Confirmed Settled: ${formatMoney(summary.totalConfirmedSettlementsPaise, currency)}` : null,
+    effectiveDebts.length > 0
+      ? ["Settlement Plan:", ...effectiveDebts.slice(0, 5).map((d) => `• ${names[d.fromMemberId] || d.fromMemberId} → ${names[d.toMemberId] || d.toMemberId}: ${formatMoney(d.amountPaise, currency)}`)].join("\n")
+      : "All settled up! 🎉",
+    "Tracked with Pangu • Split fair. Settle fast."
   ].filter(Boolean).join("\n");
 
   const body = h("div", { className: "col-lg" },
@@ -1161,17 +1167,41 @@ function openMonthlyWrapModal({ group, cycleId, cycleExpenses, cycleAdjustments 
         );
       })
     ) : null,
+    effectiveDebts.length > 0 ? h("div", { className: "card col", style: { gap: "6px" } },
+      h("strong", { className: "body-sm" }, `Settlement Plan (${effectiveDebts.length})`),
+      effectiveDebts.map((debt) => h("div", { className: "row-between small" },
+        h("span", { style: { flex: "1" } }, `${names[debt.fromMemberId] || debt.fromMemberId} → ${names[debt.toMemberId] || debt.toMemberId}`),
+        h("strong", { className: "amount text-primary" }, formatMoney(debt.amountPaise, currency))
+      ))
+    ) : null,
     h("button", {
       type: "button",
       className: "btn btn-primary btn-full",
       onClick: async () => {
-        if (navigator.share) {
-          try { await navigator.share({ title: `${group.name} Monthly Wrap`, text: shareText }); return; } catch {}
+        try {
+          const res = await shareMonthlyWrapImage(wrapDetail, shareText);
+          if (res === "shared") showToast("Monthly Wrap image shared!", "success");
+          else if (res === "downloaded") {
+            await copyToClipboard(shareText);
+            showToast("Wrap image saved & caption copied — share it on WhatsApp!", "success", 4500);
+          }
+        } catch (err) {
+          showToast(err?.message || "Could not share Wrap image.", "error");
         }
-        const ok = await copyToClipboard(shareText);
-        showToast(ok ? "Monthly Wrap copied to clipboard!" : "Could not copy summary.", ok ? "success" : "error");
       }
-    }, "Share Monthly Wrap")
+    }, "Share Wrap Image (WhatsApp / Apps)"),
+    h("button", {
+      type: "button",
+      className: "btn btn-outline btn-full",
+      onClick: async () => {
+        try {
+          const name = await exportMonthlyWrapImage(wrapDetail);
+          showToast(`Wrap image saved: ${name}`, "success");
+        } catch (err) {
+          showToast(err?.message || "Could not save Wrap image.", "error");
+        }
+      }
+    }, "Download Wrap Image (.png)")
   );
   openModal({ title: `${group.name} · Wrap`, subtitle: cycleLabel, content: body });
 }
