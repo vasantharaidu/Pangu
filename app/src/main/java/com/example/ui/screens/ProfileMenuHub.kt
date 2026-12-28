@@ -277,13 +277,21 @@ private data class ReleaseNoteEntry(
 
 private val WHATS_NEW_ENTRIES = listOf(
     ReleaseNoteEntry(
-        version = "v1.0.49",
+        version = "v1.0.50",
         tag = "NEW",
+        items = listOf(
+            "Member photos now appear across groups (Member tab, Simplified Settlements & Chat) with automatic sync from your profile DP",
+            "Interactive image cropper (drag, pinch/slider zoom, 90° rotate & reset) before saving profile or group photos",
+            "New Share App (APK or Link) bottom sheet in Settings & App Updates with live APK size and latest release link"
+        )
+    ),
+    ReleaseNoteEntry(
+        version = "v1.0.49",
+        tag = "RELEASE",
         items = listOf(
             "6-scene Pangu (பங்கு) warm frosted Liquid Glass startup splash with Skip, progress bar, and Replay Startup Animation in Profile → Theme Packs",
             "Animated Release Changelog Video (v1.0.44 → v1.0.49) with synthesized ambient BGM inside What's New",
             "Android notifications for Group Chat messages, Added Expenses & Removed Expenses with direct deep-links",
-            "Share APK directly via FileProvider (Share APK & WhatsApp) without exposing links",
             "Re-importable backup CSV export, clearer Group Email reports with Monthly Wrap PNG card, plain \"Pangu\" app name & webpage group view fix"
         )
     ),
@@ -305,16 +313,6 @@ private val WHATS_NEW_ENTRIES = listOf(
             "Fixed theme-apply override so Theme Packs (incl. Stormbreaker) disable Match Phone Wallpaper and harmonize all switch colors",
             "KISS cleanup: removed duplicate theme controls from Settings, tucked Sound & FX into a toggle, and simplified Diagnostics",
             "Anonymous Feedback with instant thank-you note, faster Sign Out, and email-based default avatar + reliable Photo Picker DP"
-        )
-    ),
-    ReleaseNoteEntry(
-        version = "v1.0.46",
-        tag = "FIX",
-        items = listOf(
-            "Added Early Close Notice when closing a cycle before the calendar month ends",
-            "Unblocked Revert Close Month when deleted late entries net out to zero",
-            "Fixed Monthly Wrap to scope to the selected cycle with exact category percentages and regular/late/reversal breakdown",
-            "Added Reversed badges on closed-cycle expenses and automatic + manual Sync Stored Balances"
         )
     )
 )
@@ -399,7 +397,7 @@ fun WhatsNewSectionContent(modifier: Modifier = Modifier) {
         PanguCard(modifier = Modifier.fillMaxWidth()) {
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text(
-                    text = "Full Version Archive (v1.0.0 – v1.0.49)",
+                    text = "Full Version Archive (v1.0.0 – v1.0.50)",
                     style = MaterialTheme.typography.titleSmall,
                     fontWeight = FontWeight.Bold
                 )

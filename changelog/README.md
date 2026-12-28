@@ -4,6 +4,11 @@ From the initial Pangu expense-splitting foundation to the latest release. Insid
 
 ---
 
+## v1.0.50 — Member Photos, Interactive Image Cropper & Share App Bottom Sheet
+- **Member Photos Visible in Groups (Android & Web PWA)**: Added `photoDataUrl` to group member records with automatic sync from your profile DP (including one-time sync on opening a group). Member avatars now appear in the **Member** tab, **Simplified Settlements**, and **Chat**.
+- **Interactive Image Cropper (Zero Dependencies)**: Added pinch/drag/slider zoom, 90° rotation, and reset crop dialogs before saving **Profile** (circular) or **Group** (rounded-square) photos, keeping compressed JPEG data URLs lightweight inside Firestore.
+- **Share App (APK or Link) Bottom Sheet**: Replaced inline share controls with a clean **`Share App (APK or Link)`** button in **Settings** and **App Updates**, opening a two-option bottom sheet for direct **Share APK File** (with live installed APK size) and **Share Download Link** (`https://github.com/vasantharaidu/Pangu/releases/latest`).
+
 ## v1.0.49 — Startup Splash, Changelog Video with BGM, Notifications, APK Share & Web Fix
 - **6-Scene Startup Splash Animation (Android & Web PWA)**: Zero-dependency warm frosted Liquid Glass intro covering Tea Kadai, Jokes & Banter, Kolli Hills Road Trip, Split Expenses (`₹6,060` → `3 × ₹2,020`), Instant `upi://pay` Settlement countdown, and Pangu (பங்கு) Logo Reveal. Includes top-right **Skip**, slim 6-segment progress bar, deep-link bypass, and **Replay Startup Animation** with preview controls inside **Profile → Theme Packs**.
 - **Release Changelog Video with Ambient BGM**: Interactive animated version-to-version reel (`v1.0.44 → v1.0.49`) with synthesized ambient BGM (`AudioTrack` on Android, Web Audio API on Web) inside **What's New** — zero extra dependencies or large media files.

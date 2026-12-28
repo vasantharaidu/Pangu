@@ -108,6 +108,7 @@ import com.example.ui.components.AuditLogDiffCard
 import com.example.ui.components.ImageCropDialog
 import com.example.ui.components.PanguCard
 import com.example.ui.components.PanguPlanCard
+import com.example.ui.components.ShareAppBottomSheet
 import com.example.ui.components.ThemePacksCard
 import com.example.ui.components.UserAvatar
 import com.example.util.ImageCompressor
@@ -334,6 +335,11 @@ fun ProfileTabScreen(
     val context = LocalContext.current
     val layout = LocalPanguLayout.current
     val scope = rememberCoroutineScope()
+    var showShareAppSheet by remember { mutableStateOf(false) }
+    if (showShareAppSheet) {
+        ShareAppBottomSheet(onDismiss = { showShareAppSheet = false })
+    }
+
     var pendingCropBitmap by remember { mutableStateOf<android.graphics.Bitmap?>(null) }
     val dismissCropDialog: () -> Unit = {
         val old = pendingCropBitmap
@@ -1198,66 +1204,23 @@ fun ProfileTabScreen(
                                 style = MaterialTheme.typography.titleMedium
                             )
                             Text(
-                                text = "Share latest Pangu v${com.example.BuildConfig.VERSION_NAME} APK file directly",
+                                text = "Send the Pangu v${com.example.BuildConfig.VERSION_NAME} APK or latest release link",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
                     }
-                    var sharingApk by remember { mutableStateOf(false) }
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalAlignment = Alignment.CenterVertically
+                    OutlinedButton(
+                        onClick = { showShareAppSheet = true },
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(48.dp)
+                            .testTag("share_app_button")
                     ) {
-                        Button(
-                            onClick = {
-                                if (sharingApk) return@Button
-                                sharingApk = true
-                                scope.launch {
-                                    val apkUri = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                                        PanguIntentHelper.prepareLatestApkUri(context)
-                                    }
-                                    sharingApk = false
-                                    if (apkUri == null) {
-                                        Toast.makeText(context, "Could not prepare APK file.", Toast.LENGTH_SHORT).show()
-                                    } else if (!PanguIntentHelper.launchShareApk(context, apkUri)) {
-                                        Toast.makeText(context, "Could not open share sheet.", Toast.LENGTH_SHORT).show()
-                                    }
-                                }
-                            },
-                            enabled = !sharingApk,
-                            modifier = Modifier
-                                .weight(1f)
-                                .testTag("share_app_button")
-                        ) {
-                            Icon(Icons.Rounded.Share, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text(if (sharingApk) "Preparing…" else "Share APK")
-                        }
-                        OutlinedButton(
-                            onClick = {
-                                if (sharingApk) return@OutlinedButton
-                                sharingApk = true
-                                scope.launch {
-                                    val apkUri = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                                        PanguIntentHelper.prepareLatestApkUri(context)
-                                    }
-                                    sharingApk = false
-                                    if (apkUri == null) {
-                                        Toast.makeText(context, "Could not prepare APK file.", Toast.LENGTH_SHORT).show()
-                                    } else if (!PanguIntentHelper.launchShareApkWhatsApp(context, apkUri)) {
-                                        Toast.makeText(context, "WhatsApp is unavailable.", Toast.LENGTH_SHORT).show()
-                                    }
-                                }
-                            },
-                            enabled = !sharingApk,
-                            modifier = Modifier
-                                .weight(1f)
-                                .testTag("share_app_whatsapp_button")
-                        ) {
-                            Text("WhatsApp")
-                        }
+                        Icon(Icons.Rounded.Share, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text("Share App (APK or Link)")
                     }
                 }
             }
@@ -1428,6 +1391,18 @@ fun ProfileTabScreen(
                         ) {
                             Text(if (isGitHubUpdateChannel) "Releases" else "Play Store")
                         }
+                    }
+                    OutlinedButton(
+                        onClick = { showShareAppSheet = true },
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(48.dp)
+                            .testTag("update_share_app_button")
+                    ) {
+                        Icon(Icons.Rounded.Share, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text("Share App (APK or Link)")
                     }
                 }
             }

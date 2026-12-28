@@ -1428,7 +1428,7 @@ function renderProfileTab() {
             h("div", { className: "cv-play-icon-box", "aria-hidden": "true" }, "▶"),
             h("div", { className: "col", style: { gap: "2px", minWidth: "0" } },
               h("div", { className: "cv-banner-title" }, "Release Changelog Video"),
-              h("div", { className: "cv-banner-sub" }, "v1.0.44 → v1.0.49 • Animated reel with BGM")
+              h("div", { className: "cv-banner-sub" }, "v1.0.44 → v1.0.50 • Animated reel with BGM")
             )
           ),
           h("span", { className: "cv-eq cv-active", "aria-hidden": "true" },
@@ -1447,14 +1447,20 @@ function renderProfileTab() {
             className: "cv-banner-latest-btn",
             "data-testid": "play-latest-changelog-video-btn",
             onClick: () => mountChangelogVideo({ startIndex: CHANGELOG_REEL_CHAPTERS.length - 1, autoPlay: true })
-          }, "48 → 49")
+          }, "49 → 50")
         )
       ),
       h("div", { className: "card col" },
-        h("div", { className: "row-between" }, h("h2", null, "v1.0.49"), h("span", { className: "badge" }, "NEW")),
+        h("div", { className: "row-between" }, h("h2", null, "v1.0.50"), h("span", { className: "badge" }, "NEW")),
+        h("span", { className: "body-sm" }, "• Member photos visible across Member, Simplified Settlements & Chat with automatic profile DP sync"),
+        h("span", { className: "body-sm" }, "• Interactive image cropper (drag, pinch/slider zoom, 90° rotate & reset) for profile and group photos"),
+        h("span", { className: "body-sm" }, "• New Share App (APK or Link) bottom sheet matching the clean two-option design")
+      ),
+      h("div", { className: "card col" },
+        h("div", { className: "row-between" }, h("h2", null, "v1.0.49"), h("span", { className: "badge" }, "RELEASE")),
         h("span", { className: "body-sm" }, "• 6-scene Pangu (பங்கு) warm frosted Liquid Glass startup splash with Skip, progress bar & Replay in Profile → Theme Packs"),
         h("span", { className: "body-sm" }, "• Animated Release Changelog Video (v1.0.44 → v1.0.49) with synthesized ambient BGM inside What's New"),
-        h("span", { className: "body-sm" }, "• Android notifications for Group Chat messages, Added Expenses & Removed Expenses + direct APK file sharing"),
+        h("span", { className: "body-sm" }, "• Android notifications for Group Chat messages, Added Expenses & Removed Expenses"),
         h("span", { className: "body-sm" }, "• Re-importable backup CSV, clearer Group Email reports with Monthly Wrap PNG card, plain \"Pangu\" app name & fixed webpage group view")
       ),
       h("div", { className: "card col" },
@@ -1472,13 +1478,7 @@ function renderProfileTab() {
         h("span", { className: "body-sm" }, "• Anonymous Feedback with instant thank-you note & email-derived default profile avatar + reliable DP upload")
       ),
       h("div", { className: "card col" },
-        h("div", { className: "row-between" }, h("h2", null, "v1.0.46"), h("span", { className: "badge" }, "FIX")),
-        h("span", { className: "body-sm" }, "• Added Early Close Notice when closing a cycle before the calendar month ends"),
-        h("span", { className: "body-sm" }, "• Unblocked Revert Close Month when deleted late entries net out to zero"),
-        h("span", { className: "body-sm" }, "• Scoped Monthly Wrap to the active cycle with exact percentages and automatic Sync Stored Balances")
-      ),
-      h("div", { className: "card col" },
-        h("strong", { className: "body-sm" }, "Full Version Archive (v1.0.0 – v1.0.49)"),
+        h("strong", { className: "body-sm" }, "Full Version Archive (v1.0.0 – v1.0.50)"),
         h("span", { className: "small muted" }, "Older release notes from v1.0.0 onward are stored cleanly in changelog/README.md inside the Pangu repository.")
       )
     ) : null,
@@ -1868,54 +1868,66 @@ function renderProfileTab() {
     ) : null,
     sec === "SETTINGS" ? h("div", { className: "card col" },
       h("h2", null, "Share Pangu App"),
-      h("span", { className: "body-sm muted" }, "Share free links for iPhone & Web (PWA) and Android APK."),
-      h("a", {
-        href: PANGU_WEB_URL,
-        target: "_blank",
-        rel: "noopener noreferrer",
-        className: "kpi-box col",
-        style: { textDecoration: "none", gap: "2px" }
-      },
-        h("span", { className: "small text-primary", style: { fontWeight: "700" } }, "iPhone & Web PWA Link (Free)"),
-        h("span", { className: "small", style: { color: "var(--fg)", wordBreak: "break-all" } }, PANGU_WEB_URL)
-      ),
-      h("div", { className: "grid-2" },
-        h("button", {
-          type: "button",
-          className: "btn btn-primary btn-sm",
-          onClick: async () => {
-            const text = buildAppShareMessage(PANGU_WEB_URL, PANGU_RELEASE_URL);
-            const res = await shareAppText({ title: "Pangu (பங்கு) — Free Shared Expense Tracker", text });
-            if (res === "shared") showToast("Thanks for sharing Pangu!", "success");
-            else if (res === "copied") showToast("App share message copied!", "success");
-            else if (res === "failed") showToast("Could not copy share message.", "error");
-          }
-        }, "Share App"),
-        h("a", {
-          href: buildWhatsAppUrl("", buildAppShareMessage(PANGU_WEB_URL, PANGU_RELEASE_URL)),
-          target: "_blank",
-          rel: "noopener noreferrer",
-          className: "btn btn-whatsapp btn-sm"
-        }, "WhatsApp")
-      ),
-      h("div", { className: "grid-2" },
-        h("button", {
-          type: "button",
-          className: "btn btn-outline btn-sm",
-          onClick: async () => {
-            const ok = await copyToClipboard(PANGU_WEB_URL);
-            showToast(ok ? "iOS / Web link copied!" : "Could not copy link.", ok ? "success" : "error");
-          }
-        }, "Copy iOS Link"),
-        h("button", {
-          type: "button",
-          className: "btn btn-outline btn-sm",
-          onClick: async () => {
-            const ok = await copyToClipboard(buildAppShareMessage(PANGU_WEB_URL, PANGU_RELEASE_URL));
-            showToast(ok ? "All app links copied!" : "Could not copy links.", ok ? "success" : "error");
-          }
-        }, "Copy All Links")
-      )
+      h("span", { className: "body-sm muted" }, `Send the Pangu v${PANGU_WEB_VERSION} download link or web app link.`),
+      h("button", {
+        type: "button",
+        className: "btn btn-outline btn-full",
+        style: { minHeight: "48px", borderRadius: "14px" },
+        onClick: () => {
+          const shareOptionCard = ({ icon, title, subtitle, onClick }) =>
+            h("button", {
+              type: "button",
+              className: "kpi-box row",
+              style: { width: "100%", textAlign: "left", gap: "12px", padding: "14px", borderRadius: "16px", cursor: "pointer", alignItems: "center" },
+              onClick
+            },
+              h("span", {
+                style: {
+                  width: "44px", height: "44px", borderRadius: "12px",
+                  background: "var(--primary-soft)", color: "var(--primary-soft-fg)",
+                  display: "inline-flex", alignItems: "center", justifyContent: "center",
+                  fontSize: "20px", flexShrink: "0"
+                }
+              }, icon),
+              h("span", { className: "col", style: { gap: "2px", minWidth: "0", flex: "1" } },
+                h("strong", { style: { fontSize: "14px" } }, title),
+                h("span", { className: "small muted", style: { wordBreak: "break-all" } }, subtitle)
+              )
+            );
+          openModal({
+            title: "Share Pangu",
+            body: h("div", { className: "col", style: { gap: "12px" } },
+              h("span", { className: "small muted" }, `v${PANGU_WEB_VERSION} • Send the APK release or web app link`),
+              shareOptionCard({
+                icon: "📲",
+                title: "Share APK Download Link",
+                subtitle: PANGU_RELEASE_URL,
+                onClick: async () => {
+                  const res = await shareAppText({
+                    title: `Pangu v${PANGU_WEB_VERSION} APK`,
+                    text: `Download Pangu (பங்கு) v${PANGU_WEB_VERSION}:\n${PANGU_RELEASE_URL}`
+                  });
+                  if (res === "shared") showToast("Thanks for sharing Pangu!", "success");
+                  else if (res === "copied") showToast("APK download link copied!", "success");
+                  else if (res === "failed") showToast("Could not share link.", "error");
+                }
+              }),
+              shareOptionCard({
+                icon: "🔗",
+                title: "Share Web & iOS Link",
+                subtitle: PANGU_WEB_URL,
+                onClick: async () => {
+                  const text = buildAppShareMessage(PANGU_WEB_URL, PANGU_RELEASE_URL);
+                  const res = await shareAppText({ title: "Pangu (பங்கு) — Shared Expense Tracker", text });
+                  if (res === "shared") showToast("Thanks for sharing Pangu!", "success");
+                  else if (res === "copied") showToast("Share message copied!", "success");
+                  else if (res === "failed") showToast("Could not share link.", "error");
+                }
+              })
+            )
+          });
+        }
+      }, "Share App (APK or Link)")
     ) : null,
     sec === "UPDATE" ? h("div", { className: "card col" },
       h("h2", null, "App Version & Install"),

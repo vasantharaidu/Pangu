@@ -73,7 +73,7 @@ export const CHANGELOG_REEL_CHAPTERS = [
     fromVersion: "v1.0.48",
     toVersion: "v1.0.49",
     headline: "Liquid Glass Splash & Wrap Share",
-    tag: "LATEST",
+    tag: "NEW",
     accentStart: "#F97316",
     accentEnd: "#14B8A6",
     highlights: [
@@ -81,6 +81,19 @@ export const CHANGELOG_REEL_CHAPTERS = [
       "Re-importable backup CSV before archiving & clearing",
       "Readable Group Email + Monthly Wrap PNG for WhatsApp",
       "Clean launcher app name: plain \"Pangu\""
+    ]
+  },
+  {
+    fromVersion: "v1.0.49",
+    toVersion: "v1.0.50",
+    headline: "Member Photos, Cropper & Share Sheet",
+    tag: "LATEST",
+    accentStart: "#0EA5E9",
+    accentEnd: "#8B5CF6",
+    highlights: [
+      "Member avatars visible across Member, Settlements & Chat",
+      "Interactive zoom, pan & rotate image cropper (DP & Group)",
+      "Share App (APK or Link) bottom sheet with release link"
     ]
   }
 ];

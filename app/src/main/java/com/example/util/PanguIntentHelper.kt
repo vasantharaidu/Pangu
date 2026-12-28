@@ -288,6 +288,39 @@ object PanguIntentHelper {
         )
     }.getOrNull()
 
+    /** Returns the formatted size of the currently installed APK (e.g. "25.2 MB"), or empty if unavailable. */
+    fun getInstalledApkSizeLabel(context: Context): String {
+        val bytes = runCatching {
+            val sourcePath = context.applicationInfo.sourceDir ?: return@runCatching 0L
+            File(sourcePath).length()
+        }.getOrDefault(0L)
+        if (bytes <= 0L) return ""
+        val mb = bytes / (1024.0 * 1024.0)
+        return String.format(java.util.Locale.US, "%.1f MB", mb)
+    }
+
+    /** Shares the latest GitHub release download link via Android's native share sheet. */
+    fun launchShareReleaseLink(context: Context, newTask: Boolean = false): Boolean {
+        val launchContext = unwrapActivity(context) ?: context
+        val needsNewTask = newTask || launchContext !is android.app.Activity
+        val message = "Download Pangu (பங்கு) v${BuildConfig.VERSION_NAME}:\n$APP_RELEASES_URL"
+        val intent = Intent(Intent.ACTION_SEND).apply {
+            type = "text/plain"
+            putExtra(Intent.EXTRA_SUBJECT, "Pangu v${BuildConfig.VERSION_NAME} Download Link")
+            putExtra(Intent.EXTRA_TEXT, message)
+            if (needsNewTask) addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        return try {
+            val chooser = Intent.createChooser(intent, "Share Pangu Download Link").apply {
+                if (needsNewTask) addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            launchContext.startActivity(chooser)
+            true
+        } catch (_: Exception) {
+            false
+        }
+    }
+
     /** Shares the latest Pangu APK file via Android's native share sheet. */
     fun launchShareApk(context: Context, apkUri: Uri?, newTask: Boolean = false): Boolean {
         if (apkUri == null) return false

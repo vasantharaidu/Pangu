@@ -176,7 +176,7 @@ val DEFAULT_CHANGELOG_CHAPTERS: List<ChangelogReelChapter> = listOf(
         fromVersion = "v1.0.48",
         toVersion = "v1.0.49",
         headline = "Liquid Glass Splash & Wrap Share",
-        tag = "LATEST",
+        tag = "NEW",
         accentStart = Color(0xFFF97316),
         accentEnd = Color(0xFF14B8A6),
         highlights = listOf(
@@ -184,6 +184,19 @@ val DEFAULT_CHANGELOG_CHAPTERS: List<ChangelogReelChapter> = listOf(
             "Re-importable backup CSV before archiving & clearing",
             "Readable Group Email + Monthly Wrap PNG for WhatsApp",
             "Clean launcher app name: plain \"Pangu\""
+        )
+    ),
+    ChangelogReelChapter(
+        fromVersion = "v1.0.49",
+        toVersion = "v1.0.50",
+        headline = "Member Photos, Cropper & Share Sheet",
+        tag = "LATEST",
+        accentStart = Color(0xFF0EA5E9),
+        accentEnd = Color(0xFF8B5CF6),
+        highlights = listOf(
+            "Member avatars visible across Member, Settlements & Chat",
+            "Interactive zoom, pan & rotate image cropper (DP & Group)",
+            "Share App (APK or Link) bottom sheet with live APK size"
         )
     )
 )
@@ -259,7 +272,7 @@ fun ChangelogVideoBannerCard(
                                 color = Color.White
                             )
                             Text(
-                                text = "v1.0.44 → v1.0.49 • Animated reel with BGM",
+                                text = "v1.0.44 → v1.0.50 • Animated reel with BGM",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = Color(0xFFD6E2EA)
                             )
@@ -294,7 +307,7 @@ fun ChangelogVideoBannerCard(
                             .border(1.dp, Color.White.copy(alpha = 0.25f), RoundedCornerShape(99.dp))
                             .testTag("play_latest_changelog_video_button")
                     ) {
-                        Text("48 → 49", color = Color(0xFFFDE68A), fontWeight = FontWeight.SemiBold)
+                        Text("49 → 50", color = Color(0xFFFDE68A), fontWeight = FontWeight.SemiBold)
                     }
                 }
             }
