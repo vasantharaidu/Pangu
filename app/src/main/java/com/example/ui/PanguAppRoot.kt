@@ -1082,7 +1082,7 @@ private fun AuthenticatedPanguShell(
                             viewModel.submitAnonymousFeedback(cat, msg, rating, onDone)
                         },
                         onSignOut = {
-                            signOutPangu(credentialManager, scope)
+                            signOutPangu(context, credentialManager, scope)
                         },
                         onDeleteAccount = { onResult ->
                             deletePanguAccount(context, credentialManager, scope, onResult)

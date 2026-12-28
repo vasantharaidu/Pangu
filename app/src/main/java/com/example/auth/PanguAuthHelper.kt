@@ -173,14 +173,23 @@ fun onGoogleSignInClicked(
  * then clears CredentialManager state asynchronously in the background.
  */
 fun signOutPangu(
+    context: Context,
     credentialManager: CredentialManager,
     scope: CoroutineScope,
     onSignOutComplete: () -> Unit = {}
 ) {
-    Firebase.auth.signOut()
-    onSignOutComplete()
+    val appContext = context.applicationContext
     scope.launch(kotlinx.coroutines.Dispatchers.IO) {
         withContext(NonCancellable) {
+            runCatching {
+                kotlinx.coroutines.withTimeoutOrNull(1500L) {
+                    com.example.notifications.PanguFcmTokenRegistrar.deleteCurrentToken(appContext)
+                }
+            }
+            withContext(kotlinx.coroutines.Dispatchers.Main) {
+                Firebase.auth.signOut()
+                onSignOutComplete()
+            }
             try {
                 kotlinx.coroutines.withTimeoutOrNull(1500L) {
                     credentialManager.clearCredentialState(ClearCredentialStateRequest())
@@ -209,6 +218,11 @@ fun deletePanguAccount(
             return@launch
         }
         try {
+            runCatching {
+                kotlinx.coroutines.withTimeoutOrNull(1500L) {
+                    com.example.notifications.PanguFcmTokenRegistrar.deleteCurrentToken(context)
+                }
+            }
             val db = com.example.data.PanguFirestoreProvider.getInstance(context)
             runCatching {
                 db.collection("users").document(user.uid).delete().await()

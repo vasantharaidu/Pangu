@@ -8,9 +8,11 @@ This is an undeployed, disabled-by-default proof of concept. It does not move Pa
 - Firebase Cloud Messaging remains the Android push transport.
 - Supabase Edge Function is the optional trusted HTTP sender for settlement reminders.
 - Android calls `https://<project>.supabase.co/functions/v1/notify-group-message` with the public `apikey` header and the signed-in Firebase ID token in `Authorization: Bearer ...`.
-- The function independently verifies the Firebase ID token, reads the stored group and reminder, recomputes unsettled members, loads their FCM tokens, and sends notifications.
-- The sender is excluded. Recipients are derived from current outstanding balances and active linked group accounts, not caller-supplied UIDs.
-- A create-only Firestore dispatch record prevents duplicate dispatches for the same reminder message.
+- The function independently verifies the Firebase ID token (rejecting anonymous sessions), checks that the caller is an active non-archived member of that specific group and authored the stored reminder, recomputes unsettled members, loads their FCM tokens, and sends notifications.
+- The sender is excluded. Recipients are derived strictly from current outstanding balances and active linked group accounts, never caller-supplied UIDs, topics, titles, or bodies.
+- CORS is restricted to `https://ourpangu.web.app`, stale/unregistered FCM tokens are automatically removed, and `reminderDispatches` is explicitly locked (`allow read, write: if false`) in `firestore.rules`.
+- A create-only Firestore dispatch record prevents duplicate or replayed dispatches for the same reminder message.
+- On Android, sign-out and account deletion remove the device's FCM token from Firestore so a previous account never receives alerts on a shared device.
 
 ## Required Supabase Function secrets
 Set these only in the Supabase project secret store after explicit deployment approval:

@@ -938,6 +938,11 @@ service cloud.firestore {
         allow delete: if isValidId(groupId) && isOwnerResettingGroup(groupId);
       }
 
+      // Server-only push dispatch ledger (prevents duplicate/replayed reminders and client tampering)
+      match /reminderDispatches/{dispatchId} {
+        allow read, write: if false;
+      }
+
       // 2d. Immutable Activity Audit Logs (Append-only, strictly non-modifiable)
       match /audit_logs/{logId} {
         allow get: if isValidId(groupId) && isGroupMember(groupId);

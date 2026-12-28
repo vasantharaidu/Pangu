@@ -8,14 +8,56 @@ const GOOGLE_TOKEN_URL = "https://oauth2.googleapis.com/token";
 const GOOGLE_SCOPES = ["https://www.googleapis.com/auth/datastore", "https://www.googleapis.com/auth/firebase.messaging"];
 const MAX_RECIPIENTS = 20;
 const MAX_TOKENS = 20;
+const ALLOWED_ORIGINS = new Set(["https://ourpangu.web.app"]);
+const VALID_PATHS = new Set(["/notify-group-message", "/functions/v1/notify-group-message"]);
+const TOKEN_DOC_NAME_PATTERN = /^projects\/[^/]+\/databases\/[^/]+\/documents\/(users\/[^/]+\/fcm_tokens\/[A-Za-z0-9_-]{1,128})$/;
 
 type Json = Record<string, unknown>;
 
-function json(body: Json, status = 200): Response {
+function baseHeaders(request?: Request): Record<string, string> {
+  const headers: Record<string, string> = {
+    "content-type": "application/json; charset=utf-8",
+    "cache-control": "no-store",
+    "x-content-type-options": "nosniff",
+    "referrer-policy": "no-referrer",
+  };
+  const origin = request?.headers.get("origin") ?? "";
+  if (origin && ALLOWED_ORIGINS.has(origin)) {
+    headers["access-control-allow-origin"] = origin;
+    headers["vary"] = "Origin";
+  }
+  return headers;
+}
+
+function json(body: Json, status = 200, request?: Request): Response {
   return new Response(JSON.stringify(body), {
     status,
-    headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" },
+    headers: baseHeaders(request),
   });
+}
+
+export function isAuthorizedActiveMember(group: Json, uid: string): boolean {
+  if (!uid || group.archived === true) return false;
+  const memberUids = Array.isArray(group.memberUids) ? (group.memberUids as string[]) : [];
+  const inMemberUids = memberUids.includes(uid);
+  const isCreator = group.createdBy === uid;
+  if (!inMemberUids && !isCreator) return false;
+  const members = (group.members || {}) as Record<string, any>;
+  const matchingEntries = Object.values(members).filter((member: any) => member && member.uid === uid);
+  if (matchingEntries.some((member: any) => member.active === false)) return false;
+  if (inMemberUids) return true;
+  return isCreator;
+}
+
+export function isUnregisteredFcmError(status: number, bodyText: string): boolean {
+  if (status === 404) return true;
+  try {
+    const parsed = JSON.parse(bodyText);
+    const details = Array.isArray(parsed?.error?.details) ? parsed.error.details : [];
+    return details.some((detail: any) => detail?.errorCode === "UNREGISTERED");
+  } catch {
+    return false;
+  }
 }
 
 export function firestoreValue(value: any): any {
@@ -59,14 +101,32 @@ export function simplifyDebts(balances: Record<string, unknown>) {
   return debts;
 }
 
+class AuthError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "AuthError";
+  }
+}
+
 async function firebaseUid(token: string): Promise<string> {
-  const { payload } = await jwtVerify(token, FIREBASE_JWKS, {
-    algorithms: ["RS256"],
-    issuer: `https://securetoken.google.com/${FIREBASE_PROJECT_ID}`,
-    audience: FIREBASE_PROJECT_ID,
-  });
-  if (typeof payload.sub !== "string" || !payload.sub) throw new Error("Invalid Firebase user identity.");
-  return payload.sub;
+  try {
+    const { payload } = await jwtVerify(token, FIREBASE_JWKS, {
+      algorithms: ["RS256"],
+      issuer: `https://securetoken.google.com/${FIREBASE_PROJECT_ID}`,
+      audience: FIREBASE_PROJECT_ID,
+    });
+    const provider = (payload.firebase as { sign_in_provider?: string } | undefined)?.sign_in_provider;
+    if (provider === "anonymous") {
+      throw new AuthError("Anonymous sessions cannot dispatch group notifications.");
+    }
+    if (typeof payload.sub !== "string" || !payload.sub || payload.sub.length > 128) {
+      throw new AuthError("Invalid Firebase user identity.");
+    }
+    return payload.sub;
+  } catch (error) {
+    if (error instanceof AuthError) throw error;
+    throw new AuthError("Invalid or expired authentication token.");
+  }
 }
 
 async function googleAccessToken(): Promise<string> {
@@ -109,40 +169,74 @@ async function firestoreRequest(path: string, accessToken: string, init: Request
   return response.status === 204 ? {} : await response.json();
 }
 
-async function sendFcm(accessToken: string, token: string, title: string, body: string, data: Json) {
+async function deleteStaleToken(docName: string, accessToken: string): Promise<void> {
+  const match = TOKEN_DOC_NAME_PATTERN.exec(docName);
+  if (!match) return;
+  await fetch(`${firestoreRoot()}/${match[1]}`, {
+    method: "DELETE",
+    headers: { authorization: `Bearer ${accessToken}` },
+  }).catch(() => undefined);
+}
+
+async function sendFcm(
+  accessToken: string,
+  tokenEntry: { token: string; docName: string },
+  title: string,
+  body: string,
+  data: Json,
+): Promise<boolean> {
   const response = await fetch(`https://fcm.googleapis.com/v1/projects/${FIREBASE_PROJECT_ID}/messages:send`, {
     method: "POST",
     headers: { authorization: `Bearer ${accessToken}`, "content-type": "application/json" },
     body: JSON.stringify({
       message: {
-        token, notification: { title, body }, data,
+        token: tokenEntry.token,
+        notification: { title, body },
+        data,
         android: { priority: "HIGH", notification: { channel_id: "pangu_group_updates" } },
       },
     }),
   });
   if (response.ok) return true;
+  const errorText = await response.text().catch(() => "");
+  if (isUnregisteredFcmError(response.status, errorText)) {
+    await deleteStaleToken(tokenEntry.docName, accessToken);
+  }
   return false;
 }
 
 export async function handleRequest(request: Request): Promise<Response> {
-  if (new URL(request.url).pathname !== "/notify-group-message") return json({ error: "Not found." }, 404);
-  if (request.method !== "POST") return json({ error: "Method not allowed." }, 405);
+  const pathname = new URL(request.url).pathname;
+  if (!VALID_PATHS.has(pathname)) return json({ error: "Not found." }, 404, request);
+  if (request.method === "OPTIONS") {
+    const origin = request.headers.get("origin") ?? "";
+    if (!ALLOWED_ORIGINS.has(origin)) return new Response(null, { status: 403 });
+    return new Response(null, {
+      status: 204,
+      headers: {
+        ...baseHeaders(request),
+        "access-control-allow-methods": "POST, OPTIONS",
+        "access-control-allow-headers": "authorization, apikey, content-type",
+      },
+    });
+  }
+  if (request.method !== "POST") return json({ error: "Method not allowed." }, 405, request);
   const length = Number(request.headers.get("content-length") || 0);
-  if (length > 4096) return json({ error: "Request body is too large." }, 413);
+  if (length > 4096) return json({ error: "Request body is too large." }, 413, request);
   const authorization = request.headers.get("authorization") || "";
-  const token = authorization.startsWith("Bearer ") ? authorization.slice(7) : "";
-  if (!token) return json({ error: "Authentication required." }, 401);
+  const token = authorization.startsWith("Bearer ") ? authorization.slice(7).trim() : "";
+  if (!token) return json({ error: "Authentication required." }, 401, request);
 
   let body: any;
   try {
     const raw = await request.text();
-    if (raw.length > 4096) return json({ error: "Request body is too large." }, 413);
+    if (raw.length > 4096) return json({ error: "Request body is too large." }, 413, request);
     body = JSON.parse(raw);
-  } catch { return json({ error: "A valid JSON request body is required." }, 400); }
-  if (!body || typeof body !== "object" || Array.isArray(body)) return json({ error: "A JSON object is required." }, 400);
+  } catch { return json({ error: "A valid JSON request body is required." }, 400, request); }
+  if (!body || typeof body !== "object" || Array.isArray(body)) return json({ error: "A JSON object is required." }, 400, request);
   const groupId = String(body.groupId || ""), messageId = String(body.messageId || "");
   if (!/^[A-Za-z0-9_-]{1,128}$/.test(groupId) || !/^[A-Za-z0-9_-]{1,150}$/.test(messageId)) {
-    return json({ error: "Invalid group or message identifier." }, 400);
+    return json({ error: "Invalid group or message identifier." }, 400, request);
   }
 
   try {
@@ -152,46 +246,48 @@ export async function handleRequest(request: Request): Promise<Response> {
       firestoreRequest(`groups/${groupId}`, accessToken),
       firestoreRequest(`groups/${groupId}/messages/${messageId}`, accessToken),
     ]);
-    if (!groupDoc || !messageDoc) return json({ error: "Group or reminder message not found." }, 404);
+    if (!groupDoc || !messageDoc) return json({ error: "Group or reminder message not found." }, 404, request);
     const group = firestoreFields(groupDoc.fields || {});
     const message = firestoreFields(messageDoc.fields || {});
     const members = (group.members || {}) as Record<string, any>;
-    const activeMember = group.archived !== true && (
-      ((group.memberUids || []) as string[]).includes(uid) ||
-      Object.values(members).some((member: any) => member?.uid === uid && member.active !== false)
-    );
-    if (!activeMember || message.senderId !== uid || message.groupId !== groupId) {
-      return json({ error: "Not authorized to dispatch this group reminder." }, 403);
+    const messageMemberUids = Array.isArray(message.memberUids) ? (message.memberUids as string[]) : null;
+    if (
+      !isAuthorizedActiveMember(group, uid) ||
+      message.senderId !== uid ||
+      message.groupId !== groupId ||
+      (messageMemberUids !== null && !messageMemberUids.includes(uid))
+    ) {
+      return json({ error: "Not authorized to dispatch this group reminder." }, 403, request);
     }
     if (message.type !== "TEXT" || !String(message.body || "").startsWith("SETTLEMENT REMINDER")) {
-      return json({ error: "Only settlement reminder messages can be dispatched." }, 400);
+      return json({ error: "Only settlement reminder messages can be dispatched." }, 400, request);
     }
 
     const debts = simplifyDebts((group.memberBalancesPaise || {}) as Record<string, unknown>);
-    if (!debts.length) return json({ sent: 0, skipped: true, reason: "No outstanding balances." });
+    if (!debts.length) return json({ sent: 0, skipped: true, reason: "No outstanding balances." }, 200, request);
     const unsettled = new Set(debts.flatMap((debt) => [debt.fromMemberId, debt.toMemberId]));
     const activeUids = new Set((group.memberUids || []) as string[]);
     const recipients = [...new Set([...unsettled].map((id) => members[id])
       .filter((member: any) => member && member.active !== false)
       .map((member: any) => member.uid)
       .filter((recipient: any) => typeof recipient === "string" && recipient && recipient !== uid && activeUids.has(recipient)))];
-    if (!recipients.length) return json({ sent: 0, skipped: true, reason: "No other unsettled members have linked accounts." });
-    if (recipients.length > MAX_RECIPIENTS) return json({ sent: 0, skipped: true, reason: "FREE_TIER_RECIPIENT_LIMIT" }, 422);
+    if (!recipients.length) return json({ sent: 0, skipped: true, reason: "No other unsettled members have linked accounts." }, 200, request);
+    if (recipients.length > MAX_RECIPIENTS) return json({ sent: 0, skipped: true, reason: "FREE_TIER_RECIPIENT_LIMIT" }, 422, request);
 
-    const tokens: Array<{ token: string }> = [];
+    const tokens: Array<{ token: string; docName: string }> = [];
     for (const recipient of recipients) {
       const listing = await firestoreRequest(`users/${encodeURIComponent(recipient)}/fcm_tokens?pageSize=100`, accessToken);
       if (!listing) continue;
-      if (listing.nextPageToken) return json({ sent: 0, skipped: true, reason: "FIRESTORE_TOKEN_PAGINATION_REQUIRED" }, 422);
+      if (listing.nextPageToken) return json({ sent: 0, skipped: true, reason: "FIRESTORE_TOKEN_PAGINATION_REQUIRED" }, 422, request);
       for (const doc of listing.documents || []) {
         const value = firestoreFields(doc.fields || {});
-        if (typeof value.token === "string" && value.token.length > 20) {
-          tokens.push({ token: value.token });
-          if (tokens.length > MAX_TOKENS) return json({ sent: 0, skipped: true, reason: "FREE_TIER_TOKEN_LIMIT" }, 422);
+        if (typeof value.token === "string" && value.token.length >= 20 && value.token.length <= 4096) {
+          tokens.push({ token: value.token, docName: String(doc.name || "") });
+          if (tokens.length > MAX_TOKENS) return json({ sent: 0, skipped: true, reason: "FREE_TIER_TOKEN_LIMIT" }, 422, request);
         }
       }
     }
-    if (!tokens.length) return json({ sent: 0, failed: 0, skipped: true, reason: "No registered notification tokens." });
+    if (!tokens.length) return json({ sent: 0, failed: 0, skipped: true, reason: "No registered notification tokens." }, 200, request);
 
     // Create-only dispatch claim prevents concurrent/repeated requests from sending duplicates.
     const claim = await fetch(`${firestoreRoot()}/groups/${groupId}/reminderDispatches?documentId=${encodeURIComponent(messageId)}`, {
@@ -202,15 +298,15 @@ export async function handleRequest(request: Request): Promise<Response> {
         status: { stringValue: "DISPATCH_STARTED" }, createdAt: { timestampValue: new Date().toISOString() },
       } }),
     });
-    if (claim.status === 409) return json({ error: "This reminder has already been dispatched or attempted." }, 409);
+    if (claim.status === 409) return json({ error: "This reminder has already been dispatched or attempted." }, 409, request);
     if (!claim.ok) throw new Error(`Unable to claim reminder dispatch (${claim.status}).`);
 
     let sent = 0, failed = 0;
     try {
-      const title = `${String(group.name || "Pangu group")} settlement reminder`;
+      const title = `${String(group.name || "Pangu group").slice(0, 80)} settlement reminder`;
       const notificationBody = "Your group has an outstanding settlement. Open Pangu to view your payable or receivable amount.";
-      const results = await Promise.all(tokens.map(({ token: fcmToken }) =>
-        sendFcm(accessToken, fcmToken, title, notificationBody, { type: "SETTLEMENT_REMINDER", groupId, messageId })
+      const results = await Promise.all(tokens.map((tokenEntry) =>
+        sendFcm(accessToken, tokenEntry, title, notificationBody, { type: "SETTLEMENT_REMINDER", groupId, messageId })
       ));
       sent = results.filter(Boolean).length;
       failed = results.length - sent;
@@ -235,11 +331,14 @@ export async function handleRequest(request: Request): Promise<Response> {
       }).catch(() => undefined);
       throw error;
     }
-    return json({ sent, failed, recipients: recipients.length, tokenCount: tokens.length });
+    return json({ sent, failed, recipients: recipients.length, tokenCount: tokens.length }, 200, request);
   } catch (error) {
+    if (error instanceof AuthError) {
+      return json({ error: error.message }, 401, request);
+    }
     // Avoid returning internal credentials, token contents, or upstream response bodies.
     const message = error instanceof Error ? error.message : "Reminder dispatch failed.";
-    return json({ error: message.includes("not configured") ? message : "Reminder dispatch failed. Check function logs." }, 500);
+    return json({ error: message.includes("not configured") ? message : "Reminder dispatch failed. Check function logs." }, 500, request);
   }
 }
 

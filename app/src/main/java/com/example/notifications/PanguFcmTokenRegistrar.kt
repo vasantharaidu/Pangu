@@ -142,6 +142,43 @@ object PanguFcmTokenRegistrar {
             }
     }
 
+    /**
+     * Removes this device's FCM token from the signed-in user's Firestore subcollection
+     * before sign-out or account deletion so the device never receives alerts for a
+     * previous account. Best-effort and never throws.
+     */
+    suspend fun deleteCurrentToken(context: Context) {
+        val appContext = context.applicationContext
+        val prefs = appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val uid = FirebaseAuth.getInstance().currentUser?.uid
+        val tokenId = prefs.getString(KEY_LAST_TOKEN_ID, null)
+        val lastUid = prefs.getString(KEY_LAST_SYNCED_UID, null)
+
+        if (!uid.isNullOrBlank() && !tokenId.isNullOrBlank() && (lastUid.isNullOrBlank() || lastUid == uid)) {
+            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                runCatching {
+                    val task = PanguFirestoreProvider.getInstance(appContext)
+                        .collection("users")
+                        .document(uid)
+                        .collection("fcm_tokens")
+                        .document(tokenId)
+                        .delete()
+                    com.google.android.gms.tasks.Tasks.await(task, 1500L, java.util.concurrent.TimeUnit.MILLISECONDS)
+                }.onFailure { error ->
+                    Log.w(TAG, "Skipped FCM token cleanup on sign-out: ${error.message}")
+                }
+            }
+        }
+
+        prefs.edit()
+            .remove(KEY_LAST_REFRESH_MS)
+            .remove(KEY_LAST_UID)
+            .remove(KEY_LAST_SYNCED_UID)
+            .remove(KEY_LAST_TOKEN_ID)
+            .remove(KEY_LAST_SYNCED_MS)
+            .apply()
+    }
+
     private fun setAutoInitEnabledSafely(enabled: Boolean) {
         runCatching { FirebaseMessaging.getInstance().isAutoInitEnabled = enabled }
     }
