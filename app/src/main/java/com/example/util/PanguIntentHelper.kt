@@ -299,19 +299,19 @@ object PanguIntentHelper {
         return String.format(java.util.Locale.US, "%.1f MB", mb)
     }
 
-    /** Shares the latest GitHub release download link via Android's native share sheet. */
+    /** Shares Pangu's iOS/Web app link and Android APK release link via Android's native share sheet. */
     fun launchShareReleaseLink(context: Context, newTask: Boolean = false): Boolean {
         val launchContext = unwrapActivity(context) ?: context
         val needsNewTask = newTask || launchContext !is android.app.Activity
-        val message = "Download Pangu (பங்கு) v${BuildConfig.VERSION_NAME}:\n$APP_RELEASES_URL"
+        val message = "Pangu (பங்கு) v${BuildConfig.VERSION_NAME}\n\n${buildAppShareMessage()}"
         val intent = Intent(Intent.ACTION_SEND).apply {
             type = "text/plain"
-            putExtra(Intent.EXTRA_SUBJECT, "Pangu v${BuildConfig.VERSION_NAME} Download Link")
+            putExtra(Intent.EXTRA_SUBJECT, "Try Pangu v${BuildConfig.VERSION_NAME} (iOS, Web & Android)")
             putExtra(Intent.EXTRA_TEXT, message)
             if (needsNewTask) addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
         return try {
-            val chooser = Intent.createChooser(intent, "Share Pangu Download Link").apply {
+            val chooser = Intent.createChooser(intent, "Share Pangu Links").apply {
                 if (needsNewTask) addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             }
             launchContext.startActivity(chooser)

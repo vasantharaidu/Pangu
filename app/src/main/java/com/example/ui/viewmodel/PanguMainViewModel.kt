@@ -27,6 +27,7 @@ import com.google.firebase.auth.auth
 import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -96,6 +97,9 @@ class PanguMainViewModel(
 
     private val _isBusy = MutableStateFlow(false)
     val isBusy: StateFlow<Boolean> = _isBusy.asStateFlow()
+
+    private val _isRefreshing = MutableStateFlow(false)
+    val isRefreshing: StateFlow<Boolean> = _isRefreshing.asStateFlow()
 
     private val autoRolloverAttempted = mutableSetOf<String>()
     private val autoBalanceSyncAttempted = mutableSetOf<String>()
@@ -394,6 +398,40 @@ class PanguMainViewModel(
                 emitMessage("Synced latest balances from server")
             }.onFailure { err ->
                 emitMessage("Could not sync right now: ${err.message ?: "Offline"}")
+            }
+        }
+    }
+
+    fun refreshAllData() {
+        if (_isRefreshing.value) return
+        viewModelScope.launch {
+            _isRefreshing.value = true
+            val startedAt = System.currentTimeMillis()
+            val result = repository.syncGroupsFromServer(currentUserId)
+            val elapsed = System.currentTimeMillis() - startedAt
+            if (elapsed < 350L) delay(350L - elapsed)
+            _isRefreshing.value = false
+            result.onSuccess {
+                emitMessage("Refreshed latest data")
+            }.onFailure {
+                emitMessage("Could not refresh right now — showing saved data")
+            }
+        }
+    }
+
+    fun refreshCurrentGroup(groupId: String) {
+        if (_isRefreshing.value) return
+        viewModelScope.launch {
+            _isRefreshing.value = true
+            val startedAt = System.currentTimeMillis()
+            val result = repository.syncGroupFromServer(groupId)
+            val elapsed = System.currentTimeMillis() - startedAt
+            if (elapsed < 350L) delay(350L - elapsed)
+            _isRefreshing.value = false
+            result.onSuccess {
+                emitMessage("Refreshed latest group data")
+            }.onFailure {
+                emitMessage("Could not refresh right now — showing saved data")
             }
         }
     }

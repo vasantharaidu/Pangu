@@ -28,6 +28,7 @@ import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material3.Card
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
@@ -39,6 +40,7 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -287,6 +289,7 @@ private fun FirebaseConfigMissingScreen() {
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun AuthenticatedPanguShell(
     currentUserId: String,
@@ -342,6 +345,7 @@ private fun AuthenticatedPanguShell(
     val ownerRequests by viewModel.ownerPremiumRequests.collectAsStateWithLifecycle()
     val ownerUsers by viewModel.ownerAllUsers.collectAsStateWithLifecycle()
     val isBusy by viewModel.isBusy.collectAsStateWithLifecycle()
+    val isRefreshing by viewModel.isRefreshing.collectAsStateWithLifecycle()
     val isOwner = remember(userEmail, userProfile?.email) {
         viewModel.isOwnerAccount || com.example.data.model.UserProfile.isOwnerEmail(userEmail)
     }
@@ -743,6 +747,8 @@ private fun AuthenticatedPanguShell(
                                         }
                                     },
                                     onSyncGroup = { viewModel.syncCurrentGroup(detail.group.id) },
+                                    isRefreshing = isRefreshing,
+                                    onRefreshGroup = { viewModel.refreshCurrentGroup(detail.group.id) },
                                     onReconcileOrphanedLateExpense = { expenseId, title ->
                                         viewModel.reconcileOrphanedLateExpense(detail.group.id, expenseId, title)
                                     },
@@ -859,15 +865,19 @@ private fun AuthenticatedPanguShell(
                     onCompleteUpdate = onCompletePlayUpdate,
                     onOpenUpgradeScreen = { showSystemUpgradeScreen = true }
                 )
-                Box(
+                PullToRefreshBox(
+                    isRefreshing = isRefreshing,
+                    onRefresh = { viewModel.refreshAllData() },
                     modifier = Modifier
                         .weight(1f)
                         .fillMaxWidth()
+                        .testTag("main_pull_to_refresh")
                 ) {
                 val resolvedDisplayName = userProfile?.displayName?.ifBlank { userDisplayName } ?: userDisplayName
                 val openProfileTab = { activeTabIndex = 3 }
                 AnimatedContent(
                     targetState = activeTabIndex,
+                    modifier = Modifier.fillMaxSize(),
                     transitionSpec = {
                         val forward = targetState >= initialState
                         (fadeIn(tween(220)) + slideInHorizontally(tween(240)) { w ->

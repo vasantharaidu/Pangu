@@ -15,6 +15,8 @@ import {
   doc,
   getDoc,
   getDocs,
+  getDocFromServer,
+  getDocsFromServer,
   setDoc,
   updateDoc,
   deleteDoc,
@@ -2510,3 +2512,29 @@ export async function submitAnonymousFeedback({ category, message, rating = null
   }
   await setDoc(doc(collection(db, "anonymous_feedback")), data);
 }
+
+/**
+ * Forces a fresh fetch from Cloud Firestore servers (bypassing IndexedDB cache)
+ * for pull-to-refresh. Active onSnapshot listeners automatically update the UI.
+ */
+export async function syncFromServer(uid, groupId = null) {
+  if (!uid) throw new Error("Sign in first to refresh.");
+  if (groupId && isValidGroupId(groupId)) {
+    const gRef = doc(db, "groups", groupId);
+    await Promise.all([
+      getDocFromServer(gRef),
+      getDocsFromServer(collection(gRef, "expenses")),
+      getDocsFromServer(collection(gRef, "settlements")),
+      getDocsFromServer(collection(gRef, "adjustments")),
+      getDocsFromServer(collection(gRef, "messages")),
+      getDocsFromServer(collection(gRef, "audit_logs"))
+    ]);
+    return { scope: "group" };
+  }
+  await Promise.all([
+    getDocFromServer(doc(db, "users", uid)),
+    getDocsFromServer(query(collection(db, "groups"), where("memberUids", "array-contains", uid)))
+  ]);
+  return { scope: "all" };
+}
+

@@ -1,4 +1,4 @@
-const CACHE_NAME = "pangu-pwa-v1.0.50-r1";
+const CACHE_NAME = "pangu-pwa-v1.0.50-r3";
 const APP_SHELL = [
   "/",
   "/index.html",
@@ -7,6 +7,7 @@ const APP_SHELL = [
   "/css/startup-splash.css",
   "/css/changelog-video.css",
   "/css/image-crop.css",
+  "/css/pull-to-refresh.css",
   "/js/firebase-config.js",
   "/js/themes.js",
   "/js/accounting.js",
@@ -22,6 +23,7 @@ const APP_SHELL = [
   "/js/startup-splash.js",
   "/js/changelog-video.js",
   "/js/image-crop.js",
+  "/js/pull-to-refresh.js",
   "/js/app.js",
   "/assets/themes/doomsday-symbols-bg.jpg",
   "/assets/themes/christmas-winter-bg.jpg",

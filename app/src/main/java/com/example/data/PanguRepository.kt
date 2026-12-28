@@ -764,6 +764,28 @@ class PanguRepository(
         }
     }
 
+    /**
+     * Forces a fresh fetch of the signed-in user's profile and group list from Cloud Firestore
+     * servers so pull-to-refresh updates the home, groups, activity, and profile screens.
+     */
+    suspend fun syncGroupsFromServer(userId: String): Result<Unit> {
+        return try {
+            val uid = requireUserId()
+            check(uid == userId)
+            db.collection("users").document(uid).get(Source.SERVER).await()
+            db.collection("groups")
+                .whereArrayContains("memberUids", uid)
+                .get(Source.SERVER)
+                .await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.w("PanguRepository", "Server groups refresh skipped/failed: ${e.message}")
+            Result.failure(e)
+        }
+    }
+
     fun observeExpenses(groupId: String, userId: String): Flow<List<PanguExpense>> = flow {
         val uid = requireUserId()
         check(uid == userId)

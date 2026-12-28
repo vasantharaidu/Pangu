@@ -61,6 +61,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -156,6 +157,8 @@ fun GroupDetailScreen(
     onSendSettlementReminder: () -> Unit,
     onCreateInvite: () -> Unit,
     onSyncGroup: () -> Unit = {},
+    isRefreshing: Boolean = false,
+    onRefreshGroup: () -> Unit = onSyncGroup,
     onReconcileOrphanedLateExpense: (expenseId: String, title: String) -> Unit = { _, _ -> },
     groupThemeOverride: PanguColorTheme? = null,
     groupLayoutOverride: PanguLayoutPreset? = null,
@@ -610,70 +613,79 @@ fun GroupDetailScreen(
                 }
             }
 
-            when (selectedTabIndex) {
-                0 -> GroupOverviewTab(
-                    detail = detail,
-                    currentUserId = currentUserId,
-                    currentUserPhotoDataUrl = currentUserPhotoDataUrl,
-                    groupFestivalTheme = groupFestivalTheme,
-                    membersById = membersById,
-                    isViewingActiveCycle = isViewingActiveCycle,
-                    onSettleDebt = { settlingDebt = it },
-                    onWhatsAppNudge = { whatsAppNudgeTarget = it },
-                    onConfirmSettlement = onConfirmSettlement,
-                    onEditSettlement = { editingSettlement = it },
-                    onCancelSettlement = { onCancelSettlement(it, "Cancelled from Group Overview") },
-                    onOpenCloseMonth = { showCloseMonthDialog = true },
-                    onOpenRevertCloseMonth = { showRevertCloseMonthDialog = true },
-                    onApproveRevertCloseMonth = onApproveRevertCloseMonth,
-                    onCancelOrRejectRevertCloseMonth = onCancelOrRejectRevertCloseMonth,
-                    onEditExpense = { editingExpense = it },
-                    onDeleteExpense = { deletingExpense = it },
-                    onSendSettlementReminder = onSendSettlementReminder,
-                    onReconcileOrphanedLateExpense = onReconcileOrphanedLateExpense,
-                    onReconcileBalances = { onReconcileBalances(false) },
-                    onReconcileCarryForwardAndBalances = onReconcileCarryForwardAndBalances,
-                    onOpenOwnerArchiveFresh = {
-                        backupExportedForDialog = false
-                        showOwnerArchiveFreshDialog = true
-                    },
-                    onOpenOwnerResetFresh = {
-                        backupExportedForDialog = false
-                        showOwnerResetFreshDialog = true
-                    },
-                    csvImportProgress = csvImportProgress,
-                    onExportBackupCsv = {
-                        launchBackupExport(if (isViewingActiveCycle) detail.viewingCycleId else null)
-                    },
-                    onImportCorrectedCsv = {
-                        openCorrectedCsvLauncher.launch(
-                            arrayOf("text/csv", "text/comma-separated-values", "application/csv", "text/plain")
-                        )
-                    }
-                )
-                1 -> GroupActivityTab(detail = detail)
-                2 -> GroupMembersTab(
-                    detail = detail,
-                    currentUserId = currentUserId,
-                    currentUserPhotoDataUrl = currentUserPhotoDataUrl,
-                    members = members,
-                    membersById = membersById,
-                    onSettleDebt = { settlingDebt = it },
-                    onWhatsAppNudge = { whatsAppNudgeTarget = it },
-                    onAddMemberClick = { showAddMemberDialog = true },
-                    onEditMemberClick = { editingMember = it },
-                    onRemoveMemberClick = { removingMember = it },
-                    onRestoreMemberClick = { onRestoreMember(it.memberId) },
-                    onCreateInvite = onCreateInvite
-                )
-                3 -> GroupChatTab(
-                    detail = detail,
-                    currentUserId = currentUserId,
-                    currentUserPhotoDataUrl = currentUserPhotoDataUrl,
-                    membersById = membersById,
-                    onSendMessage = onSendMessage
-                )
-                4 -> GroupChartTab(detail = detail)
+            PullToRefreshBox(
+                isRefreshing = isRefreshing,
+                onRefresh = onRefreshGroup,
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+                    .testTag("group_pull_to_refresh")
+            ) {
+                when (selectedTabIndex) {
+                    0 -> GroupOverviewTab(
+                        detail = detail,
+                        currentUserId = currentUserId,
+                        currentUserPhotoDataUrl = currentUserPhotoDataUrl,
+                        groupFestivalTheme = groupFestivalTheme,
+                        membersById = membersById,
+                        isViewingActiveCycle = isViewingActiveCycle,
+                        onSettleDebt = { settlingDebt = it },
+                        onWhatsAppNudge = { whatsAppNudgeTarget = it },
+                        onConfirmSettlement = onConfirmSettlement,
+                        onEditSettlement = { editingSettlement = it },
+                        onCancelSettlement = { onCancelSettlement(it, "Cancelled from Group Overview") },
+                        onOpenCloseMonth = { showCloseMonthDialog = true },
+                        onOpenRevertCloseMonth = { showRevertCloseMonthDialog = true },
+                        onApproveRevertCloseMonth = onApproveRevertCloseMonth,
+                        onCancelOrRejectRevertCloseMonth = onCancelOrRejectRevertCloseMonth,
+                        onEditExpense = { editingExpense = it },
+                        onDeleteExpense = { deletingExpense = it },
+                        onSendSettlementReminder = onSendSettlementReminder,
+                        onReconcileOrphanedLateExpense = onReconcileOrphanedLateExpense,
+                        onReconcileBalances = { onReconcileBalances(false) },
+                        onReconcileCarryForwardAndBalances = onReconcileCarryForwardAndBalances,
+                        onOpenOwnerArchiveFresh = {
+                            backupExportedForDialog = false
+                            showOwnerArchiveFreshDialog = true
+                        },
+                        onOpenOwnerResetFresh = {
+                            backupExportedForDialog = false
+                            showOwnerResetFreshDialog = true
+                        },
+                        csvImportProgress = csvImportProgress,
+                        onExportBackupCsv = {
+                            launchBackupExport(if (isViewingActiveCycle) detail.viewingCycleId else null)
+                        },
+                        onImportCorrectedCsv = {
+                            openCorrectedCsvLauncher.launch(
+                                arrayOf("text/csv", "text/comma-separated-values", "application/csv", "text/plain")
+                            )
+                        }
+                    )
+                    1 -> GroupActivityTab(detail = detail)
+                    2 -> GroupMembersTab(
+                        detail = detail,
+                        currentUserId = currentUserId,
+                        currentUserPhotoDataUrl = currentUserPhotoDataUrl,
+                        members = members,
+                        membersById = membersById,
+                        onSettleDebt = { settlingDebt = it },
+                        onWhatsAppNudge = { whatsAppNudgeTarget = it },
+                        onAddMemberClick = { showAddMemberDialog = true },
+                        onEditMemberClick = { editingMember = it },
+                        onRemoveMemberClick = { removingMember = it },
+                        onRestoreMemberClick = { onRestoreMember(it.memberId) },
+                        onCreateInvite = onCreateInvite
+                    )
+                    3 -> GroupChatTab(
+                        detail = detail,
+                        currentUserId = currentUserId,
+                        currentUserPhotoDataUrl = currentUserPhotoDataUrl,
+                        membersById = membersById,
+                        onSendMessage = onSendMessage
+                    )
+                    4 -> GroupChartTab(detail = detail)
+                }
             }
         }
     }

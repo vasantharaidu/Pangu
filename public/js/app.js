@@ -50,6 +50,7 @@ import {
   isSafeAvatarDataUrl
 } from "./dom.js";
 import { openImageCropModal } from "./image-crop.js";
+import { initPullToRefresh } from "./pull-to-refresh.js";
 import {
   subscribeAuth,
   signInWithGoogle,
@@ -71,7 +72,8 @@ import {
   observeAllUsersForOwner,
   reviewPremiumRequest,
   updateUserPlanByOwner,
-  submitAnonymousFeedback
+  submitAnonymousFeedback,
+  syncFromServer
 } from "./repository.js";
 import { openCreateGroupModal, openJoinGroupModal } from "./modals.js";
 import { renderGroupDetailScreen } from "./views-group.js";
@@ -1891,7 +1893,7 @@ function renderProfileTab() {
               }, icon),
               h("span", { className: "col", style: { gap: "2px", minWidth: "0", flex: "1" } },
                 h("strong", { style: { fontSize: "14px" } }, title),
-                h("span", { className: "small muted", style: { wordBreak: "break-all" } }, subtitle)
+                h("span", { className: "small muted", style: { wordBreak: "break-all", whiteSpace: "pre-line" } }, subtitle)
               )
             );
           openModal({
@@ -1900,15 +1902,15 @@ function renderProfileTab() {
               h("span", { className: "small muted" }, `v${PANGU_WEB_VERSION} • Send the APK release or web app link`),
               shareOptionCard({
                 icon: "📲",
-                title: "Share APK Download Link",
-                subtitle: PANGU_RELEASE_URL,
+                title: "Share Download Link",
+                subtitle: `iOS & Web: ${PANGU_WEB_URL}\nAndroid: ${PANGU_RELEASE_URL}`,
                 onClick: async () => {
                   const res = await shareAppText({
-                    title: `Pangu v${PANGU_WEB_VERSION} APK`,
-                    text: `Download Pangu (பங்கு) v${PANGU_WEB_VERSION}:\n${PANGU_RELEASE_URL}`
+                    title: `Try Pangu v${PANGU_WEB_VERSION} (iOS, Web & Android)`,
+                    text: `Pangu (பங்கு) v${PANGU_WEB_VERSION}\n\n${buildAppShareMessage(PANGU_WEB_URL, PANGU_RELEASE_URL)}`
                   });
                   if (res === "shared") showToast("Thanks for sharing Pangu!", "success");
-                  else if (res === "copied") showToast("APK download link copied!", "success");
+                  else if (res === "copied") showToast("Share links copied!", "success");
                   else if (res === "failed") showToast("Could not share link.", "error");
                 }
               }),
@@ -2463,3 +2465,21 @@ subscribeAuth(async (user) => {
     }
   } catch {}
 })();
+
+initPullToRefresh({
+  isBlocked: () => !state.authReady || !state.user,
+  onRefresh: async () => {
+    try {
+      const res = await syncFromServer(state.user.uid, state.selectedGroupId);
+      render();
+      showToast(
+        res?.scope === "group" ? "Refreshed latest group data" : "Refreshed latest data",
+        "success",
+        1600
+      );
+    } catch {
+      showToast("Could not refresh right now — showing saved data", "warning", 2200);
+    }
+  }
+});
+

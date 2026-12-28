@@ -147,12 +147,12 @@ fun ShareAppBottomSheet(
                 }
             )
 
-            // Option 2: Share Download Link
+            // Option 2: Share Download Link (iOS, Web & Android)
             ShareOptionCard(
                 icon = Icons.Rounded.Share,
                 iconContentDescription = "Share Download Link",
                 title = "Share Download Link",
-                subtitle = PanguIntentHelper.APP_RELEASES_URL,
+                subtitle = "iOS & Web: ${PanguIntentHelper.APP_WEB_URL}\nAndroid: ${PanguIntentHelper.APP_RELEASES_URL}",
                 loading = false,
                 enabled = !preparingApk,
                 testTag = "share_sheet_link_option",
