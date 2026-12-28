@@ -103,7 +103,8 @@ export function parsedMembers(group) {
     uid: raw?.uid || "",
     active: raw?.active !== false,
     removedBy: raw?.removedBy || "",
-    removalReason: raw?.removalReason || ""
+    removalReason: raw?.removalReason || "",
+    photoDataUrl: raw?.photoDataUrl || ""
   })).sort((a, b) => a.name.localeCompare(b.name));
 }
 
@@ -129,7 +130,8 @@ function memberToMap(m) {
     email: m.email || "",
     upiId: m.upiId || "",
     uid: m.uid || "",
-    active: m.active !== false
+    active: m.active !== false,
+    photoDataUrl: m.photoDataUrl || ""
   };
 }
 
@@ -288,6 +290,56 @@ export async function updateUserProfile(uid, patch) {
       ...payload
     });
   }
+  if (patch.photoDataUrl !== undefined) {
+    await syncMemberPhotoAcrossGroups(uid, payload.photoDataUrl).catch(() => {});
+  }
+}
+
+function isValidAvatarUrl(value) {
+  const clean = String(value || "").trim();
+  if (!clean) return true;
+  return clean.length <= 20000 && /^data:image\/(jpeg|png|webp);base64,/.test(clean);
+}
+
+async function syncMemberPhotoForGroupDoc(groupId, uid, cleanPhoto) {
+  const groupRef = doc(db, "groups", groupId);
+  await runTransaction(db, async (tx) => {
+    const snap = await tx.get(groupRef);
+    if (!snap.exists()) return;
+    const group = snap.data();
+    if (group?.archived) return;
+    const membersObj = structuredClone(group.members || {});
+    const matchEntry = Object.entries(membersObj).find(([, raw]) => raw?.uid === uid);
+    if (!matchEntry) return;
+    const [memberId, raw] = matchEntry;
+    if (String(raw?.photoDataUrl || "").trim() === cleanPhoto) return;
+    membersObj[memberId] = { ...raw, photoDataUrl: cleanPhoto };
+    tx.update(groupRef, {
+      members: membersObj,
+      updatedAt: serverTimestamp()
+    });
+  });
+}
+
+export async function syncMemberPhotoAcrossGroups(uid, photoDataUrl) {
+  const clean = String(photoDataUrl || "").trim();
+  if (!uid || !isValidAvatarUrl(clean)) return;
+  const q = query(collection(db, "groups"), where("memberUids", "array-contains", uid));
+  const snap = await getDocs(q);
+  for (const d of snap.docs) {
+    try {
+      await syncMemberPhotoForGroupDoc(d.id, uid, clean);
+    } catch {}
+  }
+}
+
+export async function syncMemberPhotoInGroup(groupId, photoDataUrl) {
+  const uid = auth.currentUser?.uid;
+  const clean = String(photoDataUrl || "").trim();
+  if (!uid || !groupId || !isValidAvatarUrl(clean)) return;
+  try {
+    await syncMemberPhotoForGroupDoc(groupId, uid, clean);
+  } catch {}
 }
 
 export async function updateGroupPhoto(groupId, photoDataUrl) {
@@ -511,6 +563,13 @@ export async function createGroup({ name, description = "", selfPhone = "", self
   const membersMap = {};
   const balancesMap = {};
 
+  let creatorPhoto = "";
+  try {
+    const userSnap = await getDoc(doc(db, "users", user.uid));
+    const candidate = String(userSnap.data()?.photoDataUrl || "").trim();
+    if (candidate && isValidAvatarUrl(candidate)) creatorPhoto = candidate;
+  } catch {}
+
   membersMap[user.uid] = memberToMap({
     memberId: user.uid,
     name: actorName(user),
@@ -518,7 +577,8 @@ export async function createGroup({ name, description = "", selfPhone = "", self
     upiId: String(selfUpiId).trim().slice(0, 120),
     email: normalizeEmail(resolveUserEmail(user)).slice(0, 160),
     uid: user.uid,
-    active: true
+    active: true,
+    photoDataUrl: creatorPhoto
   });
   balancesMap[user.uid] = 0;
 

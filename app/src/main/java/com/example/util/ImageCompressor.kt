@@ -131,6 +131,144 @@ object ImageCompressor {
         }
     }
 
+    suspend fun decodeUriForCrop(
+        context: Context,
+        uri: Uri,
+        maxSidePx: Int = 720
+    ): Result<Bitmap> = withContext(Dispatchers.IO) {
+        runCatching {
+            val resolver = context.contentResolver
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                val decoded = runCatching {
+                    val source = ImageDecoder.createSource(resolver, uri)
+                    ImageDecoder.decodeBitmap(source) { decoder, info, _ ->
+                        decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
+                        val maxSide = max(info.size.width, info.size.height).coerceAtLeast(1)
+                        if (maxSide > maxSidePx) {
+                            val scale = maxSidePx.toFloat() / maxSide.toFloat()
+                            decoder.setTargetSize(
+                                max(1, (info.size.width * scale).toInt()),
+                                max(1, (info.size.height * scale).toInt())
+                            )
+                        }
+                    }
+                }.getOrNull()
+                if (decoded != null) return@runCatching decoded
+            }
+
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            resolver.openInputStream(uri)?.use { stream ->
+                BitmapFactory.decodeStream(stream, null, bounds)
+            } ?: error("Unable to open selected image.")
+
+            require(bounds.outWidth > 0 && bounds.outHeight > 0) {
+                "Selected file is not a valid image."
+            }
+
+            var sampleSize = 1
+            val maxSide = max(bounds.outWidth, bounds.outHeight)
+            while (maxSide / (sampleSize * 2) >= maxSidePx) {
+                sampleSize *= 2
+            }
+
+            val decodeOpts = BitmapFactory.Options().apply { inSampleSize = sampleSize }
+            resolver.openInputStream(uri)?.use { stream ->
+                BitmapFactory.decodeStream(stream, null, decodeOpts)
+            } ?: error("Unable to decode selected image.")
+        }
+    }
+
+    /**
+     * Renders the user-framed crop (matching the exact transform used in ImageCropDialog)
+     * and compresses it into a tiny JPEG data URL (<= 112px, <= 18,000 chars).
+     */
+    suspend fun cropAndCompressToDataUrl(
+        source: Bitmap,
+        zoom: Float,
+        offsetXFrac: Float,
+        offsetYFrac: Float,
+        rotationDeg: Int,
+        targetSizePx: Int = MAX_DIMENSION_PX
+    ): Result<String> = withContext(Dispatchers.IO) {
+        runCatching {
+            check(!source.isRecycled) { "Selected image is no longer available." }
+            var currentBitmap = renderCroppedSquare(
+                source = source,
+                zoom = zoom.coerceIn(1f, 4f),
+                offsetXFrac = offsetXFrac,
+                offsetYFrac = offsetYFrac,
+                rotationDeg = ((rotationDeg % 360) + 360) % 360,
+                targetPx = targetSizePx
+            )
+            var resultUrl = ""
+            val qualities = intArrayOf(68, 56, 46, 36, 28)
+
+            try {
+                for (attempt in 0..1) {
+                    if (attempt == 1) {
+                        val smaller = centerCropAndScale(currentBitmap, 88)
+                        if (smaller !== currentBitmap) {
+                            currentBitmap.recycle()
+                            currentBitmap = smaller
+                        }
+                    }
+                    for (quality in qualities) {
+                        val out = ByteArrayOutputStream()
+                        currentBitmap.compress(Bitmap.CompressFormat.JPEG, quality, out)
+                        val b64 = Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP)
+                        val dataUrl = "data:image/jpeg;base64,$b64"
+                        if (dataUrl.length <= MAX_DATA_URL_LENGTH) {
+                            resultUrl = dataUrl
+                            break
+                        }
+                    }
+                    if (resultUrl.isNotEmpty()) break
+                }
+            } finally {
+                currentBitmap.recycle()
+            }
+
+            check(resultUrl.isNotEmpty()) {
+                "Image could not be compressed small enough. Try another photo."
+            }
+            resultUrl
+        }
+    }
+
+    private fun renderCroppedSquare(
+        source: Bitmap,
+        zoom: Float,
+        offsetXFrac: Float,
+        offsetYFrac: Float,
+        rotationDeg: Int,
+        targetPx: Int
+    ): Bitmap {
+        val output = Bitmap.createBitmap(targetPx, targetPx, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(output)
+        canvas.drawColor(android.graphics.Color.WHITE)
+        val srcW = source.width.toFloat().coerceAtLeast(1f)
+        val srcH = source.height.toFloat().coerceAtLeast(1f)
+        val swapped = (rotationDeg % 180) != 0
+        val effW = if (swapped) srcH else srcW
+        val effH = if (swapped) srcW else srcH
+        val baseScale = targetPx.toFloat() / min(effW, effH)
+        val scale = baseScale * zoom
+        val maxPanX = max(0f, (effW * scale - targetPx) / 2f)
+        val maxPanY = max(0f, (effH * scale - targetPx) / 2f)
+        val panX = (offsetXFrac * targetPx).coerceIn(-maxPanX, maxPanX)
+        val panY = (offsetYFrac * targetPx).coerceIn(-maxPanY, maxPanY)
+
+        canvas.save()
+        canvas.translate(targetPx / 2f + panX, targetPx / 2f + panY)
+        canvas.rotate(rotationDeg.toFloat())
+        canvas.scale(scale, scale)
+        canvas.translate(-srcW / 2f, -srcH / 2f)
+        val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+        canvas.drawBitmap(source, 0f, 0f, paint)
+        canvas.restore()
+        return output
+    }
+
     fun decodeDataUrl(dataUrl: String?): Bitmap? {
         if (dataUrl.isNullOrBlank() || !isSafeImageDataUrl(dataUrl)) return null
         val cacheKey = "${dataUrl.length}:${dataUrl.hashCode()}"

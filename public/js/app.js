@@ -47,9 +47,9 @@ import {
   formatTimestamp,
   initials,
   emailAvatarGradient,
-  isSafeAvatarDataUrl,
-  compressImageFileToDataUrl
+  isSafeAvatarDataUrl
 } from "./dom.js";
+import { openImageCropModal } from "./image-crop.js";
 import {
   subscribeAuth,
   signInWithGoogle,
@@ -758,7 +758,8 @@ function renderProfileTab() {
       ev.target.value = "";
       if (!file) return;
       try {
-        const dataUrl = await compressImageFileToDataUrl(file);
+        const dataUrl = await openImageCropModal(file, { title: "Crop Profile Photo", shape: "circle" });
+        if (!dataUrl) return;
         await updateUserProfile(state.user.uid, { photoDataUrl: dataUrl });
         showToast("Profile photo updated!", "success");
       } catch (err) {
@@ -1452,9 +1453,9 @@ function renderProfileTab() {
       h("div", { className: "card col" },
         h("div", { className: "row-between" }, h("h2", null, "v1.0.49"), h("span", { className: "badge" }, "NEW")),
         h("span", { className: "body-sm" }, "• 6-scene Pangu (பங்கு) warm frosted Liquid Glass startup splash with Skip, progress bar & Replay in Profile → Theme Packs"),
-        h("span", { className: "body-sm" }, "• Re-importable backup CSV export before archiving/clearing a cycle so corrected data can be imported cleanly"),
-        h("span", { className: "body-sm" }, "• Clearer Group Email reports with settlement suggestions & Monthly Wrap PNG card attachment (plus WhatsApp image share)"),
-        h("span", { className: "body-sm" }, "• Simplified app launcher name to plain \"Pangu\"")
+        h("span", { className: "body-sm" }, "• Animated Release Changelog Video (v1.0.44 → v1.0.49) with synthesized ambient BGM inside What's New"),
+        h("span", { className: "body-sm" }, "• Android notifications for Group Chat messages, Added Expenses & Removed Expenses + direct APK file sharing"),
+        h("span", { className: "body-sm" }, "• Re-importable backup CSV, clearer Group Email reports with Monthly Wrap PNG card, plain \"Pangu\" app name & fixed webpage group view")
       ),
       h("div", { className: "card col" },
         h("div", { className: "row-between" }, h("h2", null, "v1.0.48"), h("span", { className: "badge" }, "NEW")),
@@ -2234,6 +2235,7 @@ function render() {
         messages: state.messagesByGroup[selectedGroup.id] || [],
         auditLogs: state.auditsByGroup[selectedGroup.id] || [],
         user: state.user,
+        currentUserPhotoDataUrl: state.profile?.photoDataUrl || "",
         detailTab: state.detailTab,
         viewingCycleId: state.viewingCycleId
       },

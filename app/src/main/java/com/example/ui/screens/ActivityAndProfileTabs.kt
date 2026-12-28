@@ -105,6 +105,7 @@ import com.example.data.model.PanguGroup
 import com.example.data.model.PremiumRequest
 import com.example.data.model.UserProfile
 import com.example.ui.components.AuditLogDiffCard
+import com.example.ui.components.ImageCropDialog
 import com.example.ui.components.PanguCard
 import com.example.ui.components.PanguPlanCard
 import com.example.ui.components.ThemePacksCard
@@ -333,12 +334,36 @@ fun ProfileTabScreen(
     val context = LocalContext.current
     val layout = LocalPanguLayout.current
     val scope = rememberCoroutineScope()
+    var pendingCropBitmap by remember { mutableStateOf<android.graphics.Bitmap?>(null) }
+    val dismissCropDialog: () -> Unit = {
+        val old = pendingCropBitmap
+        pendingCropBitmap = null
+        if (old != null && !old.isRecycled) old.recycle()
+    }
+    pendingCropBitmap?.let { cropBitmap ->
+        ImageCropDialog(
+            bitmap = cropBitmap,
+            title = "Crop Profile Photo",
+            isCircle = true,
+            onDismiss = dismissCropDialog,
+            onCropped = { dataUrl ->
+                dismissCropDialog()
+                onUpdateUserPhoto(dataUrl)
+            },
+            onError = { msg ->
+                Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+            }
+        )
+    }
+
     val processPickedPhotoUri: (android.net.Uri?) -> Unit = { uri ->
         if (uri != null) {
             scope.launch {
-                val res = ImageCompressor.compressUriToDataUrl(context, uri)
-                res.onSuccess { dataUrl ->
-                    onUpdateUserPhoto(dataUrl)
+                val res = ImageCompressor.decodeUriForCrop(context, uri)
+                res.onSuccess { bmp ->
+                    val old = pendingCropBitmap
+                    pendingCropBitmap = bmp
+                    if (old != null && old !== bmp && !old.isRecycled) old.recycle()
                 }.onFailure { err ->
                     Toast.makeText(context, err.message ?: "Could not load photo", Toast.LENGTH_SHORT).show()
                 }

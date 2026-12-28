@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -97,7 +98,9 @@ import com.example.ui.components.AuditLogDiffCard
 import com.example.ui.components.ExpenseEditorSheet
 import com.example.ui.components.GroupAvatar
 import com.example.ui.components.GroupStyleDialog
+import com.example.ui.components.ImageCropDialog
 import com.example.ui.components.PanguCard
+import com.example.ui.components.UserAvatar
 import com.example.ui.components.VariableSettlementSheet
 import com.example.ui.components.WhatsAppPreviewDialog
 import androidx.compose.material.icons.rounded.RestartAlt
@@ -159,6 +162,8 @@ fun GroupDetailScreen(
     onUpdateGroupStyle: (PanguColorTheme?, PanguLayoutPreset?) -> Unit = { _, _ -> },
     onUpdateGroupCurrency: (String) -> Unit = {},
     onUpdateGroupPhoto: (String) -> Unit = {},
+    currentUserPhotoDataUrl: String? = null,
+    onSyncMemberPhoto: (groupId: String, photoDataUrl: String) -> Unit = { _, _ -> },
     seasonalConfig: com.example.ui.theme.SeasonalAdminConfig = com.example.ui.theme.SeasonalAdminConfig(),
     onRequestRevertCloseMonth: (targetCycleId: String, reason: String, directOwnerRevert: Boolean) -> Unit = { _, _, _ -> },
     onApproveRevertCloseMonth: () -> Unit = {},
@@ -176,15 +181,49 @@ fun GroupDetailScreen(
     val scope = rememberCoroutineScope()
     var showGroupStyleDialog by remember { mutableStateOf(false) }
     var showMonthlyWrapDialog by remember { mutableStateOf(false) }
+    var pendingGroupCropBitmap by remember { mutableStateOf<android.graphics.Bitmap?>(null) }
+    val dismissGroupCrop: () -> Unit = {
+        val old = pendingGroupCropBitmap
+        pendingGroupCropBitmap = null
+        if (old != null && !old.isRecycled) old.recycle()
+    }
+    pendingGroupCropBitmap?.let { cropBitmap ->
+        ImageCropDialog(
+            bitmap = cropBitmap,
+            title = "Crop Group Photo",
+            isCircle = false,
+            onDismiss = dismissGroupCrop,
+            onCropped = { dataUrl ->
+                dismissGroupCrop()
+                onUpdateGroupPhoto(dataUrl)
+            },
+            onError = { msg ->
+                Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+            }
+        )
+    }
+
     val groupCurrency = detail.group.currency.ifBlank { "INR" }
+    val currentUserGroupPhoto = remember(detail.group.members, currentUserId) {
+        detail.group.parsedMembers().firstOrNull { it.uid == currentUserId }?.photoDataUrl.orEmpty()
+    }
+    LaunchedEffect(detail.group.id, currentUserPhotoDataUrl, currentUserGroupPhoto) {
+        val profilePhoto = currentUserPhotoDataUrl.orEmpty().trim()
+        if (profilePhoto.isNotEmpty() && profilePhoto != currentUserGroupPhoto.trim()) {
+            onSyncMemberPhoto(detail.group.id, profilePhoto)
+        }
+    }
+
     val groupPhotoLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia()
     ) { uri ->
         if (uri != null) {
             scope.launch {
-                val res = ImageCompressor.compressUriToDataUrl(context, uri)
-                res.onSuccess { dataUrl ->
-                    onUpdateGroupPhoto(dataUrl)
+                val res = ImageCompressor.decodeUriForCrop(context, uri)
+                res.onSuccess { bmp ->
+                    val old = pendingGroupCropBitmap
+                    pendingGroupCropBitmap = bmp
+                    if (old != null && old !== bmp && !old.isRecycled) old.recycle()
                 }.onFailure { err ->
                     Toast.makeText(context, err.message ?: "Could not load group photo", Toast.LENGTH_SHORT).show()
                 }
@@ -575,6 +614,7 @@ fun GroupDetailScreen(
                 0 -> GroupOverviewTab(
                     detail = detail,
                     currentUserId = currentUserId,
+                    currentUserPhotoDataUrl = currentUserPhotoDataUrl,
                     groupFestivalTheme = groupFestivalTheme,
                     membersById = membersById,
                     isViewingActiveCycle = isViewingActiveCycle,
@@ -615,6 +655,7 @@ fun GroupDetailScreen(
                 2 -> GroupMembersTab(
                     detail = detail,
                     currentUserId = currentUserId,
+                    currentUserPhotoDataUrl = currentUserPhotoDataUrl,
                     members = members,
                     membersById = membersById,
                     onSettleDebt = { settlingDebt = it },
@@ -628,6 +669,8 @@ fun GroupDetailScreen(
                 3 -> GroupChatTab(
                     detail = detail,
                     currentUserId = currentUserId,
+                    currentUserPhotoDataUrl = currentUserPhotoDataUrl,
+                    membersById = membersById,
                     onSendMessage = onSendMessage
                 )
                 4 -> GroupChartTab(detail = detail)
@@ -1434,6 +1477,7 @@ fun GroupDetailScreen(
 private fun GroupOverviewTab(
     detail: GroupDetailState,
     currentUserId: String,
+    currentUserPhotoDataUrl: String? = null,
     groupFestivalTheme: com.example.ui.theme.SeasonalThemeSpec,
     membersById: Map<String, GroupMember>,
     isViewingActiveCycle: Boolean,
@@ -2003,8 +2047,12 @@ private fun GroupOverviewTab(
             }
         } else {
             items(detail.simplifiedDebts, key = { "${it.fromMemberId}_${it.toMemberId}" }) { debt ->
-                val fromName = membersById[debt.fromMemberId]?.name ?: debt.fromMemberId
-                val toName = membersById[debt.toMemberId]?.name ?: debt.toMemberId
+                val fromMember = membersById[debt.fromMemberId]
+                val toMember = membersById[debt.toMemberId]
+                val fromName = fromMember?.name ?: debt.fromMemberId
+                val toName = toMember?.name ?: debt.toMemberId
+                val fromPhoto = resolveMemberPhotoUrl(fromMember, currentUserId, currentUserPhotoDataUrl)
+                val toPhoto = resolveMemberPhotoUrl(toMember, currentUserId, currentUserPhotoDataUrl)
                 PanguCard(modifier = Modifier.fillMaxWidth()) {
                     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         Row(
@@ -2012,16 +2060,38 @@ private fun GroupOverviewTab(
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = "$fromName owes $toName",
-                                    style = MaterialTheme.typography.titleSmall
-                                )
-                                Text(
-                                    text = "Pre-fills variable UPI settlement sheet",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
+                            Row(
+                                modifier = Modifier.weight(1f),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    UserAvatar(
+                                        photoDataUrl = fromPhoto,
+                                        displayName = fromName,
+                                        email = fromMember?.email.orEmpty(),
+                                        size = 30.dp
+                                    )
+                                    Box(modifier = Modifier.offset(x = (-8).dp)) {
+                                        UserAvatar(
+                                            photoDataUrl = toPhoto,
+                                            displayName = toName,
+                                            email = toMember?.email.orEmpty(),
+                                            size = 30.dp
+                                        )
+                                    }
+                                }
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = "$fromName owes $toName",
+                                        style = MaterialTheme.typography.titleSmall
+                                    )
+                                    Text(
+                                        text = "Pre-fills variable UPI settlement sheet",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
                             }
                             PanguAmountText(
                                 text = com.example.domain.accounting.PanguCurrency.format(debt.amountPaise, detail.group.currency),
@@ -2435,10 +2505,24 @@ private fun GroupActivityTab(detail: GroupDetailState) {
     }
 }
 
+private fun resolveMemberPhotoUrl(
+    member: GroupMember?,
+    currentUserId: String,
+    currentUserPhotoDataUrl: String?
+): String? {
+    val stored = member?.photoDataUrl?.trim().orEmpty()
+    if (stored.isNotEmpty()) return stored
+    if (member != null && member.uid.isNotBlank() && member.uid == currentUserId) {
+        return currentUserPhotoDataUrl?.trim()?.takeIf { it.isNotEmpty() }
+    }
+    return null
+}
+
 @Composable
 private fun GroupMembersTab(
     detail: GroupDetailState,
     currentUserId: String,
+    currentUserPhotoDataUrl: String? = null,
     members: List<GroupMember>,
     membersById: Map<String, GroupMember>,
     onSettleDebt: (PairwiseDebt) -> Unit,
@@ -2495,6 +2579,7 @@ private fun GroupMembersTab(
             GroupMemberCard(
                 detail = detail,
                 currentUserId = currentUserId,
+                currentUserPhotoDataUrl = currentUserPhotoDataUrl,
                 member = member,
                 membersById = membersById,
                 context = context,
@@ -2531,6 +2616,7 @@ private fun GroupMembersTab(
                 GroupMemberCard(
                     detail = detail,
                     currentUserId = currentUserId,
+                    currentUserPhotoDataUrl = currentUserPhotoDataUrl,
                     member = member,
                     membersById = membersById,
                     context = context,
@@ -2551,6 +2637,7 @@ private fun GroupMembersTab(
 private fun GroupMemberCard(
     detail: GroupDetailState,
     currentUserId: String,
+    currentUserPhotoDataUrl: String? = null,
     member: GroupMember,
     membersById: Map<String, GroupMember>,
     context: android.content.Context,
@@ -2569,14 +2656,22 @@ private fun GroupMemberCard(
     val settledRecv = breakdown?.settlementsReceivedPaise ?: 0L
     val adjustments = breakdown?.adjustmentsPaise ?: 0L
     val debtForMember = detail.simplifiedDebts.firstOrNull { it.fromMemberId == member.memberId }
+    val memberPhoto = resolveMemberPhotoUrl(member, currentUserId, currentUserPhotoDataUrl)
 
     PanguCard(modifier = Modifier.fillMaxWidth()) {
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
+                UserAvatar(
+                    photoDataUrl = memberPhoto,
+                    displayName = member.name,
+                    email = member.email,
+                    size = 48.dp,
+                    testTag = "member_avatar_${member.memberId}"
+                )
                 Column(modifier = Modifier.weight(1f)) {
                     Text(member.name, style = MaterialTheme.typography.titleMedium)
                     Text(
@@ -2753,6 +2848,8 @@ private fun GroupMemberCard(
 private fun GroupChatTab(
     detail: GroupDetailState,
     currentUserId: String,
+    currentUserPhotoDataUrl: String? = null,
+    membersById: Map<String, GroupMember> = emptyMap(),
     onSendMessage: (String) -> Unit
 ) {
     var draft by remember { mutableStateOf("") }
@@ -2822,10 +2919,24 @@ private fun GroupChatTab(
                         }
                         else -> {
                             val isMe = msg.senderId == currentUserId
-                            Box(
+                            val senderMember = remember(membersById, msg.senderId) {
+                                membersById.values.firstOrNull { it.uid == msg.senderId || it.memberId == msg.senderId }
+                            }
+                            val senderPhoto = resolveMemberPhotoUrl(senderMember, currentUserId, currentUserPhotoDataUrl)
+                            Row(
                                 modifier = Modifier.fillMaxWidth(),
-                                contentAlignment = if (isMe) Alignment.CenterEnd else Alignment.CenterStart
+                                horizontalArrangement = if (isMe) Arrangement.End else Arrangement.Start,
+                                verticalAlignment = Alignment.Bottom
                             ) {
+                                if (!isMe) {
+                                    UserAvatar(
+                                        photoDataUrl = senderPhoto,
+                                        displayName = msg.senderName.ifBlank { senderMember?.name.orEmpty() },
+                                        email = senderMember?.email.orEmpty(),
+                                        size = 28.dp
+                                    )
+                                    Spacer(Modifier.width(8.dp))
+                                }
                                 Surface(
                                     shape = RoundedCornerShape(16.dp),
                                     color = if (isMe) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surface,

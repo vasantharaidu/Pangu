@@ -757,6 +757,10 @@ private fun AuthenticatedPanguShell(
                                     onUpdateGroupPhoto = { dataUrl ->
                                         viewModel.updateGroupPhoto(detail.group.id, dataUrl)
                                     },
+                                    currentUserPhotoDataUrl = userProfile?.photoDataUrl,
+                                    onSyncMemberPhoto = { gId, photo ->
+                                        viewModel.syncMemberPhotoInGroup(gId, photo)
+                                    },
                                     seasonalConfig = remember(preferences.seasonalAdminConfigJson) {
                                         com.example.ui.theme.SeasonalAdminConfig.fromJsonString(preferences.seasonalAdminConfigJson)
                                     },

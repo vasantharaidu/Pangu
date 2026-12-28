@@ -1016,6 +1016,12 @@ class PanguMainViewModel(
         }
     }
 
+    fun syncMemberPhotoInGroup(groupId: String, photoDataUrl: String) {
+        viewModelScope.launch {
+            repository.syncMemberPhotoInGroup(groupId, photoDataUrl)
+        }
+    }
+
     fun updateGroupCurrency(groupId: String, currencyCode: String) {
         val resolved = com.example.domain.accounting.PanguCurrency.fromCode(currencyCode)
         runMutation("Group currency set to ${resolved.code} (${resolved.symbol})") {

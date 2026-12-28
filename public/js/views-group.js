@@ -18,10 +18,11 @@ import {
   buildMemberStatementText,
   formatTimestamp,
   initials,
+  emailAvatarGradient,
   isSafeAvatarDataUrl,
-  compressImageFileToDataUrl,
   copyToClipboard
 } from "./dom.js";
+import { openImageCropModal } from "./image-crop.js";
 import {
   exportGroupExcel,
   exportGroupPdf,
@@ -45,6 +46,7 @@ import {
   sendChatMessage,
   sendSettlementReminderMessage,
   updateGroupPhoto,
+  syncMemberPhotoInGroup,
   approveRevertCloseMonth,
   cancelOrRejectRevertCloseMonth
 } from "./repository.js";
@@ -80,14 +82,53 @@ const TABS = [
 ];
 
 const autoBalanceSyncKeys = new Set();
+const autoPhotoSyncKeys = new Set();
+
+function resolveMemberPhoto(member, user, currentUserPhotoDataUrl) {
+  const stored = String(member?.photoDataUrl || "").trim();
+  if (isSafeAvatarDataUrl(stored)) return stored;
+  if (member?.uid && user?.uid && member.uid === user.uid && isSafeAvatarDataUrl(currentUserPhotoDataUrl)) {
+    return String(currentUserPhotoDataUrl).trim();
+  }
+  return "";
+}
+
+function renderMemberAvatar(member, { size = 40, user = null, currentUserPhotoDataUrl = "", extraClass = "" } = {}) {
+  const name = member?.name || "Member";
+  const email = member?.email || "";
+  const photo = resolveMemberPhoto(member, user, currentUserPhotoDataUrl);
+  const styleObj = {
+    width: `${size}px`,
+    height: `${size}px`,
+    overflow: "hidden",
+    padding: "0",
+    fontSize: `${Math.max(10, Math.round(size * 0.35))}px`,
+    background: emailAvatarGradient(email || name),
+    color: "#ffffff"
+  };
+  return h("div", { className: `avatar${extraClass ? ` ${extraClass}` : ""}`, style: styleObj, title: name },
+    photo
+      ? h("img", { src: photo, alt: `${name} photo`, className: "avatar-img" })
+      : initials(name)
+  );
+}
 
 export function renderGroupDetailScreen({ state, actions }) {
-  const { group, expenses, settlements, adjustments, messages, auditLogs = [], user, detailTab, viewingCycleId } = state;
+  const { group, expenses, settlements, adjustments, messages, auditLogs = [], user, currentUserPhotoDataUrl = "", detailTab, viewingCycleId } = state;
   const members = parsedMembers(group);
   const activeMembers = members.filter((m) => m.active);
   const inactiveMembers = members.filter((m) => !m.active);
   const names = memberNamesMap(group);
   const currentMember = activeMembers.find((m) => m.uid === user.uid);
+
+  const profilePhotoClean = String(currentUserPhotoDataUrl || "").trim();
+  if (currentMember && isSafeAvatarDataUrl(profilePhotoClean) && String(currentMember.photoDataUrl || "").trim() !== profilePhotoClean) {
+    const syncKey = `${group.id}:${profilePhotoClean.length}:${profilePhotoClean.slice(-16)}`;
+    if (!autoPhotoSyncKeys.has(syncKey)) {
+      autoPhotoSyncKeys.add(syncKey);
+      Promise.resolve().then(() => syncMemberPhotoInGroup(group.id, profilePhotoClean).catch(() => {}));
+    }
+  }
   const currentMemberId = currentMember?.memberId || user.uid;
   const balances = parsedBalances(group);
   const isSoloCreator =
@@ -205,7 +246,8 @@ export function renderGroupDetailScreen({ state, actions }) {
       ev.target.value = "";
       if (!file) return;
       try {
-        const dataUrl = await compressImageFileToDataUrl(file);
+        const dataUrl = await openImageCropModal(file, { title: "Crop Group Photo", shape: "rounded" });
+        if (!dataUrl) return;
         await updateGroupPhoto(group.id, dataUrl);
         showToast("Group photo updated!", "success");
       } catch (err) {
@@ -312,13 +354,13 @@ export function renderGroupDetailScreen({ state, actions }) {
 
   let body;
   if (detailTab === "overview") {
-    body = renderOverviewTab({ group, user, expenses, settlements, adjustments, cycleAdjustments, summary, simplifiedDebts, members, names, isActiveCycle, currentMemberId, reportDetail, recipientEmails, hasBalanceMismatch, hasCarryForwardDrift, orphanedLateAdjustments, actions });
+    body = renderOverviewTab({ group, user, currentUserPhotoDataUrl, expenses, settlements, adjustments, cycleAdjustments, summary, simplifiedDebts, members, names, isActiveCycle, currentMemberId, reportDetail, recipientEmails, hasBalanceMismatch, hasCarryForwardDrift, orphanedLateAdjustments, actions });
   } else if (detailTab === "activity") {
     body = renderActivityTab({ group, cycleExpenses, cycleSettlements, cycleAdjustments, allAdjustments: adjustments, allExpenses: expenses, names, currentMemberId, isActiveCycle });
   } else if (detailTab === "members") {
-    body = renderMembersTab({ group, activeMembers, inactiveMembers, summary, cycleId, user });
+    body = renderMembersTab({ group, activeMembers, inactiveMembers, summary, cycleId, user, currentUserPhotoDataUrl });
   } else if (detailTab === "chat") {
-    body = renderChatTab({ group, cycleMessages, closingBalancesPaise: summary.closingBalancesPaise, user });
+    body = renderChatTab({ group, cycleMessages, closingBalancesPaise: summary.closingBalancesPaise, members, user, currentUserPhotoDataUrl });
   } else {
     body = renderChartTab({ cycleExpenses, members, summary, reportDetail, recipientEmails });
   }
@@ -382,7 +424,7 @@ function renderReportExportCard(reportDetail, recipientEmails, { showCloseMonth 
   );
 }
 
-function renderOverviewTab({ group, user, expenses = [], settlements = [], adjustments = [], cycleAdjustments = [], summary, simplifiedDebts, members, names, isActiveCycle, currentMemberId, reportDetail, recipientEmails, hasBalanceMismatch, hasCarryForwardDrift = false, orphanedLateAdjustments = [], actions = {} }) {
+function renderOverviewTab({ group, user, currentUserPhotoDataUrl = "", expenses = [], settlements = [], adjustments = [], cycleAdjustments = [], summary, simplifiedDebts, members, names, isActiveCycle, currentMemberId, reportDetail, recipientEmails, hasBalanceMismatch, hasCarryForwardDrift = false, orphanedLateAdjustments = [], actions = {} }) {
   const membersById = Object.fromEntries(members.map((m) => [m.memberId, m]));
   const currencyCode = String(group.currency || "INR").trim().toUpperCase() || "INR";
   const festival = resolveThemeForCurrency(currencyCode);
@@ -611,9 +653,15 @@ function renderOverviewTab({ group, user, expenses = [], settlements = [], adjus
           const reminderText = `Hi ${from.name}, friendly Pangu reminder: please settle ${formatInr(debt.amountPaise)} to ${to.name} for "${group.name}".${to.upiId ? `\nUPI ID: ${to.upiId}` : ""}`;
           return h("div", { className: "kpi-box col" },
             h("div", { className: "row-between" },
-              h("div", { className: "col", style: { gap: "2px" } },
-                h("strong", null, `${from.name} → ${to.name}`),
-                h("span", { className: "small muted" }, to.upiId ? `UPI: ${to.upiId}` : "No UPI ID saved")
+              h("div", { className: "row", style: { gap: "10px", minWidth: "0", flex: "1" } },
+                h("div", { className: "member-avatar-pair" },
+                  renderMemberAvatar(from, { size: 28, user, currentUserPhotoDataUrl }),
+                  renderMemberAvatar(to, { size: 28, user, currentUserPhotoDataUrl, extraClass: "avatar-overlap" })
+                ),
+                h("div", { className: "col", style: { gap: "2px", minWidth: "0" } },
+                  h("strong", null, `${from.name} → ${to.name}`),
+                  h("span", { className: "small muted" }, to.upiId ? `UPI: ${to.upiId}` : "No UPI ID saved")
+                )
               ),
               h("span", { className: "amount text-primary" }, formatInr(debt.amountPaise))
             ),
@@ -877,7 +925,7 @@ function renderActivityTab({ group, cycleExpenses, cycleSettlements, cycleAdjust
   );
 }
 
-function renderMembersTab({ group, activeMembers, inactiveMembers, summary, cycleId, user }) {
+function renderMembersTab({ group, activeMembers, inactiveMembers, summary, cycleId, user, currentUserPhotoDataUrl = "" }) {
   const renderMemberCard = (m, isInactive) => {
     const b = summary.breakdowns[m.memberId] || {
       openingPaise: 0, paidInMonthPaise: 0, shareInMonthPaise: 0,
@@ -890,8 +938,8 @@ function renderMembersTab({ group, activeMembers, inactiveMembers, summary, cycl
 
     return h("div", { className: "card col" },
       h("div", { className: "row-between" },
-        h("div", { className: "row", style: { minWidth: "0" } },
-          h("div", { className: "avatar" }, initials(m.name)),
+        h("div", { className: "row", style: { minWidth: "0", gap: "12px" } },
+          renderMemberAvatar(m, { size: 46, user, currentUserPhotoDataUrl }),
           h("div", { className: "col", style: { gap: "1px", minWidth: "0" } },
             h("strong", null, m.name),
             h("span", { className: "small text-primary" }, `${statusText} · ID: ${m.memberId}`),
@@ -955,7 +1003,7 @@ function renderMembersTab({ group, activeMembers, inactiveMembers, summary, cycl
   );
 }
 
-function renderChatTab({ group, cycleMessages, closingBalancesPaise = null, user }) {
+function renderChatTab({ group, cycleMessages, closingBalancesPaise = null, members = [], user, currentUserPhotoDataUrl = "" }) {
   const input = h("input", { className: "input grow", placeholder: "Message your group…", maxlength: 1500 });
   const sendBtn = h("button", {
     type: "button",
@@ -1003,9 +1051,19 @@ function renderChatTab({ group, cycleMessages, closingBalancesPaise = null, user
         : cycleMessages.map((msg) => {
           const isSystem = msg.type !== "TEXT";
           const isMine = !isSystem && msg.senderId === user.uid;
-          return h("div", { className: `chat-bubble${isSystem ? " system" : isMine ? " mine" : ""}` },
-            h("div", { className: "chat-meta" }, `${msg.senderName || "System"} · ${formatTimestamp(msg.createdAt)}`),
-            h("div", { className: "chat-body" }, msg.body)
+          if (isSystem || isMine) {
+            return h("div", { className: `chat-bubble${isSystem ? " system" : " mine"}` },
+              h("div", { className: "chat-meta" }, `${msg.senderName || "System"} · ${formatTimestamp(msg.createdAt)}`),
+              h("div", { className: "chat-body" }, msg.body)
+            );
+          }
+          const sender = members.find((m) => m.uid === msg.senderId || m.memberId === msg.senderId) || { name: msg.senderName || "Member", email: "" };
+          return h("div", { className: "row", style: { gap: "8px", alignItems: "flex-end" } },
+            renderMemberAvatar(sender, { size: 26, user, currentUserPhotoDataUrl }),
+            h("div", { className: "chat-bubble", style: { flex: "1" } },
+              h("div", { className: "chat-meta" }, `${msg.senderName || "Member"} · ${formatTimestamp(msg.createdAt)}`),
+              h("div", { className: "chat-body" }, msg.body)
+            )
           );
         })
     ),

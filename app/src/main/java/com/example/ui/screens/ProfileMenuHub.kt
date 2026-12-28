@@ -280,10 +280,11 @@ private val WHATS_NEW_ENTRIES = listOf(
         version = "v1.0.49",
         tag = "NEW",
         items = listOf(
-            "6-scene Pangu (பங்கு) warm frosted Liquid Glass startup splash animation with Skip, progress bar, and Replay Startup Animation in Profile → Theme Packs",
-            "Re-importable backup CSV export before archiving/clearing a cycle so corrected data can be imported cleanly",
-            "Improved Group Email reports with clear current-month data, settlement suggestions & attached Monthly Wrap PNG card (plus WhatsApp image share)",
-            "App launcher title simplified to plain \"Pangu\""
+            "6-scene Pangu (பங்கு) warm frosted Liquid Glass startup splash with Skip, progress bar, and Replay Startup Animation in Profile → Theme Packs",
+            "Animated Release Changelog Video (v1.0.44 → v1.0.49) with synthesized ambient BGM inside What's New",
+            "Android notifications for Group Chat messages, Added Expenses & Removed Expenses with direct deep-links",
+            "Share APK directly via FileProvider (Share APK & WhatsApp) without exposing links",
+            "Re-importable backup CSV export, clearer Group Email reports with Monthly Wrap PNG card, plain \"Pangu\" app name & webpage group view fix"
         )
     ),
     ReleaseNoteEntry(

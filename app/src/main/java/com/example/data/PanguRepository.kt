@@ -278,6 +278,8 @@ class PanguRepository(
                     ).await()
                 }
             }
+            // Best-effort sync of the updated profile photo into every group where this user belongs.
+            syncMemberPhotoAcrossGroups(uid, clean)
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -285,6 +287,61 @@ class PanguRepository(
             handleFirestoreError(e, OperationType.UPDATE, docRef.path)
             Result.failure(e)
         }
+    }
+
+    private fun isValidAvatarDataUrl(clean: String): Boolean {
+        if (clean.isEmpty()) return true
+        val validPrefix = clean.startsWith("data:image/jpeg;base64,") ||
+            clean.startsWith("data:image/png;base64,") ||
+            clean.startsWith("data:image/webp;base64,")
+        return validPrefix && clean.length <= 20_000
+    }
+
+    private suspend fun syncMemberPhotoAcrossGroups(uid: String, photoDataUrl: String) {
+        val clean = photoDataUrl.trim()
+        if (!isValidAvatarDataUrl(clean)) return
+        runCatching {
+            val snap = db.collection("groups")
+                .whereArrayContains("memberUids", uid)
+                .get()
+                .await()
+            snap.documents.forEach { doc ->
+                syncMemberPhotoForDoc(doc.id, uid, clean)
+            }
+        }
+    }
+
+    suspend fun syncMemberPhotoInGroup(groupId: String, photoDataUrl: String) {
+        val uid = auth.currentUser?.uid ?: return
+        val clean = photoDataUrl.trim()
+        if (!isValidAvatarDataUrl(clean)) return
+        runCatching {
+            syncMemberPhotoForDoc(groupId, uid, clean)
+        }
+    }
+
+    private suspend fun syncMemberPhotoForDoc(groupId: String, uid: String, cleanPhoto: String) {
+        val groupRef = db.collection("groups").document(groupId)
+        db.runTransaction { tx ->
+            val group = tx.get(groupRef).toObject(PanguGroup::class.java) ?: return@runTransaction
+            if (group.archived) return@runTransaction
+            val matchingEntry = group.members.entries.firstOrNull { (_, raw) ->
+                (raw["uid"] as? String) == uid
+            } ?: return@runTransaction
+            val currentPhoto = (matchingEntry.value["photoDataUrl"] as? String)?.trim().orEmpty()
+            if (currentPhoto == cleanPhoto) return@runTransaction
+            val updatedMembers = group.members.toMutableMap()
+            val updatedMember = matchingEntry.value.toMutableMap()
+            updatedMember["photoDataUrl"] = cleanPhoto
+            updatedMembers[matchingEntry.key] = updatedMember
+            tx.update(
+                groupRef,
+                mapOf(
+                    "members" to updatedMembers,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            )
+        }.await()
     }
 
     /**
@@ -940,6 +997,10 @@ class PanguRepository(
             val groupRef = db.collection("groups").document()
             docPath = groupRef.path
 
+            val creatorPhoto = runCatching {
+                db.collection("users").document(uid).get().await().getString("photoDataUrl").orEmpty().trim()
+            }.getOrDefault("").takeIf { isValidAvatarDataUrl(it) }.orEmpty()
+
             val selfMember = GroupMember(
                 memberId = uid,
                 name = currentActorName(),
@@ -947,7 +1008,8 @@ class PanguRepository(
                 upiId = selfUpiId.trim(),
                 email = normalizeMemberEmail(resolveAuthEmail(auth.currentUser)),
                 uid = uid,
-                active = true
+                active = true,
+                photoDataUrl = creatorPhoto
             )
 
             val membersMap = linkedMapOf<String, Map<String, Any>>()

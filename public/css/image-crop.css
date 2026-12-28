@@ -1,0 +1,115 @@
+.pangu-crop-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 1200;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+  background: rgba(15, 23, 42, 0.72);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+}
+
+.pangu-crop-card {
+  width: 100%;
+  max-width: 400px;
+  border-radius: 22px;
+  background: var(--surface, #ffffff);
+  color: var(--on-surface, #0f172a);
+  border: 1px solid var(--outline, rgba(148, 163, 184, 0.3));
+  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.35);
+  padding: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.pangu-crop-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.pangu-crop-header h3 {
+  margin: 0;
+  font-size: 17px;
+  font-weight: 700;
+}
+
+.pangu-crop-sub {
+  margin: 2px 0 0;
+  font-size: 12px;
+  color: var(--muted, #64748b);
+}
+
+.pangu-crop-stage {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 1 / 1;
+  border-radius: 16px;
+  overflow: hidden;
+  background: #0f172a;
+  touch-action: none;
+  cursor: grab;
+  user-select: none;
+}
+
+.pangu-crop-stage:active {
+  cursor: grabbing;
+}
+
+.pangu-crop-canvas {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+
+.pangu-crop-zoom-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.pangu-crop-zoom-row input[type="range"] {
+  flex: 1;
+  accent-color: var(--primary, #0a66ff);
+  min-height: 36px;
+}
+
+.pangu-crop-zoom-label {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--muted, #64748b);
+  min-width: 34px;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.pangu-crop-tools {
+  display: flex;
+  gap: 8px;
+}
+
+.pangu-crop-actions {
+  display: flex;
+  gap: 10px;
+}
+
+.pangu-crop-actions > button,
+.pangu-crop-tools > button {
+  flex: 1;
+  min-height: 44px;
+}
+
+.member-avatar-pair {
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+}
+
+.member-avatar-pair .avatar-overlap {
+  margin-left: -8px;
+  border: 2px solid var(--surface, #ffffff);
+}
