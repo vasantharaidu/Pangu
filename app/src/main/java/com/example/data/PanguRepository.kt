@@ -1040,7 +1040,7 @@ class PanguRepository(
             balancesMap[selfMember.memberId] = 0L
 
             additionalMembers.forEach { m ->
-                validateMemberContacts(membersMap, m.email, m.phone)
+                validateMemberContacts(membersMap, m.email, m.phone, allowBlankEmail = true)
                 val cleanId = m.memberId.ifBlank { "mem_${UUID.randomUUID().toString().take(8)}" }
                 val cleanMember = m.copy(memberId = cleanId, name = m.name.trim().ifBlank { "Member" }, phone = m.phone.trim(), email = normalizeMemberEmail(m.email), upiId = m.upiId.trim())
                 membersMap[cleanId] = cleanMember.toMap()
@@ -1394,17 +1394,26 @@ class PanguRepository(
         return if (digits.length == 12 && digits.startsWith("91")) digits.drop(2) else digits
     }
 
-    private fun validateMemberContacts(members: Map<String, Map<String, Any>>, email: String, phone: String, excludeId: String? = null) {
+    private fun validateMemberContacts(
+        members: Map<String, Map<String, Any>>,
+        email: String,
+        phone: String,
+        excludeId: String? = null,
+        allowBlankEmail: Boolean = false
+    ) {
         val cleanEmail = normalizeMemberEmail(email)
         val cleanPhone = normalizeMemberPhone(phone)
-        require(cleanEmail.isNotBlank() && cleanPhone.isNotBlank()) { "Both email address and mobile number are required." }
-        require(cleanEmail.matches(Regex("^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$"))) { "Enter a valid email address." }
+        require(cleanPhone.isNotBlank()) { "Mobile number is required." }
+        if (!allowBlankEmail || cleanEmail.isNotBlank()) {
+            require(cleanEmail.isNotBlank()) { "Both email address and mobile number are required." }
+            require(cleanEmail.matches(Regex("^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$"))) { "Enter a valid email address." }
+        }
         require(cleanPhone.length in 10..13) { "Enter a valid mobile number." }
         members.forEach { (id, raw) ->
             if (id == excludeId) return@forEach
             val other = GroupMember.fromRawMap(id, raw)
             if (!other.active) return@forEach
-            require(other.email.isBlank() || normalizeMemberEmail(other.email) != cleanEmail) { "This email address already belongs to ${other.name}." }
+            require(cleanEmail.isBlank() || other.email.isBlank() || normalizeMemberEmail(other.email) != cleanEmail) { "This email address already belongs to ${other.name}." }
             require(other.phone.isBlank() || normalizeMemberPhone(other.phone) != cleanPhone) { "This mobile number already belongs to ${other.name}." }
         }
     }

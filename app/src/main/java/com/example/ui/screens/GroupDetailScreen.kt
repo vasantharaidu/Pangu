@@ -40,6 +40,7 @@ import androidx.compose.material.icons.rounded.PersonAdd
 import androidx.compose.material.icons.rounded.ReceiptLong
 import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.Share
+import androidx.compose.material.icons.rounded.Sms
 import androidx.compose.material.icons.rounded.Sync
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -2556,6 +2557,11 @@ private fun GroupMembersTab(
         verticalArrangement = Arrangement.spacedBy(layout.itemSpacing)
     ) {
         item {
+            val smsRecipients = remember(activeMembers, currentUserId) {
+                activeMembers
+                    .filter { it.uid != currentUserId && it.phone.isNotBlank() }
+                    .ifEmpty { activeMembers.filter { it.phone.isNotBlank() } }
+            }
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text("Members (${activeMembers.size} active)", style = MaterialTheme.typography.titleMedium)
                 Row(
@@ -2583,6 +2589,42 @@ private fun GroupMembersTab(
                         Spacer(Modifier.width(6.dp))
                         Text("Invite")
                     }
+                }
+                PanguAnimatedOutlinedButton(
+                    onClick = {
+                        val summaryLines = activeMembers.mapNotNull { m ->
+                            val bal = detail.cycleSummary.closingBalancesPaise[m.memberId] ?: 0L
+                            when {
+                                bal < 0L -> "${m.name}: Pay ${com.example.domain.accounting.PanguCurrency.format(-bal, detail.group.currency)}"
+                                bal > 0L -> "${m.name}: Receive ${com.example.domain.accounting.PanguCurrency.format(bal, detail.group.currency)}"
+                                else -> null
+                            }
+                        }
+                        val message = PanguIntentHelper.buildGroupSmsMessage(
+                            groupName = detail.group.name,
+                            cycleId = detail.viewingCycleId,
+                            summaryLines = summaryLines
+                        )
+                        PanguIntentHelper.launchGroupSms(
+                            context = context,
+                            rawPhones = smsRecipients.map { it.phone },
+                            messageText = message
+                        )
+                    },
+                    enabled = smsRecipients.isNotEmpty(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("group_sms_button")
+                ) {
+                    Icon(Icons.Rounded.Sms, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        if (smsRecipients.isNotEmpty()) {
+                            "Group SMS (${smsRecipients.size})"
+                        } else {
+                            "Group SMS (Add phone numbers)"
+                        }
+                    )
                 }
             }
         }

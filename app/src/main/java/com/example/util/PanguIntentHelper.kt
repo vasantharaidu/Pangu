@@ -641,4 +641,169 @@ object PanguIntentHelper {
             false
         }
     }
+
+    data class ParsedPhoneMember(
+        val name: String,
+        val phone: String,
+        val normalizedDigits: String
+    )
+
+    data class PhoneBatchParseResult(
+        val members: List<ParsedPhoneMember>,
+        val duplicatesSkipped: Int,
+        val invalidCount: Int
+    )
+
+    private fun normalizeBulkPhoneDigits(raw: String): String? {
+        val digits = raw.filter { it.isDigit() }
+        val normalized = when {
+            digits.length == 10 -> "91$digits"
+            digits.length == 11 && digits.startsWith("0") -> "91${digits.drop(1)}"
+            digits.length == 12 && digits.startsWith("91") -> digits
+            digits.length == 13 && digits.startsWith("091") -> digits.drop(1)
+            digits.length in 10..13 -> digits
+            else -> return null
+        }
+        return normalized
+    }
+
+    private fun formatBulkPhoneDisplay(normalizedDigits: String): String {
+        return if (normalizedDigits.length == 12 && normalizedDigits.startsWith("91")) {
+            val ten = normalizedDigits.drop(2)
+            "+91 ${ten.substring(0, 5)} ${ten.substring(5)}"
+        } else {
+            "+$normalizedDigits"
+        }
+    }
+
+    /**
+     * Parses comma-, semicolon-, or newline-separated phone numbers (with optional names like
+     * `Arun - 9876543210`, `Priya: +91 91234 56789`, `Karthik, 9988776655`, or bare numbers).
+     */
+    fun parsePhoneMembersInput(
+        rawText: String,
+        existingPhones: Collection<String> = emptyList(),
+        maxAdd: Int = 49
+    ): PhoneBatchParseResult {
+        val seen = existingPhones.mapNotNull { normalizeBulkPhoneDigits(it) }.toMutableSet()
+        val results = mutableListOf<ParsedPhoneMember>()
+        var duplicates = 0
+        var invalid = 0
+
+        val phoneRegex = Regex("""(\+?\d[\d\s\-()]{8,17}\d)""")
+        val chunks = rawText
+            .split(Regex("[\r\n;]+"))
+            .flatMap { line ->
+                val trimmed = line.trim()
+                if (trimmed.isEmpty()) return@flatMap emptyList()
+                val phoneMatches = phoneRegex.findAll(trimmed).toList()
+                if (phoneMatches.size > 1) {
+                    trimmed.split(',').map { it.trim() }.filter { it.isNotEmpty() }
+                } else {
+                    listOf(trimmed)
+                }
+            }
+
+        for (entry in chunks) {
+            if (results.size >= maxAdd) break
+            val match = phoneRegex.find(entry)
+            if (match == null) {
+                invalid++
+                continue
+            }
+            val normalized = normalizeBulkPhoneDigits(match.value)
+            if (normalized == null) {
+                invalid++
+                continue
+            }
+            if (!seen.add(normalized)) {
+                duplicates++
+                continue
+            }
+            val rawName = entry
+                .replaceFirst(match.value, "")
+                .trim()
+                .trimStart('-', ':', ',', '–', '—', '|', '•')
+                .trimEnd('-', ':', ',', '–', '—', '|', '•')
+                .trim()
+            val displayName = rawName.ifBlank { "Member • ${normalized.takeLast(4)}" }.take(60)
+            results.add(
+                ParsedPhoneMember(
+                    name = displayName,
+                    phone = formatBulkPhoneDisplay(normalized),
+                    normalizedDigits = normalized
+                )
+            )
+        }
+        return PhoneBatchParseResult(results, duplicates, invalid)
+    }
+
+    /**
+     * Builds a concise Group SMS summary including cycle and pending settlement lines.
+     */
+    fun buildGroupSmsMessage(
+        groupName: String,
+        cycleId: String,
+        summaryLines: List<String> = emptyList()
+    ): String = buildString {
+        val cycleLabel = MonthlyRolloverManager.formatCycleLabel(cycleId)
+        appendLine("Pangu (பங்கு) — $groupName ($cycleLabel)")
+        if (summaryLines.isNotEmpty()) {
+            appendLine()
+            summaryLines.take(8).forEach { appendLine(it) }
+        } else {
+            appendLine("Check the latest shared expenses & settlements in Pangu.")
+        }
+        appendLine()
+        append("Open on Android, iOS & Web: https://ourpangu.web.app")
+    }
+
+    fun buildGroupSmsUri(rawPhones: Collection<String>): Uri? {
+        val recipients = rawPhones
+            .mapNotNull { normalizeBulkPhoneDigits(it) }
+            .distinct()
+            .map { "+$it" }
+        if (recipients.isEmpty()) return null
+        return Uri.parse("smsto:${recipients.joinToString(";")}")
+    }
+
+    /**
+     * Opens the user's default Messages app pre-filled with all member numbers (`smsto:`)
+     * and the group message text. Requires zero SMS/Contacts permissions.
+     * Falls back to Android `ACTION_SEND` share sheet if no SMS handler exists (e.g., Wi-Fi tablet).
+     */
+    fun launchGroupSms(
+        context: Context,
+        rawPhones: Collection<String>,
+        messageText: String,
+        newTask: Boolean = false
+    ): Boolean {
+        val smsUri = buildGroupSmsUri(rawPhones)
+        if (smsUri != null) {
+            val smsIntent = Intent(Intent.ACTION_SENDTO, smsUri).apply {
+                putExtra("sms_body", messageText)
+                putExtra(Intent.EXTRA_TEXT, messageText)
+                if (newTask) addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            try {
+                context.startActivity(smsIntent)
+                return true
+            } catch (_: ActivityNotFoundException) {
+                // Fall through to share sheet chooser
+            }
+        }
+        val shareIntent = Intent(Intent.ACTION_SEND).apply {
+            type = "text/plain"
+            putExtra(Intent.EXTRA_TEXT, messageText)
+        }
+        val chooser = Intent.createChooser(shareIntent, "Share Group Message").apply {
+            if (newTask) addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        return try {
+            context.startActivity(chooser)
+            true
+        } catch (_: ActivityNotFoundException) {
+            false
+        }
+    }
 }

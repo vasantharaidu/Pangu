@@ -149,15 +149,18 @@ function buildMemberIdentityIndex(membersObj) {
   return index;
 }
 
-function validateMemberContacts(membersObj, email, phone, excludeId = null) {
+function validateMemberContacts(membersObj, email, phone, excludeId = null, allowBlankEmail = false) {
   const cleanEmail = normalizeEmail(email);
   const cleanPhone = normalizePhoneDigits(phone);
-  if (!cleanEmail || !cleanPhone) throw new Error("Both email address and mobile number are required.");
-  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) throw new Error("Enter a valid email address.");
+  if (!cleanPhone) throw new Error("Mobile number is required.");
+  if (!allowBlankEmail || cleanEmail) {
+    if (!cleanEmail) throw new Error("Both email address and mobile number are required.");
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) throw new Error("Enter a valid email address.");
+  }
   if (cleanPhone.length < 10 || cleanPhone.length > 13) throw new Error("Enter a valid mobile number.");
   Object.entries(membersObj || {}).forEach(([id, raw]) => {
     if (id === excludeId || raw?.active === false) return;
-    if (raw?.email && normalizeEmail(raw.email) === cleanEmail) {
+    if (cleanEmail && raw?.email && normalizeEmail(raw.email) === cleanEmail) {
       throw new Error(`This email address already belongs to ${raw.name || "another member"}.`);
     }
     if (raw?.phone && normalizePhoneDigits(raw.phone) === cleanPhone) {
@@ -585,7 +588,7 @@ export async function createGroup({ name, description = "", selfPhone = "", self
   balancesMap[user.uid] = 0;
 
   for (const m of additionalMembers) {
-    validateMemberContacts(membersMap, m.email, m.phone);
+    validateMemberContacts(membersMap, m.email, m.phone, null, true);
     const id = newMemberId();
     membersMap[id] = memberToMap({
       memberId: id,

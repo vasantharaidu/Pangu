@@ -214,6 +214,99 @@ export function buildWhatsAppUrl(phone, text) {
     : `https://wa.me/?text=${encoded}`;
 }
 
+function normalizeBulkPhoneDigits(raw) {
+  const digits = String(raw || "").replace(/\D+/g, "");
+  if (digits.length === 10) return `91${digits}`;
+  if (digits.length === 11 && digits.startsWith("0")) return `91${digits.slice(1)}`;
+  if (digits.length === 12 && digits.startsWith("91")) return digits;
+  if (digits.length === 13 && digits.startsWith("091")) return digits.slice(1);
+  if (digits.length >= 10 && digits.length <= 13) return digits;
+  return null;
+}
+
+function formatBulkPhoneDisplay(normalizedDigits) {
+  if (normalizedDigits.length === 12 && normalizedDigits.startsWith("91")) {
+    const ten = normalizedDigits.slice(2);
+    return `+91 ${ten.slice(0, 5)} ${ten.slice(5)}`;
+  }
+  return `+${normalizedDigits}`;
+}
+
+export function parsePhoneMembersInput(rawText, existingPhones = [], maxAdd = 49) {
+  const seen = new Set(existingPhones.map((p) => normalizeBulkPhoneDigits(p)).filter(Boolean));
+  const members = [];
+  let duplicatesSkipped = 0;
+  let invalidCount = 0;
+
+  const phoneRegex = /(\+?\d[\d\s\-()]{8,17}\d)/g;
+  const lines = String(rawText || "").split(/[\r\n;]+/);
+  const chunks = [];
+  for (const line of lines) {
+    const trimmed = line.trim();
+    if (!trimmed) continue;
+    const matches = trimmed.match(phoneRegex) || [];
+    if (matches.length > 1) {
+      trimmed.split(",").map((s) => s.trim()).filter(Boolean).forEach((s) => chunks.push(s));
+    } else {
+      chunks.push(trimmed);
+    }
+  }
+
+  for (const entry of chunks) {
+    if (members.length >= maxAdd) break;
+    const match = entry.match(/(\+?\d[\d\s\-()]{8,17}\d)/);
+    if (!match) {
+      invalidCount++;
+      continue;
+    }
+    const normalized = normalizeBulkPhoneDigits(match[0]);
+    if (!normalized) {
+      invalidCount++;
+      continue;
+    }
+    if (seen.has(normalized)) {
+      duplicatesSkipped++;
+      continue;
+    }
+    seen.add(normalized);
+    const cleanedName = entry
+      .replace(match[0], "")
+      .trim()
+      .replace(/^[\-:,\u2013\u2014|•\s]+|[\-:,\u2013\u2014|•\s]+$/g, "")
+      .trim();
+    members.push({
+      name: (cleanedName || `Member • ${normalized.slice(-4)}`).slice(0, 60),
+      phone: formatBulkPhoneDisplay(normalized),
+      email: "",
+      upiId: "",
+      normalizedDigits: normalized
+    });
+  }
+  return { members, duplicatesSkipped, invalidCount };
+}
+
+export function buildGroupSmsMessage({ groupName, cycleLabel, summaryLines = [] }) {
+  const lines = [`Pangu (பங்கு) — ${groupName} (${cycleLabel})`, ""];
+  if (summaryLines.length > 0) {
+    summaryLines.slice(0, 8).forEach((line) => lines.push(line));
+  } else {
+    lines.push("Check the latest shared expenses & settlements in Pangu.");
+  }
+  lines.push("", "Open on Android, iOS & Web: https://ourpangu.web.app");
+  return lines.join("\n");
+}
+
+export function buildGroupSmsUrl(phones, messageText) {
+  const recipients = [...new Set(
+    (phones || []).map((p) => normalizeBulkPhoneDigits(p)).filter(Boolean)
+  )].map((d) => `+${d}`);
+  if (recipients.length === 0) return "";
+  const isIos = typeof navigator !== "undefined" && /iPad|iPhone|iPod/i.test(navigator.userAgent || "");
+  const sep = isIos ? "," : ";";
+  const bodyParam = isIos ? `&body=${encodeURIComponent(messageText)}` : `?body=${encodeURIComponent(messageText)}`;
+  return `sms:${recipients.join(sep)}${bodyParam}`;
+}
+
 export function buildUpiPayUrl({ upiId, payeeName, amountPaise, note }) {
   const params = new URLSearchParams({
     pa: String(upiId || "").trim(),

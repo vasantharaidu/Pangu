@@ -15,6 +15,8 @@ import {
   openModal,
   showToast,
   buildWhatsAppUrl,
+  buildGroupSmsMessage,
+  buildGroupSmsUrl,
   buildMemberStatementText,
   formatTimestamp,
   initials,
@@ -986,6 +988,37 @@ function renderMembersTab({ group, activeMembers, inactiveMembers, summary, cycl
     );
   };
 
+  const smsRecipients = activeMembers.filter((m) => m.uid !== user.uid && m.phone);
+  const effectiveSmsRecipients = smsRecipients.length > 0 ? smsRecipients : activeMembers.filter((m) => m.phone);
+  const launchGroupSmsFromWeb = async () => {
+    if (effectiveSmsRecipients.length === 0) {
+      showToast("Add member phone numbers first to send a Group SMS.", "info");
+      return;
+    }
+    const closing = summary?.closingBalancesPaise || {};
+    const summaryLines = activeMembers
+      .map((m) => {
+        const bal = Number(closing[m.memberId] || 0);
+        if (bal < 0) return `${m.name}: Pay ${formatMoney(-bal, group.currency)}`;
+        if (bal > 0) return `${m.name}: Receive ${formatMoney(bal, group.currency)}`;
+        return null;
+      })
+      .filter(Boolean);
+    const msg = buildGroupSmsMessage({
+      groupName: group.name,
+      cycleLabel: formatCycleLabel(cycleId),
+      summaryLines
+    });
+    const smsUrl = buildGroupSmsUrl(effectiveSmsRecipients.map((m) => m.phone), msg);
+    await copyToClipboard(msg);
+    if (smsUrl) {
+      window.location.href = smsUrl;
+      showToast(`Opening Group SMS for ${effectiveSmsRecipients.length} member(s) (message copied too).`, "success");
+    } else {
+      showToast("Group message copied to clipboard!", "success");
+    }
+  };
+
   return h("div", { className: "col-lg" },
     h("div", { className: "row-between" },
       h("h2", null, `Members (${activeMembers.length} active)`),
@@ -994,6 +1027,13 @@ function renderMembersTab({ group, activeMembers, inactiveMembers, summary, cycl
         h("button", { type: "button", className: "btn btn-outline btn-sm", onClick: () => openInviteGroupModal(group) }, "Invite")
       )
     ),
+    h("button", {
+      type: "button",
+      className: "btn btn-outline btn-sm btn-full",
+      "data-testid": "group-sms-btn",
+      disabled: effectiveSmsRecipients.length === 0,
+      onClick: launchGroupSmsFromWeb
+    }, effectiveSmsRecipients.length > 0 ? `💬 Group SMS (${effectiveSmsRecipients.length})` : "💬 Group SMS (Add phone numbers)"),
     activeMembers.map((m) => renderMemberCard(m, false)),
     inactiveMembers.length > 0 ? h("div", { className: "col" },
       h("h2", { style: { marginTop: "6px" } }, `Removed / Left Members (${inactiveMembers.length})`),

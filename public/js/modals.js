@@ -23,7 +23,8 @@ import {
   buildGroupInviteUrl,
   buildGroupInviteMessage,
   buildWhatsAppUrl,
-  buildUpiPayUrl
+  buildUpiPayUrl,
+  parsePhoneMembersInput
 } from "./dom.js";
 import {
   parseUpiQrPayload,
@@ -82,6 +83,54 @@ export function openCreateGroupModal({ userProfile, onCreated }) {
   );
   const phoneInput = h("input", { className: "input", placeholder: "+91 98765 43210", value: userProfile?.phone || "", inputmode: "tel" });
   const upiInput = h("input", { className: "input", placeholder: "yourname@okaxis", value: userProfile?.upiId || "" });
+  const bulkInput = h("textarea", {
+    className: "textarea",
+    rows: 3,
+    placeholder: "9876543210\nArun - +91 91234 56789\nPriya, 9988776655",
+    "data-testid": "create-group-bulk-phones-input"
+  });
+  const bulkStatus = h("span", { className: "small muted hidden" });
+  const membersListEl = h("div", { className: "col", style: { gap: "6px" } });
+  const additionalMembers = [];
+
+  const renderMembersList = () => {
+    membersListEl.replaceChildren();
+    if (additionalMembers.length === 0) return;
+    membersListEl.appendChild(h("span", { className: "small muted" }, `Members to add (${additionalMembers.length})`));
+    additionalMembers.forEach((m, idx) => {
+      membersListEl.appendChild(
+        h("div", { className: "row-between", style: { gap: "8px" } },
+          h("span", { className: "body-sm" }, `${m.name} • ${m.phone}`),
+          h("button", {
+            type: "button",
+            className: "btn btn-outline btn-sm",
+            "aria-label": `Remove ${m.name}`,
+            onClick: () => { additionalMembers.splice(idx, 1); renderMembersList(); }
+          }, "×")
+        )
+      );
+    });
+  };
+
+  const addNumbersBtn = h("button", {
+    type: "button",
+    className: "btn btn-tonal btn-sm",
+    "data-testid": "create-group-add-phones-btn",
+    onClick: () => {
+      const existing = [phoneInput.value, ...additionalMembers.map((m) => m.phone)].filter(Boolean);
+      const remaining = Math.max(0, 49 - additionalMembers.length);
+      const res = parsePhoneMembersInput(bulkInput.value, existing, remaining);
+      res.members.forEach((m) => additionalMembers.push({ name: m.name, phone: m.phone, email: "", upiId: "" }));
+      const parts = [`Added ${res.members.length}`];
+      if (res.duplicatesSkipped > 0) parts.push(`${res.duplicatesSkipped} duplicate(s) skipped`);
+      if (res.invalidCount > 0) parts.push(`${res.invalidCount} invalid skipped`);
+      bulkStatus.textContent = parts.join(" • ");
+      bulkStatus.classList.remove("hidden");
+      if (res.members.length > 0) bulkInput.value = "";
+      renderMembersList();
+    }
+  }, "+ Add Numbers");
+
   const submitBtn = h("button", { type: "submit", className: "btn btn-primary btn-full" }, "Create Group");
 
   let close = () => {};
@@ -93,7 +142,16 @@ export function openCreateGroupModal({ userProfile, onCreated }) {
       h("div", { className: "field" }, h("label", null, "Your Mobile"), phoneInput),
       h("div", { className: "field" }, h("label", null, "Your UPI ID"), upiInput)
     ),
-    h("p", { className: "small muted", style: { margin: "0" } }, "After creating, add members manually or share an instant invite link via WhatsApp."),
+    h("div", { className: "field" },
+      h("label", null, "Quick Add from Phone Numbers (optional)"),
+      bulkInput,
+      h("div", { className: "row", style: { gap: "8px", marginTop: "4px", alignItems: "center" } },
+        addNumbersBtn,
+        bulkStatus
+      )
+    ),
+    membersListEl,
+    h("p", { className: "small muted", style: { margin: "0" } }, "Phone-only members can link their Google login later via invite link."),
     submitBtn
   );
 
@@ -104,6 +162,7 @@ export function openCreateGroupModal({ userProfile, onCreated }) {
       description: descInput.value,
       selfPhone: phoneInput.value,
       selfUpiId: upiInput.value,
+      additionalMembers,
       currency: currencySelect.value || "INR"
     });
     showToast("Group created!", "success");

@@ -34,6 +34,7 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
@@ -963,6 +964,8 @@ fun CreateGroupDialog(
     var memberPhone by remember { mutableStateOf("") }
     var memberEmail by remember { mutableStateOf("") }
     var memberUpi by remember { mutableStateOf("") }
+    var bulkPhoneInput by remember { mutableStateOf("") }
+    var bulkFeedback by remember { mutableStateOf<String?>(null) }
     val addedMembers = remember { mutableStateListOf<GroupMember>() }
 
     AlertDialog(
@@ -1021,7 +1024,65 @@ fun CreateGroupDialog(
                     }
                 }
 
-                Text("Add Members (optional)", style = MaterialTheme.typography.labelLarge)
+                Text("Quick Add from Phone Numbers", style = MaterialTheme.typography.labelLarge)
+                OutlinedTextField(
+                    value = bulkPhoneInput,
+                    onValueChange = {
+                        bulkPhoneInput = it
+                        if (bulkFeedback != null) bulkFeedback = null
+                    },
+                    label = { Text("Paste phone numbers (optional names)") },
+                    placeholder = { Text("9876543210\nArun - +91 91234 56789") },
+                    minLines = 2,
+                    maxLines = 4,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("create_group_bulk_phones_input")
+                )
+                OutlinedButton(
+                    onClick = {
+                        val remaining = (49 - addedMembers.size).coerceAtLeast(0)
+                        val result = com.example.util.PanguIntentHelper.parsePhoneMembersInput(
+                            rawText = bulkPhoneInput,
+                            existingPhones = addedMembers.map { it.phone },
+                            maxAdd = remaining
+                        )
+                        result.members.forEach { parsed ->
+                            addedMembers.add(
+                                GroupMember(
+                                    memberId = "mem_${UUID.randomUUID().toString().take(8)}",
+                                    name = parsed.name,
+                                    phone = parsed.phone,
+                                    email = "",
+                                    upiId = ""
+                                )
+                            )
+                        }
+                        bulkFeedback = buildString {
+                            append("Added ${result.members.size}")
+                            if (result.duplicatesSkipped > 0) append(" • ${result.duplicatesSkipped} duplicate(s) skipped")
+                            if (result.invalidCount > 0) append(" • ${result.invalidCount} invalid skipped")
+                        }
+                        if (result.members.isNotEmpty()) bulkPhoneInput = ""
+                    },
+                    enabled = bulkPhoneInput.isNotBlank() && addedMembers.size < 49,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("create_group_add_phones_button")
+                ) {
+                    Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Add Numbers")
+                }
+                if (bulkFeedback != null) {
+                    Text(
+                        text = bulkFeedback.orEmpty(),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                }
+
+                Text("Or Add Member Manually", style = MaterialTheme.typography.labelLarge)
                 OutlinedTextField(
                     value = memberName,
                     onValueChange = { memberName = it },
@@ -1032,7 +1093,7 @@ fun CreateGroupDialog(
                 OutlinedTextField(
                     value = memberEmail,
                     onValueChange = { memberEmail = it },
-                    label = { Text("Email address (required for account linking)") },
+                    label = { Text("Email address (optional — link later via invite)") },
                     singleLine = true,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
                     modifier = Modifier.fillMaxWidth()
@@ -1056,7 +1117,7 @@ fun CreateGroupDialog(
                 }
                 OutlinedButton(
                     onClick = {
-                        if (memberName.isNotBlank() && memberEmail.isNotBlank() && memberPhone.isNotBlank()) {
+                        if (memberName.isNotBlank() && memberPhone.isNotBlank()) {
                             addedMembers.add(
                                 GroupMember(
                                     memberId = "mem_${UUID.randomUUID().toString().take(8)}",
@@ -1072,7 +1133,7 @@ fun CreateGroupDialog(
                             memberUpi = ""
                         }
                     },
-                    enabled = memberName.isNotBlank() && memberEmail.isNotBlank() && memberPhone.isNotBlank(),
+                    enabled = memberName.isNotBlank() && memberPhone.isNotBlank() && addedMembers.size < 49,
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
@@ -1081,13 +1142,34 @@ fun CreateGroupDialog(
                 }
 
                 if (addedMembers.isNotEmpty()) {
-                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(
+                            text = "Members to add (${addedMembers.size})",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
                         addedMembers.forEach { m ->
-                            Text(
-                                text = "• ${m.name} (${m.email} • ${m.phone} • ${m.upiId.ifBlank { "No UPI" }})",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text(
+                                    text = "${m.name} • ${m.phone}${if (m.email.isNotBlank()) " • ${m.email}" else " • Phone only"}",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                IconButton(
+                                    onClick = { addedMembers.remove(m) }
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Close,
+                                        contentDescription = "Remove ${m.name}",
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                            }
                         }
                     }
                 }
