@@ -4,6 +4,11 @@ From the initial Pangu expense-splitting foundation to the latest release. Insid
 
 ---
 
+## v1.0.53 — Create Group from Phone Numbers, 1-Tap Group SMS & Release Guard
+- **Create Group from Phone Numbers (Android & Web PWA)**: Bulk-paste comma-, semicolon-, or newline-separated numbers (with optional names like `Arun - +91 91234 56789`) to add up to 49 members at once with automatic deduplication. Email is now optional during group creation so phone-only members can link their Google login later via invite link.
+- **1-Tap Group SMS**: Added a **Group SMS** button inside every group's **Members** tab that opens the default Messages app pre-filled with all member phone numbers (`smsto:`/`sms:`) and a cycle balance summary — zero SMS or Contacts permissions required, with share-sheet/clipboard fallback.
+- **Legacy Release Guard**: Disabled the re-created `android-release.yml` ("Studio Mobile") push trigger so GitHub Releases always come from `release-apk.yml` (`Pangu.apk`).
+
 ## v1.0.52 — Opening Video with Audio, New Chai Kadai Update Video & Release Fix
 - **Opening App Video with Audio (Android & Web PWA)**: Added the full-screen Pangu opening video (`pangu_opening_video.mp4`, H.264 + AAC) with audio on launch, mute toggle, Skip button, live progress bar, Replay/Pause preview controls, and automatic fallback to the 6-scene animated splash.
 - **Chai Kadai Update Screen Video (v3)**: Replaced the update banner video with the cropped `670×430` Chai Kadai reel (`734 KB`) featuring drink close-ups, 6 friends, and the `"Bhai token vanguga token"` punchline, complete with mute/unmute toggle and 5-tap speed-up Easter egg.

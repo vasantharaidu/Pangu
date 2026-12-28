@@ -1430,7 +1430,7 @@ function renderProfileTab() {
             h("div", { className: "cv-play-icon-box", "aria-hidden": "true" }, "▶"),
             h("div", { className: "col", style: { gap: "2px", minWidth: "0" } },
               h("div", { className: "cv-banner-title" }, "Release Changelog Video"),
-              h("div", { className: "cv-banner-sub" }, "v1.0.44 → v1.0.52 • Animated reel with BGM")
+              h("div", { className: "cv-banner-sub" }, "v1.0.44 → v1.0.53 • Animated reel with BGM")
             )
           ),
           h("span", { className: "cv-eq cv-active", "aria-hidden": "true" },
@@ -1449,11 +1449,17 @@ function renderProfileTab() {
             className: "cv-banner-latest-btn",
             "data-testid": "play-latest-changelog-video-btn",
             onClick: () => mountChangelogVideo({ startIndex: CHANGELOG_REEL_CHAPTERS.length - 1, autoPlay: true })
-          }, "51 → 52")
+          }, "52 → 53")
         )
       ),
       h("div", { className: "card col" },
-        h("div", { className: "row-between" }, h("h2", null, "v1.0.52"), h("span", { className: "badge" }, "NEW")),
+        h("div", { className: "row-between" }, h("h2", null, "v1.0.53"), h("span", { className: "badge" }, "NEW")),
+        h("span", { className: "body-sm" }, "• Create Group from Phone Numbers: paste comma-, semicolon-, or newline-separated numbers with optional names"),
+        h("span", { className: "body-sm" }, "• Email is now optional during group creation so phone-only members can link their login later via invite link"),
+        h("span", { className: "body-sm" }, "• 1-tap Group SMS button in the Members tab pre-fills all member numbers & cycle balance summary (with clipboard copy)")
+      ),
+      h("div", { className: "card col" },
+        h("div", { className: "row-between" }, h("h2", null, "v1.0.52"), h("span", { className: "badge" }, "RELEASE")),
         h("span", { className: "body-sm" }, "• Full-screen Pangu opening app video with audio, mute toggle, Skip & progress bar (with 6-scene fallback)"),
         h("span", { className: "body-sm" }, "• New Chai Kadai update screen video featuring drink close-ups, 6 friends & the token punchline"),
         h("span", { className: "body-sm" }, "• Removed stray Studio Mobile workflow so GitHub latest APK releases always deliver Pangu.apk")
@@ -1471,14 +1477,7 @@ function renderProfileTab() {
         h("span", { className: "body-sm" }, "• New Share App (APK or Link) bottom sheet matching the clean two-option design")
       ),
       h("div", { className: "card col" },
-        h("div", { className: "row-between" }, h("h2", null, "v1.0.49"), h("span", { className: "badge" }, "RELEASE")),
-        h("span", { className: "body-sm" }, "• 6-scene Pangu (பங்கு) warm frosted Liquid Glass startup splash with Skip, progress bar & Replay in Profile → Theme Packs"),
-        h("span", { className: "body-sm" }, "• Animated Release Changelog Video (v1.0.44 → v1.0.49) with synthesized ambient BGM inside What's New"),
-        h("span", { className: "body-sm" }, "• Android notifications for Group Chat messages, Added Expenses & Removed Expenses"),
-        h("span", { className: "body-sm" }, "• Re-importable backup CSV, clearer Group Email reports with Monthly Wrap PNG card, plain \"Pangu\" app name & fixed webpage group view")
-      ),
-      h("div", { className: "card col" },
-        h("strong", { className: "body-sm" }, "Full Version Archive (v1.0.0 – v1.0.52)"),
+        h("strong", { className: "body-sm" }, "Full Version Archive (v1.0.0 – v1.0.53)"),
         h("span", { className: "small muted" }, "Older release notes from v1.0.0 onward are stored cleanly in changelog/README.md inside the Pangu repository.")
       )
     ) : null,

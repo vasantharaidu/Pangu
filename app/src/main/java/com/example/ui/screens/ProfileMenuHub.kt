@@ -277,8 +277,17 @@ private data class ReleaseNoteEntry(
 
 private val WHATS_NEW_ENTRIES = listOf(
     ReleaseNoteEntry(
-        version = "v1.0.52",
+        version = "v1.0.53",
         tag = "NEW",
+        items = listOf(
+            "Create Group from Phone Numbers: paste comma-, semicolon-, or newline-separated numbers with optional names",
+            "Email is now optional during group creation so phone-only members can link their login later via invite link",
+            "1-tap Group SMS button in the Members tab pre-fills all member numbers and a cycle balance summary"
+        )
+    ),
+    ReleaseNoteEntry(
+        version = "v1.0.52",
+        tag = "RELEASE",
         items = listOf(
             "Full-screen Pangu opening app video with audio, mute toggle, Skip & progress bar (with 6-scene fallback)",
             "New Chai Kadai update screen video featuring drink close-ups, 6 friends & the token punchline",
@@ -301,16 +310,6 @@ private val WHATS_NEW_ENTRIES = listOf(
             "Member photos now appear across groups (Member tab, Simplified Settlements & Chat) with automatic sync from your profile DP",
             "Interactive image cropper (drag, pinch/slider zoom, 90° rotate & reset) before saving profile or group photos",
             "New Share App (APK or Link) bottom sheet in Settings & App Updates with live APK size and latest release link"
-        )
-    ),
-    ReleaseNoteEntry(
-        version = "v1.0.49",
-        tag = "RELEASE",
-        items = listOf(
-            "6-scene Pangu (பங்கு) warm frosted Liquid Glass startup splash with Skip, progress bar, and Replay Startup Animation in Profile → Theme Packs",
-            "Animated Release Changelog Video (v1.0.44 → v1.0.49) with synthesized ambient BGM inside What's New",
-            "Android notifications for Group Chat messages, Added Expenses & Removed Expenses with direct deep-links",
-            "Re-importable backup CSV export, clearer Group Email reports with Monthly Wrap PNG card, plain \"Pangu\" app name & webpage group view fix"
         )
     )
 )
@@ -395,7 +394,7 @@ fun WhatsNewSectionContent(modifier: Modifier = Modifier) {
         PanguCard(modifier = Modifier.fillMaxWidth()) {
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text(
-                    text = "Full Version Archive (v1.0.0 – v1.0.52)",
+                    text = "Full Version Archive (v1.0.0 – v1.0.53)",
                     style = MaterialTheme.typography.titleSmall,
                     fontWeight = FontWeight.Bold
                 )

@@ -113,13 +113,26 @@ export const CHANGELOG_REEL_CHAPTERS = [
     fromVersion: "v1.0.51",
     toVersion: "v1.0.52",
     headline: "Opening Video, Chai Kadai v3 & Release Fix",
-    tag: "LATEST",
+    tag: "NEW",
     accentStart: "#F97316",
     accentEnd: "#14B8A6",
     highlights: [
       "Opening app video with audio, mute, Skip & fallback",
       "Chai Kadai update video with drink close-ups & token line",
       "Removed stray Studio Mobile workflow — always Pangu.apk"
+    ]
+  },
+  {
+    fromVersion: "v1.0.52",
+    toVersion: "v1.0.53",
+    headline: "Phone-Number Groups & 1-Tap Group SMS",
+    tag: "LATEST",
+    accentStart: "#10B981",
+    accentEnd: "#0EA5E9",
+    highlights: [
+      "Bulk paste phone numbers (optional names) in Create Group",
+      "Optional email at creation — link Google login later",
+      "1-tap Group SMS with all numbers & cycle balance summary"
     ]
   }
 ];

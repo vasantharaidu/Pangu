@@ -1,4 +1,4 @@
 {
-  "version": "1.0.52",
-  "notes": "Full-screen opening app video with audio, new Chai Kadai update video with drink close-ups & token punchline, and removed stray Studio Mobile release workflow so releases always deliver Pangu.apk."
+  "version": "1.0.53",
+  "notes": "Create Group from Phone Numbers (bulk paste with optional email), 1-tap Group SMS summary button, opening video with audio, latest Chai Kadai update video, and disabled legacy Studio Mobile workflow."
 }
