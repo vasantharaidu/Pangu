@@ -277,7 +277,7 @@ fun SystemUpgradeScreen(
                         modifier = Modifier
                             .fillMaxWidth()
                             .widthIn(max = 480.dp)
-                            .aspectRatio(638f / 426f)
+                            .aspectRatio(670f / 430f)
                             .graphicsLayer {
                                 scaleX = heroScale
                                 scaleY = heroScale
