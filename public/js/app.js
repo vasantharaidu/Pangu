@@ -1430,7 +1430,7 @@ function renderProfileTab() {
             h("div", { className: "cv-play-icon-box", "aria-hidden": "true" }, "▶"),
             h("div", { className: "col", style: { gap: "2px", minWidth: "0" } },
               h("div", { className: "cv-banner-title" }, "Release Changelog Video"),
-              h("div", { className: "cv-banner-sub" }, "v1.0.44 → v1.0.54 • Animated reel with BGM")
+              h("div", { className: "cv-banner-sub" }, "v1.0.44 → v1.0.55 • Animated reel with BGM")
             )
           ),
           h("span", { className: "cv-eq cv-active", "aria-hidden": "true" },
@@ -1449,11 +1449,17 @@ function renderProfileTab() {
             className: "cv-banner-latest-btn",
             "data-testid": "play-latest-changelog-video-btn",
             onClick: () => mountChangelogVideo({ startIndex: CHANGELOG_REEL_CHAPTERS.length - 1, autoPlay: true })
-          }, "53 → 54")
+          }, "54 → 55")
         )
       ),
       h("div", { className: "card col" },
-        h("div", { className: "row-between" }, h("h2", null, "v1.0.54"), h("span", { className: "badge" }, "NEW")),
+        h("div", { className: "row-between" }, h("h2", null, "v1.0.55"), h("span", { className: "badge" }, "NEW")),
+        h("span", { className: "body-sm" }, "• Sign-out and account deletion now remove your device notification token so shared phones stop receiving previous accounts' alerts"),
+        h("span", { className: "body-sm" }, "• Hardened free-forever reminder push sender: active member-only verification, anonymous session rejection, origin lock & stale token cleanup"),
+        h("span", { className: "body-sm" }, "• Explicit server-only Firestore lock on reminderDispatches to block duplicate, replayed, or tampered notifications")
+      ),
+      h("div", { className: "card col" },
+        h("div", { className: "row-between" }, h("h2", null, "v1.0.54"), h("span", { className: "badge" }, "RELEASE")),
         h("span", { className: "body-sm" }, "• Editable Group SMS composer with Summary, Reminder & Quick Note templates, friendly Tanglish greeting & Total Spend"),
         h("span", { className: "body-sm" }, "• Resilient in-app updater scans recent GitHub releases for Pangu.apk if /releases/latest is missing it"),
         h("span", { className: "body-sm" }, "• Copy / Share options inside the Group SMS composer for quick WhatsApp or Telegram pasting")
@@ -1471,13 +1477,7 @@ function renderProfileTab() {
         h("span", { className: "body-sm" }, "• Removed stray Studio Mobile workflow so GitHub latest APK releases always deliver Pangu.apk")
       ),
       h("div", { className: "card col" },
-        h("div", { className: "row-between" }, h("h2", null, "v1.0.51"), h("span", { className: "badge" }, "RELEASE")),
-        h("span", { className: "body-sm" }, "• Pull down and release to refresh live server data across home, groups & group detail tabs"),
-        h("span", { className: "body-sm" }, "• Share Download Link now includes the iOS & Web link (ourpangu.web.app) alongside Android APK releases"),
-        h("span", { className: "body-sm" }, "• Chai Kadai update video with audio, 6 friends, samosa plate & sound toggle")
-      ),
-      h("div", { className: "card col" },
-        h("strong", { className: "body-sm" }, "Full Version Archive (v1.0.0 – v1.0.54)"),
+        h("strong", { className: "body-sm" }, "Full Version Archive (v1.0.0 – v1.0.55)"),
         h("span", { className: "small muted" }, "Older release notes from v1.0.0 onward are stored cleanly in changelog/README.md inside the Pangu repository.")
       )
     ) : null,

@@ -4,6 +4,11 @@ From the initial Pangu expense-splitting foundation to the latest release. Insid
 
 ---
 
+## v1.0.55 — Member-Only Push Security & Sign-Out Token Cleanup
+- **Sign-Out & Account Deletion Token Hygiene (Android)**: Pangu now deletes this device's FCM token from `users/{uid}/fcm_tokens` and clears local sync state before signing out or deleting an account so shared devices never receive alerts for previous accounts.
+- **Hardened Free-Forever Push Sender (`supabase/functions/notify-group-message`)**: Enforces strict active, non-archived group membership, rejects anonymous sessions, locks CORS to `https://ourpangu.web.app`, returns HTTP `401` on invalid/expired tokens, and automatically deletes stale/unregistered FCM tokens.
+- **Server-Only Dispatch Ledger (`firestore.rules`)**: Explicitly locks `groups/{groupId}/reminderDispatches/{dispatchId}` (`allow read, write: if false`) so clients can never read, forge, or replay notification dispatches.
+
 ## v1.0.54 — Tanglish Group SMS Composer & Updater Fallback
 - **Editable Group SMS Composer (Android & Web PWA)**: Tapping **Group SMS** now opens an editable composer with three quick templates (**Summary**, **Reminder**, **Quick Note**), a friendly Tanglish greeting, **Total Spend** (when greater than zero), and quick **Share / Copy** options.
 - **Resilient In-App Updater**: Both the foreground GitHub updater and background update checker now fall back to scanning recent stable releases for the newest valid `Pangu.apk` if `/releases/latest` is ever missing it.

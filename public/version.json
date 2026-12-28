@@ -1,4 +1,4 @@
 {
-  "version": "1.0.54",
-  "notes": "Editable Group SMS composer with Summary, Reminder & Quick Note templates, friendly Tanglish greeting, Total Spend, and resilient GitHub updater fallback for Pangu.apk."
+  "version": "1.0.55",
+  "notes": "Automatic FCM token cleanup on sign-out and account deletion, plus hardened free-forever member-only reminder push security and server-only dispatch lock."
 }

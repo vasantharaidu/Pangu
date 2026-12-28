@@ -139,13 +139,26 @@ export const CHANGELOG_REEL_CHAPTERS = [
     fromVersion: "v1.0.53",
     toVersion: "v1.0.54",
     headline: "Tanglish SMS Composer & Updater Fallback",
-    tag: "LATEST",
+    tag: "RELEASE",
     accentStart: "#F59E0B",
     accentEnd: "#14B8A6",
     highlights: [
       "Editable Group SMS with Summary, Reminder & Quick Note",
       "Tanglish greeting, Total Spend & Share/Copy actions",
       "Updater falls back across releases for newest Pangu.apk"
+    ]
+  },
+  {
+    fromVersion: "v1.0.54",
+    toVersion: "v1.0.55",
+    headline: "Member-Only Push Security & Token Cleanup",
+    tag: "LATEST",
+    accentStart: "#10B981",
+    accentEnd: "#6366F1",
+    highlights: [
+      "Device FCM token cleared automatically on sign-out & delete",
+      "Hardened free-forever reminder sender (active members only)",
+      "Server-only Firestore lock prevents replayed alerts"
     ]
   }
 ];
