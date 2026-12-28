@@ -4,6 +4,10 @@ From the initial Pangu expense-splitting foundation to the latest release. Insid
 
 ---
 
+## v1.0.54 — Tanglish Group SMS Composer & Updater Fallback
+- **Editable Group SMS Composer (Android & Web PWA)**: Tapping **Group SMS** now opens an editable composer with three quick templates (**Summary**, **Reminder**, **Quick Note**), a friendly Tanglish greeting, **Total Spend** (when greater than zero), and quick **Share / Copy** options.
+- **Resilient In-App Updater**: Both the foreground GitHub updater and background update checker now fall back to scanning recent stable releases for the newest valid `Pangu.apk` if `/releases/latest` is ever missing it.
+
 ## v1.0.53 — Create Group from Phone Numbers, 1-Tap Group SMS & Release Guard
 - **Create Group from Phone Numbers (Android & Web PWA)**: Bulk-paste comma-, semicolon-, or newline-separated numbers (with optional names like `Arun - +91 91234 56789`) to add up to 49 members at once with automatic deduplication. Email is now optional during group creation so phone-only members can link their Google login later via invite link.
 - **1-Tap Group SMS**: Added a **Group SMS** button inside every group's **Members** tab that opens the default Messages app pre-filled with all member phone numbers (`smsto:`/`sms:`) and a cycle balance summary — zero SMS or Contacts permissions required, with share-sheet/clipboard fallback.

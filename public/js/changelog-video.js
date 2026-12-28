@@ -126,13 +126,26 @@ export const CHANGELOG_REEL_CHAPTERS = [
     fromVersion: "v1.0.52",
     toVersion: "v1.0.53",
     headline: "Phone-Number Groups & 1-Tap Group SMS",
-    tag: "LATEST",
+    tag: "NEW",
     accentStart: "#10B981",
     accentEnd: "#0EA5E9",
     highlights: [
       "Bulk paste phone numbers (optional names) in Create Group",
       "Optional email at creation — link Google login later",
       "1-tap Group SMS with all numbers & cycle balance summary"
+    ]
+  },
+  {
+    fromVersion: "v1.0.53",
+    toVersion: "v1.0.54",
+    headline: "Tanglish SMS Composer & Updater Fallback",
+    tag: "LATEST",
+    accentStart: "#F59E0B",
+    accentEnd: "#14B8A6",
+    highlights: [
+      "Editable Group SMS with Summary, Reminder & Quick Note",
+      "Tanglish greeting, Total Spend & Share/Copy actions",
+      "Updater falls back across releases for newest Pangu.apk"
     ]
   }
 ];

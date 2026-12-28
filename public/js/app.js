@@ -1430,7 +1430,7 @@ function renderProfileTab() {
             h("div", { className: "cv-play-icon-box", "aria-hidden": "true" }, "▶"),
             h("div", { className: "col", style: { gap: "2px", minWidth: "0" } },
               h("div", { className: "cv-banner-title" }, "Release Changelog Video"),
-              h("div", { className: "cv-banner-sub" }, "v1.0.44 → v1.0.53 • Animated reel with BGM")
+              h("div", { className: "cv-banner-sub" }, "v1.0.44 → v1.0.54 • Animated reel with BGM")
             )
           ),
           h("span", { className: "cv-eq cv-active", "aria-hidden": "true" },
@@ -1449,11 +1449,17 @@ function renderProfileTab() {
             className: "cv-banner-latest-btn",
             "data-testid": "play-latest-changelog-video-btn",
             onClick: () => mountChangelogVideo({ startIndex: CHANGELOG_REEL_CHAPTERS.length - 1, autoPlay: true })
-          }, "52 → 53")
+          }, "53 → 54")
         )
       ),
       h("div", { className: "card col" },
-        h("div", { className: "row-between" }, h("h2", null, "v1.0.53"), h("span", { className: "badge" }, "NEW")),
+        h("div", { className: "row-between" }, h("h2", null, "v1.0.54"), h("span", { className: "badge" }, "NEW")),
+        h("span", { className: "body-sm" }, "• Editable Group SMS composer with Summary, Reminder & Quick Note templates, friendly Tanglish greeting & Total Spend"),
+        h("span", { className: "body-sm" }, "• Resilient in-app updater scans recent GitHub releases for Pangu.apk if /releases/latest is missing it"),
+        h("span", { className: "body-sm" }, "• Copy / Share options inside the Group SMS composer for quick WhatsApp or Telegram pasting")
+      ),
+      h("div", { className: "card col" },
+        h("div", { className: "row-between" }, h("h2", null, "v1.0.53"), h("span", { className: "badge" }, "RELEASE")),
         h("span", { className: "body-sm" }, "• Create Group from Phone Numbers: paste comma-, semicolon-, or newline-separated numbers with optional names"),
         h("span", { className: "body-sm" }, "• Email is now optional during group creation so phone-only members can link their login later via invite link"),
         h("span", { className: "body-sm" }, "• 1-tap Group SMS button in the Members tab pre-fills all member numbers & cycle balance summary (with clipboard copy)")
@@ -1471,13 +1477,7 @@ function renderProfileTab() {
         h("span", { className: "body-sm" }, "• Chai Kadai update video with audio, 6 friends, samosa plate & sound toggle")
       ),
       h("div", { className: "card col" },
-        h("div", { className: "row-between" }, h("h2", null, "v1.0.50"), h("span", { className: "badge" }, "RELEASE")),
-        h("span", { className: "body-sm" }, "• Member photos visible across Member, Simplified Settlements & Chat with automatic profile DP sync"),
-        h("span", { className: "body-sm" }, "• Interactive image cropper (drag, pinch/slider zoom, 90° rotate & reset) for profile and group photos"),
-        h("span", { className: "body-sm" }, "• New Share App (APK or Link) bottom sheet matching the clean two-option design")
-      ),
-      h("div", { className: "card col" },
-        h("strong", { className: "body-sm" }, "Full Version Archive (v1.0.0 – v1.0.53)"),
+        h("strong", { className: "body-sm" }, "Full Version Archive (v1.0.0 – v1.0.54)"),
         h("span", { className: "small muted" }, "Older release notes from v1.0.0 onward are stored cleanly in changelog/README.md inside the Pangu repository.")
       )
     ) : null,

@@ -2497,7 +2497,7 @@ export async function sendSettlementReminderMessage(group, closingBalancesOverri
   return unsettled.length;
 }
 
-export async function submitAnonymousFeedback({ category, message, rating = null, appVersion = "1.0.53" }) {
+export async function submitAnonymousFeedback({ category, message, rating = null, appVersion = "1.0.54" }) {
   const user = auth.currentUser;
   if (!user) throw new Error("Sign in first to submit feedback.");
   const cleanMsg = String(message || "").trim().slice(0, 1200);
@@ -2507,7 +2507,7 @@ export async function submitAnonymousFeedback({ category, message, rating = null
     category: cleanCat,
     message: cleanMsg,
     platform: "WEB",
-    appVersion: String(appVersion || "1.0.53").slice(0, 20),
+    appVersion: String(appVersion || "1.0.54").slice(0, 20),
     createdAt: serverTimestamp()
   };
   if (Number.isInteger(rating) && rating >= 1 && rating <= 5) {

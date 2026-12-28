@@ -1,4 +1,4 @@
 {
-  "version": "1.0.53",
-  "notes": "Create Group from Phone Numbers (bulk paste with optional email), 1-tap Group SMS summary button, opening video with audio, latest Chai Kadai update video, and disabled legacy Studio Mobile workflow."
+  "version": "1.0.54",
+  "notes": "Editable Group SMS composer with Summary, Reminder & Quick Note templates, friendly Tanglish greeting, Total Spend, and resilient GitHub updater fallback for Pangu.apk."
 }

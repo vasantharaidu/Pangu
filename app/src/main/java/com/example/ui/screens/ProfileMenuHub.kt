@@ -277,8 +277,17 @@ private data class ReleaseNoteEntry(
 
 private val WHATS_NEW_ENTRIES = listOf(
     ReleaseNoteEntry(
-        version = "v1.0.53",
+        version = "v1.0.54",
         tag = "NEW",
+        items = listOf(
+            "Editable Group SMS composer with Summary, Reminder & Quick Note templates, friendly Tanglish greeting & Total Spend",
+            "Resilient in-app updater scans recent GitHub releases for Pangu.apk if /releases/latest is missing it",
+            "Share / Copy options inside the Group SMS composer for quick WhatsApp or Telegram pasting"
+        )
+    ),
+    ReleaseNoteEntry(
+        version = "v1.0.53",
+        tag = "RELEASE",
         items = listOf(
             "Create Group from Phone Numbers: paste comma-, semicolon-, or newline-separated numbers with optional names",
             "Email is now optional during group creation so phone-only members can link their login later via invite link",
@@ -301,15 +310,6 @@ private val WHATS_NEW_ENTRIES = listOf(
             "Pull-down-and-release refresh across all main tabs and group tabs to sync the latest data from the server",
             "Share Download Link now includes the iOS & Web app link (ourpangu.web.app) alongside the Android release link",
             "Chai Kadai update screen video with audio, 6 friends, samosa plate & sound toggle"
-        )
-    ),
-    ReleaseNoteEntry(
-        version = "v1.0.50",
-        tag = "RELEASE",
-        items = listOf(
-            "Member photos now appear across groups (Member tab, Simplified Settlements & Chat) with automatic sync from your profile DP",
-            "Interactive image cropper (drag, pinch/slider zoom, 90° rotate & reset) before saving profile or group photos",
-            "New Share App (APK or Link) bottom sheet in Settings & App Updates with live APK size and latest release link"
         )
     )
 )
@@ -394,7 +394,7 @@ fun WhatsNewSectionContent(modifier: Modifier = Modifier) {
         PanguCard(modifier = Modifier.fillMaxWidth()) {
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text(
-                    text = "Full Version Archive (v1.0.0 – v1.0.53)",
+                    text = "Full Version Archive (v1.0.0 – v1.0.54)",
                     style = MaterialTheme.typography.titleSmall,
                     fontWeight = FontWeight.Bold
                 )
