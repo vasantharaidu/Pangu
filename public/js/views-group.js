@@ -990,7 +990,7 @@ function renderMembersTab({ group, activeMembers, inactiveMembers, summary, cycl
 
   const smsRecipients = activeMembers.filter((m) => m.uid !== user.uid && m.phone);
   const effectiveSmsRecipients = smsRecipients.length > 0 ? smsRecipients : activeMembers.filter((m) => m.phone);
-  const launchGroupSmsFromWeb = async () => {
+  const launchGroupSmsFromWeb = () => {
     if (effectiveSmsRecipients.length === 0) {
       showToast("Add member phone numbers first to send a Group SMS.", "info");
       return;
@@ -1004,19 +1004,90 @@ function renderMembersTab({ group, activeMembers, inactiveMembers, summary, cycl
         return null;
       })
       .filter(Boolean);
-    const msg = buildGroupSmsMessage({
+    const totalSpendPaise = Number(summary?.totalSpendPaise || 0);
+    const totalSpendLabel = totalSpendPaise > 0 ? formatMoney(totalSpendPaise, group.currency) : "";
+    const cycleLabel = formatCycleLabel(cycleId);
+
+    const buildDraft = (template) => buildGroupSmsMessage({
       groupName: group.name,
-      cycleLabel: formatCycleLabel(cycleId),
-      summaryLines
+      cycleLabel,
+      summaryLines,
+      totalSpendLabel,
+      template
     });
-    const smsUrl = buildGroupSmsUrl(effectiveSmsRecipients.map((m) => m.phone), msg);
-    await copyToClipboard(msg);
-    if (smsUrl) {
-      window.location.href = smsUrl;
-      showToast(`Opening Group SMS for ${effectiveSmsRecipients.length} member(s) (message copied too).`, "success");
-    } else {
-      showToast("Group message copied to clipboard!", "success");
-    }
+
+    const draftBox = h("textarea", {
+      className: "textarea",
+      rows: 7,
+      "data-testid": "group-sms-draft-input"
+    }, buildDraft("SUMMARY"));
+
+    const templates = [
+      { id: "SUMMARY", label: "Summary" },
+      { id: "REMINDER", label: "Reminder" },
+      { id: "QUICK_UPDATE", label: "Quick Note" }
+    ];
+    let activeTpl = "SUMMARY";
+    const chipEls = [];
+    const syncChipStyles = () => {
+      chipEls.forEach(({ id, el }) => {
+        el.className = `btn btn-sm ${id === activeTpl ? "btn-primary" : "btn-outline"}`;
+      });
+    };
+    templates.forEach(({ id, label }) => {
+      const btn = h("button", {
+        type: "button",
+        className: `btn btn-sm ${id === activeTpl ? "btn-primary" : "btn-outline"}`,
+        onClick: () => {
+          activeTpl = id;
+          draftBox.value = buildDraft(id);
+          syncChipStyles();
+        }
+      }, label);
+      chipEls.push({ id, el: btn });
+    });
+
+    let close = () => {};
+    const openBtn = h("button", {
+      type: "button",
+      className: "btn btn-primary btn-full",
+      "data-testid": "group-sms-send-btn",
+      onClick: async () => {
+        const msg = draftBox.value.trim();
+        if (!msg) { showToast("Enter a message first.", "info"); return; }
+        const smsUrl = buildGroupSmsUrl(effectiveSmsRecipients.map((m) => m.phone), msg);
+        await copyToClipboard(msg);
+        close();
+        if (smsUrl) {
+          window.location.href = smsUrl;
+          showToast(`Opening Group SMS for ${effectiveSmsRecipients.length} member(s) (copied too).`, "success");
+        } else {
+          showToast("Group message copied to clipboard!", "success");
+        }
+      }
+    }, "💬 Open Messages");
+
+    const copyBtn = h("button", {
+      type: "button",
+      className: "btn btn-outline btn-full",
+      onClick: async () => {
+        const msg = draftBox.value.trim();
+        if (!msg) return;
+        await copyToClipboard(msg);
+        showToast("Message copied to clipboard!", "success");
+      }
+    }, "Copy Message");
+
+    close = openModal({
+      title: `Group SMS (${effectiveSmsRecipients.length})`,
+      subtitle: `Sending to: ${effectiveSmsRecipients.map((m) => m.name).join(", ")}`,
+      content: h("div", { className: "col-lg" },
+        h("div", { className: "row", style: { gap: "6px", flexWrap: "wrap" } }, ...chipEls.map((c) => c.el)),
+        h("div", { className: "field" }, h("label", null, "Message (editable)"), draftBox),
+        openBtn,
+        copyBtn
+      )
+    });
   };
 
   return h("div", { className: "col-lg" },

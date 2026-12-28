@@ -2562,6 +2562,111 @@ private fun GroupMembersTab(
                     .filter { it.uid != currentUserId && it.phone.isNotBlank() }
                     .ifEmpty { activeMembers.filter { it.phone.isNotBlank() } }
             }
+            val smsSummaryLines = remember(activeMembers, detail.cycleSummary.closingBalancesPaise, detail.group.currency) {
+                activeMembers.mapNotNull { m ->
+                    val bal = detail.cycleSummary.closingBalancesPaise[m.memberId] ?: 0L
+                    when {
+                        bal < 0L -> "${m.name}: Pay ${com.example.domain.accounting.PanguCurrency.format(-bal, detail.group.currency)}"
+                        bal > 0L -> "${m.name}: Receive ${com.example.domain.accounting.PanguCurrency.format(bal, detail.group.currency)}"
+                        else -> null
+                    }
+                }
+            }
+            val totalSpendLabel = remember(detail.cycleSummary.totalSpendPaise, detail.group.currency) {
+                if (detail.cycleSummary.totalSpendPaise > 0L) {
+                    com.example.domain.accounting.PanguCurrency.format(detail.cycleSummary.totalSpendPaise, detail.group.currency)
+                } else null
+            }
+            var showSmsComposer by remember { mutableStateOf(false) }
+            var selectedTemplate by remember { mutableStateOf(PanguIntentHelper.GroupSmsTemplate.SUMMARY) }
+            var smsDraft by remember { mutableStateOf("") }
+
+            if (showSmsComposer) {
+                AlertDialog(
+                    onDismissRequest = { showSmsComposer = false },
+                    title = { Text("Group SMS (${smsRecipients.size})") },
+                    text = {
+                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Text(
+                                text = "Sending to: ${smsRecipients.joinToString(", ") { it.name }}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                PanguIntentHelper.GroupSmsTemplate.entries.forEach { tpl ->
+                                    FilterChip(
+                                        selected = selectedTemplate == tpl,
+                                        onClick = {
+                                            selectedTemplate = tpl
+                                            smsDraft = PanguIntentHelper.buildGroupSmsMessage(
+                                                groupName = detail.group.name,
+                                                cycleId = detail.viewingCycleId,
+                                                summaryLines = smsSummaryLines,
+                                                totalSpendLabel = totalSpendLabel,
+                                                template = tpl
+                                            )
+                                        },
+                                        label = { Text(tpl.label, maxLines = 1) },
+                                        modifier = Modifier.testTag("group_sms_template_${tpl.name.lowercase()}")
+                                    )
+                                }
+                            }
+                            OutlinedTextField(
+                                value = smsDraft,
+                                onValueChange = { smsDraft = it },
+                                label = { Text("Message (editable)") },
+                                minLines = 5,
+                                maxLines = 9,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("group_sms_draft_input")
+                            )
+                        }
+                    },
+                    confirmButton = {
+                        Button(
+                            onClick = {
+                                showSmsComposer = false
+                                PanguIntentHelper.launchGroupSms(
+                                    context = context,
+                                    rawPhones = smsRecipients.map { it.phone },
+                                    messageText = smsDraft.trim()
+                                )
+                            },
+                            enabled = smsDraft.isNotBlank(),
+                            modifier = Modifier.testTag("group_sms_send_button")
+                        ) {
+                            Icon(Icons.Rounded.Sms, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Open Messages")
+                        }
+                    },
+                    dismissButton = {
+                        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                            TextButton(
+                                onClick = {
+                                    val shareIntent = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
+                                        type = "text/plain"
+                                        putExtra(android.content.Intent.EXTRA_TEXT, smsDraft.trim())
+                                    }
+                                    runCatching {
+                                        context.startActivity(
+                                            android.content.Intent.createChooser(shareIntent, "Share Group Message")
+                                        )
+                                    }
+                                },
+                                enabled = smsDraft.isNotBlank()
+                            ) {
+                                Text("Share")
+                            }
+                            TextButton(onClick = { showSmsComposer = false }) {
+                                Text("Cancel")
+                            }
+                        }
+                    }
+                )
+            }
+
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text("Members (${activeMembers.size} active)", style = MaterialTheme.typography.titleMedium)
                 Row(
@@ -2592,24 +2697,15 @@ private fun GroupMembersTab(
                 }
                 PanguAnimatedOutlinedButton(
                     onClick = {
-                        val summaryLines = activeMembers.mapNotNull { m ->
-                            val bal = detail.cycleSummary.closingBalancesPaise[m.memberId] ?: 0L
-                            when {
-                                bal < 0L -> "${m.name}: Pay ${com.example.domain.accounting.PanguCurrency.format(-bal, detail.group.currency)}"
-                                bal > 0L -> "${m.name}: Receive ${com.example.domain.accounting.PanguCurrency.format(bal, detail.group.currency)}"
-                                else -> null
-                            }
-                        }
-                        val message = PanguIntentHelper.buildGroupSmsMessage(
+                        selectedTemplate = PanguIntentHelper.GroupSmsTemplate.SUMMARY
+                        smsDraft = PanguIntentHelper.buildGroupSmsMessage(
                             groupName = detail.group.name,
                             cycleId = detail.viewingCycleId,
-                            summaryLines = summaryLines
+                            summaryLines = smsSummaryLines,
+                            totalSpendLabel = totalSpendLabel,
+                            template = PanguIntentHelper.GroupSmsTemplate.SUMMARY
                         )
-                        PanguIntentHelper.launchGroupSms(
-                            context = context,
-                            rawPhones = smsRecipients.map { it.phone },
-                            messageText = message
-                        )
+                        showSmsComposer = true
                     },
                     enabled = smsRecipients.isNotEmpty(),
                     modifier = Modifier

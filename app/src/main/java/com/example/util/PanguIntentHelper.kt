@@ -738,21 +738,53 @@ object PanguIntentHelper {
         return PhoneBatchParseResult(results, duplicates, invalid)
     }
 
+    enum class GroupSmsTemplate(val label: String) {
+        SUMMARY("Summary"),
+        REMINDER("Reminder"),
+        QUICK_UPDATE("Quick Note")
+    }
+
     /**
-     * Builds a concise Group SMS summary including cycle and pending settlement lines.
+     * Builds a friendly Tanglish Group SMS message with optional total monthly spend,
+     * cycle balance lines, and selectable template style.
      */
     fun buildGroupSmsMessage(
         groupName: String,
         cycleId: String,
-        summaryLines: List<String> = emptyList()
+        summaryLines: List<String> = emptyList(),
+        totalSpendLabel: String? = null,
+        template: GroupSmsTemplate = GroupSmsTemplate.SUMMARY
     ): String = buildString {
         val cycleLabel = MonthlyRolloverManager.formatCycleLabel(cycleId)
-        appendLine("Pangu (பங்கு) — $groupName ($cycleLabel)")
-        if (summaryLines.isNotEmpty()) {
-            appendLine()
-            summaryLines.take(8).forEach { appendLine(it) }
-        } else {
-            appendLine("Check the latest shared expenses & settlements in Pangu.")
+        val spendLine = totalSpendLabel?.takeIf { it.isNotBlank() }?.let { "Total Spend: $it" }
+        when (template) {
+            GroupSmsTemplate.SUMMARY -> {
+                appendLine("Vanakkam team! Pangu (பங்கு) — $groupName ($cycleLabel)")
+                if (spendLine != null) appendLine(spendLine)
+                appendLine()
+                if (summaryLines.isNotEmpty()) {
+                    summaryLines.take(8).forEach { appendLine("• $it") }
+                } else {
+                    appendLine("All settled (₹0.00) — super team!")
+                }
+            }
+            GroupSmsTemplate.REMINDER -> {
+                appendLine("Vanakkam machis! Friendly settlement reminder for $groupName ($cycleLabel):")
+                if (spendLine != null) appendLine(spendLine)
+                appendLine()
+                if (summaryLines.isNotEmpty()) {
+                    summaryLines.take(8).forEach { appendLine("• $it") }
+                    appendLine()
+                    appendLine("Please settle when free and confirm in Pangu.")
+                } else {
+                    appendLine("Everyone is settled up right now — nandri!")
+                }
+            }
+            GroupSmsTemplate.QUICK_UPDATE -> {
+                appendLine("Hi team — quick update on $groupName ($cycleLabel) in Pangu (பங்கு).")
+                if (spendLine != null) appendLine(spendLine)
+                appendLine("Check the latest expenses & splits here.")
+            }
         }
         appendLine()
         append("Open on Android, iOS & Web: https://ourpangu.web.app")

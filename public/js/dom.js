@@ -285,12 +285,38 @@ export function parsePhoneMembersInput(rawText, existingPhones = [], maxAdd = 49
   return { members, duplicatesSkipped, invalidCount };
 }
 
-export function buildGroupSmsMessage({ groupName, cycleLabel, summaryLines = [] }) {
-  const lines = [`Pangu (பங்கு) — ${groupName} (${cycleLabel})`, ""];
-  if (summaryLines.length > 0) {
-    summaryLines.slice(0, 8).forEach((line) => lines.push(line));
+export function buildGroupSmsMessage({
+  groupName,
+  cycleLabel,
+  summaryLines = [],
+  totalSpendLabel = "",
+  template = "SUMMARY"
+}) {
+  const lines = [];
+  const spendLine = totalSpendLabel ? `Total Spend: ${totalSpendLabel}` : "";
+  if (template === "REMINDER") {
+    lines.push(`Vanakkam machis! Friendly settlement reminder for ${groupName} (${cycleLabel}):`);
+    if (spendLine) lines.push(spendLine);
+    lines.push("");
+    if (summaryLines.length > 0) {
+      summaryLines.slice(0, 8).forEach((line) => lines.push(`• ${line}`));
+      lines.push("", "Please settle when free and confirm in Pangu.");
+    } else {
+      lines.push("Everyone is settled up right now — nandri!");
+    }
+  } else if (template === "QUICK_UPDATE") {
+    lines.push(`Hi team — quick update on ${groupName} (${cycleLabel}) in Pangu (பங்கு).`);
+    if (spendLine) lines.push(spendLine);
+    lines.push("Check the latest expenses & splits here.");
   } else {
-    lines.push("Check the latest shared expenses & settlements in Pangu.");
+    lines.push(`Vanakkam team! Pangu (பங்கு) — ${groupName} (${cycleLabel})`);
+    if (spendLine) lines.push(spendLine);
+    lines.push("");
+    if (summaryLines.length > 0) {
+      summaryLines.slice(0, 8).forEach((line) => lines.push(`• ${line}`));
+    } else {
+      lines.push("All settled (₹0.00) — super team!");
+    }
   }
   lines.push("", "Open on Android, iOS & Web: https://ourpangu.web.app");
   return lines.join("\n");
