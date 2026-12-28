@@ -1,4 +1,4 @@
 {
-  "version": "1.0.50",
-  "notes": "Member photos visible across Member, Simplified Settlements & Chat with automatic DP sync, interactive image cropper (drag, zoom, rotate, reset) for profile & group photos, and new Share App (APK or Link) bottom sheet."
+  "version": "1.0.51",
+  "notes": "Pull-to-refresh across Android & Web tabs, iOS & Web link included in Share Download Link, and new animated Chai Kadai update screen video with audio."
 }

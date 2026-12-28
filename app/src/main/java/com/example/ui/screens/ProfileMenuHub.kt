@@ -277,8 +277,17 @@ private data class ReleaseNoteEntry(
 
 private val WHATS_NEW_ENTRIES = listOf(
     ReleaseNoteEntry(
-        version = "v1.0.50",
+        version = "v1.0.51",
         tag = "NEW",
+        items = listOf(
+            "Pull-down-and-release refresh across all main tabs and group tabs to sync the latest data from the server",
+            "Share Download Link now includes the iOS & Web app link (ourpangu.web.app) alongside the Android release link",
+            "New animated Chai Kadai update screen video with audio, 6 friends, samosa plate & sound toggle"
+        )
+    ),
+    ReleaseNoteEntry(
+        version = "v1.0.50",
+        tag = "RELEASE",
         items = listOf(
             "Member photos now appear across groups (Member tab, Simplified Settlements & Chat) with automatic sync from your profile DP",
             "Interactive image cropper (drag, pinch/slider zoom, 90° rotate & reset) before saving profile or group photos",
@@ -303,16 +312,6 @@ private val WHATS_NEW_ENTRIES = listOf(
             "Unblocked Revert Close Month even when the active month has entries — supports direct Owner revert, active member confirmation, and one-tap owner/member email notice",
             "Monthly Wrap now captures close-cycle reversals, carry-forward opening balances, confirmed settlements, and one-tap carry-forward reconciliation",
             "Theme-aware transaction popups (Added/Updated/Removed) with snowfall/bells/Santa/stars FX, tactile button animations & natural Jarvis/Thor/Hulk/Madras/Santa voices"
-        )
-    ),
-    ReleaseNoteEntry(
-        version = "v1.0.47",
-        tag = "NEW",
-        items = listOf(
-            "Animated South Indian Tea Master pouring meter-tea & nearby friends chatting upgrade scene (with a hidden 5-tap Easter egg!)",
-            "Fixed theme-apply override so Theme Packs (incl. Stormbreaker) disable Match Phone Wallpaper and harmonize all switch colors",
-            "KISS cleanup: removed duplicate theme controls from Settings, tucked Sound & FX into a toggle, and simplified Diagnostics",
-            "Anonymous Feedback with instant thank-you note, faster Sign Out, and email-based default avatar + reliable Photo Picker DP"
         )
     )
 )
@@ -397,7 +396,7 @@ fun WhatsNewSectionContent(modifier: Modifier = Modifier) {
         PanguCard(modifier = Modifier.fillMaxWidth()) {
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text(
-                    text = "Full Version Archive (v1.0.0 – v1.0.50)",
+                    text = "Full Version Archive (v1.0.0 – v1.0.51)",
                     style = MaterialTheme.typography.titleSmall,
                     fontWeight = FontWeight.Bold
                 )

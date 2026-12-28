@@ -4,6 +4,11 @@ From the initial Pangu expense-splitting foundation to the latest release. Insid
 
 ---
 
+## v1.0.51 — Pull-to-Refresh, iOS & Web Share Link & Chai Kadai Update Video
+- **Pull-to-Refresh (Android & Web PWA)**: Pull down and release on any main tab (**Home**, **Groups**, **Activity**, **Profile**) or group tab (**Overview**, **Activity**, **Member**, **Chat**, **Chart**) to force-sync fresh data from Cloud Firestore servers.
+- **Share Download Link with iOS & Web URL**: Updated **Share Download Link** on both Android and Web to include `https://ourpangu.web.app` (iOS & Web) alongside the Android GitHub Releases link, showing both URLs inside the share sheet card.
+- **Chai Kadai Update Screen Video**: Added the cropped 3:2 Chai Kadai animated video (674 KB, with audio, poster image, mute/unmute toggle & 5-tap speed-up Easter egg) to the **System Upgrade** screen on Android and **App Version & Install** on Web.
+
 ## v1.0.50 — Member Photos, Interactive Image Cropper & Share App Bottom Sheet
 - **Member Photos Visible in Groups (Android & Web PWA)**: Added `photoDataUrl` to group member records with automatic sync from your profile DP (including one-time sync on opening a group). Member avatars now appear in the **Member** tab, **Simplified Settlements**, and **Chat**.
 - **Interactive Image Cropper (Zero Dependencies)**: Added pinch/drag/slider zoom, 90° rotation, and reset crop dialogs before saving **Profile** (circular) or **Group** (rounded-square) photos, keeping compressed JPEG data URLs lightweight inside Firestore.

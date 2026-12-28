@@ -1578,7 +1578,7 @@ input[type="checkbox"] { width: 20px; height: 20px; accent-color: var(--primary)
 .tea-kadai-video-wrap {
   position: relative;
   width: 100%;
-  aspect-ratio: 640 / 324;
+  aspect-ratio: 638 / 426;
   border-radius: 13px;
   overflow: hidden;
   background: #141118;

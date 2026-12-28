@@ -190,13 +190,26 @@ val DEFAULT_CHANGELOG_CHAPTERS: List<ChangelogReelChapter> = listOf(
         fromVersion = "v1.0.49",
         toVersion = "v1.0.50",
         headline = "Member Photos, Cropper & Share Sheet",
-        tag = "LATEST",
+        tag = "NEW",
         accentStart = Color(0xFF0EA5E9),
         accentEnd = Color(0xFF8B5CF6),
         highlights = listOf(
             "Member avatars visible across Member, Settlements & Chat",
             "Interactive zoom, pan & rotate image cropper (DP & Group)",
             "Share App (APK or Link) bottom sheet with live APK size"
+        )
+    ),
+    ChangelogReelChapter(
+        fromVersion = "v1.0.50",
+        toVersion = "v1.0.51",
+        headline = "Pull-to-Refresh, Web Link & Chai Kadai Video",
+        tag = "LATEST",
+        accentStart = Color(0xFFF59E0B),
+        accentEnd = Color(0xFF10B981),
+        highlights = listOf(
+            "Pull down to refresh on all main tabs & group tabs",
+            "Share Download Link now includes iOS & Web URL",
+            "New animated Chai Kadai update screen video with audio"
         )
     )
 )
@@ -272,7 +285,7 @@ fun ChangelogVideoBannerCard(
                                 color = Color.White
                             )
                             Text(
-                                text = "v1.0.44 → v1.0.50 • Animated reel with BGM",
+                                text = "v1.0.44 → v1.0.51 • Animated reel with BGM",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = Color(0xFFD6E2EA)
                             )
@@ -307,7 +320,7 @@ fun ChangelogVideoBannerCard(
                             .border(1.dp, Color.White.copy(alpha = 0.25f), RoundedCornerShape(99.dp))
                             .testTag("play_latest_changelog_video_button")
                     ) {
-                        Text("49 → 50", color = Color(0xFFFDE68A), fontWeight = FontWeight.SemiBold)
+                        Text("50 → 51", color = Color(0xFFFDE68A), fontWeight = FontWeight.SemiBold)
                     }
                 }
             }

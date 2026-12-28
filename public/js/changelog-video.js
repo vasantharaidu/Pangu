@@ -87,13 +87,26 @@ export const CHANGELOG_REEL_CHAPTERS = [
     fromVersion: "v1.0.49",
     toVersion: "v1.0.50",
     headline: "Member Photos, Cropper & Share Sheet",
-    tag: "LATEST",
+    tag: "NEW",
     accentStart: "#0EA5E9",
     accentEnd: "#8B5CF6",
     highlights: [
       "Member avatars visible across Member, Settlements & Chat",
       "Interactive zoom, pan & rotate image cropper (DP & Group)",
       "Share App (APK or Link) bottom sheet with release link"
+    ]
+  },
+  {
+    fromVersion: "v1.0.50",
+    toVersion: "v1.0.51",
+    headline: "Pull-to-Refresh, Web Link & Chai Kadai Video",
+    tag: "LATEST",
+    accentStart: "#F59E0B",
+    accentEnd: "#10B981",
+    highlights: [
+      "Pull down to refresh across home, groups & detail tabs",
+      "Share Download Link now includes iOS & Web URL",
+      "New animated Chai Kadai update screen video with audio"
     ]
   }
 ];

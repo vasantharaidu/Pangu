@@ -1430,7 +1430,7 @@ function renderProfileTab() {
             h("div", { className: "cv-play-icon-box", "aria-hidden": "true" }, "▶"),
             h("div", { className: "col", style: { gap: "2px", minWidth: "0" } },
               h("div", { className: "cv-banner-title" }, "Release Changelog Video"),
-              h("div", { className: "cv-banner-sub" }, "v1.0.44 → v1.0.50 • Animated reel with BGM")
+              h("div", { className: "cv-banner-sub" }, "v1.0.44 → v1.0.51 • Animated reel with BGM")
             )
           ),
           h("span", { className: "cv-eq cv-active", "aria-hidden": "true" },
@@ -1449,11 +1449,17 @@ function renderProfileTab() {
             className: "cv-banner-latest-btn",
             "data-testid": "play-latest-changelog-video-btn",
             onClick: () => mountChangelogVideo({ startIndex: CHANGELOG_REEL_CHAPTERS.length - 1, autoPlay: true })
-          }, "49 → 50")
+          }, "50 → 51")
         )
       ),
       h("div", { className: "card col" },
-        h("div", { className: "row-between" }, h("h2", null, "v1.0.50"), h("span", { className: "badge" }, "NEW")),
+        h("div", { className: "row-between" }, h("h2", null, "v1.0.51"), h("span", { className: "badge" }, "NEW")),
+        h("span", { className: "body-sm" }, "• Pull down and release to refresh live server data across home, groups & group detail tabs"),
+        h("span", { className: "body-sm" }, "• Share Download Link now includes the iOS & Web link (ourpangu.web.app) alongside Android APK releases"),
+        h("span", { className: "body-sm" }, "• New animated Chai Kadai update video with audio, 6 friends, samosa plate & sound toggle")
+      ),
+      h("div", { className: "card col" },
+        h("div", { className: "row-between" }, h("h2", null, "v1.0.50"), h("span", { className: "badge" }, "RELEASE")),
         h("span", { className: "body-sm" }, "• Member photos visible across Member, Simplified Settlements & Chat with automatic profile DP sync"),
         h("span", { className: "body-sm" }, "• Interactive image cropper (drag, pinch/slider zoom, 90° rotate & reset) for profile and group photos"),
         h("span", { className: "body-sm" }, "• New Share App (APK or Link) bottom sheet matching the clean two-option design")
@@ -1473,14 +1479,7 @@ function renderProfileTab() {
         h("span", { className: "body-sm" }, "• Transaction popup animations, tactile button springs, December Christmas bells/stars/Santa FX & natural character voices")
       ),
       h("div", { className: "card col" },
-        h("div", { className: "row-between" }, h("h2", null, "v1.0.47"), h("span", { className: "badge" }, "NEW")),
-        h("span", { className: "body-sm" }, "• Tea Master pouring meter-tea & nearby chatting friends animated upgrade scene (plus hidden 5-tap Easter egg!)"),
-        h("span", { className: "body-sm" }, "• Theme Pack applies now harmonize dark/light switches and clear dynamic wallpaper overrides cleanly"),
-        h("span", { className: "body-sm" }, "• KISS cleanup: folded Sound & FX into a toggle, simplified Diagnostics, and trimmed What's New"),
-        h("span", { className: "body-sm" }, "• Anonymous Feedback with instant thank-you note & email-derived default profile avatar + reliable DP upload")
-      ),
-      h("div", { className: "card col" },
-        h("strong", { className: "body-sm" }, "Full Version Archive (v1.0.0 – v1.0.50)"),
+        h("strong", { className: "body-sm" }, "Full Version Archive (v1.0.0 – v1.0.51)"),
         h("span", { className: "small muted" }, "Older release notes from v1.0.0 onward are stored cleanly in changelog/README.md inside the Pangu repository.")
       )
     ) : null,
