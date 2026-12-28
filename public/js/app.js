@@ -1430,7 +1430,7 @@ function renderProfileTab() {
             h("div", { className: "cv-play-icon-box", "aria-hidden": "true" }, "▶"),
             h("div", { className: "col", style: { gap: "2px", minWidth: "0" } },
               h("div", { className: "cv-banner-title" }, "Release Changelog Video"),
-              h("div", { className: "cv-banner-sub" }, "v1.0.44 → v1.0.51 • Animated reel with BGM")
+              h("div", { className: "cv-banner-sub" }, "v1.0.44 → v1.0.52 • Animated reel with BGM")
             )
           ),
           h("span", { className: "cv-eq cv-active", "aria-hidden": "true" },
@@ -1449,14 +1449,20 @@ function renderProfileTab() {
             className: "cv-banner-latest-btn",
             "data-testid": "play-latest-changelog-video-btn",
             onClick: () => mountChangelogVideo({ startIndex: CHANGELOG_REEL_CHAPTERS.length - 1, autoPlay: true })
-          }, "50 → 51")
+          }, "51 → 52")
         )
       ),
       h("div", { className: "card col" },
-        h("div", { className: "row-between" }, h("h2", null, "v1.0.51"), h("span", { className: "badge" }, "NEW")),
+        h("div", { className: "row-between" }, h("h2", null, "v1.0.52"), h("span", { className: "badge" }, "NEW")),
+        h("span", { className: "body-sm" }, "• Full-screen Pangu opening app video with audio, mute toggle, Skip & progress bar (with 6-scene fallback)"),
+        h("span", { className: "body-sm" }, "• New Chai Kadai update screen video featuring drink close-ups, 6 friends & the token punchline"),
+        h("span", { className: "body-sm" }, "• Removed stray Studio Mobile workflow so GitHub latest APK releases always deliver Pangu.apk")
+      ),
+      h("div", { className: "card col" },
+        h("div", { className: "row-between" }, h("h2", null, "v1.0.51"), h("span", { className: "badge" }, "RELEASE")),
         h("span", { className: "body-sm" }, "• Pull down and release to refresh live server data across home, groups & group detail tabs"),
         h("span", { className: "body-sm" }, "• Share Download Link now includes the iOS & Web link (ourpangu.web.app) alongside Android APK releases"),
-        h("span", { className: "body-sm" }, "• New animated Chai Kadai update video with audio, 6 friends, samosa plate & sound toggle")
+        h("span", { className: "body-sm" }, "• Chai Kadai update video with audio, 6 friends, samosa plate & sound toggle")
       ),
       h("div", { className: "card col" },
         h("div", { className: "row-between" }, h("h2", null, "v1.0.50"), h("span", { className: "badge" }, "RELEASE")),
@@ -1472,14 +1478,7 @@ function renderProfileTab() {
         h("span", { className: "body-sm" }, "• Re-importable backup CSV, clearer Group Email reports with Monthly Wrap PNG card, plain \"Pangu\" app name & fixed webpage group view")
       ),
       h("div", { className: "card col" },
-        h("div", { className: "row-between" }, h("h2", null, "v1.0.48"), h("span", { className: "badge" }, "NEW")),
-        h("span", { className: "body-sm" }, "• Owner Group Reset controls: Archive & Start Fresh (₹0.00) or double-confirm Erase & Reset"),
-        h("span", { className: "body-sm" }, "• Unblocked Revert Close Month even with active entries, with direct Owner revert, active member confirmation & email notices"),
-        h("span", { className: "body-sm" }, "• Monthly Wrap now captures close-cycle reversals, carry-forward opening & confirmed settlements + one-tap Reconcile Carry-Forward"),
-        h("span", { className: "body-sm" }, "• Transaction popup animations, tactile button springs, December Christmas bells/stars/Santa FX & natural character voices")
-      ),
-      h("div", { className: "card col" },
-        h("strong", { className: "body-sm" }, "Full Version Archive (v1.0.0 – v1.0.51)"),
+        h("strong", { className: "body-sm" }, "Full Version Archive (v1.0.0 – v1.0.52)"),
         h("span", { className: "small muted" }, "Older release notes from v1.0.0 onward are stored cleanly in changelog/README.md inside the Pangu repository.")
       )
     ) : null,

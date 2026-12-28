@@ -100,13 +100,26 @@ export const CHANGELOG_REEL_CHAPTERS = [
     fromVersion: "v1.0.50",
     toVersion: "v1.0.51",
     headline: "Pull-to-Refresh, Web Link & Chai Kadai Video",
-    tag: "LATEST",
+    tag: "NEW",
     accentStart: "#F59E0B",
     accentEnd: "#10B981",
     highlights: [
       "Pull down to refresh across home, groups & detail tabs",
       "Share Download Link now includes iOS & Web URL",
       "New animated Chai Kadai update screen video with audio"
+    ]
+  },
+  {
+    fromVersion: "v1.0.51",
+    toVersion: "v1.0.52",
+    headline: "Opening Video, Chai Kadai v3 & Release Fix",
+    tag: "LATEST",
+    accentStart: "#F97316",
+    accentEnd: "#14B8A6",
+    highlights: [
+      "Opening app video with audio, mute, Skip & fallback",
+      "Chai Kadai update video with drink close-ups & token line",
+      "Removed stray Studio Mobile workflow — always Pangu.apk"
     ]
   }
 ];

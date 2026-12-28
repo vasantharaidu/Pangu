@@ -277,12 +277,21 @@ private data class ReleaseNoteEntry(
 
 private val WHATS_NEW_ENTRIES = listOf(
     ReleaseNoteEntry(
-        version = "v1.0.51",
+        version = "v1.0.52",
         tag = "NEW",
+        items = listOf(
+            "Full-screen Pangu opening app video with audio, mute toggle, Skip & progress bar (with 6-scene fallback)",
+            "New Chai Kadai update screen video featuring drink close-ups, 6 friends & the token punchline",
+            "Removed stray Studio Mobile workflow so GitHub latest APK releases always deliver Pangu.apk"
+        )
+    ),
+    ReleaseNoteEntry(
+        version = "v1.0.51",
+        tag = "RELEASE",
         items = listOf(
             "Pull-down-and-release refresh across all main tabs and group tabs to sync the latest data from the server",
             "Share Download Link now includes the iOS & Web app link (ourpangu.web.app) alongside the Android release link",
-            "New animated Chai Kadai update screen video with audio, 6 friends, samosa plate & sound toggle"
+            "Chai Kadai update screen video with audio, 6 friends, samosa plate & sound toggle"
         )
     ),
     ReleaseNoteEntry(
@@ -302,16 +311,6 @@ private val WHATS_NEW_ENTRIES = listOf(
             "Animated Release Changelog Video (v1.0.44 → v1.0.49) with synthesized ambient BGM inside What's New",
             "Android notifications for Group Chat messages, Added Expenses & Removed Expenses with direct deep-links",
             "Re-importable backup CSV export, clearer Group Email reports with Monthly Wrap PNG card, plain \"Pangu\" app name & webpage group view fix"
-        )
-    ),
-    ReleaseNoteEntry(
-        version = "v1.0.48",
-        tag = "NEW",
-        items = listOf(
-            "Group Owner can reset any group to ₹0.00 (either archive old & start fresh or erase ledger completely with double-confirm)",
-            "Unblocked Revert Close Month even when the active month has entries — supports direct Owner revert, active member confirmation, and one-tap owner/member email notice",
-            "Monthly Wrap now captures close-cycle reversals, carry-forward opening balances, confirmed settlements, and one-tap carry-forward reconciliation",
-            "Theme-aware transaction popups (Added/Updated/Removed) with snowfall/bells/Santa/stars FX, tactile button animations & natural Jarvis/Thor/Hulk/Madras/Santa voices"
         )
     )
 )
@@ -396,7 +395,7 @@ fun WhatsNewSectionContent(modifier: Modifier = Modifier) {
         PanguCard(modifier = Modifier.fillMaxWidth()) {
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text(
-                    text = "Full Version Archive (v1.0.0 – v1.0.51)",
+                    text = "Full Version Archive (v1.0.0 – v1.0.52)",
                     style = MaterialTheme.typography.titleSmall,
                     fontWeight = FontWeight.Bold
                 )

@@ -1,4 +1,4 @@
 {
-  "version": "1.0.51",
-  "notes": "Pull-to-refresh across Android & Web tabs, iOS & Web link included in Share Download Link, and new animated Chai Kadai update screen video with audio."
+  "version": "1.0.52",
+  "notes": "Full-screen opening app video with audio, new Chai Kadai update video with drink close-ups & token punchline, and removed stray Studio Mobile release workflow so releases always deliver Pangu.apk."
 }

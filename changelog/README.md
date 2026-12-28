@@ -4,6 +4,11 @@ From the initial Pangu expense-splitting foundation to the latest release. Insid
 
 ---
 
+## v1.0.52 — Opening Video with Audio, New Chai Kadai Update Video & Release Fix
+- **Opening App Video with Audio (Android & Web PWA)**: Added the full-screen Pangu opening video (`pangu_opening_video.mp4`, H.264 + AAC) with audio on launch, mute toggle, Skip button, live progress bar, Replay/Pause preview controls, and automatic fallback to the 6-scene animated splash.
+- **Chai Kadai Update Screen Video (v3)**: Replaced the update banner video with the cropped `670×430` Chai Kadai reel (`734 KB`) featuring drink close-ups, 6 friends, and the `"Bhai token vanguga token"` punchline, complete with mute/unmute toggle and 5-tap speed-up Easter egg.
+- **GitHub Release Fix**: Removed the stray `.github/workflows/android-release.yml` workflow that published `StudioMobile` APKs and added `make_latest: "true"` to `release-apk.yml` so the download link always points to `Pangu.apk`.
+
 ## v1.0.51 — Pull-to-Refresh, iOS & Web Share Link & Chai Kadai Update Video
 - **Pull-to-Refresh (Android & Web PWA)**: Pull down and release on any main tab (**Home**, **Groups**, **Activity**, **Profile**) or group tab (**Overview**, **Activity**, **Member**, **Chat**, **Chart**) to force-sync fresh data from Cloud Firestore servers.
 - **Share Download Link with iOS & Web URL**: Updated **Share Download Link** on both Android and Web to include `https://ourpangu.web.app` (iOS & Web) alongside the Android GitHub Releases link, showing both URLs inside the share sheet card.
