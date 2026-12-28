@@ -1937,59 +1937,63 @@ function renderProfileTab() {
         const easterUnlocked = state.teaTapCount >= 5;
         const hero = h("div", {
           className: "tea-kadai-card",
-          role: "button",
-          tabIndex: 0,
-          "aria-label": "Tea Master pouring chai while friends chat nearby",
+          role: "region",
+          "aria-label": "Chai Kadai update showcase video"
+        });
+        const videoWrap = h("div", {
+          className: "tea-kadai-video-wrap",
           onClick: () => {
             state.teaTapCount += 1;
             if (state.teaTapCount === 5) {
               showToast("Secret unlocked: Double Strong Meter Tea! ☕", "success", 4200);
             }
-            render();
+            const videoEl = videoWrap.querySelector("video");
+            if (videoEl) videoEl.playbackRate = state.teaTapCount >= 5 ? 1.35 : 1.0;
+            const badgeEl = hero.querySelector(".tea-kadai-badge");
+            if (badgeEl) {
+              badgeEl.textContent = state.teaTapCount >= 5
+                ? "★ Secret Unlocked: Double Strong Meter Tea! ☕ ★"
+                : `Chai Kadai • Snacks • Share (${5 - state.teaTapCount} more taps…)`;
+            }
           }
         });
-        hero.innerHTML = `
-          <svg width="100%" height="142" viewBox="0 0 320 142" style="max-width:340px" aria-label="Tea master pouring meter tea near friends chatting">
-            <rect x="10" y="18" width="112" height="96" rx="12" fill="rgba(120,53,15,0.34)" stroke="rgba(251,191,36,0.45)" stroke-width="1.2"/>
-            <rect x="16" y="12" width="100" height="16" rx="6" fill="#d97706"/>
-            <text x="66" y="23" text-anchor="middle" fill="#fffbeb" font-size="8.5" font-weight="800">${easterUnlocked ? "DOUBLE STRONG TEA ★" : "PANGU TEA KADAI"}</text>
-            <!-- Tea Master -->
-            <circle cx="48" cy="48" r="10" fill="#f59e0b"/>
-            <path d="M36,78 C36,62 60,62 60,78 Z" fill="#fef3c7"/>
-            <ellipse cx="48" cy="39" rx="11" ry="3.5" fill="#fff7ed"/>
-            <!-- Raised brass mug + flowing meter tea arc -->
-            <rect x="64" y="42" width="12" height="14" rx="3" fill="#fbbf24" stroke="#fde68a" stroke-width="1"/>
-            <path class="tea-stream-pulse" d="M74,52 Q88,68 92,86" fill="none" stroke="${easterUnlocked ? "#fde047" : "#f59e0b"}" stroke-width="3" stroke-linecap="round"/>
-            <polygon points="84,86 100,86 98,100 86,100" fill="#fbbf24" stroke="#fef3c7" stroke-width="1"/>
-            <ellipse cx="92" cy="100" rx="11" ry="3" fill="#d97706"/>
-            <path class="chai-steam" d="M88,80 Q85,73 90,66" stroke="#fff7ed" stroke-width="1.8" fill="none" stroke-linecap="round"/>
-            <!-- Bench & 3 friends standing chatting -->
-            <line x1="138" y1="114" x2="306" y2="114" stroke="rgba(148,163,184,0.45)" stroke-width="2" stroke-linecap="round"/>
-            <!-- Friend 1 -->
-            <circle cx="174" cy="64" r="9" fill="#38bdf8"/>
-            <path d="M162,114 C162,84 186,84 186,114 Z" fill="#0284c7"/>
-            <polygon points="186,78 193,78 191,87 188,87" fill="#fbbf24"/>
-            <!-- Friend 2 -->
-            <circle cx="222" cy="62" r="9" fill="#34d399"/>
-            <path d="M210,114 C210,82 234,82 234,114 Z" fill="#059669"/>
-            <!-- Friend 3 -->
-            <circle cx="270" cy="65" r="9" fill="#a78bfa"/>
-            <path d="M258,114 C258,85 282,85 282,114 Z" fill="#7c3aed"/>
-            <!-- Floating chat bubbles & snacks -->
-            <g class="chat-bubble-float">
-              <rect x="180" y="30" width="48" height="18" rx="9" fill="rgba(56,189,248,0.22)" stroke="#7dd3fc" stroke-width="1"/>
-              <text x="204" y="42" text-anchor="middle" fill="#e0f2fe" font-size="8.5" font-weight="700">₹ Split?</text>
-            </g>
-            <g class="chat-bubble-float d2">
-              <rect x="242" y="24" width="54" height="18" rx="9" fill="rgba(52,211,153,0.22)" stroke="#6ee7b7" stroke-width="1"/>
-              <text x="269" y="36" text-anchor="middle" fill="#d1fae5" font-size="8.5" font-weight="700">${easterUnlocked ? "☕ Paid!" : "Done ✓"}</text>
-            </g>
-            <!-- Plate of samosas -->
-            <polygon points="222,94 231,110 213,110" fill="#f59e0b" stroke="#fde68a" stroke-width="1"/>
-            ${easterUnlocked ? '<circle class="easter-sparkle" cx="144" cy="24" r="4" fill="#fde047"/><circle class="easter-sparkle" cx="304" cy="48" r="3.5" fill="#34d399"/>' : ""}
-          </svg>
-          <span class="badge" style="color:#fde68a;border-color:rgba(251,191,36,0.45);background:rgba(30,25,20,0.8)">${easterUnlocked ? "★ Secret Unlocked: Double Strong Meter Tea! ☕ ★" : `Tea Master & Kadai Chat • ${state.teaTapCount === 0 ? "Tap to sip" : `${5 - state.teaTapCount} more taps…`}`}</span>
-        `;
+        const videoEl = h("video", {
+          className: "tea-kadai-video",
+          src: "/assets/update/pangu_tea_kadai_update.mp4",
+          poster: "/assets/update/pangu_tea_kadai_poster.jpg",
+          autoplay: true,
+          loop: true,
+          muted: true,
+          playsinline: true,
+          preload: "metadata",
+          "aria-label": "Tea master pouring meter tea while friends order chai"
+        });
+        videoEl.muted = true;
+        videoEl.playsInline = true;
+        videoEl.playbackRate = easterUnlocked ? 1.35 : 1.0;
+        const muteBtn = h("button", {
+          type: "button",
+          className: "tea-kadai-mute-btn",
+          "aria-label": "Unmute update video",
+          title: "Toggle sound",
+          onClick: (ev) => {
+            ev.stopPropagation();
+            videoEl.muted = !videoEl.muted;
+            if (!videoEl.muted) videoEl.play().catch(() => {});
+            muteBtn.textContent = videoEl.muted ? "🔇" : "🔊";
+            muteBtn.setAttribute("aria-label", videoEl.muted ? "Unmute update video" : "Mute update video");
+          }
+        }, "🔇");
+        videoWrap.append(videoEl, muteBtn);
+        hero.append(
+          videoWrap,
+          h("span", {
+            className: "badge tea-kadai-badge",
+            style: { color: "#fde68a", borderColor: "rgba(251,191,36,0.45)", background: "rgba(30,25,20,0.8)" }
+          }, easterUnlocked
+            ? "★ Secret Unlocked: Double Strong Meter Tea! ☕ ★"
+            : `Chai Kadai • Snacks • Share`)
+        );
         return hero;
       })(),
       h("span", { className: "body-sm muted" }, `Pangu PWA v${PANGU_WEB_VERSION} · ${isStandalonePwa() ? "Installed on Home Screen" : "Running in browser"}`),

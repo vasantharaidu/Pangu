@@ -1575,6 +1575,37 @@ input[type="checkbox"] { width: 20px; height: 20px; accent-color: var(--primary)
   align-items: center;
   gap: 8px;
 }
+.tea-kadai-video-wrap {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 640 / 324;
+  border-radius: 13px;
+  overflow: hidden;
+  background: #141118;
+}
+.tea-kadai-video {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+.tea-kadai-mute-btn {
+  position: absolute;
+  right: 8px;
+  bottom: 8px;
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  border: 1px solid rgba(253, 230, 138, 0.35);
+  background: rgba(0, 0, 0, 0.58);
+  color: #fde68a;
+  font-size: 15px;
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  padding: 0;
+  backdrop-filter: blur(8px);
+}
 @keyframes teaPourPulse {
   0%, 100% { stroke-width: 2.6; opacity: 0.78; }
   50% { stroke-width: 4.2; opacity: 1; }
