@@ -89,6 +89,16 @@ fun StartupSplashScreen(
     onComplete: () -> Unit,
     showDebugControls: Boolean = false
 ) {
+    var videoFailed by remember { mutableStateOf(false) }
+    if (!videoFailed) {
+        OpeningVideoSplash(
+            onComplete = onComplete,
+            onFallback = { videoFailed = true },
+            showDebugControls = showDebugControls
+        )
+        return
+    }
+
     var sceneIndex by remember { mutableIntStateOf(0) }
     var sceneElapsedMs by remember { mutableFloatStateOf(0f) }
     var isPlaying by remember { mutableStateOf(true) }

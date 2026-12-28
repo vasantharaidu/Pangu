@@ -240,6 +240,146 @@ export function mountStartupSplash({ onComplete = () => {}, autoPlay = true, sho
   const existing = document.getElementById("pangu-startup-splash");
   if (existing) existing.remove();
 
+  // Primary experience: full-screen opening app video with audio (falls back to 6-scene SVG on error).
+  const videoOverlay = document.createElement("div");
+  videoOverlay.id = "pangu-startup-splash";
+  videoOverlay.className = "ps-overlay ps-video-overlay";
+  videoOverlay.setAttribute("role", "dialog");
+  videoOverlay.setAttribute("aria-label", "Pangu Opening Video");
+
+  const videoEl = document.createElement("video");
+  videoEl.className = "ps-video-el";
+  videoEl.src = "/assets/splash/pangu_opening_video.mp4";
+  videoEl.poster = "/assets/splash/pangu_opening_poster.jpg";
+  videoEl.playsInline = true;
+  videoEl.setAttribute("playsinline", "");
+  videoEl.preload = "auto";
+  videoEl.autoplay = Boolean(autoPlay);
+  videoEl.muted = false;
+
+  const scrimTop = document.createElement("div");
+  scrimTop.className = "ps-video-scrim-top";
+  const scrimBottom = document.createElement("div");
+  scrimBottom.className = "ps-video-scrim-bottom";
+
+  const chrome = document.createElement("div");
+  chrome.className = "ps-video-chrome";
+  chrome.innerHTML = `
+    <div class="ps-topbar">
+      <span class="ps-brand-pill">Pangu · பங்கு</span>
+      <div class="ps-top-actions">
+        <button type="button" class="ps-icon-btn" id="ps-video-mute" aria-label="Mute opening video">🔊</button>
+        <button type="button" class="ps-skip-btn" id="ps-skip-btn">Skip</button>
+      </div>
+    </div>
+    <div class="ps-bottom" style="display:flex;flex-direction:column;align-items:center;gap:10px;width:100%;">
+      <button type="button" class="ps-sound-chip" id="ps-tap-sound" style="display:none;">🔊 Tap for sound</button>
+      ${showDebugControls ? `
+        <div class="ps-debug-bar" id="ps-debug-bar">
+          <button type="button" class="ps-dbg-btn" id="ps-dbg-play" title="Play/Pause">${autoPlay ? "Pause" : "Play"}</button>
+          <button type="button" class="ps-dbg-btn" id="ps-dbg-replay" title="Replay">Replay</button>
+          <button type="button" class="ps-dbg-btn" id="ps-dbg-done" title="Close">Done</button>
+        </div>
+      ` : ""}
+      <div class="ps-video-progress"><div class="ps-video-progress-fill" id="ps-video-fill"></div></div>
+    </div>
+  `;
+
+  videoOverlay.append(videoEl, scrimTop, scrimBottom, chrome);
+  document.body.appendChild(videoOverlay);
+
+  let videoDestroyed = false;
+  const fillEl = chrome.querySelector("#ps-video-fill");
+  const muteBtn = chrome.querySelector("#ps-video-mute");
+  const tapSoundBtn = chrome.querySelector("#ps-tap-sound");
+  const playBtn = chrome.querySelector("#ps-dbg-play");
+
+  const syncMuteUi = () => {
+    if (muteBtn) {
+      muteBtn.textContent = videoEl.muted ? "🔇" : "🔊";
+      muteBtn.setAttribute("aria-label", videoEl.muted ? "Unmute opening video" : "Mute opening video");
+    }
+    if (tapSoundBtn && !videoEl.muted) {
+      tapSoundBtn.style.display = "none";
+    }
+  };
+
+  const finishVideo = () => {
+    if (videoDestroyed) return;
+    videoDestroyed = true;
+    try { videoEl.pause(); } catch {}
+    markSplashShown();
+    videoOverlay.classList.add("ps-exiting");
+    window.setTimeout(() => {
+      videoOverlay.remove();
+      onComplete();
+    }, 300);
+  };
+
+  const fallbackToScenes = () => {
+    if (videoDestroyed) return;
+    videoDestroyed = true;
+    try { videoEl.pause(); } catch {}
+    videoOverlay.remove();
+    mountSixSceneFallbackSplash({ onComplete, autoPlay, showDebugControls });
+  };
+
+  videoEl.addEventListener("timeupdate", () => {
+    if (!fillEl || !videoEl.duration) return;
+    const pct = Math.max(0, Math.min(100, (videoEl.currentTime / videoEl.duration) * 100));
+    fillEl.style.width = `${pct.toFixed(1)}%`;
+  });
+  videoEl.addEventListener("ended", () => {
+    if (fillEl) fillEl.style.width = "100%";
+    if (!showDebugControls) finishVideo();
+    else if (playBtn) playBtn.textContent = "Play";
+  });
+  videoEl.addEventListener("error", fallbackToScenes);
+
+  muteBtn?.addEventListener("click", () => {
+    videoEl.muted = !videoEl.muted;
+    if (!videoEl.muted) videoEl.play().catch(() => {});
+    syncMuteUi();
+  });
+  tapSoundBtn?.addEventListener("click", () => {
+    videoEl.muted = false;
+    videoEl.play().catch(() => {});
+    syncMuteUi();
+  });
+  chrome.querySelector("#ps-skip-btn")?.addEventListener("click", finishVideo);
+  chrome.querySelector("#ps-dbg-done")?.addEventListener("click", finishVideo);
+  playBtn?.addEventListener("click", () => {
+    if (videoEl.paused) {
+      if (videoEl.ended) videoEl.currentTime = 0;
+      videoEl.play().catch(() => {});
+      playBtn.textContent = "Pause";
+    } else {
+      videoEl.pause();
+      playBtn.textContent = "Play";
+    }
+  });
+  chrome.querySelector("#ps-dbg-replay")?.addEventListener("click", () => {
+    videoEl.currentTime = 0;
+    videoEl.muted = false;
+    syncMuteUi();
+    videoEl.play().catch(() => {});
+    if (playBtn) playBtn.textContent = "Pause";
+  });
+
+  if (autoPlay) {
+    // Try playing with audio first; if the browser blocks unmuted autoplay on cold load, play muted with a tap-for-sound pill.
+    videoEl.play().then(() => {
+      syncMuteUi();
+    }).catch(() => {
+      videoEl.muted = true;
+      syncMuteUi();
+      if (tapSoundBtn) tapSoundBtn.style.display = "inline-flex";
+      videoEl.play().catch(fallbackToScenes);
+    });
+  }
+}
+
+function mountSixSceneFallbackSplash({ onComplete = () => {}, autoPlay = true, showDebugControls = false } = {}) {
   let sceneIndex = 0;
   let elapsedMs = 0;
   let isPlaying = Boolean(autoPlay);

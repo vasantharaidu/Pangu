@@ -24,7 +24,7 @@ function isInteractiveInput(target) {
 
 function isOverlayVisible() {
   return Boolean(
-    document.querySelector(".modal-backdrop, .pangu-crop-backdrop, .pangu-splash-overlay, .cv-overlay")
+    document.querySelector(".modal-backdrop, .pangu-crop-backdrop, .pangu-splash-overlay, .ps-overlay, .cv-overlay")
   );
 }
 

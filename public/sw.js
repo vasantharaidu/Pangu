@@ -1,4 +1,4 @@
-const CACHE_NAME = "pangu-pwa-v1.0.51-r1";
+const CACHE_NAME = "pangu-pwa-v1.0.51-r2";
 const APP_SHELL = [
   "/",
   "/index.html",
@@ -25,6 +25,7 @@ const APP_SHELL = [
   "/js/image-crop.js",
   "/js/pull-to-refresh.js",
   "/js/app.js",
+  "/assets/splash/pangu_opening_poster.jpg",
   "/assets/update/pangu_tea_kadai_poster.jpg",
   "/assets/themes/doomsday-symbols-bg.jpg",
   "/assets/themes/christmas-winter-bg.jpg",
