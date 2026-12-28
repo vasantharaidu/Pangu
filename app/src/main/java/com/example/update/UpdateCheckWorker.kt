@@ -22,6 +22,7 @@ import androidx.work.WorkerParameters
 import com.example.BuildConfig
 import com.example.MainActivity
 import com.example.R
+import org.json.JSONArray
 import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
@@ -59,53 +60,79 @@ class UpdateCheckWorker(
     }
 
     private fun fetchLatestGitHubRelease(): ReleaseMeta? {
-        val connection = runCatching {
-            (URL(RELEASES_API).openConnection() as HttpURLConnection).apply {
-                requestMethod = "GET"
-                connectTimeout = 7_000
-                readTimeout = 7_000
-                setRequestProperty("Accept", "application/vnd.github+json")
-                setRequestProperty("User-Agent", "Pangu-Android")
+        val latestConn = openGitHubGet(RELEASES_API)
+        if (latestConn != null) {
+            try {
+                if (latestConn.responseCode == HttpURLConnection.HTTP_OK) {
+                    val json = JSONObject(latestConn.inputStream.bufferedReader().use { it.readText() })
+                    parseReleaseMeta(json)?.let { return it }
+                }
+            } catch (err: Exception) {
+                Log.w(TAG, "Latest release check failed: ${err.message}")
+            } finally {
+                latestConn.disconnect()
             }
-        }.getOrNull() ?: return null
+        }
 
+        val listConn = openGitHubGet(RELEASES_LIST_API) ?: return null
         return try {
-            if (connection.responseCode != HttpURLConnection.HTTP_OK) return null
-            val body = connection.inputStream.bufferedReader().use { it.readText() }
-            val json = JSONObject(body)
-            if (json.optBoolean("draft") || json.optBoolean("prerelease")) return null
-            val version = json.optString("tag_name").removePrefix("v").trim()
-            if (version.isBlank()) return null
-            val assets = json.optJSONArray("assets") ?: return null
-            var apkSize: Long? = null
-            var hasApk = false
-            for (i in 0 until assets.length()) {
-                val asset = assets.optJSONObject(i) ?: continue
-                if (asset.optString("name") == "Pangu.apk") {
-                    val url = asset.optString("browser_download_url")
-                    if (url.startsWith("https://github.com/vasantharaidu/Pangu/releases/download/") &&
-                        url.endsWith("/Pangu.apk")
-                    ) {
-                        hasApk = true
-                        apkSize = asset.optLong("size", 0L).takeIf { it > 0L }
-                    }
-                    break
+            if (listConn.responseCode != HttpURLConnection.HTTP_OK) return null
+            val array = JSONArray(listConn.inputStream.bufferedReader().use { it.readText() })
+            var newest: ReleaseMeta? = null
+            for (i in 0 until array.length()) {
+                val candidate = array.optJSONObject(i) ?: continue
+                val parsed = parseReleaseMeta(candidate) ?: continue
+                if (newest == null || PanguVersionComparator.compare(parsed.version, newest.version) > 0) {
+                    newest = parsed
                 }
             }
-            if (!hasApk) return null
-            val releasedDate = json.optString("published_at").take(10).ifBlank { null }
-            val summary = json.optString("body")
-                .lines()
-                .map { it.trim().removePrefix("- ").removePrefix("* ").trim() }
-                .firstOrNull { it.isNotBlank() && !it.startsWith("#") }
-                ?.take(120)
-            ReleaseMeta(version, releasedDate, apkSize, summary)
+            newest
         } catch (err: Exception) {
-            Log.w(TAG, "Background update check failed: ${err.message}")
+            Log.w(TAG, "Background release list check failed: ${err.message}")
             null
         } finally {
-            connection.disconnect()
+            listConn.disconnect()
         }
+    }
+
+    private fun openGitHubGet(url: String): HttpURLConnection? = runCatching {
+        (URL(url).openConnection() as HttpURLConnection).apply {
+            requestMethod = "GET"
+            connectTimeout = 7_000
+            readTimeout = 7_000
+            setRequestProperty("Accept", "application/vnd.github+json")
+            setRequestProperty("User-Agent", "Pangu-Android")
+        }
+    }.getOrNull()
+
+    private fun parseReleaseMeta(json: JSONObject): ReleaseMeta? {
+        if (json.optBoolean("draft") || json.optBoolean("prerelease")) return null
+        val version = json.optString("tag_name").removePrefix("v").trim()
+        if (version.isBlank()) return null
+        val assets = json.optJSONArray("assets") ?: return null
+        var apkSize: Long? = null
+        var hasApk = false
+        for (i in 0 until assets.length()) {
+            val asset = assets.optJSONObject(i) ?: continue
+            if (asset.optString("name") == "Pangu.apk") {
+                val url = asset.optString("browser_download_url")
+                if (url.startsWith("https://github.com/vasantharaidu/Pangu/releases/download/") &&
+                    url.endsWith("/Pangu.apk")
+                ) {
+                    hasApk = true
+                    apkSize = asset.optLong("size", 0L).takeIf { it > 0L }
+                }
+                break
+            }
+        }
+        if (!hasApk) return null
+        val releasedDate = json.optString("published_at").take(10).ifBlank { null }
+        val summary = json.optString("body")
+            .lines()
+            .map { it.trim().removePrefix("- ").removePrefix("* ").trim() }
+            .firstOrNull { it.isNotBlank() && !it.startsWith("#") }
+            ?.take(120)
+        return ReleaseMeta(version, releasedDate, apkSize, summary)
     }
 
     private fun postUpdateNotification(release: ReleaseMeta) {
@@ -164,6 +191,7 @@ class UpdateCheckWorker(
         private const val PREFS_NAME = "pangu_github_updates"
         private const val KEY_LAST_NOTIFIED_VERSION = "last_notified_version"
         private const val RELEASES_API = "https://api.github.com/repos/vasantharaidu/Pangu/releases/latest"
+        private const val RELEASES_LIST_API = "https://api.github.com/repos/vasantharaidu/Pangu/releases?per_page=10"
 
         fun formatMb(bytes: Long): String {
             val mb = bytes / (1024.0 * 1024.0)

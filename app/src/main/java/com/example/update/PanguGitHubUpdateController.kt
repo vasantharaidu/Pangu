@@ -23,6 +23,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import org.json.JSONArray
 import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
@@ -179,19 +180,31 @@ class PanguGitHubUpdateController(private val activity: ComponentActivity) {
     }
 
     private fun fetchLatestReleaseResult(): FetchResult {
-        val connection = runCatching {
-            (URL(RELEASES_API).openConnection() as HttpURLConnection).apply {
-                requestMethod = "GET"
-                connectTimeout = 7_000
-                readTimeout = 7_000
-                setRequestProperty("Accept", "application/vnd.github+json")
-                setRequestProperty("User-Agent", "Pangu-Android")
+        val latestConnection = openGitHubGet(RELEASES_API)
+            ?: return FetchResult(null, "Unable to reach GitHub right now. Check your internet connection.")
+        var latestTagHint: String? = null
+        try {
+            val code = latestConnection.responseCode
+            if (code == HttpURLConnection.HTTP_OK) {
+                val releaseJson = JSONObject(latestConnection.inputStream.bufferedReader().use { it.readText() })
+                latestTagHint = releaseJson.optString("tag_name").trim().ifBlank { null }
+                val parsed = parsePanguRelease(releaseJson)
+                if (parsed != null) return FetchResult(parsed, null)
+            } else if (code != HttpURLConnection.HTTP_NOT_FOUND) {
+                return FetchResult(null, "Update check returned HTTP $code. Try again in a moment.")
             }
-        }.getOrElse {
-            return FetchResult(null, "Unable to reach GitHub right now. Check your internet connection.")
+        } catch (_: Exception) {
+            return FetchResult(null, "Could not read update details from GitHub. Try again shortly.")
+        } finally {
+            latestConnection.disconnect()
         }
+
+        // Fallback: if /releases/latest is missing Pangu.apk (for example, another workflow published
+        // a release without Pangu.apk), scan recent stable releases for the newest Pangu.apk build.
+        val listConnection = openGitHubGet(RELEASES_LIST_API)
+            ?: return FetchResult(null, missingApkMessage(latestTagHint))
         return try {
-            val code = connection.responseCode
+            val code = listConnection.responseCode
             if (code == HttpURLConnection.HTTP_NOT_FOUND) {
                 return FetchResult(
                     null,
@@ -199,47 +212,73 @@ class PanguGitHubUpdateController(private val activity: ComponentActivity) {
                 )
             }
             if (code != HttpURLConnection.HTTP_OK) {
-                return FetchResult(null, "Update check returned HTTP $code. Try again in a moment.")
+                return FetchResult(null, missingApkMessage(latestTagHint))
             }
-            val json = connection.inputStream.bufferedReader().use { it.readText() }
-            val release = JSONObject(json)
-            if (release.optBoolean("draft") || release.optBoolean("prerelease")) {
-                return FetchResult(null, "No stable release is published yet.")
-            }
-
-            val version = release.optString("tag_name").removePrefix("v").trim()
-            if (version.isBlank()) {
-                return FetchResult(null, "Latest release is missing a version tag.")
-            }
-            val assets = release.optJSONArray("assets")
-                ?: return FetchResult(null, "Latest release has no downloadable APK attached.")
-            var apkUrl: String? = null
-            var apkSizeBytes: Long? = null
-            for (index in 0 until assets.length()) {
-                val asset = assets.optJSONObject(index) ?: continue
-                if (asset.optString("name") == APK_ASSET_NAME) {
-                    apkUrl = asset.optString("browser_download_url")
-                    apkSizeBytes = asset.optLong("size", 0L).takeIf { it > 0L }
-                    break
+            val array = JSONArray(listConnection.inputStream.bufferedReader().use { it.readText() })
+            var newestPangu: Release? = null
+            for (index in 0 until array.length()) {
+                val candidate = array.optJSONObject(index) ?: continue
+                val parsed = parsePanguRelease(candidate) ?: continue
+                if (newestPangu == null || PanguVersionComparator.compare(parsed.version, newestPangu.version) > 0) {
+                    newestPangu = parsed
                 }
             }
-            val safeUrl = apkUrl?.takeIf {
-                it.startsWith(RELEASE_DOWNLOAD_PREFIX) && it.endsWith("/$APK_ASSET_NAME")
-            } ?: return FetchResult(null, "Latest release is missing $APK_ASSET_NAME.")
-            val releasedDate = release.optString("published_at").take(10).ifBlank { null }
-            val bullets = release.optString("body")
-                .lines()
-                .map { it.trim().removePrefix("- ").removePrefix("* ").trim() }
-                .filter { it.isNotBlank() && !it.startsWith("#") }
-                .take(8)
-            val rawNotes = bullets.take(2).joinToString(" • ").take(140).ifBlank { null }
-            FetchResult(Release(version, safeUrl, rawNotes, releasedDate, apkSizeBytes, bullets), null)
+            if (newestPangu != null) {
+                FetchResult(newestPangu, null)
+            } else {
+                FetchResult(null, missingApkMessage(latestTagHint))
+            }
         } catch (_: Exception) {
-            FetchResult(null, "Could not read update details from GitHub. Try again shortly.")
+            FetchResult(null, missingApkMessage(latestTagHint))
         } finally {
-            connection.disconnect()
+            listConnection.disconnect()
         }
     }
+
+    private fun openGitHubGet(url: String): HttpURLConnection? = runCatching {
+        (URL(url).openConnection() as HttpURLConnection).apply {
+            requestMethod = "GET"
+            connectTimeout = 7_000
+            readTimeout = 7_000
+            setRequestProperty("Accept", "application/vnd.github+json")
+            setRequestProperty("User-Agent", "Pangu-Android")
+        }
+    }.getOrNull()
+
+    private fun parsePanguRelease(release: JSONObject): Release? {
+        if (release.optBoolean("draft") || release.optBoolean("prerelease")) return null
+        val version = release.optString("tag_name").removePrefix("v").trim()
+        if (version.isBlank()) return null
+        val assets = release.optJSONArray("assets") ?: return null
+        var apkUrl: String? = null
+        var apkSizeBytes: Long? = null
+        for (index in 0 until assets.length()) {
+            val asset = assets.optJSONObject(index) ?: continue
+            if (asset.optString("name") == APK_ASSET_NAME) {
+                apkUrl = asset.optString("browser_download_url")
+                apkSizeBytes = asset.optLong("size", 0L).takeIf { it > 0L }
+                break
+            }
+        }
+        val safeUrl = apkUrl?.takeIf {
+            it.startsWith(RELEASE_DOWNLOAD_PREFIX) && it.endsWith("/$APK_ASSET_NAME")
+        } ?: return null
+        val releasedDate = release.optString("published_at").take(10).ifBlank { null }
+        val bullets = release.optString("body")
+            .lines()
+            .map { it.trim().removePrefix("- ").removePrefix("* ").trim() }
+            .filter { it.isNotBlank() && !it.startsWith("#") }
+            .take(8)
+        val rawNotes = bullets.take(2).joinToString(" • ").take(140).ifBlank { null }
+        return Release(version, safeUrl, rawNotes, releasedDate, apkSizeBytes, bullets)
+    }
+
+    private fun missingApkMessage(latestTag: String?): String =
+        if (!latestTag.isNullOrBlank()) {
+            "Latest release ($latestTag) is missing $APK_ASSET_NAME. Run 'Publish Pangu APK Release' in GitHub Actions."
+        } else {
+            "Latest release is missing $APK_ASSET_NAME."
+        }
 
     private fun downloadUpdate(release: Release) {
         if (downloadManager == null) {
@@ -431,6 +470,7 @@ class PanguGitHubUpdateController(private val activity: ComponentActivity) {
         private const val KEY_LAST_CHECK_MS = "last_auto_check_ms"
         private const val AUTO_CHECK_INTERVAL_MS = 15L * 60L * 1000L
         private const val RELEASES_API = "https://api.github.com/repos/vasantharaidu/Pangu/releases/latest"
+        private const val RELEASES_LIST_API = "https://api.github.com/repos/vasantharaidu/Pangu/releases?per_page=10"
         private const val RELEASES_PAGE_URL = "https://github.com/vasantharaidu/Pangu/releases/latest"
         private const val RELEASE_DOWNLOAD_PREFIX = "https://github.com/vasantharaidu/Pangu/releases/download/"
         private const val APK_ASSET_NAME = "Pangu.apk"
