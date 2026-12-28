@@ -4,11 +4,12 @@ From the initial Pangu expense-splitting foundation to the latest release. Insid
 
 ---
 
-## v1.0.49 — Startup Splash Animation, Backup CSV, Wrap Image & Plain App Name
+## v1.0.49 — Startup Splash, Changelog Video with BGM, Notifications, APK Share & Web Fix
 - **6-Scene Startup Splash Animation (Android & Web PWA)**: Zero-dependency warm frosted Liquid Glass intro covering Tea Kadai, Jokes & Banter, Kolli Hills Road Trip, Split Expenses (`₹6,060` → `3 × ₹2,020`), Instant `upi://pay` Settlement countdown, and Pangu (பங்கு) Logo Reveal. Includes top-right **Skip**, slim 6-segment progress bar, deep-link bypass, and **Replay Startup Animation** with preview controls inside **Profile → Theme Packs**.
-- **Re-importable Backup CSV Export**: Export current month/group ledger backup before archiving & clearing so corrected entries can be re-imported cleanly.
-- **Readable Group Email & Monthly Wrap PNG Card**: Clearer current-month group email report with settlement suggestions and attached Monthly Wrap image, plus direct WhatsApp image sharing.
-- **App Name Cleanup**: Changed launcher title from `Pangu <version>` to plain `Pangu`.
+- **Release Changelog Video with Ambient BGM**: Interactive animated version-to-version reel (`v1.0.44 → v1.0.49`) with synthesized ambient BGM (`AudioTrack` on Android, Web Audio API on Web) inside **What's New** — zero extra dependencies or large media files.
+- **Android Chat & Expense Notifications**: Dedicated notification channels for **Group Chat Messages** (high priority) and **Expense Added & Removed**, with deduplication, group deep-links, and matching Firebase Cloud Functions (`notifyGroupMembers`, `notifyGroupExpenses`).
+- **Direct APK File Sharing**: Replaced link sharing in **Profile → Settings → Share Pangu App** with direct `FileProvider` APK sharing (`Share APK` & `WhatsApp`).
+- **Re-importable Backup CSV, Group Email Wrap PNG, Plain Name & Web Fix**: Added re-importable backup CSV export, clearer Group Email reports with Monthly Wrap PNG image attachment & WhatsApp share, simplified launcher name to plain `Pangu`, and fixed the `ReferenceError` preventing groups from opening on the webpage.
 
 ## v1.0.48 — Owner Reset, Full Cycle Revert, Transaction Popups & Character Voices
 - **Owner Group Reset & Archive Controls**: Group owners can either archive an old group & start a fresh ₹0.00 copy (keeping members & currency) or double-confirm resetting the current group back to ₹0.00 (`resetCount` tracked in ledger).
