@@ -4,21 +4,33 @@
  * Does NOT touch Firebase/Firestore, Supabase, auth, theme pack CSS vars, or routing.
  */
 
+import { PANGU_WEB_VERSION } from "./firebase-config.js";
+
 export const SPLASH_STORAGE_KEY = "pangu_splash_shown";
+export const SPLASH_VERSION_KEY = "pangu_splash_version";
 export const SPLASH_SCENE_DURATIONS_MS = [3500, 3500, 4000, 3500, 4000, 3500];
 const AUTO_EXIT_HOLD_MS = 1500;
 
 export function hasSplashBeenShown() {
   try {
-    return sessionStorage.getItem(SPLASH_STORAGE_KEY) === "1";
+    return localStorage.getItem(SPLASH_VERSION_KEY) === PANGU_WEB_VERSION;
   } catch {
-    return false;
+    try {
+      return sessionStorage.getItem(SPLASH_STORAGE_KEY) === PANGU_WEB_VERSION;
+    } catch {
+      return false;
+    }
   }
 }
 
 export function markSplashShown() {
   try {
-    sessionStorage.setItem(SPLASH_STORAGE_KEY, "1");
+    localStorage.setItem(SPLASH_VERSION_KEY, PANGU_WEB_VERSION);
+  } catch {
+    // Ignore restricted storage contexts.
+  }
+  try {
+    sessionStorage.setItem(SPLASH_STORAGE_KEY, PANGU_WEB_VERSION);
   } catch {
     // Ignore restricted storage contexts.
   }
@@ -249,8 +261,8 @@ export function mountStartupSplash({ onComplete = () => {}, autoPlay = true, sho
 
   const videoEl = document.createElement("video");
   videoEl.className = "ps-video-el";
-  videoEl.src = "/assets/splash/pangu_opening_video.mp4?v=sync1";
-  videoEl.poster = "/assets/splash/pangu_opening_poster.jpg";
+  videoEl.src = "/assets/splash/pangu_opening_video.mp4?v=2";
+  videoEl.poster = "/assets/splash/pangu_opening_poster.jpg?v=2";
   videoEl.playsInline = true;
   videoEl.setAttribute("playsinline", "");
   videoEl.preload = "auto";

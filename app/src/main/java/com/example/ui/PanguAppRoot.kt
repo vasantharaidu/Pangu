@@ -140,11 +140,17 @@ fun PanguAppRoot(
         themeMode = prefs.themeMode,
         systemIsDark = systemIsDark
     )
+    val splashPrefs = remember(context) {
+        context.getSharedPreferences("pangu_splash_gate", android.content.Context.MODE_PRIVATE)
+    }
     val hasInitialDeepLink = !pendingGroupId.isNullOrBlank() ||
         !pendingInviteToken.isNullOrBlank() ||
         quickAddTrigger ||
         openUpdateScreenTrigger
-    var showLaunchSplash by remember { mutableStateOf(!hasInitialDeepLink) }
+    val shouldShowForInstallOrUpdate = remember(splashPrefs) {
+        splashPrefs.getInt("last_seen_splash_version_code", -1) < com.example.BuildConfig.VERSION_CODE
+    }
+    var showLaunchSplash by remember { mutableStateOf(!hasInitialDeepLink && shouldShowForInstallOrUpdate) }
     var replaySplashWithDebug by remember { mutableStateOf(false) }
 
     LaunchedEffect(pendingGroupId, pendingInviteToken, quickAddTrigger, openUpdateScreenTrigger) {
@@ -217,6 +223,11 @@ fun PanguAppRoot(
         if (showLaunchSplash) {
             com.example.ui.screens.StartupSplashScreen(
                 onComplete = {
+                    if (!replaySplashWithDebug) {
+                        splashPrefs.edit()
+                            .putInt("last_seen_splash_version_code", com.example.BuildConfig.VERSION_CODE)
+                            .apply()
+                    }
                     showLaunchSplash = false
                     replaySplashWithDebug = false
                 },
