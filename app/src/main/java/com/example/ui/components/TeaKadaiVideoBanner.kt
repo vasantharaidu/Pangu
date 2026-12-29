@@ -27,9 +27,11 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import kotlin.math.abs
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -65,6 +67,9 @@ fun TeaKadaiVideoBanner(
     var mediaPlayerRef by remember { mutableStateOf<MediaPlayer?>(null) }
     var durationMs by remember { mutableIntStateOf(0) }
     var hasCompleted by remember { mutableStateOf(false) }
+    var isPrepared by remember { mutableStateOf(false) }
+    var lastAppliedTurbo by remember { mutableStateOf(false) }
+    var lastSeekMs by remember { mutableLongStateOf(-1L) }
 
     if (playbackFailed) {
         Box(modifier = modifier) { fallback() }
@@ -76,27 +81,33 @@ fun TeaKadaiVideoBanner(
         runCatching { mediaPlayerRef?.setVolume(vol, vol) }
     }
 
-    LaunchedEffect(turboSpeed, mediaPlayerRef, syncProgress) {
+    LaunchedEffect(turboSpeed, mediaPlayerRef, syncProgress, isPrepared) {
         val mp = mediaPlayerRef ?: return@LaunchedEffect
-        if (syncProgress != null) return@LaunchedEffect
+        if (!isPrepared || syncProgress != null) return@LaunchedEffect
+        if (turboSpeed == lastAppliedTurbo) return@LaunchedEffect
         runCatching {
             val speed = if (turboSpeed) 1.35f else 1.0f
             mp.playbackParams = mp.playbackParams.setSpeed(speed)
+            lastAppliedTurbo = turboSpeed
         }
     }
 
-    LaunchedEffect(syncProgress, mediaPlayerRef, durationMs) {
+    LaunchedEffect(syncProgress, mediaPlayerRef, durationMs, isPrepared) {
         val mp = mediaPlayerRef ?: return@LaunchedEffect
         val target = syncProgress ?: return@LaunchedEffect
-        if (durationMs <= 0) return@LaunchedEffect
+        if (!isPrepared || durationMs <= 0) return@LaunchedEffect
         val clamped = target.coerceIn(0f, 1f)
         val seekMs = (clamped * durationMs).toLong().coerceIn(0L, durationMs.toLong())
-        runCatching {
-            if (mp.isPlaying) mp.pause()
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                mp.seekTo(seekMs, MediaPlayer.SEEK_CLOSEST)
-            } else {
-                mp.seekTo(seekMs.toInt())
+        val shouldSeek = lastSeekMs < 0L || abs(seekMs - lastSeekMs) >= 120L || clamped == 0f || clamped >= 1f
+        if (shouldSeek) {
+            runCatching {
+                if (mp.isPlaying) mp.pause()
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    mp.seekTo(seekMs, MediaPlayer.SEEK_CLOSEST)
+                } else {
+                    mp.seekTo(seekMs.toInt())
+                }
+                lastSeekMs = seekMs
             }
         }
         hasCompleted = clamped >= 1f
@@ -126,6 +137,9 @@ fun TeaKadaiVideoBanner(
             runCatching { mediaPlayerRef?.stop() }
             runCatching { mediaPlayerRef?.release() }
             mediaPlayerRef = null
+            isPrepared = false
+            lastAppliedTurbo = false
+            lastSeekMs = -1L
         }
     }
 
@@ -173,6 +187,8 @@ fun TeaKadaiVideoBanner(
                                     }
                                     setOnPreparedListener { prepared ->
                                         durationMs = prepared.duration.coerceAtLeast(0)
+                                        isPrepared = true
+                                        lastAppliedTurbo = false
                                         applyCenterCropTransform(
                                             textureView,
                                             textureView.width.takeIf { it > 0 } ?: viewWidth,
@@ -182,28 +198,35 @@ fun TeaKadaiVideoBanner(
                                         )
                                         val activeProgress = syncProgress
                                         if (activeProgress != null && durationMs > 0) {
-                                            val seekMs = (activeProgress.coerceIn(0f, 1f) * durationMs).toLong()
+                                            val clamped = activeProgress.coerceIn(0f, 1f)
+                                            val seekMs = (clamped * durationMs).toLong().coerceIn(0L, durationMs.toLong())
                                             runCatching {
                                                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                                                     prepared.seekTo(seekMs, MediaPlayer.SEEK_CLOSEST)
                                                 } else {
                                                     prepared.seekTo(seekMs.toInt())
                                                 }
+                                                lastSeekMs = seekMs
                                             }
-                                            hasCompleted = activeProgress >= 1f
+                                            hasCompleted = clamped >= 1f
                                         } else {
-                                            runCatching {
-                                                val speed = if (turboSpeed) 1.35f else 1.0f
-                                                prepared.playbackParams = prepared.playbackParams.setSpeed(speed)
-                                            }
                                             hasCompleted = false
+                                            lastSeekMs = 0L
                                             prepared.start()
+                                            if (turboSpeed) {
+                                                runCatching {
+                                                    prepared.playbackParams = prepared.playbackParams.setSpeed(1.35f)
+                                                    lastAppliedTurbo = true
+                                                }
+                                            }
                                         }
                                     }
                                     setOnCompletionListener {
                                         hasCompleted = true
+                                        lastSeekMs = durationMs.toLong()
                                     }
                                     setOnErrorListener { _, _, _ ->
+                                        isPrepared = false
                                         playbackFailed = true
                                         true
                                     }
@@ -211,6 +234,7 @@ fun TeaKadaiVideoBanner(
                                 }
                                 mediaPlayerRef = mp
                             }.onFailure {
+                                isPrepared = false
                                 playbackFailed = true
                             }
                         }
@@ -228,6 +252,9 @@ fun TeaKadaiVideoBanner(
                             runCatching { mediaPlayerRef?.stop() }
                             runCatching { mediaPlayerRef?.release() }
                             mediaPlayerRef = null
+                            isPrepared = false
+                            lastAppliedTurbo = false
+                            lastSeekMs = -1L
                             surface?.release()
                             surface = null
                             return true
@@ -264,9 +291,18 @@ fun TeaKadaiVideoBanner(
                 onClick = {
                     val mp = mediaPlayerRef ?: return@IconButton
                     hasCompleted = false
+                    lastSeekMs = 0L
                     runCatching {
-                        mp.seekTo(0)
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                            mp.seekTo(0L, MediaPlayer.SEEK_PREVIOUS_SYNC)
+                        } else {
+                            mp.seekTo(0)
+                        }
                         mp.start()
+                        if (turboSpeed != lastAppliedTurbo) {
+                            mp.playbackParams = mp.playbackParams.setSpeed(if (turboSpeed) 1.35f else 1.0f)
+                            lastAppliedTurbo = turboSpeed
+                        }
                     }
                 },
                 modifier = Modifier

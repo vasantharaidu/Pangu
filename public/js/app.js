@@ -2113,7 +2113,8 @@ function renderProfileTab() {
               showToast("Secret unlocked: Double Strong Meter Tea! ☕", "success", 4200);
             }
             const videoEl = videoWrap.querySelector("video");
-            if (videoEl) videoEl.playbackRate = state.teaTapCount >= 5 ? 1.35 : 1.0;
+            const nextRate = state.teaTapCount >= 5 ? 1.35 : 1.0;
+            if (videoEl && videoEl.playbackRate !== nextRate) videoEl.playbackRate = nextRate;
             const badgeEl = hero.querySelector(".tea-kadai-badge");
             if (badgeEl) {
               badgeEl.textContent = state.teaTapCount >= 5
@@ -2124,7 +2125,7 @@ function renderProfileTab() {
         });
         const videoEl = h("video", {
           className: "tea-kadai-video",
-          src: "/assets/update/pangu_tea_kadai_update.mp4",
+          src: "/assets/update/pangu_tea_kadai_update.mp4?v=sync3",
           poster: "/assets/update/pangu_tea_kadai_poster.jpg",
           autoplay: true,
           muted: true,
@@ -2135,7 +2136,8 @@ function renderProfileTab() {
         videoEl.muted = true;
         videoEl.playsInline = true;
         videoEl.loop = false;
-        videoEl.playbackRate = easterUnlocked ? 1.35 : 1.0;
+        const targetRate = easterUnlocked ? 1.35 : 1.0;
+        if (videoEl.playbackRate !== targetRate) videoEl.playbackRate = targetRate;
         const replayBtn = h("button", {
           type: "button",
           className: "tea-kadai-mute-btn",
@@ -2145,6 +2147,8 @@ function renderProfileTab() {
           onClick: (ev) => {
             ev.stopPropagation();
             replayBtn.style.display = "none";
+            const rate = state.teaTapCount >= 5 ? 1.35 : 1.0;
+            if (videoEl.playbackRate !== rate) videoEl.playbackRate = rate;
             videoEl.currentTime = 0;
             videoEl.play().catch(() => {});
           }
@@ -2158,7 +2162,10 @@ function renderProfileTab() {
           const applySeek = () => {
             if (videoEl.duration && Number.isFinite(videoEl.duration)) {
               videoEl.pause();
-              videoEl.currentTime = clamped * videoEl.duration;
+              const targetTime = clamped * videoEl.duration;
+              if (clamped === 0 || clamped === 1 || Math.abs(videoEl.currentTime - targetTime) >= 0.12) {
+                videoEl.currentTime = targetTime;
+              }
             }
           };
           if (videoEl.readyState >= 1) applySeek();
@@ -2172,7 +2179,15 @@ function renderProfileTab() {
           onClick: (ev) => {
             ev.stopPropagation();
             videoEl.muted = !videoEl.muted;
-            if (!videoEl.muted && !videoEl.ended) videoEl.play().catch(() => {});
+            if (!videoEl.muted && typeof state.updateProgress !== "number") {
+              if (videoEl.ended) {
+                replayBtn.style.display = "none";
+                videoEl.currentTime = 0;
+              }
+              if (videoEl.paused || videoEl.ended) {
+                videoEl.play().catch(() => {});
+              }
+            }
             muteBtn.textContent = videoEl.muted ? "🔇" : "🔊";
             muteBtn.setAttribute("aria-label", videoEl.muted ? "Unmute update video" : "Mute update video");
           }
