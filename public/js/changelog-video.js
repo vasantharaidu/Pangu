@@ -191,13 +191,26 @@ export const CHANGELOG_REEL_CHAPTERS = [
     fromVersion: "v1.0.57",
     toVersion: "v1.0.58",
     headline: "Video, Audio & Download Sync + Audio Focus",
-    tag: "LATEST",
+    tag: "RELEASE",
     accentStart: "#F59E0B",
     accentEnd: "#10B981",
     highlights: [
       "Update video, audio & download progress synced live 0% → 100%",
       "Boost-without-sugar timing & polished celebration ending",
       "Zero-B-frame opening video + polite Android audio focus"
+    ]
+  },
+  {
+    fromVersion: "v1.0.58",
+    toVersion: "v1.0.59",
+    headline: "Install & Upgrade Welcome Showcase Video",
+    tag: "LATEST",
+    accentStart: "#16A34A",
+    accentEnd: "#F59E0B",
+    highlights: [
+      "New Tamil voiceover Pangu opening video (logo-free, 2.1 MB)",
+      "Plays only on first install or newer version upgrade",
+      "Instant daily launches & manual replay in Theme Packs"
     ]
   }
 ];

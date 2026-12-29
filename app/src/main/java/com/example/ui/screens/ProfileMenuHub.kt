@@ -277,8 +277,17 @@ private data class ReleaseNoteEntry(
 
 private val WHATS_NEW_ENTRIES = listOf(
     ReleaseNoteEntry(
-        version = "v1.0.58",
+        version = "v1.0.59",
         tag = "NEW",
+        items = listOf(
+            "New Pangu Tamil voiceover welcome video at app opening (cleaned, compressed 5.7 MB → 2.1 MB, zero B-frames & aligned A/V clocks)",
+            "Smart install/upgrade gate: opening showcase plays only on first install or after updating to a newer version (daily opens launch instantly)",
+            "Matching end-card poster & manual replay preserved in Theme Packs on Android and Web PWA"
+        )
+    ),
+    ReleaseNoteEntry(
+        version = "v1.0.58",
+        tag = "RELEASE",
         items = listOf(
             "Update video, audio & live download progress now stay synced 0% → 100% (smooth clamped speed, stall pause & Replay at 100%)",
             "Re-timed \"boost without sugar\" & \"coffee half sugar\" bubbles to match spoken audio, removed end border flicker & added smooth audio fade-out",
@@ -301,15 +310,6 @@ private val WHATS_NEW_ENTRIES = listOf(
             "Opening app video cleaned up: removed the bottom-right Gemini sparkle logo with full framing and original audio intact",
             "Update video now plays once (with Replay) when idle, or syncs dynamically 0% → 100% with active update progress",
             "Seasonal greetings auto-advance cleanly (Christmas ends Dec 26 → New Year Dec 27–Jan 5) and stay blank outside festival days"
-        )
-    ),
-    ReleaseNoteEntry(
-        version = "v1.0.55",
-        tag = "RELEASE",
-        items = listOf(
-            "Sign-out and account deletion now remove your device notification token so shared phones stop receiving previous accounts' alerts",
-            "Hardened free-forever reminder push sender: active member-only verification, anonymous session rejection, origin lock & stale token cleanup",
-            "Explicit server-only Firestore lock on reminderDispatches to block duplicate, replayed, or tampered notifications"
         )
     )
 )
@@ -394,7 +394,7 @@ fun WhatsNewSectionContent(modifier: Modifier = Modifier) {
         PanguCard(modifier = Modifier.fillMaxWidth()) {
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text(
-                    text = "Full Version Archive (v1.0.0 – v1.0.58)",
+                    text = "Full Version Archive (v1.0.0 – v1.0.59)",
                     style = MaterialTheme.typography.titleSmall,
                     fontWeight = FontWeight.Bold
                 )

@@ -1,4 +1,4 @@
 {
-  "version": "1.0.58",
-  "notes": "Synced update video, audio & live download time (0% → 100%) with polite audio focus, re-encoded opening splash video with zero B-frames, fixed boost-without-sugar timing & polished ending."
+  "version": "1.0.59",
+  "notes": "New Pangu opening showcase video (logo-free, synced & compressed to 2.1 MB) that plays only on first install or after upgrading to a newer version."
 }

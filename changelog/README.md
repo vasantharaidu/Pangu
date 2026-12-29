@@ -4,6 +4,10 @@ From the initial Pangu expense-splitting foundation to the latest release. Insid
 
 ---
 
+## v1.0.59 — Install & Upgrade Welcome Showcase Video
+- **New Pangu Welcome Video (`pangu_opening_video.mp4`)**: Replaced the opening showcase video with the new Tamil voiceover Pangu reel, stripped the Gemini sparkle watermark (`delogo`), synced exact `0.000s–10.000s` clocks with zero B-frames and a smooth `9.60s–10.00s` audio fade-out, compressed from **5.7 MB → 2.1 MB**, and updated the matching `44 KB` end-card poster.
+- **First-Install & Upgrade-Only Gate (Android & Web PWA)**: Instead of playing on every cold launch, the opening video now plays automatically **only on first install or when upgrading to a newer app version** (`last_seen_splash_version_code < BuildConfig.VERSION_CODE` via `SharedPreferences` on Android; `localStorage.pangu_splash_version !== PANGU_WEB_VERSION` on Web PWA, SW cache `pangu-pwa-v1.0.59-r1`). Deep links bypass cleanly and manual replay remains available in **Profile → Theme Packs**.
+
 ## v1.0.58 — Video, Audio & Download Sync + Polite Audio Focus
 - **Live Video, Audio & Download Time Sync (`TeaKadaiVideoBanner.kt` & Web PWA)**: During active APK downloads, the Chai Kadai video now stays aligned with real download progress (`0% → 100%`) using gentle clamped playback speed (`0.75×–1.45×`), smart burst re-syncing, clean stall pausing, a live **`Sync • X% · ts / dur`** timestamp badge, and a **Replay** button once download hits `100%`.
 - **Update Video Timing & Ending Polish**: Re-encoded `pangu_tea_kadai_update.mp4` with zero B-frames, keyframes every 0.5s, and exact `0.000s–11.000s` clocks; re-timed **"Master oru boost without sugar"** and **"Master oru coffee half sugar"** to match spoken audio; removed the ending rounded-border pop-in with a smooth push-in; added a 1s joyful resting hold and smooth quarter-sine audio fade-out.

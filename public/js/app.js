@@ -1598,7 +1598,7 @@ function renderProfileTab() {
             h("div", { className: "cv-play-icon-box", "aria-hidden": "true" }, "▶"),
             h("div", { className: "col", style: { gap: "2px", minWidth: "0" } },
               h("div", { className: "cv-banner-title" }, "Release Changelog Video"),
-              h("div", { className: "cv-banner-sub" }, "v1.0.44 → v1.0.58 • Animated reel with BGM")
+              h("div", { className: "cv-banner-sub" }, "v1.0.44 → v1.0.59 • Animated reel with BGM")
             )
           ),
           h("span", { className: "cv-eq cv-active", "aria-hidden": "true" },
@@ -1617,11 +1617,17 @@ function renderProfileTab() {
             className: "cv-banner-latest-btn",
             "data-testid": "play-latest-changelog-video-btn",
             onClick: () => mountChangelogVideo({ startIndex: CHANGELOG_REEL_CHAPTERS.length - 1, autoPlay: true })
-          }, "57 → 58")
+          }, "58 → 59")
         )
       ),
       h("div", { className: "card col" },
-        h("div", { className: "row-between" }, h("h2", null, "v1.0.58"), h("span", { className: "badge" }, "NEW")),
+        h("div", { className: "row-between" }, h("h2", null, "v1.0.59"), h("span", { className: "badge" }, "NEW")),
+        h("span", { className: "body-sm" }, "• New Pangu Tamil voiceover welcome video at app opening (cleaned, compressed 5.7 MB → 2.1 MB, zero B-frames & aligned A/V clocks)"),
+        h("span", { className: "body-sm" }, "• Smart install/upgrade gate: opening showcase plays only on first install or after updating to a newer version (daily opens launch instantly)"),
+        h("span", { className: "body-sm" }, "• Matching end-card poster & manual replay preserved in Theme Packs on Android and Web PWA")
+      ),
+      h("div", { className: "card col" },
+        h("div", { className: "row-between" }, h("h2", null, "v1.0.58"), h("span", { className: "badge" }, "RELEASE")),
         h("span", { className: "body-sm" }, "• Update video, audio & live download progress now stay synced 0% → 100% (smooth clamped speed, stall pause & Replay at 100%)"),
         h("span", { className: "body-sm" }, "• Re-timed \"boost without sugar\" & \"coffee half sugar\" bubbles to match spoken audio, removed end border flicker & added smooth audio fade-out"),
         h("span", { className: "body-sm" }, "• Re-encoded opening splash video with zero B-frames & regular keyframes (smaller & smoother) + polite Android audio focus handling")
@@ -1639,13 +1645,7 @@ function renderProfileTab() {
         h("span", { className: "body-sm" }, "• Seasonal greetings auto-advance cleanly (Christmas ends Dec 26 → New Year Dec 27–Jan 5) and stay blank outside festival days")
       ),
       h("div", { className: "card col" },
-        h("div", { className: "row-between" }, h("h2", null, "v1.0.55"), h("span", { className: "badge" }, "RELEASE")),
-        h("span", { className: "body-sm" }, "• Sign-out and account deletion now remove your device notification token so shared phones stop receiving previous accounts' alerts"),
-        h("span", { className: "body-sm" }, "• Hardened free-forever reminder push sender: active member-only verification, anonymous session rejection, origin lock & stale token cleanup"),
-        h("span", { className: "body-sm" }, "• Explicit server-only Firestore lock on reminderDispatches to block duplicate, replayed, or tampered notifications")
-      ),
-      h("div", { className: "card col" },
-        h("strong", { className: "body-sm" }, "Full Version Archive (v1.0.0 – v1.0.58)"),
+        h("strong", { className: "body-sm" }, "Full Version Archive (v1.0.0 – v1.0.59)"),
         h("span", { className: "small muted" }, "Older release notes from v1.0.0 onward are stored cleanly in changelog/README.md inside the Pangu repository.")
       )
     ) : null,
