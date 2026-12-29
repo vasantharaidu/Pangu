@@ -3,10 +3,12 @@ package com.example.ui.screens
 import android.graphics.Matrix
 import android.graphics.SurfaceTexture
 import android.media.AudioAttributes
+import android.media.AudioManager
 import android.media.MediaPlayer
 import android.net.Uri
 import android.view.Surface
 import android.view.TextureView
+import com.example.ui.components.VideoAudioFocusHelper
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
@@ -93,6 +95,28 @@ fun OpeningVideoSplash(
 
     val overlayAlpha = remember { Animatable(1f) }
     val currentMuted by rememberUpdatedState(isMuted)
+    val currentPlaying by rememberUpdatedState(isPlaying)
+    val currentExited by rememberUpdatedState(exited)
+
+    val audioFocus = remember(context) {
+        VideoAudioFocusHelper(context) { change ->
+            val mp = mediaPlayerRef ?: return@VideoAudioFocusHelper
+            when (change) {
+                AudioManager.AUDIOFOCUS_LOSS,
+                AudioManager.AUDIOFOCUS_LOSS_TRANSIENT -> {
+                    runCatching { if (mp.isPlaying) mp.pause() }
+                    isPlaying = false
+                }
+                AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK -> {
+                    if (!currentMuted) runCatching { mp.setVolume(0.25f, 0.25f) }
+                }
+                AudioManager.AUDIOFOCUS_GAIN -> {
+                    val vol = if (currentMuted) 0f else 1f
+                    runCatching { mp.setVolume(vol, vol) }
+                }
+            }
+        }
+    }
 
     fun finishSplash() {
         if (!exited) exited = true
@@ -101,14 +125,20 @@ fun OpeningVideoSplash(
     LaunchedEffect(exited) {
         if (exited) {
             runCatching { mediaPlayerRef?.pause() }
+            audioFocus.abandon()
             overlayAlpha.animateTo(0f, tween(280, easing = FastOutSlowInEasing))
             currentOnComplete()
         }
     }
 
-    LaunchedEffect(isMuted, mediaPlayerRef) {
+    LaunchedEffect(isMuted, mediaPlayerRef, isPlaying, exited) {
         val vol = if (isMuted) 0f else 1f
         runCatching { mediaPlayerRef?.setVolume(vol, vol) }
+        if (!isMuted && isPlaying && !exited && mediaPlayerRef != null) {
+            audioFocus.request()
+        } else {
+            audioFocus.abandon()
+        }
     }
 
     // Track live video progress smoothly
@@ -137,9 +167,15 @@ fun OpeningVideoSplash(
         val observer = LifecycleEventObserver { _, event ->
             val mp = mediaPlayerRef ?: return@LifecycleEventObserver
             when (event) {
-                Lifecycle.Event.ON_PAUSE -> runCatching { if (mp.isPlaying) mp.pause() }
+                Lifecycle.Event.ON_PAUSE -> {
+                    runCatching { if (mp.isPlaying) mp.pause() }
+                    audioFocus.abandon()
+                }
                 Lifecycle.Event.ON_RESUME -> runCatching {
-                    if (isPlaying && !exited && !mp.isPlaying) mp.start()
+                    if (currentPlaying && !currentExited && !mp.isPlaying) {
+                        if (!currentMuted) audioFocus.request()
+                        mp.start()
+                    }
                 }
                 else -> Unit
             }
@@ -147,6 +183,7 @@ fun OpeningVideoSplash(
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose {
             lifecycleOwner.lifecycle.removeObserver(observer)
+            audioFocus.abandon()
             runCatching { mediaPlayerRef?.stop() }
             runCatching { mediaPlayerRef?.release() }
             mediaPlayerRef = null
@@ -212,11 +249,13 @@ fun OpeningVideoSplash(
                                             prepared.videoHeight
                                         )
                                         if (isPlaying && !exited) {
+                                            if (!currentMuted) audioFocus.request()
                                             prepared.start()
                                         }
                                     }
                                     setOnCompletionListener {
                                         progress = 1f
+                                        audioFocus.abandon()
                                         if (!showDebugControls) {
                                             finishSplash()
                                         } else {
@@ -224,6 +263,7 @@ fun OpeningVideoSplash(
                                         }
                                     }
                                     setOnErrorListener { _, _, _ ->
+                                        audioFocus.abandon()
                                         currentOnFallback()
                                         true
                                     }
@@ -231,6 +271,7 @@ fun OpeningVideoSplash(
                                 }
                                 mediaPlayerRef = mp
                             }.onFailure {
+                                audioFocus.abandon()
                                 currentOnFallback()
                             }
                         }

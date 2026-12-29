@@ -4,6 +4,12 @@ From the initial Pangu expense-splitting foundation to the latest release. Insid
 
 ---
 
+## v1.0.58 — Video, Audio & Download Sync + Polite Audio Focus
+- **Live Video, Audio & Download Time Sync (`TeaKadaiVideoBanner.kt` & Web PWA)**: During active APK downloads, the Chai Kadai video now stays aligned with real download progress (`0% → 100%`) using gentle clamped playback speed (`0.75×–1.45×`), smart burst re-syncing, clean stall pausing, a live **`Sync • X% · ts / dur`** timestamp badge, and a **Replay** button once download hits `100%`.
+- **Update Video Timing & Ending Polish**: Re-encoded `pangu_tea_kadai_update.mp4` with zero B-frames, keyframes every 0.5s, and exact `0.000s–11.000s` clocks; re-timed **"Master oru boost without sugar"** and **"Master oru coffee half sugar"** to match spoken audio; removed the ending rounded-border pop-in with a smooth push-in; added a 1s joyful resting hold and smooth quarter-sine audio fade-out.
+- **Opening Video Optimization & Polite Audio Focus**: Re-encoded `pangu_opening_video.mp4` (`1.6 MB → 1.4 MB`) with zero B-frames, keyframes every 1s, and exact `0.000s–10.000s` clocks, plus added `VideoAudioFocusHelper` so Pangu's video players politely duck/pause background music and release focus cleanly on pause, mute, completion, or exit.
+- **MediaPlayer Reliability & Web Cache Refresh**: Avoids calling `playbackParams` before `start()`, throttles scrub seeks, restarts silent autoplay from `0` when unmuting on Web, and cache-busts both MP4s (`pangu-pwa-v1.0.58-r1`).
+
 ## v1.0.57 — Perpetual Global Festivals & Calendar Date Pickers
 - **64 Indian & International Festivals (Perpetual Engine)**: Automatically computes all major Indian (national, regional, solar, lunisolar) and International festivals (fixed, nth-weekday, Christian Computus, Islamic Hijri, East Asian lunar) for **every year forever** across all 12 Pangu currencies — zero hardcoded yearly tables and zero raster bloat.
 - **Owner Admin Perpetual Festival Calendar**: Added an expandable festival calendar inside **Profile → Owner Admin → Theme & Seasonal Engine** with a year stepper and **All / Indian / International / INR / USD** filters.

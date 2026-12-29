@@ -365,7 +365,7 @@ class PanguRepository(
             "category" to cleanCategory,
             "message" to cleanMessage,
             "platform" to "ANDROID",
-            "appVersion" to appVersion.ifBlank { "1.0.57" }.take(40),
+            "appVersion" to appVersion.ifBlank { "1.0.58" }.take(40),
             "createdAt" to FieldValue.serverTimestamp()
         )
         if (rating != null && rating in 1..5) {

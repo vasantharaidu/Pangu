@@ -178,13 +178,26 @@ export const CHANGELOG_REEL_CHAPTERS = [
     fromVersion: "v1.0.56",
     toVersion: "v1.0.57",
     headline: "Perpetual Global Festivals & Calendar Picker",
-    tag: "LATEST",
+    tag: "RELEASE",
     accentStart: "#F97316",
     accentEnd: "#38BDF8",
     highlights: [
       "64 Indian & International festivals auto-computed every year",
       "Perpetual festival browser with year stepper & filters",
       "Calendar date pickers for custom manual festivals"
+    ]
+  },
+  {
+    fromVersion: "v1.0.57",
+    toVersion: "v1.0.58",
+    headline: "Video, Audio & Download Sync + Audio Focus",
+    tag: "LATEST",
+    accentStart: "#F59E0B",
+    accentEnd: "#10B981",
+    highlights: [
+      "Update video, audio & download progress synced live 0% → 100%",
+      "Boost-without-sugar timing & polished celebration ending",
+      "Zero-B-frame opening video + polite Android audio focus"
     ]
   }
 ];

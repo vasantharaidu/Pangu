@@ -277,8 +277,17 @@ private data class ReleaseNoteEntry(
 
 private val WHATS_NEW_ENTRIES = listOf(
     ReleaseNoteEntry(
-        version = "v1.0.57",
+        version = "v1.0.58",
         tag = "NEW",
+        items = listOf(
+            "Update video, audio & live download progress now stay synced 0% → 100% (smooth clamped speed, stall pause & Replay at 100%)",
+            "Re-timed \"boost without sugar\" & \"coffee half sugar\" bubbles to match spoken audio, removed end border flicker & added smooth audio fade-out",
+            "Re-encoded opening splash video with zero B-frames & regular keyframes (smaller & smoother) + polite Android audio focus handling"
+        )
+    ),
+    ReleaseNoteEntry(
+        version = "v1.0.57",
+        tag = "RELEASE",
         items = listOf(
             "All 64 Indian & International festivals auto-computed perpetually for every year (solar, lunisolar, Hijri, lunar, Computus & fixed dates)",
             "Interactive Perpetual Festival Calendar browser inside Owner Admin with year stepper and Indian / International filters",
@@ -301,15 +310,6 @@ private val WHATS_NEW_ENTRIES = listOf(
             "Sign-out and account deletion now remove your device notification token so shared phones stop receiving previous accounts' alerts",
             "Hardened free-forever reminder push sender: active member-only verification, anonymous session rejection, origin lock & stale token cleanup",
             "Explicit server-only Firestore lock on reminderDispatches to block duplicate, replayed, or tampered notifications"
-        )
-    ),
-    ReleaseNoteEntry(
-        version = "v1.0.54",
-        tag = "RELEASE",
-        items = listOf(
-            "Editable Group SMS composer with Summary, Reminder & Quick Note templates, friendly Tanglish greeting & Total Spend",
-            "Resilient in-app updater scans recent GitHub releases for Pangu.apk if /releases/latest is missing it",
-            "Share / Copy options inside the Group SMS composer for quick WhatsApp or Telegram pasting"
         )
     )
 )
@@ -394,7 +394,7 @@ fun WhatsNewSectionContent(modifier: Modifier = Modifier) {
         PanguCard(modifier = Modifier.fillMaxWidth()) {
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text(
-                    text = "Full Version Archive (v1.0.0 – v1.0.57)",
+                    text = "Full Version Archive (v1.0.0 – v1.0.58)",
                     style = MaterialTheme.typography.titleSmall,
                     fontWeight = FontWeight.Bold
                 )

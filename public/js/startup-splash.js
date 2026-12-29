@@ -249,7 +249,7 @@ export function mountStartupSplash({ onComplete = () => {}, autoPlay = true, sho
 
   const videoEl = document.createElement("video");
   videoEl.className = "ps-video-el";
-  videoEl.src = "/assets/splash/pangu_opening_video.mp4";
+  videoEl.src = "/assets/splash/pangu_opening_video.mp4?v=sync1";
   videoEl.poster = "/assets/splash/pangu_opening_poster.jpg";
   videoEl.playsInline = true;
   videoEl.setAttribute("playsinline", "");

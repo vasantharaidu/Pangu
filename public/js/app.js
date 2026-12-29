@@ -1598,7 +1598,7 @@ function renderProfileTab() {
             h("div", { className: "cv-play-icon-box", "aria-hidden": "true" }, "▶"),
             h("div", { className: "col", style: { gap: "2px", minWidth: "0" } },
               h("div", { className: "cv-banner-title" }, "Release Changelog Video"),
-              h("div", { className: "cv-banner-sub" }, "v1.0.44 → v1.0.57 • Animated reel with BGM")
+              h("div", { className: "cv-banner-sub" }, "v1.0.44 → v1.0.58 • Animated reel with BGM")
             )
           ),
           h("span", { className: "cv-eq cv-active", "aria-hidden": "true" },
@@ -1617,11 +1617,17 @@ function renderProfileTab() {
             className: "cv-banner-latest-btn",
             "data-testid": "play-latest-changelog-video-btn",
             onClick: () => mountChangelogVideo({ startIndex: CHANGELOG_REEL_CHAPTERS.length - 1, autoPlay: true })
-          }, "56 → 57")
+          }, "57 → 58")
         )
       ),
       h("div", { className: "card col" },
-        h("div", { className: "row-between" }, h("h2", null, "v1.0.57"), h("span", { className: "badge" }, "NEW")),
+        h("div", { className: "row-between" }, h("h2", null, "v1.0.58"), h("span", { className: "badge" }, "NEW")),
+        h("span", { className: "body-sm" }, "• Update video, audio & live download progress now stay synced 0% → 100% (smooth clamped speed, stall pause & Replay at 100%)"),
+        h("span", { className: "body-sm" }, "• Re-timed \"boost without sugar\" & \"coffee half sugar\" bubbles to match spoken audio, removed end border flicker & added smooth audio fade-out"),
+        h("span", { className: "body-sm" }, "• Re-encoded opening splash video with zero B-frames & regular keyframes (smaller & smoother) + polite Android audio focus handling")
+      ),
+      h("div", { className: "card col" },
+        h("div", { className: "row-between" }, h("h2", null, "v1.0.57"), h("span", { className: "badge" }, "RELEASE")),
         h("span", { className: "body-sm" }, "• All 64 Indian & International festivals auto-computed perpetually for every year (solar, lunisolar, Hijri, lunar, Computus & fixed dates)"),
         h("span", { className: "body-sm" }, "• Interactive Perpetual Festival Calendar browser inside Owner Admin with year stepper and Indian / International filters"),
         h("span", { className: "body-sm" }, "• Calendar date pickers for editing seasonal theme windows and adding custom manual festivals (yearly repeat or specific date range)")
@@ -1639,13 +1645,7 @@ function renderProfileTab() {
         h("span", { className: "body-sm" }, "• Explicit server-only Firestore lock on reminderDispatches to block duplicate, replayed, or tampered notifications")
       ),
       h("div", { className: "card col" },
-        h("div", { className: "row-between" }, h("h2", null, "v1.0.54"), h("span", { className: "badge" }, "RELEASE")),
-        h("span", { className: "body-sm" }, "• Editable Group SMS composer with Summary, Reminder & Quick Note templates, friendly Tanglish greeting & Total Spend"),
-        h("span", { className: "body-sm" }, "• Resilient in-app updater scans recent GitHub releases for Pangu.apk if /releases/latest is missing it"),
-        h("span", { className: "body-sm" }, "• Copy / Share options inside the Group SMS composer for quick WhatsApp or Telegram pasting")
-      ),
-      h("div", { className: "card col" },
-        h("strong", { className: "body-sm" }, "Full Version Archive (v1.0.0 – v1.0.57)"),
+        h("strong", { className: "body-sm" }, "Full Version Archive (v1.0.0 – v1.0.58)"),
         h("span", { className: "small muted" }, "Older release notes from v1.0.0 onward are stored cleanly in changelog/README.md inside the Pangu repository.")
       )
     ) : null,
@@ -2156,9 +2156,24 @@ function renderProfileTab() {
         videoEl.addEventListener("ended", () => {
           replayBtn.style.display = "inline-flex";
         });
+        let syncBadgeEl = null;
         if (typeof state.updateProgress === "number") {
           const clamped = Math.max(0, Math.min(1, state.updateProgress));
+          const pct = Math.round(clamped * 100);
           videoEl.autoplay = false;
+          syncBadgeEl = h("span", {
+            className: "badge",
+            style: {
+              position: "absolute",
+              top: "8px",
+              left: "8px",
+              zIndex: "3",
+              color: "#fde68a",
+              background: "rgba(0,0,0,0.62)",
+              borderColor: "rgba(251,191,36,0.35)",
+              fontSize: "11px"
+            }
+          }, pct >= 100 ? "Ready • 100%" : `Sync • ${pct}%`);
           const applySeek = () => {
             if (videoEl.duration && Number.isFinite(videoEl.duration)) {
               videoEl.pause();
@@ -2166,6 +2181,10 @@ function renderProfileTab() {
               if (clamped === 0 || clamped === 1 || Math.abs(videoEl.currentTime - targetTime) >= 0.12) {
                 videoEl.currentTime = targetTime;
               }
+              if (pct > 0 && pct < 100 && syncBadgeEl) {
+                syncBadgeEl.textContent = `Sync • ${pct}% · ${targetTime.toFixed(1)}s / ${videoEl.duration.toFixed(1)}s`;
+              }
+              if (clamped >= 1) replayBtn.style.display = "inline-flex";
             }
           };
           if (videoEl.readyState >= 1) applySeek();
@@ -2179,7 +2198,8 @@ function renderProfileTab() {
           onClick: (ev) => {
             ev.stopPropagation();
             videoEl.muted = !videoEl.muted;
-            if (!videoEl.muted && typeof state.updateProgress !== "number") {
+            const canPlayWithSound = typeof state.updateProgress !== "number" || state.updateProgress >= 1;
+            if (!videoEl.muted && canPlayWithSound) {
               if (videoEl.ended) {
                 replayBtn.style.display = "none";
                 videoEl.currentTime = 0;
@@ -2192,7 +2212,7 @@ function renderProfileTab() {
             muteBtn.setAttribute("aria-label", videoEl.muted ? "Unmute update video" : "Mute update video");
           }
         }, "🔇");
-        videoWrap.append(videoEl, replayBtn, muteBtn);
+        videoWrap.append(videoEl, ...(syncBadgeEl ? [syncBadgeEl] : []), replayBtn, muteBtn);
         hero.append(
           videoWrap,
           h("span", {

@@ -281,13 +281,26 @@ val DEFAULT_CHANGELOG_CHAPTERS: List<ChangelogReelChapter> = listOf(
         fromVersion = "v1.0.56",
         toVersion = "v1.0.57",
         headline = "Perpetual Global Festivals & Calendar Picker",
-        tag = "LATEST",
+        tag = "RELEASE",
         accentStart = Color(0xFFF97316),
         accentEnd = Color(0xFF38BDF8),
         highlights = listOf(
             "64 Indian & International festivals auto-computed every year",
             "Perpetual festival browser with year stepper & filters",
             "Calendar date pickers for custom manual festivals"
+        )
+    ),
+    ChangelogReelChapter(
+        fromVersion = "v1.0.57",
+        toVersion = "v1.0.58",
+        headline = "Video, Audio & Download Sync + Audio Focus",
+        tag = "LATEST",
+        accentStart = Color(0xFFF59E0B),
+        accentEnd = Color(0xFF10B981),
+        highlights = listOf(
+            "Update video, audio & download progress synced live 0% → 100%",
+            "Boost-without-sugar timing & polished celebration ending",
+            "Zero-B-frame opening video + polite Android audio focus"
         )
     )
 )
@@ -363,7 +376,7 @@ fun ChangelogVideoBannerCard(
                                 color = Color.White
                             )
                             Text(
-                                text = "v1.0.44 → v1.0.57 • Animated reel with BGM",
+                                text = "v1.0.44 → v1.0.58 • Animated reel with BGM",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = Color(0xFFD6E2EA)
                             )
@@ -398,7 +411,7 @@ fun ChangelogVideoBannerCard(
                             .border(1.dp, Color.White.copy(alpha = 0.25f), RoundedCornerShape(99.dp))
                             .testTag("play_latest_changelog_video_button")
                     ) {
-                        Text("56 → 57", color = Color(0xFFFDE68A), fontWeight = FontWeight.SemiBold)
+                        Text("57 → 58", color = Color(0xFFFDE68A), fontWeight = FontWeight.SemiBold)
                     }
                 }
             }
