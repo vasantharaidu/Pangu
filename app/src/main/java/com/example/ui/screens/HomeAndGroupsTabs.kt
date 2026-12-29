@@ -163,11 +163,15 @@ fun HomeTabScreen(
                     modifier = Modifier.testTag("home_profile_corner_button")
                 )
             }
-            Spacer(Modifier.height(8.dp))
-            com.example.ui.theme.SeasonalGreetingPill(
-                theme = seasonalTheme,
-                modifier = Modifier.fillMaxWidth()
-            )
+            val hasActiveGreeting = seasonalTheme.id != com.example.ui.theme.PanguSeasonalThemeId.DOOMSDAY ||
+                seasonalTheme.festivalKey != com.example.ui.theme.PanguSeasonalThemeId.DOOMSDAY.wireKey
+            if (hasActiveGreeting) {
+                Spacer(Modifier.height(8.dp))
+                com.example.ui.theme.SeasonalGreetingPill(
+                    theme = seasonalTheme,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
             Spacer(Modifier.height(6.dp))
             if (isGlass) {
                 LiquidGlassPill {

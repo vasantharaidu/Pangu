@@ -453,18 +453,20 @@ function renderOverviewTab({ group, user, currentUserPhotoDataUrl = "", expenses
   };
 
   return h("div", { className: "col-lg" },
-    // Currency-Aware Global Festival Banner (with Christmas bells, stars, Santa sleigh & reindeer)
-    h("div", { className: "festival-banner", style: { background: festival.bgGradient, borderColor: `${festival.accentPrimary}55` } },
-      festivalOverlayEl,
-      h("div", { className: "festival-banner-content" },
-        h("span", {
-          className: "badge",
-          style: { width: "fit-content", background: `${festival.accentPrimary}33`, color: festival.greetingColor, border: `1px solid ${festival.accentPrimary}88` }
-        }, `${currencyCode} • ${festival.badgeLabel}`),
-        h("strong", { style: { color: "#ffffff", fontSize: "14px" } }, festival.greetingText),
-        h("span", { className: "small", style: { color: festival.greetingColor, opacity: "0.9" } }, festival.tamilGreeting || "")
-      )
-    ),
+    // Currency-Aware Global Festival Banner (shown only while a festival is active; blank otherwise)
+    festival.id !== "doomsday"
+      ? h("div", { className: "festival-banner", style: { background: festival.bgGradient, borderColor: `${festival.accentPrimary}55` } },
+          festivalOverlayEl,
+          h("div", { className: "festival-banner-content" },
+            h("span", {
+              className: "badge",
+              style: { width: "fit-content", background: `${festival.accentPrimary}33`, color: festival.greetingColor, border: `1px solid ${festival.accentPrimary}88` }
+            }, `${currencyCode} • ${festival.badgeLabel}`),
+            h("strong", { style: { color: "#ffffff", fontSize: "14px" } }, festival.greetingText),
+            h("span", { className: "small", style: { color: festival.greetingColor, opacity: "0.9" } }, festival.tamilGreeting || "")
+          )
+        )
+      : null,
     // Owner or Member Pending Revert Close Month Banner
     pendingRevert ? h("div", {
       className: "card col",

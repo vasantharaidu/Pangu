@@ -1546,8 +1546,11 @@ private fun GroupOverviewTab(
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(layout.itemSpacing)
     ) {
-        // Currency-Aware Global Festival Banner (with Christmas bells, stars, Santa sleigh & reindeer)
-        item(key = "group_festival_banner") {
+        // Currency-Aware Global Festival Banner (shown only while a festival is active; blank otherwise)
+        val hasActiveGroupFestival = groupFestivalTheme.id != com.example.ui.theme.PanguSeasonalThemeId.DOOMSDAY ||
+            groupFestivalTheme.festivalKey != com.example.ui.theme.PanguSeasonalThemeId.DOOMSDAY.wireKey
+        if (hasActiveGroupFestival) {
+            item(key = "group_festival_banner") {
             com.example.ui.theme.SeasonalHeroSurface(
                 theme = groupFestivalTheme,
                 shape = RoundedCornerShape(18.dp),
@@ -1589,6 +1592,7 @@ private fun GroupOverviewTab(
                         color = groupFestivalTheme.greetingColor.copy(alpha = 0.9f)
                     )
                 }
+            }
             }
         }
 

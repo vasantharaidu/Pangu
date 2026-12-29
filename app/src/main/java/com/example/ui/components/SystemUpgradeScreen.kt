@@ -133,6 +133,14 @@ fun SystemUpgradeScreen(
         else -> 1
     }
 
+    val videoSyncProgress: Float? = when {
+        isReadyToInstall -> 1f
+        downloading != null && downloading.totalBytesToDownload > 0L ->
+            (downloading.bytesDownloaded.toFloat() / downloading.totalBytesToDownload.toFloat()).coerceIn(0f, 1f)
+        downloading != null -> 0f
+        else -> null
+    }
+
     val newVersionLabel = updateInfo?.versionLabel?.let { "v$it" }
         ?: updateInfo?.availableVersionCode?.let { "build $it" }
     val sizeLabel = updateInfo?.apkSizeBytes?.let { UpdateCheckWorker.formatMb(it) }
@@ -295,6 +303,7 @@ fun SystemUpgradeScreen(
                     ) {
                         TeaKadaiVideoBanner(
                             turboSpeed = easterEggUnlocked,
+                            syncProgress = videoSyncProgress,
                             modifier = Modifier.fillMaxSize(),
                             fallback = {
                                 TeaKadaiUpgradeScene(

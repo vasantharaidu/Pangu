@@ -205,7 +205,7 @@ object PanguSeasonalThemes {
             cardBg = Color(0x850C2018),
             cardBorder = Color(0x3DFBBF24),
             greetingColor = Color(0xFFFEF3C7),
-            defaultWindow = SeasonalDateWindow(12, 1, 12, 31),
+            defaultWindow = SeasonalDateWindow(12, 1, 12, 26),
             priority = 10
         ),
         SeasonalThemeSpec(
@@ -224,7 +224,7 @@ object PanguSeasonalThemes {
             cardBg = Color(0x8C0F172A),
             cardBorder = Color(0x38E2E8F0),
             greetingColor = Color(0xFFF8FAFC),
-            defaultWindow = SeasonalDateWindow(1, 1, 1, 7),
+            defaultWindow = SeasonalDateWindow(12, 27, 1, 5),
             priority = 20
         ),
         SeasonalThemeSpec(
@@ -351,6 +351,9 @@ fun SeasonalGreetingPill(
     theme: SeasonalThemeSpec,
     modifier: Modifier = Modifier
 ) {
+    if (theme.id == PanguSeasonalThemeId.DOOMSDAY && theme.festivalKey == PanguSeasonalThemeId.DOOMSDAY.wireKey) {
+        return
+    }
     Surface(
         modifier = modifier,
         shape = RoundedCornerShape(14.dp),

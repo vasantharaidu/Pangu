@@ -550,16 +550,18 @@ function renderHomeTab() {
         renderProfileCornerButton()
       )
     ),
-    h("div", { className: "seasonal-greeting-pill" },
-      h("span", { className: "seasonal-dot" }),
-      h("div", { className: "col", style: { gap: "1px", minWidth: "0" } },
-        h("span", { className: "small", style: { color: "var(--accent-primary)", fontWeight: "800", letterSpacing: "0.06em", textTransform: "uppercase" } }, activeSeasonal.badgeLabel),
-        h("span", { className: "body-sm", style: { fontWeight: "600", color: "var(--greeting-text)" } }, activeSeasonal.greetingText),
-        activeSeasonal.tamilGreeting && activeSeasonal.id !== "doomsday"
-          ? h("span", { className: "small", style: { opacity: "0.8", color: "var(--greeting-text)" } }, activeSeasonal.tamilGreeting)
-          : null
-      )
-    ),
+    activeSeasonal.id !== "doomsday"
+      ? h("div", { className: "seasonal-greeting-pill" },
+          h("span", { className: "seasonal-dot" }),
+          h("div", { className: "col", style: { gap: "1px", minWidth: "0" } },
+            h("span", { className: "small", style: { color: "var(--accent-primary)", fontWeight: "800", letterSpacing: "0.06em", textTransform: "uppercase" } }, activeSeasonal.badgeLabel),
+            h("span", { className: "body-sm", style: { fontWeight: "600", color: "var(--greeting-text)" } }, activeSeasonal.greetingText),
+            activeSeasonal.tamilGreeting
+              ? h("span", { className: "small", style: { opacity: "0.8", color: "var(--greeting-text)" } }, activeSeasonal.tamilGreeting)
+              : null
+          )
+        )
+      : null,
     daysLeft !== null && daysLeft <= 7 ? h("div", { className: `card ${daysLeft <= 0 ? "card-deficit" : "card-warn"} row-between`, style: { gap: "10px", alignItems: "center" } },
       h("div", { className: "col", style: { gap: "2px" } },
         h("strong", null, daysLeft <= 0 ? "Pangu Pro expired" : (daysLeft === 1 ? "Pangu Pro expires tomorrow" : `Pangu Pro expires in ${daysLeft} days`)),
@@ -1959,7 +1961,6 @@ function renderProfileTab() {
           src: "/assets/update/pangu_tea_kadai_update.mp4",
           poster: "/assets/update/pangu_tea_kadai_poster.jpg",
           autoplay: true,
-          loop: true,
           muted: true,
           playsinline: true,
           preload: "metadata",
@@ -1967,7 +1968,36 @@ function renderProfileTab() {
         });
         videoEl.muted = true;
         videoEl.playsInline = true;
+        videoEl.loop = false;
         videoEl.playbackRate = easterUnlocked ? 1.35 : 1.0;
+        const replayBtn = h("button", {
+          type: "button",
+          className: "tea-kadai-mute-btn",
+          style: { left: "8px", right: "auto", display: "none" },
+          "aria-label": "Replay update video",
+          title: "Replay video",
+          onClick: (ev) => {
+            ev.stopPropagation();
+            replayBtn.style.display = "none";
+            videoEl.currentTime = 0;
+            videoEl.play().catch(() => {});
+          }
+        }, "↻");
+        videoEl.addEventListener("ended", () => {
+          replayBtn.style.display = "inline-flex";
+        });
+        if (typeof state.updateProgress === "number") {
+          const clamped = Math.max(0, Math.min(1, state.updateProgress));
+          videoEl.autoplay = false;
+          const applySeek = () => {
+            if (videoEl.duration && Number.isFinite(videoEl.duration)) {
+              videoEl.pause();
+              videoEl.currentTime = clamped * videoEl.duration;
+            }
+          };
+          if (videoEl.readyState >= 1) applySeek();
+          else videoEl.addEventListener("loadedmetadata", applySeek, { once: true });
+        }
         const muteBtn = h("button", {
           type: "button",
           className: "tea-kadai-mute-btn",
@@ -1976,12 +2006,12 @@ function renderProfileTab() {
           onClick: (ev) => {
             ev.stopPropagation();
             videoEl.muted = !videoEl.muted;
-            if (!videoEl.muted) videoEl.play().catch(() => {});
+            if (!videoEl.muted && !videoEl.ended) videoEl.play().catch(() => {});
             muteBtn.textContent = videoEl.muted ? "🔇" : "🔊";
             muteBtn.setAttribute("aria-label", videoEl.muted ? "Unmute update video" : "Mute update video");
           }
         }, "🔇");
-        videoWrap.append(videoEl, muteBtn);
+        videoWrap.append(videoEl, replayBtn, muteBtn);
         hero.append(
           videoWrap,
           h("span", {
