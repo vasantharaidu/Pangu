@@ -4,6 +4,12 @@ From the initial Pangu expense-splitting foundation to the latest release. Insid
 
 ---
 
+## v1.0.57 — Perpetual Global Festivals & Calendar Date Pickers
+- **64 Indian & International Festivals (Perpetual Engine)**: Automatically computes all major Indian (national, regional, solar, lunisolar) and International festivals (fixed, nth-weekday, Christian Computus, Islamic Hijri, East Asian lunar) for **every year forever** across all 12 Pangu currencies — zero hardcoded yearly tables and zero raster bloat.
+- **Owner Admin Perpetual Festival Calendar**: Added an expandable festival calendar inside **Profile → Owner Admin → Theme & Seasonal Engine** with a year stepper and **All / Indian / International / INR / USD** filters.
+- **Calendar Date Pickers for Manual Dates**: Replaced raw month/day number fields with native **calendar date pickers** for editing core seasonal theme windows and added **Add Manual Festival** (custom name, greeting, start/end calendar dates, optional **Repeat every year**, and currency scope with strict currency isolation).
+- **Fixed PWA Add / Edit Expense Modal**: Fixed a startup `ReferenceError` on `upiBannerPayLink` in `public/js/modals.js` that prevented the Add/Correct Expense modal from opening in the Web PWA.
+
 ## v1.0.56 — Clean Opening Video, Progress-Synced Update Video & Smart Seasonal Greetings
 - **Opening App Video Cleaned (Android & Web PWA)**: Removed the bottom-right Gemini sparkle watermark from `pangu_opening_video.mp4` using targeted `delogo` with full 720×1280 framing and original audio preserved.
 - **Once-Only / Progress-Synced Update Video**: Disabled infinite looping on the Chai Kadai update video so it plays once (with a **Replay** button) when idle. On Android, during active update downloads/installs, it scrubs dynamically from **0% → 100%** to match real progress with a live percentage badge (Web also supports once-only playback, Replay, and progress seek hook).

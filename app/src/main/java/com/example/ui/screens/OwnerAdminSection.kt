@@ -824,7 +824,7 @@ fun OwnerAdminSection(
     editingWindowTheme?.let { themeSpec ->
         val existing = seasonalConfig.customWindows[themeSpec.id] ?: themeSpec.defaultWindow
             ?: SeasonalDateWindow(1, 1, 12, 31)
-        DateWindowEditorDialog(
+        CalendarDateWindowEditorDialog(
             theme = themeSpec,
             initialWindow = existing,
             onDismiss = { editingWindowTheme = null },
@@ -1063,6 +1063,11 @@ private fun ThemeEngineControlPanel(
                     }
                 }
             }
+
+            PerpetualFestivalCalendarCard(
+                seasonalConfig = seasonalConfig,
+                onUpdateConfig = onUpdateConfig
+            )
         }
     }
 }
@@ -1178,75 +1183,6 @@ private fun PremiumDateRangeDialog(
         confirmButton = {
             Button(onClick = { onConfirm(fromMs, toMs, isFounder) }) {
                 Text(if (isFounder) "Grant Founder" else "Confirm & Save")
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) { Text("Cancel") }
-        }
-    )
-}
-
-@Composable
-private fun DateWindowEditorDialog(
-    theme: SeasonalThemeSpec,
-    initialWindow: SeasonalDateWindow,
-    onDismiss: () -> Unit,
-    onSave: (SeasonalDateWindow) -> Unit
-) {
-    var sm by remember { mutableIntStateOf(initialWindow.startMonth) }
-    var sd by remember { mutableIntStateOf(initialWindow.startDay) }
-    var em by remember { mutableIntStateOf(initialWindow.endMonth) }
-    var ed by remember { mutableIntStateOf(initialWindow.endDay) }
-
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("Date Window: ${theme.badgeLabel}") },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text("Start (Month / Day)", style = MaterialTheme.typography.labelMedium)
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(
-                        value = sm.toString(),
-                        onValueChange = { v -> v.toIntOrNull()?.let { sm = it.coerceIn(1, 12) } },
-                        label = { Text("Month") },
-                        singleLine = true,
-                        modifier = Modifier.weight(1f)
-                    )
-                    OutlinedTextField(
-                        value = sd.toString(),
-                        onValueChange = { v -> v.toIntOrNull()?.let { sd = it.coerceIn(1, 31) } },
-                        label = { Text("Day") },
-                        singleLine = true,
-                        modifier = Modifier.weight(1f)
-                    )
-                }
-                Text("End (Month / Day)", style = MaterialTheme.typography.labelMedium)
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(
-                        value = em.toString(),
-                        onValueChange = { v -> v.toIntOrNull()?.let { em = it.coerceIn(1, 12) } },
-                        label = { Text("Month") },
-                        singleLine = true,
-                        modifier = Modifier.weight(1f)
-                    )
-                    OutlinedTextField(
-                        value = ed.toString(),
-                        onValueChange = { v -> v.toIntOrNull()?.let { ed = it.coerceIn(1, 31) } },
-                        label = { Text("Day") },
-                        singleLine = true,
-                        modifier = Modifier.weight(1f)
-                    )
-                }
-                Text(
-                    text = "Preview: ${SeasonalDateWindow(sm, sd, em, ed).formatLabel()}",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.primary
-                )
-            }
-        },
-        confirmButton = {
-            Button(onClick = { onSave(SeasonalDateWindow(sm, sd, em, ed)) }) {
-                Text("Save Window")
             }
         },
         dismissButton = {

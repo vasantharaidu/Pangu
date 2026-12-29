@@ -117,10 +117,141 @@ data class SeasonalThemeSpec(
     val festivalKey: String = id.wireKey
 )
 
+data class CustomFestivalEntry(
+    val id: String,
+    val name: String,
+    val badgeLabel: String = name,
+    val greetingText: String = "",
+    val startYear: Int,
+    val startMonth: Int, // 1..12
+    val startDay: Int,   // 1..31
+    val endYear: Int,
+    val endMonth: Int,   // 1..12
+    val endDay: Int,     // 1..31
+    val repeatYearly: Boolean = true,
+    val currencyScope: String = "ALL", // "ALL" | "INR" | "USD" | ...
+    val overlayKey: String = "SPARKS"
+) {
+    fun matchesCurrency(currencyCode: String?): Boolean {
+        val scope = currencyScope.trim().uppercase()
+        if (scope.isBlank() || scope == "ALL") return true
+        val code = currencyCode?.trim()?.uppercase().orEmpty().ifBlank { "INR" }
+        return scope == code
+    }
+
+    fun toDateWindow(): SeasonalDateWindow =
+        SeasonalDateWindow(startMonth, startDay, endMonth, endDay)
+
+    fun contains(date: Date): Boolean {
+        return if (repeatYearly) {
+            toDateWindow().contains(date)
+        } else {
+            val day = FestivalCalendarCalculator.epochDayOf(date)
+            val s = FestivalCalendarCalculator.ymdToEpochDay(startYear, startMonth, startDay)
+            val e = FestivalCalendarCalculator.ymdToEpochDay(endYear, endMonth, endDay)
+            day in minOf(s, e)..maxOf(s, e)
+        }
+    }
+
+    fun windowsForYear(year: Int): List<FestivalCalendarCalculator.ExactWindow> {
+        return if (repeatYearly) {
+            if (startMonth < endMonth || (startMonth == endMonth && startDay <= endDay)) {
+                listOf(
+                    FestivalCalendarCalculator.ExactWindow(
+                        FestivalCalendarCalculator.ymdToEpochDay(year, startMonth, startDay),
+                        FestivalCalendarCalculator.ymdToEpochDay(year, endMonth, endDay)
+                    )
+                )
+            } else {
+                listOf(
+                    FestivalCalendarCalculator.ExactWindow(
+                        FestivalCalendarCalculator.ymdToEpochDay(year - 1, startMonth, startDay),
+                        FestivalCalendarCalculator.ymdToEpochDay(year, endMonth, endDay)
+                    ),
+                    FestivalCalendarCalculator.ExactWindow(
+                        FestivalCalendarCalculator.ymdToEpochDay(year, startMonth, startDay),
+                        FestivalCalendarCalculator.ymdToEpochDay(year + 1, endMonth, endDay)
+                    )
+                )
+            }
+        } else {
+            if (year in minOf(startYear, endYear)..maxOf(startYear, endYear)) {
+                val s = FestivalCalendarCalculator.ymdToEpochDay(startYear, startMonth, startDay)
+                val e = FestivalCalendarCalculator.ymdToEpochDay(endYear, endMonth, endDay)
+                listOf(FestivalCalendarCalculator.ExactWindow(minOf(s, e), maxOf(s, e)))
+            } else {
+                emptyList()
+            }
+        }
+    }
+
+    fun formatDateLabel(): String {
+        val months = arrayOf("", "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
+        val sm = months.getOrElse(startMonth.coerceIn(1, 12)) { "Jan" }
+        val em = months.getOrElse(endMonth.coerceIn(1, 12)) { "Dec" }
+        return if (repeatYearly) {
+            if (startMonth == endMonth && startDay == endDay) "$sm $startDay (Yearly)"
+            else "$sm $startDay – $em $endDay (Yearly)"
+        } else {
+            if (startYear == endYear && startMonth == endMonth && startDay == endDay) "$sm $startDay, $startYear"
+            else "$sm $startDay, $startYear – $em $endDay, $endYear"
+        }
+    }
+
+    fun resolvedOverlay(): SeasonalOverlayEffect =
+        SeasonalOverlayEffect.entries.firstOrNull { it.name.equals(overlayKey, ignoreCase = true) }
+            ?: SeasonalOverlayEffect.SPARKS
+
+    fun toJsonObject(): JSONObject = JSONObject()
+        .put("id", id)
+        .put("name", name)
+        .put("badgeLabel", badgeLabel)
+        .put("greetingText", greetingText)
+        .put("startYear", startYear)
+        .put("startMonth", startMonth)
+        .put("startDay", startDay)
+        .put("endYear", endYear)
+        .put("endMonth", endMonth)
+        .put("endDay", endDay)
+        .put("repeatYearly", repeatYearly)
+        .put("currencyScope", currencyScope)
+        .put("overlayKey", overlayKey)
+
+    companion object {
+        fun fromJsonObject(obj: JSONObject): CustomFestivalEntry? {
+            val name = obj.optString("name").trim()
+            if (name.isBlank()) return null
+            val id = obj.optString("id").trim().ifBlank { "custom_${name.hashCode()}" }
+            val sy = obj.optInt("startYear", Calendar.getInstance().get(Calendar.YEAR))
+            val sm = obj.optInt("startMonth", 1).coerceIn(1, 12)
+            val sd = obj.optInt("startDay", 1).coerceIn(1, 31)
+            val ey = obj.optInt("endYear", sy)
+            val em = obj.optInt("endMonth", sm).coerceIn(1, 12)
+            val ed = obj.optInt("endDay", sd).coerceIn(1, 31)
+            return CustomFestivalEntry(
+                id = id,
+                name = name,
+                badgeLabel = obj.optString("badgeLabel").trim().ifBlank { name },
+                greetingText = obj.optString("greetingText").trim().ifBlank { "Happy $name!" },
+                startYear = sy,
+                startMonth = sm,
+                startDay = sd,
+                endYear = ey,
+                endMonth = em,
+                endDay = ed,
+                repeatYearly = obj.optBoolean("repeatYearly", true),
+                currencyScope = obj.optString("currencyScope").trim().uppercase().ifBlank { "ALL" },
+                overlayKey = obj.optString("overlayKey").trim().uppercase().ifBlank { "SPARKS" }
+            )
+        }
+    }
+}
+
 data class SeasonalAdminConfig(
     val mode: String = "AUTO", // "AUTO" | "MANUAL"
     val overrideThemeId: PanguSeasonalThemeId = PanguSeasonalThemeId.DOOMSDAY,
-    val customWindows: Map<PanguSeasonalThemeId, SeasonalDateWindow> = emptyMap()
+    val customWindows: Map<PanguSeasonalThemeId, SeasonalDateWindow> = emptyMap(),
+    val customFestivals: List<CustomFestivalEntry> = emptyList()
 ) {
     fun toJsonString(): String = runCatching {
         val root = JSONObject()
@@ -138,6 +269,9 @@ data class SeasonalAdminConfig(
             )
         }
         root.put("customWindows", winObj)
+        val customArr = org.json.JSONArray()
+        customFestivals.forEach { customArr.put(it.toJsonObject()) }
+        root.put("customFestivals", customArr)
         root.toString()
     }.getOrDefault("{}")
 
@@ -162,7 +296,20 @@ data class SeasonalAdminConfig(
                         }
                     }
                 }
-                SeasonalAdminConfig(mode = mode, overrideThemeId = override, customWindows = map)
+                val customList = mutableListOf<CustomFestivalEntry>()
+                val customArr = root.optJSONArray("customFestivals")
+                if (customArr != null) {
+                    for (i in 0 until customArr.length()) {
+                        val obj = customArr.optJSONObject(i) ?: continue
+                        CustomFestivalEntry.fromJsonObject(obj)?.let(customList::add)
+                    }
+                }
+                SeasonalAdminConfig(
+                    mode = mode,
+                    overrideThemeId = override,
+                    customWindows = map,
+                    customFestivals = customList
+                )
             }.getOrDefault(SeasonalAdminConfig())
         }
     }
@@ -272,10 +419,16 @@ object PanguSeasonalThemes {
 
     fun resolveActive(
         date: Date = Date(),
-        config: SeasonalAdminConfig = SeasonalAdminConfig()
+        config: SeasonalAdminConfig = SeasonalAdminConfig(),
+        currencyCode: String? = "INR"
     ): SeasonalThemeSpec {
         if (config.mode.equals("MANUAL", ignoreCase = true)) {
             return byId(config.overrideThemeId)
+        }
+        val customMatch = config.customFestivals
+            .firstOrNull { it.matchesCurrency(currencyCode) && it.contains(date) }
+        if (customMatch != null) {
+            return GlobalFestivalEngine.buildCustomThemeSpec(customMatch)
         }
         return all
             .filter { spec ->
@@ -386,7 +539,7 @@ fun SeasonalGreetingPill(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
-                if (theme.tamilGreeting.isNotBlank() && theme.id != PanguSeasonalThemeId.DOOMSDAY) {
+                if (theme.tamilGreeting.isNotBlank() && theme.festivalKey != PanguSeasonalThemeId.DOOMSDAY.wireKey) {
                     Text(
                         text = theme.tamilGreeting,
                         color = theme.greetingColor.copy(alpha = 0.78f),

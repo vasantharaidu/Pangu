@@ -89,7 +89,9 @@ import {
   applyThemeCssVars,
   loadThemeAdminConfig,
   saveThemeAdminConfig,
-  formatDateWindow
+  formatDateWindow,
+  getFestivalsForYear,
+  formatCustomFestivalDate
 } from "./themes.js";
 import {
   mountStartupSplash,
@@ -148,7 +150,10 @@ const state = {
   ownerUsers: [],
   ownerTab: "overview",
   ownerSearch: "",
-  seasonalConfig: loadThemeAdminConfig()
+  seasonalConfig: loadThemeAdminConfig(),
+  festivalCalendarYear: new Date().getFullYear(),
+  festivalCalendarScope: "ALL",
+  festivalCalendarOpen: false
 };
 
 let unsubProfile = null;
@@ -1227,31 +1232,35 @@ function renderProfileTab() {
             onClick: (e) => {
               e.stopPropagation();
               const cur = win || t.dateWindow;
-              const sm = h("input", { type: "number", className: "input", min: 1, max: 12, value: cur.startMonth });
-              const sd = h("input", { type: "number", className: "input", min: 1, max: 31, value: cur.startDay });
-              const em = h("input", { type: "number", className: "input", min: 1, max: 12, value: cur.endMonth });
-              const ed = h("input", { type: "number", className: "input", min: 1, max: 31, value: cur.endDay });
+              const curYear = new Date().getFullYear();
+              const pad = (n) => String(n).padStart(2, "0");
+              const toIso = (y, m, d) => `${y}-${pad(m)}-${pad(d)}`;
+              const startDateInput = h("input", { type: "date", className: "input", value: toIso(curYear, cur.startMonth, cur.startDay) });
+              const endDateInput = h("input", { type: "date", className: "input", value: toIso(curYear, cur.endMonth, cur.endDay) });
               let close = () => {};
               close = openModal({
                 title: `Edit Window: ${t.badgeLabel}`,
                 content: h("div", { className: "col", style: { gap: "10px" } },
-                  h("span", { className: "small muted" }, "Start Month / Day"),
-                  h("div", { className: "grid-2" }, sm, sd),
-                  h("span", { className: "small muted" }, "End Month / Day"),
-                  h("div", { className: "grid-2" }, em, ed),
+                  h("span", { className: "small muted" }, "Pick start and end dates from the calendar (repeats every year):"),
+                  h("label", { className: "small" }, "Start Date"),
+                  startDateInput,
+                  h("label", { className: "small" }, "End Date"),
+                  endDateInput,
                   h("button", {
                     type: "button",
                     className: "btn btn-primary btn-full",
                     onClick: () => {
+                      const [, smVal, sdVal] = (startDateInput.value || "").split("-").map(Number);
+                      const [, emVal, edVal] = (endDateInput.value || "").split("-").map(Number);
                       state.seasonalConfig = {
                         ...state.seasonalConfig,
                         customWindows: {
                           ...(state.seasonalConfig.customWindows || {}),
                           [t.id]: {
-                            startMonth: Math.max(1, Math.min(12, Number(sm.value) || cur.startMonth)),
-                            startDay: Math.max(1, Math.min(31, Number(sd.value) || cur.startDay)),
-                            endMonth: Math.max(1, Math.min(12, Number(em.value) || cur.endMonth)),
-                            endDay: Math.max(1, Math.min(31, Number(ed.value) || cur.endDay))
+                            startMonth: Math.max(1, Math.min(12, smVal || cur.startMonth)),
+                            startDay: Math.max(1, Math.min(31, sdVal || cur.startDay)),
+                            endMonth: Math.max(1, Math.min(12, emVal || cur.endMonth)),
+                            endDay: Math.max(1, Math.min(31, edVal || cur.endDay))
                           }
                         }
                       };
@@ -1266,7 +1275,164 @@ function renderProfileTab() {
             }
           }, "Dates") : null
         );
-      })
+      }),
+      (() => {
+        const selectedYr = state.festivalCalendarYear || new Date().getFullYear();
+        const selectedScope = state.festivalCalendarScope || "ALL";
+        const customList = Array.isArray(state.seasonalConfig.customFestivals) ? state.seasonalConfig.customFestivals : [];
+        const items = getFestivalsForYear(selectedYr, selectedScope, customList);
+        const openAddManualModal = () => {
+          const pad = (n) => String(n).padStart(2, "0");
+          const now = new Date();
+          const defaultIso = `${selectedYr}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
+          const nameInput = h("input", { type: "text", className: "input", placeholder: "e.g., Thai Pongal, Local Fair" });
+          const greetInput = h("input", { type: "text", className: "input", placeholder: "Happy celebrations! (optional)" });
+          const startInput = h("input", { type: "date", className: "input", value: defaultIso });
+          const endInput = h("input", { type: "date", className: "input", value: defaultIso });
+          const repeatInput = h("input", { type: "checkbox", checked: true });
+          const scopeSelect = h("select", { className: "input" },
+            ["ALL", "INR", "USD", "EUR", "GBP", "AED", "SGD", "MYR", "JPY", "AUD", "CAD"].map((c) => h("option", { value: c }, c))
+          );
+          let close = () => {};
+          close = openModal({
+            title: "Add Manual Festival",
+            content: h("div", { className: "col", style: { gap: "10px" } },
+              h("label", { className: "small" }, "Festival Name"),
+              nameInput,
+              h("label", { className: "small" }, "Greeting Message"),
+              greetInput,
+              h("label", { className: "small" }, "Start Date (Calendar)"),
+              startInput,
+              h("label", { className: "small" }, "End Date (Calendar)"),
+              endInput,
+              h("label", { className: "row", style: { gap: "8px", alignItems: "center", cursor: "pointer" } },
+                repeatInput,
+                h("span", { className: "small" }, "Repeat automatically every year")
+              ),
+              h("label", { className: "small" }, "Region / Currency"),
+              scopeSelect,
+              h("button", {
+                type: "button",
+                className: "btn btn-primary btn-full",
+                onClick: () => {
+                  const nm = nameInput.value.trim();
+                  if (!nm) {
+                    showToast("Enter a festival name", "error");
+                    return;
+                  }
+                  const [sy, sm, sd] = (startInput.value || defaultIso).split("-").map(Number);
+                  const [ey, em, ed] = (endInput.value || startInput.value || defaultIso).split("-").map(Number);
+                  const entry = {
+                    id: `custom_${Date.now()}`,
+                    name: nm,
+                    badgeLabel: nm,
+                    greetingText: greetInput.value.trim() || `Happy ${nm}!`,
+                    startYear: sy || selectedYr,
+                    startMonth: sm || 1,
+                    startDay: sd || 1,
+                    endYear: ey || sy || selectedYr,
+                    endMonth: em || sm || 1,
+                    endDay: ed || sd || 1,
+                    repeatYearly: Boolean(repeatInput.checked),
+                    currencyScope: scopeSelect.value || "ALL",
+                    overlayKey: "SPARKS"
+                  };
+                  state.seasonalConfig = {
+                    ...state.seasonalConfig,
+                    customFestivals: [...customList, entry]
+                  };
+                  saveThemeAdminConfig(state.seasonalConfig);
+                  showToast(`Added ${nm}`, "success");
+                  close();
+                  render();
+                }
+              }, "Save Festival")
+            )
+          });
+        };
+        return h("div", {
+          className: "col",
+          style: {
+            gap: "10px",
+            marginTop: "6px",
+            padding: "12px",
+            borderRadius: "14px",
+            background: "rgba(15,23,42,0.55)",
+            border: "1px solid rgba(148,163,184,0.22)"
+          }
+        },
+          h("div", { className: "row-between", style: { flexWrap: "wrap", gap: "8px" } },
+            h("div", { className: "col", style: { gap: "2px" } },
+              h("strong", { style: { fontSize: "14px", color: "#f8fafc" } }, "Perpetual Festival Calendar"),
+              h("span", { className: "small", style: { color: "#94a3b8" } }, `${items.length} Indian & International festivals auto-computed for ${selectedYr}`)
+            ),
+            h("div", { className: "row", style: { gap: "6px" } },
+              h("button", { type: "button", className: "btn btn-primary btn-sm", onClick: openAddManualModal }, "+ Add Manual"),
+              h("button", {
+                type: "button",
+                className: "btn btn-outline btn-sm",
+                style: { color: "#f8fafc", borderColor: "rgba(255,255,255,0.3)" },
+                onClick: () => { state.festivalCalendarOpen = !state.festivalCalendarOpen; render(); }
+              }, state.festivalCalendarOpen ? "Hide" : "Browse")
+            )
+          ),
+          customList.length > 0 ? h("div", { className: "col", style: { gap: "6px" } },
+            h("span", { className: "small", style: { color: "#fbbf24", fontWeight: "700" } }, `Custom Manual Dates (${customList.length})`),
+            customList.map((entry) => h("div", {
+              className: "row-between",
+              style: { padding: "8px 10px", borderRadius: "10px", background: "rgba(251,191,36,0.08)", border: "1px solid rgba(251,191,36,0.25)" }
+            },
+              h("div", { className: "col", style: { gap: "2px" } },
+                h("strong", { style: { color: "#fef3c7", fontSize: "12px" } }, entry.name),
+                h("span", { className: "small", style: { color: "#cbd5e1", fontSize: "11px" } }, `${formatCustomFestivalDate(entry)} • ${entry.currencyScope || "ALL"}`)
+              ),
+              h("button", {
+                type: "button",
+                className: "btn btn-outline btn-sm",
+                style: { color: "#fca5a5", borderColor: "rgba(248,113,113,0.4)" },
+                onClick: () => {
+                  state.seasonalConfig = {
+                    ...state.seasonalConfig,
+                    customFestivals: customList.filter((c) => c.id !== entry.id)
+                  };
+                  saveThemeAdminConfig(state.seasonalConfig);
+                  render();
+                }
+              }, "Remove")
+            ))
+          ) : null,
+          state.festivalCalendarOpen ? h("div", { className: "col", style: { gap: "8px" } },
+            h("div", { className: "row-between", style: { alignItems: "center" } },
+              h("button", { type: "button", className: "chip", onClick: () => { state.festivalCalendarYear = selectedYr - 1; render(); } }, "◀"),
+              h("strong", { style: { color: "#f8fafc" } }, `Year ${selectedYr}`),
+              h("button", { type: "button", className: "chip", onClick: () => { state.festivalCalendarYear = selectedYr + 1; render(); } }, "▶")
+            ),
+            h("div", { className: "row", style: { gap: "6px", flexWrap: "wrap" } },
+              [["ALL", "All"], ["INDIAN", "Indian"], ["INTERNATIONAL", "International"], ["INR", "INR"], ["USD", "USD"]].map(([k, lbl]) =>
+                h("button", {
+                  type: "button",
+                  className: `chip${selectedScope === k ? " active" : ""}`,
+                  onClick: () => { state.festivalCalendarScope = k; render(); }
+                }, lbl)
+              )
+            ),
+            h("div", { className: "col", style: { gap: "5px", maxHeight: "260px", overflowY: "auto" } },
+              items.map((item) => h("div", {
+                className: "row-between",
+                style: { padding: "6px 10px", borderRadius: "8px", background: "rgba(255,255,255,0.04)", gap: "8px" }
+              },
+                h("div", { className: "col", style: { gap: "1px", minWidth: 0 } },
+                  h("span", { style: { color: "#f8fafc", fontSize: "12px", fontWeight: "600" } }, item.name),
+                  h("span", { style: { color: "#94a3b8", fontSize: "10px", textTransform: "capitalize" } }, item.category)
+                ),
+                h("span", { style: { color: "#38bdf8", fontSize: "11px", fontWeight: "700", whiteSpace: "nowrap" } },
+                  item.startDate === item.endDate ? item.startDate : `${item.startDate} – ${item.endDate}`
+                )
+              ))
+            )
+          ) : null
+        );
+      })()
     );
 
     const renderBody = () => {
@@ -1432,7 +1598,7 @@ function renderProfileTab() {
             h("div", { className: "cv-play-icon-box", "aria-hidden": "true" }, "▶"),
             h("div", { className: "col", style: { gap: "2px", minWidth: "0" } },
               h("div", { className: "cv-banner-title" }, "Release Changelog Video"),
-              h("div", { className: "cv-banner-sub" }, "v1.0.44 → v1.0.56 • Animated reel with BGM")
+              h("div", { className: "cv-banner-sub" }, "v1.0.44 → v1.0.57 • Animated reel with BGM")
             )
           ),
           h("span", { className: "cv-eq cv-active", "aria-hidden": "true" },
@@ -1451,11 +1617,17 @@ function renderProfileTab() {
             className: "cv-banner-latest-btn",
             "data-testid": "play-latest-changelog-video-btn",
             onClick: () => mountChangelogVideo({ startIndex: CHANGELOG_REEL_CHAPTERS.length - 1, autoPlay: true })
-          }, "55 → 56")
+          }, "56 → 57")
         )
       ),
       h("div", { className: "card col" },
-        h("div", { className: "row-between" }, h("h2", null, "v1.0.56"), h("span", { className: "badge" }, "NEW")),
+        h("div", { className: "row-between" }, h("h2", null, "v1.0.57"), h("span", { className: "badge" }, "NEW")),
+        h("span", { className: "body-sm" }, "• All 64 Indian & International festivals auto-computed perpetually for every year (solar, lunisolar, Hijri, lunar, Computus & fixed dates)"),
+        h("span", { className: "body-sm" }, "• Interactive Perpetual Festival Calendar browser inside Owner Admin with year stepper and Indian / International filters"),
+        h("span", { className: "body-sm" }, "• Calendar date pickers for editing seasonal theme windows and adding custom manual festivals (yearly repeat or specific date range)")
+      ),
+      h("div", { className: "card col" },
+        h("div", { className: "row-between" }, h("h2", null, "v1.0.56"), h("span", { className: "badge" }, "RELEASE")),
         h("span", { className: "body-sm" }, "• Opening app video cleaned up: removed the bottom-right Gemini sparkle logo with full framing and original audio intact"),
         h("span", { className: "body-sm" }, "• Update video now plays once (with Replay) when idle, or syncs dynamically 0% → 100% with active update progress"),
         h("span", { className: "body-sm" }, "• Seasonal greetings auto-advance cleanly (Christmas ends Dec 26 → New Year Dec 27–Jan 5) and stay blank outside festival days")
@@ -1473,13 +1645,7 @@ function renderProfileTab() {
         h("span", { className: "body-sm" }, "• Copy / Share options inside the Group SMS composer for quick WhatsApp or Telegram pasting")
       ),
       h("div", { className: "card col" },
-        h("div", { className: "row-between" }, h("h2", null, "v1.0.53"), h("span", { className: "badge" }, "RELEASE")),
-        h("span", { className: "body-sm" }, "• Create Group from Phone Numbers: paste comma-, semicolon-, or newline-separated numbers with optional names"),
-        h("span", { className: "body-sm" }, "• Email is now optional during group creation so phone-only members can link their login later via invite link"),
-        h("span", { className: "body-sm" }, "• 1-tap Group SMS button in the Members tab pre-fills all member numbers & cycle balance summary (with clipboard copy)")
-      ),
-      h("div", { className: "card col" },
-        h("strong", { className: "body-sm" }, "Full Version Archive (v1.0.0 – v1.0.56)"),
+        h("strong", { className: "body-sm" }, "Full Version Archive (v1.0.0 – v1.0.57)"),
         h("span", { className: "small muted" }, "Older release notes from v1.0.0 onward are stored cleanly in changelog/README.md inside the Pangu repository.")
       )
     ) : null,

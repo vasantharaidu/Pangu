@@ -334,6 +334,13 @@ export function openExpenseModal({ group, existing = null, currentMemberId }) {
 
   const splitContainer = h("div", { className: "col" });
   const previewBanner = h("div", { className: "inline-banner banner-info" });
+  const upiBanner = h("div", { className: "kpi-box hidden", style: { background: "var(--credit-bg, rgba(16,185,129,0.12))", borderColor: "var(--credit, #10b981)" } });
+  const upiBannerPayLink = h("a", { className: "btn btn-outline btn-sm hidden", target: "_blank", rel: "noopener noreferrer" }, "Pay via UPI");
+  const scannerPanel = h("div", { className: "kpi-box hidden col", style: { gap: "10px" } });
+  const scanVideo = h("video", { autoplay: true, playsinline: true, muted: true, className: "hidden", style: { width: "100%", maxHeight: "220px", borderRadius: "14px", objectFit: "cover", background: "#000" } });
+  const scanStatus = h("div", { className: "small muted hidden" });
+  const pasteInput = h("input", { className: "input", placeholder: "upi://pay?pa=shop@okaxis&pn=TeaShop&am=120" });
+  const fileInput = h("input", { type: "file", accept: "image/*", className: "hidden" });
   let scannedUpi = null;
   let activeStream = null;
   let scanTimer = null;
@@ -343,6 +350,28 @@ export function openExpenseModal({ group, existing = null, currentMemberId }) {
     if (activeStream) {
       activeStream.getTracks().forEach((t) => t.stop());
       activeStream = null;
+    }
+  }
+
+  function refreshPayUpiLink() {
+    if (!scannedUpi) {
+      upiBannerPayLink.classList.add("hidden");
+      return;
+    }
+    const amt = parseRupeesToPaise(amountInput.value);
+    if (amt && amt > 0) {
+      const ref = scannedUpi.transactionRef || `PGU${String(Date.now()).slice(-8)}`;
+      upiBannerPayLink.href = buildUpiPayUrl({
+        upiId: scannedUpi.upiId,
+        payeeName: scannedUpi.payeeName || scannedUpi.upiId,
+        amountPaise: amt,
+        txnRef: ref,
+        note: titleInput.value.trim() || scannedUpi.transactionNote || "Pangu expense"
+      });
+      upiBannerPayLink.textContent = `Pay ${formatInr(amt)} via UPI App`;
+      upiBannerPayLink.classList.remove("hidden");
+    } else {
+      upiBannerPayLink.classList.add("hidden");
     }
   }
 
@@ -480,36 +509,6 @@ export function openExpenseModal({ group, existing = null, currentMemberId }) {
     }
     close();
   }));
-
-  const upiBanner = h("div", { className: "kpi-box hidden", style: { background: "var(--credit-bg, rgba(16,185,129,0.12))", borderColor: "var(--credit, #10b981)" } });
-  const upiBannerPayLink = h("a", { className: "btn btn-outline btn-sm hidden", target: "_blank", rel: "noopener noreferrer" }, "Pay via UPI");
-  const scannerPanel = h("div", { className: "kpi-box hidden col", style: { gap: "10px" } });
-  const scanVideo = h("video", { autoplay: true, playsinline: true, muted: true, className: "hidden", style: { width: "100%", maxHeight: "220px", borderRadius: "14px", objectFit: "cover", background: "#000" } });
-  const scanStatus = h("div", { className: "small muted hidden" });
-  const pasteInput = h("input", { className: "input", placeholder: "upi://pay?pa=shop@okaxis&pn=TeaShop&am=120" });
-  const fileInput = h("input", { type: "file", accept: "image/*", className: "hidden" });
-
-  function refreshPayUpiLink() {
-    if (!scannedUpi) {
-      upiBannerPayLink.classList.add("hidden");
-      return;
-    }
-    const amt = parseRupeesToPaise(amountInput.value);
-    if (amt && amt > 0) {
-      const ref = scannedUpi.transactionRef || `PGU${String(Date.now()).slice(-8)}`;
-      upiBannerPayLink.href = buildUpiPayUrl({
-        upiId: scannedUpi.upiId,
-        payeeName: scannedUpi.payeeName || scannedUpi.upiId,
-        amountPaise: amt,
-        txnRef: ref,
-        note: titleInput.value.trim() || scannedUpi.transactionNote || "Pangu expense"
-      });
-      upiBannerPayLink.textContent = `Pay ${formatInr(amt)} via UPI App`;
-      upiBannerPayLink.classList.remove("hidden");
-    } else {
-      upiBannerPayLink.classList.add("hidden");
-    }
-  }
 
   function applyScannedUpi(parsed) {
     stopCameraScan();

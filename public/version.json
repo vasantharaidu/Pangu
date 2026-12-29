@@ -1,4 +1,4 @@
 {
-  "version": "1.0.56",
-  "notes": "Removed Gemini logo from opening splash video, update video plays once or syncs dynamically 0% → 100% with update progress, and seasonal greetings auto-advance or stay blank when over."
+  "version": "1.0.57",
+  "notes": "Added 64 perpetual Indian & International festivals auto-computed for every year, a year-browsing festival calendar in Owner Admin, and calendar date pickers for custom manual festivals."
 }

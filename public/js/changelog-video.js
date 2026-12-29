@@ -165,13 +165,26 @@ export const CHANGELOG_REEL_CHAPTERS = [
     fromVersion: "v1.0.55",
     toVersion: "v1.0.56",
     headline: "Clean Opening Video, Synced Updates & Smart Greetings",
-    tag: "LATEST",
+    tag: "RELEASE",
     accentStart: "#F59E0B",
     accentEnd: "#EC4899",
     highlights: [
       "Gemini sparkle logo removed from opening splash video",
       "Update video plays once or syncs 0% → 100% with download",
       "Festivals auto-advance cleanly or stay blank when over"
+    ]
+  },
+  {
+    fromVersion: "v1.0.56",
+    toVersion: "v1.0.57",
+    headline: "Perpetual Global Festivals & Calendar Picker",
+    tag: "LATEST",
+    accentStart: "#F97316",
+    accentEnd: "#38BDF8",
+    highlights: [
+      "64 Indian & International festivals auto-computed every year",
+      "Perpetual festival browser with year stepper & filters",
+      "Calendar date pickers for custom manual festivals"
     ]
   }
 ];

@@ -277,8 +277,17 @@ private data class ReleaseNoteEntry(
 
 private val WHATS_NEW_ENTRIES = listOf(
     ReleaseNoteEntry(
-        version = "v1.0.56",
+        version = "v1.0.57",
         tag = "NEW",
+        items = listOf(
+            "All 64 Indian & International festivals auto-computed perpetually for every year (solar, lunisolar, Hijri, lunar, Computus & fixed dates)",
+            "Interactive Perpetual Festival Calendar browser inside Owner Admin with year stepper and Indian / International filters",
+            "Calendar date pickers for editing seasonal theme windows and adding custom manual festivals (yearly repeat or specific date range)"
+        )
+    ),
+    ReleaseNoteEntry(
+        version = "v1.0.56",
+        tag = "RELEASE",
         items = listOf(
             "Opening app video cleaned up: removed the bottom-right Gemini sparkle logo with full framing and original audio intact",
             "Update video now plays once (with Replay) when idle, or syncs dynamically 0% → 100% with active update progress",
@@ -301,15 +310,6 @@ private val WHATS_NEW_ENTRIES = listOf(
             "Editable Group SMS composer with Summary, Reminder & Quick Note templates, friendly Tanglish greeting & Total Spend",
             "Resilient in-app updater scans recent GitHub releases for Pangu.apk if /releases/latest is missing it",
             "Share / Copy options inside the Group SMS composer for quick WhatsApp or Telegram pasting"
-        )
-    ),
-    ReleaseNoteEntry(
-        version = "v1.0.53",
-        tag = "RELEASE",
-        items = listOf(
-            "Create Group from Phone Numbers: paste comma-, semicolon-, or newline-separated numbers with optional names",
-            "Email is now optional during group creation so phone-only members can link their login later via invite link",
-            "1-tap Group SMS button in the Members tab pre-fills all member numbers and a cycle balance summary"
         )
     )
 )
@@ -394,7 +394,7 @@ fun WhatsNewSectionContent(modifier: Modifier = Modifier) {
         PanguCard(modifier = Modifier.fillMaxWidth()) {
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text(
-                    text = "Full Version Archive (v1.0.0 – v1.0.56)",
+                    text = "Full Version Archive (v1.0.0 – v1.0.57)",
                     style = MaterialTheme.typography.titleSmall,
                     fontWeight = FontWeight.Bold
                 )
