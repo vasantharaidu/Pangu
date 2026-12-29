@@ -4,6 +4,11 @@ From the initial Pangu expense-splitting foundation to the latest release. Insid
 
 ---
 
+## v1.0.56 — Clean Opening Video, Progress-Synced Update Video & Smart Seasonal Greetings
+- **Opening App Video Cleaned (Android & Web PWA)**: Removed the bottom-right Gemini sparkle watermark from `pangu_opening_video.mp4` using targeted `delogo` with full 720×1280 framing and original audio preserved.
+- **Once-Only / Progress-Synced Update Video**: Disabled infinite looping on the Chai Kadai update video so it plays once (with a **Replay** button) when idle. On Android, during active update downloads/installs, it scrubs dynamically from **0% → 100%** to match real progress with a live percentage badge (Web also supports once-only playback, Replay, and progress seek hook).
+- **Smart Seasonal Greetings**: Tightened Christmas to **Dec 1–26**, moved New Year to **Dec 27–Jan 5** so expired greetings hand off cleanly to the next celebration, and hid Home/Group greeting banners when no festival is active instead of showing a fallback `"Heroic Mode"` greeting.
+
 ## v1.0.55 — Member-Only Push Security & Sign-Out Token Cleanup
 - **Sign-Out & Account Deletion Token Hygiene (Android)**: Pangu now deletes this device's FCM token from `users/{uid}/fcm_tokens` and clears local sync state before signing out or deleting an account so shared devices never receive alerts for previous accounts.
 - **Hardened Free-Forever Push Sender (`supabase/functions/notify-group-message`)**: Enforces strict active, non-archived group membership, rejects anonymous sessions, locks CORS to `https://ourpangu.web.app`, returns HTTP `401` on invalid/expired tokens, and automatically deletes stale/unregistered FCM tokens.

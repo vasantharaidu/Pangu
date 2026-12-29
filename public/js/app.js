@@ -1432,7 +1432,7 @@ function renderProfileTab() {
             h("div", { className: "cv-play-icon-box", "aria-hidden": "true" }, "▶"),
             h("div", { className: "col", style: { gap: "2px", minWidth: "0" } },
               h("div", { className: "cv-banner-title" }, "Release Changelog Video"),
-              h("div", { className: "cv-banner-sub" }, "v1.0.44 → v1.0.55 • Animated reel with BGM")
+              h("div", { className: "cv-banner-sub" }, "v1.0.44 → v1.0.56 • Animated reel with BGM")
             )
           ),
           h("span", { className: "cv-eq cv-active", "aria-hidden": "true" },
@@ -1451,11 +1451,17 @@ function renderProfileTab() {
             className: "cv-banner-latest-btn",
             "data-testid": "play-latest-changelog-video-btn",
             onClick: () => mountChangelogVideo({ startIndex: CHANGELOG_REEL_CHAPTERS.length - 1, autoPlay: true })
-          }, "54 → 55")
+          }, "55 → 56")
         )
       ),
       h("div", { className: "card col" },
-        h("div", { className: "row-between" }, h("h2", null, "v1.0.55"), h("span", { className: "badge" }, "NEW")),
+        h("div", { className: "row-between" }, h("h2", null, "v1.0.56"), h("span", { className: "badge" }, "NEW")),
+        h("span", { className: "body-sm" }, "• Opening app video cleaned up: removed the bottom-right Gemini sparkle logo with full framing and original audio intact"),
+        h("span", { className: "body-sm" }, "• Update video now plays once (with Replay) when idle, or syncs dynamically 0% → 100% with active update progress"),
+        h("span", { className: "body-sm" }, "• Seasonal greetings auto-advance cleanly (Christmas ends Dec 26 → New Year Dec 27–Jan 5) and stay blank outside festival days")
+      ),
+      h("div", { className: "card col" },
+        h("div", { className: "row-between" }, h("h2", null, "v1.0.55"), h("span", { className: "badge" }, "RELEASE")),
         h("span", { className: "body-sm" }, "• Sign-out and account deletion now remove your device notification token so shared phones stop receiving previous accounts' alerts"),
         h("span", { className: "body-sm" }, "• Hardened free-forever reminder push sender: active member-only verification, anonymous session rejection, origin lock & stale token cleanup"),
         h("span", { className: "body-sm" }, "• Explicit server-only Firestore lock on reminderDispatches to block duplicate, replayed, or tampered notifications")
@@ -1473,13 +1479,7 @@ function renderProfileTab() {
         h("span", { className: "body-sm" }, "• 1-tap Group SMS button in the Members tab pre-fills all member numbers & cycle balance summary (with clipboard copy)")
       ),
       h("div", { className: "card col" },
-        h("div", { className: "row-between" }, h("h2", null, "v1.0.52"), h("span", { className: "badge" }, "RELEASE")),
-        h("span", { className: "body-sm" }, "• Full-screen Pangu opening app video with audio, mute toggle, Skip & progress bar (with 6-scene fallback)"),
-        h("span", { className: "body-sm" }, "• New Chai Kadai update screen video featuring drink close-ups, 6 friends & the token punchline"),
-        h("span", { className: "body-sm" }, "• Removed stray Studio Mobile workflow so GitHub latest APK releases always deliver Pangu.apk")
-      ),
-      h("div", { className: "card col" },
-        h("strong", { className: "body-sm" }, "Full Version Archive (v1.0.0 – v1.0.55)"),
+        h("strong", { className: "body-sm" }, "Full Version Archive (v1.0.0 – v1.0.56)"),
         h("span", { className: "small muted" }, "Older release notes from v1.0.0 onward are stored cleanly in changelog/README.md inside the Pangu repository.")
       )
     ) : null,

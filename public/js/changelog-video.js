@@ -152,13 +152,26 @@ export const CHANGELOG_REEL_CHAPTERS = [
     fromVersion: "v1.0.54",
     toVersion: "v1.0.55",
     headline: "Member-Only Push Security & Token Cleanup",
-    tag: "LATEST",
+    tag: "RELEASE",
     accentStart: "#10B981",
     accentEnd: "#6366F1",
     highlights: [
       "Device FCM token cleared automatically on sign-out & delete",
       "Hardened free-forever reminder sender (active members only)",
       "Server-only Firestore lock prevents replayed alerts"
+    ]
+  },
+  {
+    fromVersion: "v1.0.55",
+    toVersion: "v1.0.56",
+    headline: "Clean Opening Video, Synced Updates & Smart Greetings",
+    tag: "LATEST",
+    accentStart: "#F59E0B",
+    accentEnd: "#EC4899",
+    highlights: [
+      "Gemini sparkle logo removed from opening splash video",
+      "Update video plays once or syncs 0% → 100% with download",
+      "Festivals auto-advance cleanly or stay blank when over"
     ]
   }
 ];

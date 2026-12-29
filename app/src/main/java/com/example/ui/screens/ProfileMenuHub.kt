@@ -277,8 +277,17 @@ private data class ReleaseNoteEntry(
 
 private val WHATS_NEW_ENTRIES = listOf(
     ReleaseNoteEntry(
-        version = "v1.0.55",
+        version = "v1.0.56",
         tag = "NEW",
+        items = listOf(
+            "Opening app video cleaned up: removed the bottom-right Gemini sparkle logo with full framing and original audio intact",
+            "Update video now plays once (with Replay) when idle, or syncs dynamically 0% → 100% with active update progress",
+            "Seasonal greetings auto-advance cleanly (Christmas ends Dec 26 → New Year Dec 27–Jan 5) and stay blank outside festival days"
+        )
+    ),
+    ReleaseNoteEntry(
+        version = "v1.0.55",
+        tag = "RELEASE",
         items = listOf(
             "Sign-out and account deletion now remove your device notification token so shared phones stop receiving previous accounts' alerts",
             "Hardened free-forever reminder push sender: active member-only verification, anonymous session rejection, origin lock & stale token cleanup",
@@ -301,15 +310,6 @@ private val WHATS_NEW_ENTRIES = listOf(
             "Create Group from Phone Numbers: paste comma-, semicolon-, or newline-separated numbers with optional names",
             "Email is now optional during group creation so phone-only members can link their login later via invite link",
             "1-tap Group SMS button in the Members tab pre-fills all member numbers and a cycle balance summary"
-        )
-    ),
-    ReleaseNoteEntry(
-        version = "v1.0.52",
-        tag = "RELEASE",
-        items = listOf(
-            "Full-screen Pangu opening app video with audio, mute toggle, Skip & progress bar (with 6-scene fallback)",
-            "New Chai Kadai update screen video featuring drink close-ups, 6 friends & the token punchline",
-            "Removed stray Studio Mobile workflow so GitHub latest APK releases always deliver Pangu.apk"
         )
     )
 )
@@ -394,7 +394,7 @@ fun WhatsNewSectionContent(modifier: Modifier = Modifier) {
         PanguCard(modifier = Modifier.fillMaxWidth()) {
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text(
-                    text = "Full Version Archive (v1.0.0 – v1.0.55)",
+                    text = "Full Version Archive (v1.0.0 – v1.0.56)",
                     style = MaterialTheme.typography.titleSmall,
                     fontWeight = FontWeight.Bold
                 )

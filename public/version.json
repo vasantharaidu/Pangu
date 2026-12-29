@@ -1,4 +1,4 @@
 {
-  "version": "1.0.55",
-  "notes": "Automatic FCM token cleanup on sign-out and account deletion, plus hardened free-forever member-only reminder push security and server-only dispatch lock."
+  "version": "1.0.56",
+  "notes": "Removed Gemini logo from opening splash video, update video plays once or syncs dynamically 0% → 100% with update progress, and seasonal greetings auto-advance or stay blank when over."
 }
