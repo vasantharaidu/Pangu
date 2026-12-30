@@ -50,7 +50,9 @@ import {
   updateGroupPhoto,
   syncMemberPhotoInGroup,
   approveRevertCloseMonth,
-  cancelOrRejectRevertCloseMonth
+  cancelOrRejectRevertCloseMonth,
+  reviewExpenseChangeRequest,
+  cancelExpenseChangeRequest
 } from "./repository.js";
 import { resolveThemeForCurrency, buildFestivalOverlaySvg } from "./themes.js";
 import { triggerPackFeedback } from "./sound-engine.js";
@@ -116,7 +118,7 @@ function renderMemberAvatar(member, { size = 40, user = null, currentUserPhotoDa
 }
 
 export function renderGroupDetailScreen({ state, actions }) {
-  const { group, expenses, settlements, adjustments, messages, auditLogs = [], user, currentUserPhotoDataUrl = "", detailTab, viewingCycleId } = state;
+  const { group, expenses, settlements, adjustments, messages, auditLogs = [], expenseChangeRequests = [], user, currentUserPhotoDataUrl = "", detailTab, viewingCycleId } = state;
   const members = parsedMembers(group);
   const activeMembers = members.filter((m) => m.active);
   const inactiveMembers = members.filter((m) => !m.active);
@@ -356,9 +358,9 @@ export function renderGroupDetailScreen({ state, actions }) {
 
   let body;
   if (detailTab === "overview") {
-    body = renderOverviewTab({ group, user, currentUserPhotoDataUrl, expenses, settlements, adjustments, cycleAdjustments, summary, simplifiedDebts, members, names, isActiveCycle, currentMemberId, reportDetail, recipientEmails, hasBalanceMismatch, hasCarryForwardDrift, orphanedLateAdjustments, actions });
+    body = renderOverviewTab({ group, user, currentUserPhotoDataUrl, expenses, settlements, adjustments, cycleAdjustments, summary, simplifiedDebts, members, names, isActiveCycle, currentMemberId, reportDetail, recipientEmails, hasBalanceMismatch, hasCarryForwardDrift, orphanedLateAdjustments, expenseChangeRequests, actions });
   } else if (detailTab === "activity") {
-    body = renderActivityTab({ group, cycleExpenses, cycleSettlements, cycleAdjustments, allAdjustments: adjustments, allExpenses: expenses, names, currentMemberId, isActiveCycle });
+    body = renderActivityTab({ group, cycleExpenses, cycleSettlements, cycleAdjustments, allAdjustments: adjustments, allExpenses: expenses, expenseChangeRequests, names, currentMemberId, isActiveCycle });
   } else if (detailTab === "members") {
     body = renderMembersTab({ group, activeMembers, inactiveMembers, summary, cycleId, user, currentUserPhotoDataUrl });
   } else if (detailTab === "chat") {
@@ -426,7 +428,8 @@ function renderReportExportCard(reportDetail, recipientEmails, { showCloseMonth 
   );
 }
 
-function renderOverviewTab({ group, user, currentUserPhotoDataUrl = "", expenses = [], settlements = [], adjustments = [], cycleAdjustments = [], summary, simplifiedDebts, members, names, isActiveCycle, currentMemberId, reportDetail, recipientEmails, hasBalanceMismatch, hasCarryForwardDrift = false, orphanedLateAdjustments = [], actions = {} }) {
+function renderOverviewTab({ group, user, currentUserPhotoDataUrl = "", expenses = [], settlements = [], adjustments = [], cycleAdjustments = [], summary, simplifiedDebts, members, names, isActiveCycle, currentMemberId, reportDetail, recipientEmails, hasBalanceMismatch, hasCarryForwardDrift = false, orphanedLateAdjustments = [], expenseChangeRequests = [], actions = {} }) {
+  const pendingExpenseChanges = (expenseChangeRequests || []).filter((r) => r.status === "PENDING");
   const membersById = Object.fromEntries(members.map((m) => [m.memberId, m]));
   const currencyCode = String(group.currency || "INR").trim().toUpperCase() || "INR";
   const festival = resolveThemeForCurrency(currencyCode);
@@ -539,6 +542,94 @@ function renderOverviewTab({ group, user, currentUserPhotoDataUrl = "", expenses
           )
         )
     ) : null,
+    // Option A Pending Expense Change Confirmations
+    ...pendingExpenseChanges.map((req) => {
+      const isRequester = req.requestedByUid === user?.uid;
+      const isDelete = req.changeType === "DELETE";
+      const beforePayer = names[req.beforePaidByMemberId] || req.beforePaidByMemberId;
+      const proposedPayer = names[req.proposedPaidByMemberId] || req.proposedPaidByMemberId;
+      return h("div", {
+        className: "card col",
+        style: { borderColor: "var(--warning, #d97706)", background: "rgba(217, 119, 6, 0.1)" }
+      },
+        h("div", { className: "row-between" },
+          h("strong", { style: { color: "var(--warning, #b45309)" } },
+            `${isDelete ? "Delete Request" : "Edit Request"}: ${req.beforeTitle}`),
+          h("span", { className: "badge badge-amber" }, isDelete ? "DELETE" : "EDIT")
+        ),
+        h("span", { className: "body-sm" },
+          `Requested by ${req.requestedByName} · ${formatCycleLabel(req.cycleId)}${req.isFromClosedCycle ? " (Closed cycle)" : ""}`),
+        req.reason ? h("span", { className: "small" }, `Reason: ${req.reason}`) : null,
+        h("div", { className: "diff-box" },
+          isDelete
+            ? h("div", null, `Original: ${req.beforeTitle} · ${formatMoney(req.beforeAmountPaise, group.currency)} · Paid by ${beforePayer} (${req.beforeCategory}, ${req.beforeSplitType})`)
+            : h("div", { className: "col", style: { gap: "3px" } },
+                req.beforeTitle !== req.proposedTitle ? h("div", null, `Title: ${req.beforeTitle} → ${req.proposedTitle}`) : null,
+                req.beforeAmountPaise !== req.proposedAmountPaise
+                  ? h("div", null, h("strong", null, `Amount: ${formatMoney(req.beforeAmountPaise, group.currency)} → ${formatMoney(req.proposedAmountPaise, group.currency)}`))
+                  : h("div", null, `Amount: ${formatMoney(req.beforeAmountPaise, group.currency)}`),
+                req.beforePaidByMemberId !== req.proposedPaidByMemberId ? h("div", null, `Paid by: ${beforePayer} → ${proposedPayer}`) : null,
+                req.beforeCategory !== req.proposedCategory ? h("div", null, `Category: ${req.beforeCategory} → ${req.proposedCategory}`) : null,
+                (req.beforeSplitType !== req.proposedSplitType || JSON.stringify(req.beforeSplitsPaise || {}) !== JSON.stringify(req.proposedSplitsPaise || {}))
+                  ? h("div", null, `Split: ${req.beforeSplitType} → ${req.proposedSplitType}`) : null,
+                (req.beforeNotes || "") !== (req.proposedNotes || "")
+                  ? h("div", null, `Notes: ${req.beforeNotes || "—"} → ${req.proposedNotes || "—"}`) : null
+              )
+        ),
+        h("span", { className: "small", style: { color: "var(--warning, #b45309)" } },
+          `Who can confirm: Original payer (${beforePayer}), group admin, or any other active member. Balances stay unchanged until confirmed.`),
+        !isRequester
+          ? h("div", { className: "grid-2" },
+              h("button", {
+                type: "button",
+                className: "btn btn-primary btn-sm",
+                onClick: async (ev) => {
+                  ev.currentTarget.disabled = true;
+                  try {
+                    await reviewExpenseChangeRequest(group.id, req.id, { approve: true });
+                    triggerPackFeedback(isDelete ? "EXPENSE_DELETED" : "EXPENSE_UPDATED", null, false,
+                      `${isDelete ? req.beforeTitle : req.proposedTitle} • ${formatMoney(isDelete ? req.beforeAmountPaise : req.proposedAmountPaise, group.currency)}`);
+                    showToast(isDelete ? "Expense deletion confirmed & applied!" : "Expense edit confirmed & applied!", "success");
+                  } catch (err) {
+                    ev.currentTarget.disabled = false;
+                    showToast(err?.message || "Could not confirm request.", "error");
+                  }
+                }
+              }, "Confirm & Apply"),
+              h("button", {
+                type: "button",
+                className: "btn btn-outline btn-sm",
+                onClick: () => openReasonModal({
+                  title: "Reject Expense Change?",
+                  subtitle: `Rejecting ${req.requestedByName}'s ${req.changeType.toLowerCase()} request keeps "${req.beforeTitle}" and balances unchanged.`,
+                  label: "Note (optional)",
+                  placeholder: "Optional rejection reason",
+                  confirmText: "Reject Request",
+                  danger: true,
+                  requireReason: false,
+                  onConfirm: async (note) => {
+                    await reviewExpenseChangeRequest(group.id, req.id, { approve: false, reviewNote: note });
+                    showToast("Change request rejected.", "success");
+                  }
+                })
+              }, "Reject")
+            )
+          : h("button", {
+              type: "button",
+              className: "btn btn-outline btn-sm btn-full",
+              onClick: async (ev) => {
+                ev.currentTarget.disabled = true;
+                try {
+                  await cancelExpenseChangeRequest(group.id, req.id);
+                  showToast("Pending change request cancelled.", "success");
+                } catch (err) {
+                  ev.currentTarget.disabled = false;
+                  showToast(err?.message || "Could not cancel request.", "error");
+                }
+              }
+            }, "Cancel Pending Request")
+      );
+    }),
     (() => {
       const breakdowns = Object.values(summary.breakdowns || {});
       const hasNetAdjShift = breakdowns.some((b) => (b.adjustmentsPaise || 0) !== 0);
@@ -794,8 +885,12 @@ function renderOverviewTab({ group, user, currentUserPhotoDataUrl = "", expenses
   );
 }
 
-function renderActivityTab({ group, cycleExpenses, cycleSettlements, cycleAdjustments = [], allAdjustments = [], allExpenses = [], names, currentMemberId, isActiveCycle }) {
+function renderActivityTab({ group, cycleExpenses, cycleSettlements, cycleAdjustments = [], allAdjustments = [], allExpenses = [], expenseChangeRequests = [], names, currentMemberId, isActiveCycle }) {
   const closedSet = new Set(group.closedCycles || []);
+  const pendingByExpenseId = Object.fromEntries(
+    (expenseChangeRequests || []).filter((r) => r.status === "PENDING").map((r) => [r.expenseId, r])
+  );
+  const requiresPeerApproval = Array.isArray(group.memberUids) && group.memberUids.length > 1;
   const expensesById = Object.fromEntries(allExpenses.map((e) => [e.id, e]));
   const adjsBySource = {};
   for (const adj of allAdjustments) {
@@ -870,6 +965,7 @@ function renderActivityTab({ group, cycleExpenses, cycleSettlements, cycleAdjust
         : cycleExpenses.map((e) => {
           const reversedInCycle = reversedCycleByExpenseId[e.id];
           const isReversedClosed = Boolean(reversedInCycle && closedSet.has(e.cycleId));
+          const pendingReq = pendingByExpenseId[e.id] || null;
           return h("div", { className: "card col" },
             h("div", { className: "row-between" },
               h("div", { className: "col", style: { gap: "2px", minWidth: "0" } },
@@ -880,25 +976,35 @@ function renderActivityTab({ group, cycleExpenses, cycleSettlements, cycleAdjust
             ),
             e.isLateEntry ? h("span", { className: "badge badge-amber", style: { width: "fit-content" } }, `Late entry from ${formatCycleLabel(e.originalCycleId)}`) : null,
             isReversedClosed ? h("span", { className: "badge badge-deficit", style: { width: "fit-content" } }, `Reversed in ${formatCycleLabel(reversedInCycle)}`) : null,
+            pendingReq ? h("span", { className: "badge badge-amber", style: { width: "fit-content" } },
+              `${pendingReq.changeType === "DELETE" ? "Deletion" : "Edit"} pending confirmation (${pendingReq.requestedByName})`) : null,
             e.notes ? h("div", { className: "small muted" }, e.notes) : null,
             !isReversedClosed ? h("div", { className: "grid-2" },
               h("button", {
                 type: "button",
                 className: "btn btn-tonal btn-sm",
+                disabled: Boolean(pendingReq),
                 onClick: () => openExpenseModal({ group, existing: e, currentMemberId })
               }, "Edit"),
               h("button", {
                 type: "button",
                 className: "btn btn-danger btn-sm",
+                disabled: Boolean(pendingReq),
                 onClick: () => openReasonModal({
-                  title: "Delete Expense",
-                  subtitle: `${e.title} (${formatMoney(e.amountPaise, group.currency)})`,
-                  confirmText: "Delete",
+                  title: requiresPeerApproval ? "Request Expense Removal" : "Delete Expense",
+                  subtitle: requiresPeerApproval
+                    ? `${e.title} (${formatMoney(e.amountPaise, group.currency)}) — balances stay unchanged until confirmed by original payer, admin, or another member.`
+                    : `${e.title} (${formatMoney(e.amountPaise, group.currency)})`,
+                  confirmText: requiresPeerApproval ? "Request Removal" : "Delete",
                   danger: true,
                   onConfirm: async (reason) => {
-                    await deleteExpense(group.id, e.id, reason);
-                    triggerPackFeedback("EXPENSE_DELETED", null, false, `${e.title} • ${formatMoney(e.amountPaise, group.currency)}`);
-                    showToast("Expense removed & audited.", "success");
+                    const out = await deleteExpense(group.id, e.id, reason);
+                    if (out?.applied === false) {
+                      showToast("Deletion submitted for confirmation.", "success");
+                    } else {
+                      triggerPackFeedback("EXPENSE_DELETED", null, false, `${e.title} • ${formatMoney(e.amountPaise, group.currency)}`);
+                      showToast("Expense removed & audited.", "success");
+                    }
                   }
                 })
               }, "Delete")

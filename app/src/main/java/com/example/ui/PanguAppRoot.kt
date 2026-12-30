@@ -568,6 +568,38 @@ private fun AuthenticatedPanguShell(
                             eventId = log.targetId.ifBlank { log.id }
                         )
                     }
+                    com.example.data.model.AuditActionType.EXPENSE_CHANGE_REQUESTED -> {
+                        com.example.notifications.PanguActivityNotifier.notifyExpenseChangeRequested(
+                            context = context,
+                            groupId = group.id,
+                            groupName = group.name,
+                            actorName = log.actorName,
+                            label = log.targetLabel,
+                            eventId = log.targetId.ifBlank { log.id }
+                        )
+                    }
+                    com.example.data.model.AuditActionType.EXPENSE_CHANGE_APPROVED -> {
+                        com.example.notifications.PanguActivityNotifier.notifyExpenseChangeReviewed(
+                            context = context,
+                            groupId = group.id,
+                            groupName = group.name,
+                            actorName = log.actorName,
+                            label = log.targetLabel,
+                            approved = true,
+                            eventId = log.targetId.ifBlank { log.id }
+                        )
+                    }
+                    com.example.data.model.AuditActionType.EXPENSE_CHANGE_REJECTED -> {
+                        com.example.notifications.PanguActivityNotifier.notifyExpenseChangeReviewed(
+                            context = context,
+                            groupId = group.id,
+                            groupName = group.name,
+                            actorName = log.actorName,
+                            label = log.targetLabel,
+                            approved = false,
+                            eventId = log.targetId.ifBlank { log.id }
+                        )
+                    }
                 }
             }
             val (group, latest) = remoteUpdates.first()
@@ -708,6 +740,15 @@ private fun AuthenticatedPanguShell(
                                     },
                                     onDeleteExpense = { expId, reason ->
                                         viewModel.deleteExpense(detail.group.id, expId, reason)
+                                    },
+                                    onApproveExpenseChangeRequest = { reqId, note ->
+                                        viewModel.approveExpenseChangeRequest(detail.group.id, reqId, note)
+                                    },
+                                    onRejectExpenseChangeRequest = { reqId, note ->
+                                        viewModel.rejectExpenseChangeRequest(detail.group.id, reqId, note)
+                                    },
+                                    onCancelExpenseChangeRequest = { reqId ->
+                                        viewModel.cancelExpenseChangeRequest(detail.group.id, reqId)
                                     },
                                     onInitiateSettlement = { fromId, toId, expected, actual, method, upiId, txnId, note ->
                                         viewModel.initiatePendingSettlement(

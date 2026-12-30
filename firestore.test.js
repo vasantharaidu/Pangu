@@ -587,7 +587,7 @@ test("Verified email can claim a manually added member without changing its memb
   );
 });
 
-test("All active group members can create & correct expenses; audit logs are strictly immutable", async () => {
+test("Multi-member expense edits require peer confirmation while solo/approved edits and audit logs work properly", async () => {
   const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
   const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
   const groupRef = aliceDb.collection("groups").doc("grp_adyar");
@@ -615,8 +615,8 @@ test("All active group members can create & correct expenses; audit logs are str
     })
   );
 
-  // Bob (another active member) corrects Alice's expense!
-  await assertSucceeds(
+  // Bob CANNOT edit Alice's expense directly without a pending approval request!
+  await assertFails(
     bobDb.collection("groups").doc("grp_adyar").collection("expenses").doc("exp_1").update({
       amountPaise: 150000,
       splitsPaise: { [ALICE_UID]: 75000, [BOB_UID]: 75000 },
@@ -624,6 +624,72 @@ test("All active group members can create & correct expenses; audit logs are str
       updatedAt: pastDate(1000),
     })
   );
+
+  // Bob submits a pending change request instead (leaves expense untouched until confirmed).
+  const bobReqRef = bobDb.collection("groups").doc("grp_adyar").collection("expense_change_requests").doc("req_1");
+  await assertSucceeds(
+    bobReqRef.set({
+      groupId: "grp_adyar",
+      expenseId: "exp_1",
+      changeType: "EDIT",
+      status: "PENDING",
+      cycleId: "2026-12",
+      isFromClosedCycle: false,
+      requestedByUid: BOB_UID,
+      requestedByMemberId: BOB_UID,
+      requestedByName: "Karthik",
+      reason: "Included ₹300 coconut oil from same bill",
+      originalPaidByMemberId: ALICE_UID,
+      originalPaidByUid: ALICE_UID,
+      groupAdminUid: ALICE_UID,
+      beforeTitle: "Milk & Vegetables",
+      beforeCategory: "Groceries",
+      beforeAmountPaise: 120000,
+      beforePaidByMemberId: ALICE_UID,
+      beforeSplitType: "EQUAL",
+      beforeSplitsPaise: { [ALICE_UID]: 60000, [BOB_UID]: 60000 },
+      beforeNotes: "Koyambedu market",
+      proposedTitle: "Milk & Vegetables",
+      proposedCategory: "Groceries",
+      proposedAmountPaise: 150000,
+      proposedPaidByMemberId: ALICE_UID,
+      proposedSplitType: "EQUAL",
+      proposedSplitsPaise: { [ALICE_UID]: 75000, [BOB_UID]: 75000 },
+      proposedNotes: "Koyambedu market",
+      reviewedByUid: "",
+      reviewedByName: "",
+      reviewNote: "",
+      memberUids: [ALICE_UID, BOB_UID],
+      createdAt: pastDate(2000),
+      updatedAt: pastDate(2000),
+    })
+  );
+
+  // Alice (original payer & admin, != requester Bob) approves and applies atomically!
+  const approveBatch = writeBatch(aliceDb);
+  const aliceGroupRef = aliceDb.collection("groups").doc("grp_adyar");
+  approveBatch.update(aliceGroupRef.collection("expense_change_requests").doc("req_1"), {
+    status: "APPROVED",
+    reviewedByUid: ALICE_UID,
+    reviewedByName: "Ananya",
+    reviewNote: "Confirmed receipt",
+    reviewedAt: pastDate(1000),
+    updatedAt: pastDate(1000),
+  });
+  approveBatch.update(aliceGroupRef.collection("expenses").doc("exp_1"), {
+    title: "Milk & Vegetables",
+    category: "Groceries",
+    amountPaise: 150000,
+    paidByMemberId: ALICE_UID,
+    splitType: "EQUAL",
+    splitsPaise: { [ALICE_UID]: 75000, [BOB_UID]: 75000 },
+    notes: "Koyambedu market",
+    deleted: false,
+    lastChangeRequestId: "req_1",
+    updatedBy: ALICE_UID,
+    updatedAt: pastDate(1000),
+  });
+  await assertSucceeds(approveBatch.commit());
 
   // Bob appends immutable audit log with Before -> After diff
   await assertSucceeds(
@@ -1523,6 +1589,41 @@ test("Group owner can reset group fresh to zero while non-owner cannot, and owne
       createdAt: now,
       updatedAt: now,
     });
+    await adminDb.collection("groups").doc("grp_owner_reset").collection("expense_change_requests").doc("req_reset_1").set({
+      groupId: "grp_owner_reset",
+      expenseId: "exp_reset_1",
+      changeType: "DELETE",
+      status: "PENDING",
+      cycleId: "2027-01",
+      isFromClosedCycle: false,
+      requestedByUid: BOB_UID,
+      requestedByMemberId: BOB_UID,
+      requestedByName: "Bob",
+      reason: "Test delete",
+      originalPaidByMemberId: ALICE_UID,
+      originalPaidByUid: ALICE_UID,
+      groupAdminUid: ALICE_UID,
+      beforeTitle: "Old Tea",
+      beforeCategory: "Food & Dining",
+      beforeAmountPaise: 10000,
+      beforePaidByMemberId: ALICE_UID,
+      beforeSplitType: "EQUAL",
+      beforeSplitsPaise: { [ALICE_UID]: 5000, [BOB_UID]: 5000 },
+      beforeNotes: "",
+      proposedTitle: "Old Tea",
+      proposedCategory: "Food & Dining",
+      proposedAmountPaise: 10000,
+      proposedPaidByMemberId: ALICE_UID,
+      proposedSplitType: "EQUAL",
+      proposedSplitsPaise: { [ALICE_UID]: 5000, [BOB_UID]: 5000 },
+      proposedNotes: "",
+      reviewedByUid: "",
+      reviewedByName: "",
+      reviewNote: "",
+      memberUids: [ALICE_UID, BOB_UID],
+      createdAt: now,
+      updatedAt: now,
+    });
     await adminDb.collection("groups").doc("grp_owner_archive").set({
       ...validGroupPayload([ALICE_UID, BOB_UID], ALICE_UID),
     });
@@ -1531,6 +1632,7 @@ test("Group owner can reset group fresh to zero while non-owner cannot, and owne
   // Non-owner Bob cannot reset group or archive multi-member group.
   const bobResetBatch = writeBatch(bobDb);
   bobResetBatch.delete(bobDb.collection("groups").doc("grp_owner_reset").collection("expenses").doc("exp_reset_1"));
+  bobResetBatch.delete(bobDb.collection("groups").doc("grp_owner_reset").collection("expense_change_requests").doc("req_reset_1"));
   bobResetBatch.update(bobDb.collection("groups").doc("grp_owner_reset"), {
     activeCycleId: "2027-01",
     closedCycles: [],
@@ -1558,6 +1660,7 @@ test("Group owner can reset group fresh to zero while non-owner cannot, and owne
   // Owner Alice resets same group to ₹0.00 and deletes ledger subcollection docs in the same batch.
   const aliceResetBatch = writeBatch(aliceDb);
   aliceResetBatch.delete(aliceDb.collection("groups").doc("grp_owner_reset").collection("expenses").doc("exp_reset_1"));
+  aliceResetBatch.delete(aliceDb.collection("groups").doc("grp_owner_reset").collection("expense_change_requests").doc("req_reset_1"));
   aliceResetBatch.update(aliceDb.collection("groups").doc("grp_owner_reset"), {
     activeCycleId: "2027-01",
     closedCycles: [],
@@ -1584,5 +1687,442 @@ test("Group owner can reset group fresh to zero while non-owner cannot, and owne
     })
   );
 });
+
+test("Option A pending expense changes: solo direct edits work, multi-member blocks direct/self-approval & allows any other peer (payer/admin/member)", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const charlieDb = testEnv.authenticatedContext(CHARLIE_UID).firestore();
+  const now = pastDate(8000);
+
+  // 1. Solo group allows direct active-cycle edit & soft-delete without pending approval
+  const soloGrp = validGroupPayload([ALICE_UID], ALICE_UID);
+  await assertSucceeds(aliceDb.collection("groups").doc("grp_solo_edit").set(soloGrp));
+  await assertSucceeds(
+    aliceDb.collection("groups").doc("grp_solo_edit").collection("expenses").doc("exp_solo_1").set({
+      groupId: "grp_solo_edit",
+      cycleId: "2026-12",
+      title: "Solo Tea",
+      category: "Food & Dining",
+      amountPaise: 5000,
+      paidByMemberId: ALICE_UID,
+      splitType: "EQUAL",
+      splitsPaise: { [ALICE_UID]: 5000 },
+      notes: "",
+      deleted: false,
+      createdBy: ALICE_UID,
+      updatedBy: ALICE_UID,
+      memberUids: [ALICE_UID],
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+  await assertSucceeds(
+    aliceDb.collection("groups").doc("grp_solo_edit").collection("expenses").doc("exp_solo_1").update({
+      title: "Solo Coffee",
+      amountPaise: 6000,
+      splitsPaise: { [ALICE_UID]: 6000 },
+      updatedBy: ALICE_UID,
+      updatedAt: pastDate(2000),
+    })
+  );
+  await assertSucceeds(
+    aliceDb.collection("groups").doc("grp_solo_edit").collection("expenses").doc("exp_solo_1").update({
+      deleted: true,
+      updatedBy: ALICE_UID,
+      updatedAt: pastDate(1000),
+    })
+  );
+
+  // 2. 3-member group (Alice = admin, Bob = original payer, Charlie = other active member)
+  const teamGrp = validGroupPayload([ALICE_UID, BOB_UID, CHARLIE_UID], ALICE_UID);
+  await assertSucceeds(aliceDb.collection("groups").doc("grp_team_confirm").set(teamGrp));
+  const bobPaidExp = {
+    groupId: "grp_team_confirm",
+    cycleId: "2026-12",
+    title: "Team Dinner",
+    category: "Food & Dining",
+    amountPaise: 90000,
+    paidByMemberId: BOB_UID,
+    splitType: "EQUAL",
+    splitsPaise: { [ALICE_UID]: 30000, [BOB_UID]: 30000, [CHARLIE_UID]: 30000 },
+    notes: "Original bill",
+    deleted: false,
+    createdBy: BOB_UID,
+    updatedBy: BOB_UID,
+    memberUids: [ALICE_UID, BOB_UID, CHARLIE_UID],
+    createdAt: now,
+    updatedAt: now,
+  };
+  await assertSucceeds(
+    bobDb.collection("groups").doc("grp_team_confirm").collection("expenses").doc("exp_team_1").set(bobPaidExp)
+  );
+
+  // Even the original payer (Bob) or group admin (Alice) CANNOT directly update/soft-delete an expense without approval
+  await assertFails(
+    bobDb.collection("groups").doc("grp_team_confirm").collection("expenses").doc("exp_team_1").update({
+      title: "Typo fix without confirmation",
+      updatedBy: BOB_UID,
+      updatedAt: pastDate(3000),
+    })
+  );
+  await assertFails(
+    aliceDb.collection("groups").doc("grp_team_confirm").collection("expenses").doc("exp_team_1").update({
+      deleted: true,
+      updatedBy: ALICE_UID,
+      updatedAt: pastDate(3000),
+    })
+  );
+
+  // Bob requests a title+amount edit (even minor edits go through confirmation)
+  const reqEditRef = bobDb.collection("groups").doc("grp_team_confirm").collection("expense_change_requests").doc("req_team_edit");
+  await assertSucceeds(
+    reqEditRef.set({
+      groupId: "grp_team_confirm",
+      expenseId: "exp_team_1",
+      changeType: "EDIT",
+      status: "PENDING",
+      cycleId: "2026-12",
+      isFromClosedCycle: false,
+      requestedByUid: BOB_UID,
+      requestedByMemberId: BOB_UID,
+      requestedByName: "Bob",
+      reason: "Corrected bill total",
+      originalPaidByMemberId: BOB_UID,
+      originalPaidByUid: BOB_UID,
+      groupAdminUid: ALICE_UID,
+      beforeTitle: "Team Dinner",
+      beforeCategory: "Food & Dining",
+      beforeAmountPaise: 90000,
+      beforePaidByMemberId: BOB_UID,
+      beforeSplitType: "EQUAL",
+      beforeSplitsPaise: { [ALICE_UID]: 30000, [BOB_UID]: 30000, [CHARLIE_UID]: 30000 },
+      beforeNotes: "Original bill",
+      proposedTitle: "Team Dinner Updated",
+      proposedCategory: "Food & Dining",
+      proposedAmountPaise: 120000,
+      proposedPaidByMemberId: BOB_UID,
+      proposedSplitType: "EQUAL",
+      proposedSplitsPaise: { [ALICE_UID]: 40000, [BOB_UID]: 40000, [CHARLIE_UID]: 40000 },
+      proposedNotes: "Updated note",
+      reviewedByUid: "",
+      reviewedByName: "",
+      reviewNote: "",
+      memberUids: [ALICE_UID, BOB_UID, CHARLIE_UID],
+      createdAt: pastDate(4000),
+      updatedAt: pastDate(4000),
+    })
+  );
+
+  // Bob CANNOT approve his own change request
+  const bobSelfApprove = writeBatch(bobDb);
+  bobSelfApprove.update(reqEditRef, {
+    status: "APPROVED",
+    reviewedByUid: BOB_UID,
+    reviewedByName: "Bob",
+    reviewNote: "Self approve attempt",
+    reviewedAt: pastDate(2000),
+    updatedAt: pastDate(2000),
+  });
+  bobSelfApprove.update(bobDb.collection("groups").doc("grp_team_confirm").collection("expenses").doc("exp_team_1"), {
+    title: "Team Dinner Updated",
+    category: "Food & Dining",
+    amountPaise: 120000,
+    paidByMemberId: BOB_UID,
+    splitType: "EQUAL",
+    splitsPaise: { [ALICE_UID]: 40000, [BOB_UID]: 40000, [CHARLIE_UID]: 40000 },
+    notes: "Updated note",
+    deleted: false,
+    lastChangeRequestId: "req_team_edit",
+    updatedBy: BOB_UID,
+    updatedAt: pastDate(2000),
+  });
+  await assertFails(bobSelfApprove.commit());
+
+  // Charlie CANNOT tamper with proposed amounts while approving Bob's request
+  const charlieTamper = writeBatch(charlieDb);
+  charlieTamper.update(charlieDb.collection("groups").doc("grp_team_confirm").collection("expense_change_requests").doc("req_team_edit"), {
+    status: "APPROVED",
+    reviewedByUid: CHARLIE_UID,
+    reviewedByName: "Charlie",
+    reviewNote: "Tampering amount",
+    reviewedAt: pastDate(2000),
+    updatedAt: pastDate(2000),
+  });
+  charlieTamper.update(charlieDb.collection("groups").doc("grp_team_confirm").collection("expenses").doc("exp_team_1"), {
+    title: "Team Dinner Updated",
+    category: "Food & Dining",
+    amountPaise: 150000,
+    paidByMemberId: BOB_UID,
+    splitType: "EQUAL",
+    splitsPaise: { [ALICE_UID]: 50000, [BOB_UID]: 50000, [CHARLIE_UID]: 50000 },
+    notes: "Updated note",
+    deleted: false,
+    lastChangeRequestId: "req_team_edit",
+    updatedBy: CHARLIE_UID,
+    updatedAt: pastDate(2000),
+  });
+  await assertFails(charlieTamper.commit());
+
+  // Option A: Charlie (another active member apart from requester Bob) confirms the exact proposed change!
+  const charlieApprove = writeBatch(charlieDb);
+  charlieApprove.update(charlieDb.collection("groups").doc("grp_team_confirm").collection("expense_change_requests").doc("req_team_edit"), {
+    status: "APPROVED",
+    reviewedByUid: CHARLIE_UID,
+    reviewedByName: "Charlie",
+    reviewNote: "Looks accurate",
+    reviewedAt: pastDate(1500),
+    updatedAt: pastDate(1500),
+  });
+  charlieApprove.update(charlieDb.collection("groups").doc("grp_team_confirm").collection("expenses").doc("exp_team_1"), {
+    title: "Team Dinner Updated",
+    category: "Food & Dining",
+    amountPaise: 120000,
+    paidByMemberId: BOB_UID,
+    splitType: "EQUAL",
+    splitsPaise: { [ALICE_UID]: 40000, [BOB_UID]: 40000, [CHARLIE_UID]: 40000 },
+    notes: "Updated note",
+    deleted: false,
+    lastChangeRequestId: "req_team_edit",
+    updatedBy: CHARLIE_UID,
+    updatedAt: pastDate(1500),
+  });
+  await assertSucceeds(charlieApprove.commit());
+
+  // Alice requests DELETE -> Bob (original payer) REJECTS, and Alice requests again then CANCELS her own request
+  const reqDel1 = aliceDb.collection("groups").doc("grp_team_confirm").collection("expense_change_requests").doc("req_team_del_1");
+  await assertSucceeds(
+    reqDel1.set({
+      groupId: "grp_team_confirm",
+      expenseId: "exp_team_1",
+      changeType: "DELETE",
+      status: "PENDING",
+      cycleId: "2026-12",
+      isFromClosedCycle: false,
+      requestedByUid: ALICE_UID,
+      requestedByMemberId: ALICE_UID,
+      requestedByName: "Alice",
+      reason: "Duplicate entry",
+      originalPaidByMemberId: BOB_UID,
+      originalPaidByUid: BOB_UID,
+      groupAdminUid: ALICE_UID,
+      beforeTitle: "Team Dinner Updated",
+      beforeCategory: "Food & Dining",
+      beforeAmountPaise: 120000,
+      beforePaidByMemberId: BOB_UID,
+      beforeSplitType: "EQUAL",
+      beforeSplitsPaise: { [ALICE_UID]: 40000, [BOB_UID]: 40000, [CHARLIE_UID]: 40000 },
+      beforeNotes: "Updated note",
+      proposedTitle: "Team Dinner Updated",
+      proposedCategory: "Food & Dining",
+      proposedAmountPaise: 120000,
+      proposedPaidByMemberId: BOB_UID,
+      proposedSplitType: "EQUAL",
+      proposedSplitsPaise: { [ALICE_UID]: 40000, [BOB_UID]: 40000, [CHARLIE_UID]: 40000 },
+      proposedNotes: "Updated note",
+      reviewedByUid: "",
+      reviewedByName: "",
+      reviewNote: "",
+      memberUids: [ALICE_UID, BOB_UID, CHARLIE_UID],
+      createdAt: pastDate(1200),
+      updatedAt: pastDate(1200),
+    })
+  );
+  // Charlie cannot cancel Alice's request
+  await assertFails(
+    charlieDb.collection("groups").doc("grp_team_confirm").collection("expense_change_requests").doc("req_team_del_1").update({
+      status: "CANCELLED",
+      reviewedByUid: CHARLIE_UID,
+      reviewedByName: "Charlie",
+      reviewNote: "Attempt cancel",
+      reviewedAt: pastDate(1000),
+      updatedAt: pastDate(1000),
+    })
+  );
+  // Bob rejects Alice's delete request
+  await assertSucceeds(
+    bobDb.collection("groups").doc("grp_team_confirm").collection("expense_change_requests").doc("req_team_del_1").update({
+      status: "REJECTED",
+      reviewedByUid: BOB_UID,
+      reviewedByName: "Bob",
+      reviewNote: "Not a duplicate, keep it",
+      reviewedAt: pastDate(900),
+      updatedAt: pastDate(900),
+    })
+  );
+  // Alice creates a second request and cancels it herself
+  const reqDel2 = aliceDb.collection("groups").doc("grp_team_confirm").collection("expense_change_requests").doc("req_team_del_2");
+  await assertSucceeds(
+    reqDel2.set({
+      groupId: "grp_team_confirm",
+      expenseId: "exp_team_1",
+      changeType: "DELETE",
+      status: "PENDING",
+      cycleId: "2026-12",
+      isFromClosedCycle: false,
+      requestedByUid: ALICE_UID,
+      requestedByMemberId: ALICE_UID,
+      requestedByName: "Alice",
+      reason: "Accidental tap",
+      originalPaidByMemberId: BOB_UID,
+      originalPaidByUid: BOB_UID,
+      groupAdminUid: ALICE_UID,
+      beforeTitle: "Team Dinner Updated",
+      beforeCategory: "Food & Dining",
+      beforeAmountPaise: 120000,
+      beforePaidByMemberId: BOB_UID,
+      beforeSplitType: "EQUAL",
+      beforeSplitsPaise: { [ALICE_UID]: 40000, [BOB_UID]: 40000, [CHARLIE_UID]: 40000 },
+      beforeNotes: "Updated note",
+      proposedTitle: "Team Dinner Updated",
+      proposedCategory: "Food & Dining",
+      proposedAmountPaise: 120000,
+      proposedPaidByMemberId: BOB_UID,
+      proposedSplitType: "EQUAL",
+      proposedSplitsPaise: { [ALICE_UID]: 40000, [BOB_UID]: 40000, [CHARLIE_UID]: 40000 },
+      proposedNotes: "Updated note",
+      reviewedByUid: "",
+      reviewedByName: "",
+      reviewNote: "",
+      memberUids: [ALICE_UID, BOB_UID, CHARLIE_UID],
+      createdAt: pastDate(800),
+      updatedAt: pastDate(800),
+    })
+  );
+  await assertSucceeds(
+    reqDel2.update({
+      status: "CANCELLED",
+      reviewedByUid: ALICE_UID,
+      reviewedByName: "Alice",
+      reviewNote: "Cancelled by requester",
+      reviewedAt: pastDate(700),
+      updatedAt: pastDate(700),
+    })
+  );
+
+  // 3. Closed-cycle EXPENSE_REVERSAL cannot be posted without an approved change request
+  await assertFails(
+    aliceDb.collection("groups").doc("grp_team_confirm").collection("adjustments").doc("adj_unapproved_rev").set({
+      groupId: "grp_team_confirm",
+      cycleId: "2026-12",
+      originalCycleId: "2026-11",
+      type: "EXPENSE_REVERSAL",
+      sourceExpenseId: "exp_team_1",
+      amountPaise: 120000,
+      memberDeltasPaise: { [BOB_UID]: -80000, [ALICE_UID]: 40000, [CHARLIE_UID]: 40000 },
+      idempotencyKey: "rev_unapproved_12345",
+      reason: "Unauthorized reversal attempt",
+      createdBy: ALICE_UID,
+      memberUids: [ALICE_UID, BOB_UID, CHARLIE_UID],
+      createdAt: pastDate(500),
+    })
+  );
+
+  // 4. Closed-cycle expense edit via pending request + peer approval atomically posts EXPENSE_REVERSAL + replacement expense
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    const admin = ctx.firestore();
+    await admin.collection("groups").doc("grp_team_confirm").collection("expenses").doc("exp_closed_1").set({
+      groupId: "grp_team_confirm",
+      cycleId: "2026-11",
+      title: "Nov Internet",
+      category: "Utilities",
+      amountPaise: 60000,
+      paidByMemberId: BOB_UID,
+      splitType: "EQUAL",
+      splitsPaise: { [ALICE_UID]: 20000, [BOB_UID]: 20000, [CHARLIE_UID]: 20000 },
+      notes: "",
+      deleted: false,
+      createdBy: BOB_UID,
+      updatedBy: BOB_UID,
+      memberUids: [ALICE_UID, BOB_UID, CHARLIE_UID],
+      createdAt: pastDate(9000),
+      updatedAt: pastDate(9000),
+    });
+  });
+  await assertSucceeds(
+    charlieDb.collection("groups").doc("grp_team_confirm").collection("expense_change_requests").doc("req_closed_edit").set({
+      groupId: "grp_team_confirm",
+      expenseId: "exp_closed_1",
+      changeType: "EDIT",
+      status: "PENDING",
+      cycleId: "2026-11",
+      isFromClosedCycle: true,
+      requestedByUid: CHARLIE_UID,
+      requestedByMemberId: CHARLIE_UID,
+      requestedByName: "Charlie",
+      reason: "Wrong plan amount",
+      originalPaidByMemberId: BOB_UID,
+      originalPaidByUid: BOB_UID,
+      groupAdminUid: ALICE_UID,
+      beforeTitle: "Nov Internet",
+      beforeCategory: "Utilities",
+      beforeAmountPaise: 60000,
+      beforePaidByMemberId: BOB_UID,
+      beforeSplitType: "EQUAL",
+      beforeSplitsPaise: { [ALICE_UID]: 20000, [BOB_UID]: 20000, [CHARLIE_UID]: 20000 },
+      beforeNotes: "",
+      proposedTitle: "Nov Fiber Internet",
+      proposedCategory: "Utilities",
+      proposedAmountPaise: 90000,
+      proposedPaidByMemberId: BOB_UID,
+      proposedSplitType: "EQUAL",
+      proposedSplitsPaise: { [ALICE_UID]: 30000, [BOB_UID]: 30000, [CHARLIE_UID]: 30000 },
+      proposedNotes: "Upgraded plan",
+      reviewedByUid: "",
+      reviewedByName: "",
+      reviewNote: "",
+      memberUids: [ALICE_UID, BOB_UID, CHARLIE_UID],
+      createdAt: pastDate(400),
+      updatedAt: pastDate(400),
+    })
+  );
+  const aliceClosedBatch = writeBatch(aliceDb);
+  const teamRef = aliceDb.collection("groups").doc("grp_team_confirm");
+  aliceClosedBatch.update(teamRef.collection("expense_change_requests").doc("req_closed_edit"), {
+    status: "APPROVED",
+    reviewedByUid: ALICE_UID,
+    reviewedByName: "Alice",
+    reviewNote: "Confirmed",
+    reviewedAt: pastDate(200),
+    updatedAt: pastDate(200),
+  });
+  aliceClosedBatch.set(teamRef.collection("adjustments").doc("adj_closed_rev_1"), {
+    groupId: "grp_team_confirm",
+    cycleId: "2026-12",
+    originalCycleId: "2026-11",
+    type: "EXPENSE_REVERSAL",
+    sourceExpenseId: "exp_closed_1",
+    sourceChangeRequestId: "req_closed_edit",
+    amountPaise: 60000,
+    memberDeltasPaise: { [BOB_UID]: -40000, [ALICE_UID]: 20000, [CHARLIE_UID]: 20000 },
+    idempotencyKey: "req_closed_rev_12345",
+    reason: "Wrong plan amount",
+    createdBy: ALICE_UID,
+    memberUids: [ALICE_UID, BOB_UID, CHARLIE_UID],
+    createdAt: pastDate(200),
+  });
+  aliceClosedBatch.set(teamRef.collection("expenses").doc("exp_closed_rep_1"), {
+    groupId: "grp_team_confirm",
+    cycleId: "2026-12",
+    originalCycleId: "2026-11",
+    expenseDateMillis: Date.now() - 86400000,
+    isLateEntry: true,
+    lastChangeRequestId: "req_closed_edit",
+    title: "Nov Fiber Internet",
+    category: "Utilities",
+    amountPaise: 90000,
+    paidByMemberId: BOB_UID,
+    splitType: "EQUAL",
+    splitsPaise: { [ALICE_UID]: 30000, [BOB_UID]: 30000, [CHARLIE_UID]: 30000 },
+    notes: "Upgraded plan",
+    deleted: false,
+    createdBy: ALICE_UID,
+    updatedBy: ALICE_UID,
+    memberUids: [ALICE_UID, BOB_UID, CHARLIE_UID],
+    createdAt: pastDate(200),
+    updatedAt: pastDate(200),
+  });
+  await assertSucceeds(aliceClosedBatch.commit());
+});
+
 
 

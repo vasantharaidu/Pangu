@@ -353,30 +353,30 @@ service cloud.firestore {
     function isValidExpense(data, groupId) {
       return data.groupId == groupId &&
              isCycleId(data.cycleId) &&
-             isBoundedString(data.title, 1, 120) &&
-             isBoundedString(data.category, 1, 40) &&
+             data.title is string && data.title.size() >= 1 && data.title.size() <= 120 &&
+             data.category is string && data.category.size() >= 1 && data.category.size() <= 40 &&
              data.amountPaise is int &&
              data.amountPaise > 0 &&
              data.amountPaise <= 100000000000 &&
-             isBoundedString(data.paidByMemberId, 1, 128) &&
+             data.paidByMemberId is string && data.paidByMemberId.size() >= 1 && data.paidByMemberId.size() <= 128 &&
              data.splitType in ['EQUAL', 'EXACT', 'PERCENTAGE'] &&
              data.splitsPaise is map &&
              data.splitsPaise.size() >= 1 &&
              data.splitsPaise.size() <= 50 &&
              data.deleted is bool &&
-             isOptionalString(data, 'notes', 300) &&
+             (!('notes' in data) || data.notes == null || (data.notes is string && data.notes.size() <= 300)) &&
              (!('originalCycleId' in data) || data.originalCycleId == null || data.originalCycleId == '' || isCycleId(data.originalCycleId)) &&
              (!('expenseDateMillis' in data) || data.expenseDateMillis == null || (data.expenseDateMillis is int && data.expenseDateMillis >= 0)) &&
              (!('isLateEntry' in data) || data.isLateEntry is bool) &&
-             (!('isLateEntry' in data) || data.isLateEntry == false || (isCycleId(data.originalCycleId) && data.expenseDateMillis is int && data.expenseDateMillis > 0)) &&
-             isBoundedString(data.createdBy, 1, 128) &&
-             isBoundedString(data.updatedBy, 1, 128) &&
+             (!('lastChangeRequestId' in data) || data.lastChangeRequestId == null || (data.lastChangeRequestId is string && data.lastChangeRequestId.size() <= 128)) &&
+             data.createdBy is string && data.createdBy.size() >= 1 && data.createdBy.size() <= 128 &&
+             data.updatedBy is string && data.updatedBy.size() >= 1 && data.updatedBy.size() <= 128 &&
              data.memberUids is list &&
              data.memberUids.size() >= 1 &&
              data.memberUids.size() <= 50 &&
              data.memberUids[0] is string &&
-             isValidTimestamp(data.createdAt) &&
-             isValidTimestamp(data.updatedAt);
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
     }
 
     function isValidSettlement(data, groupId) {
@@ -438,6 +438,10 @@ service cloud.firestore {
                'EXPENSE_CREATED',
                'EXPENSE_CORRECTED',
                'EXPENSE_DELETED',
+               'EXPENSE_CHANGE_REQUESTED',
+               'EXPENSE_CHANGE_APPROVED',
+               'EXPENSE_CHANGE_REJECTED',
+               'EXPENSE_CHANGE_CANCELLED',
                'SETTLEMENT_INITIATED',
                'SETTLEMENT_CONFIRMED',
                'SETTLEMENT_UPDATED',
@@ -457,6 +461,32 @@ service cloud.firestore {
              data.memberUids.size() <= 50 &&
              data.memberUids[0] is string &&
              isValidTimestamp(data.timestamp);
+    }
+
+    function isValidExpenseChangeRequest(data, groupId) {
+      return data.groupId == groupId &&
+             isValidId(data.expenseId) &&
+             data.changeType in ['EDIT', 'DELETE'] &&
+             data.status in ['PENDING', 'APPROVED', 'REJECTED', 'CANCELLED'] &&
+             isCycleId(data.cycleId) &&
+             data.isFromClosedCycle is bool &&
+             data.requestedByUid is string && data.requestedByUid.size() >= 1 && data.requestedByUid.size() <= 128 &&
+             data.requestedByMemberId is string && data.requestedByMemberId.size() >= 1 && data.requestedByMemberId.size() <= 128 &&
+             data.requestedByName is string && data.requestedByName.size() >= 1 && data.requestedByName.size() <= 80 &&
+             data.reason is string && data.reason.size() >= 1 && data.reason.size() <= 300 &&
+             data.originalPaidByMemberId is string && data.originalPaidByMemberId.size() >= 1 && data.originalPaidByMemberId.size() <= 128 &&
+             data.originalPaidByUid is string && data.originalPaidByUid.size() <= 128 &&
+             data.groupAdminUid is string && data.groupAdminUid.size() >= 1 && data.groupAdminUid.size() <= 128 &&
+             data.proposedTitle is string && data.proposedTitle.size() >= 1 && data.proposedTitle.size() <= 120 &&
+             data.proposedCategory is string && data.proposedCategory.size() >= 1 && data.proposedCategory.size() <= 40 &&
+             data.proposedAmountPaise is int && data.proposedAmountPaise > 0 && data.proposedAmountPaise <= 100000000000 &&
+             data.proposedPaidByMemberId is string && data.proposedPaidByMemberId.size() >= 1 && data.proposedPaidByMemberId.size() <= 128 &&
+             data.proposedSplitType in ['EQUAL', 'EXACT', 'PERCENTAGE'] &&
+             data.proposedSplitsPaise is map && data.proposedSplitsPaise.size() >= 1 && data.proposedSplitsPaise.size() <= 50 &&
+             data.proposedNotes is string && data.proposedNotes.size() <= 300 &&
+             data.memberUids is list && data.memberUids.size() >= 1 && data.memberUids.size() <= 50 &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
     }
 
     // --- Collection Rules ---
@@ -714,30 +744,110 @@ service cloud.firestore {
       // Preserve subcollection history; the app archives a one-member group instead.
       allow delete: if false;
 
-      function canUpdateExpenseInGroup(groupId) {
-        let beforeGrp = get(/databases/$(database)/documents/groups/$(groupId)).data;
-        let afterGrp = getAfter(/databases/$(database)/documents/groups/$(groupId)).data;
-        let expDiff = incoming().diff(existing()).affectedKeys();
-        return isGroupMemberData(beforeGrp) &&
-               isGroupMemberData(afterGrp) &&
+      function isApprovedExpenseChangeUpdate(groupId, expenseId, requestId) {
+        let reqBefore = get(/databases/$(database)/documents/groups/$(groupId)/expense_change_requests/$(requestId)).data;
+        let reqAfter = getAfter(/databases/$(database)/documents/groups/$(groupId)/expense_change_requests/$(requestId)).data;
+        let d = request.resource.data;
+        let e = resource.data;
+        return reqBefore.groupId == groupId &&
+               reqBefore.expenseId == expenseId &&
+               reqBefore.isFromClosedCycle == false &&
+               reqBefore.status == 'PENDING' &&
+               reqAfter.status == 'APPROVED' &&
+               reqBefore.requestedByUid != request.auth.uid &&
+               reqAfter.reviewedByUid == request.auth.uid &&
                (
                  (
-                   existing().cycleId == beforeGrp.activeCycleId &&
-                   incoming().cycleId == existing().cycleId &&
-                   expDiff.hasOnly([
-                     'title', 'category', 'amountPaise', 'paidByMemberId',
-                     'splitType', 'splitsPaise', 'notes', 'deleted',
-                     'updatedBy', 'updatedAt', 'memberUids',
-                     'cycleId', 'originalCycleId', 'expenseDateMillis', 'isLateEntry'
-                   ])
+                   reqBefore.changeType == 'EDIT' &&
+                   d.deleted == false &&
+                   d.title == reqBefore.proposedTitle &&
+                   d.category == reqBefore.proposedCategory &&
+                   d.amountPaise == reqBefore.proposedAmountPaise &&
+                   d.paidByMemberId == reqBefore.proposedPaidByMemberId &&
+                   d.splitType == reqBefore.proposedSplitType &&
+                   d.splitsPaise == reqBefore.proposedSplitsPaise &&
+                   ((('notes' in d) && d.notes != null) ? d.notes : '') == reqBefore.proposedNotes
                  ) ||
                  (
-                   isValidRolloverRevertTransition(beforeGrp, afterGrp) &&
-                   (existing().cycleId == beforeGrp.activeCycleId || existing().cycleId == afterGrp.activeCycleId) &&
-                   incoming().cycleId == afterGrp.activeCycleId &&
-                   expDiff.hasOnly([
+                   reqBefore.changeType == 'DELETE' &&
+                   d.deleted == true &&
+                   d.title == e.title &&
+                   d.category == e.category &&
+                   d.amountPaise == e.amountPaise &&
+                   d.paidByMemberId == e.paidByMemberId &&
+                   d.splitType == e.splitType &&
+                   d.splitsPaise == e.splitsPaise
+                 )
+               );
+      }
+
+      function isApprovedClosedCycleReplacementExpense(groupId, requestId) {
+        let reqBefore = get(/databases/$(database)/documents/groups/$(groupId)/expense_change_requests/$(requestId)).data;
+        let reqAfter = getAfter(/databases/$(database)/documents/groups/$(groupId)/expense_change_requests/$(requestId)).data;
+        let d = request.resource.data;
+        return reqBefore.groupId == groupId &&
+               reqBefore.isFromClosedCycle == true &&
+               reqBefore.changeType == 'EDIT' &&
+               reqBefore.status == 'PENDING' &&
+               reqAfter.status == 'APPROVED' &&
+               reqBefore.requestedByUid != request.auth.uid &&
+               reqAfter.reviewedByUid == request.auth.uid &&
+               d.deleted == false &&
+               d.title == reqBefore.proposedTitle &&
+               d.category == reqBefore.proposedCategory &&
+               d.amountPaise == reqBefore.proposedAmountPaise &&
+               d.paidByMemberId == reqBefore.proposedPaidByMemberId &&
+               d.splitType == reqBefore.proposedSplitType &&
+               d.splitsPaise == reqBefore.proposedSplitsPaise &&
+               ((('notes' in d) && d.notes != null) ? d.notes : '') == reqBefore.proposedNotes;
+      }
+
+      function isApprovedAdjustmentChangeRequest(groupId, requestId, sourceExpenseId) {
+        let reqBefore = get(/databases/$(database)/documents/groups/$(groupId)/expense_change_requests/$(requestId)).data;
+        let reqAfter = getAfter(/databases/$(database)/documents/groups/$(groupId)/expense_change_requests/$(requestId)).data;
+        return reqBefore.groupId == groupId &&
+               reqBefore.expenseId == sourceExpenseId &&
+               reqBefore.status == 'PENDING' &&
+               reqAfter.status == 'APPROVED' &&
+               reqBefore.requestedByUid != request.auth.uid &&
+               reqAfter.reviewedByUid == request.auth.uid;
+      }
+
+      function canUpdateExpenseInGroup(groupId, expenseId) {
+        let beforeGrp = get(/databases/$(database)/documents/groups/$(groupId)).data;
+        let afterGrp = getAfter(/databases/$(database)/documents/groups/$(groupId)).data;
+        let d = request.resource.data;
+        let e = resource.data;
+        return isGroupMemberData(beforeGrp) &&
+               (
+                 (
+                   e.cycleId == beforeGrp.activeCycleId &&
+                   d.cycleId == e.cycleId &&
+                   d.diff(e).affectedKeys().hasOnly([
+                     'title', 'category', 'amountPaise', 'paidByMemberId',
+                     'splitType', 'splitsPaise', 'notes', 'deleted',
+                     'lastChangeRequestId', 'updatedBy', 'updatedAt', 'memberUids',
+                     'cycleId', 'originalCycleId', 'expenseDateMillis', 'isLateEntry'
+                   ]) &&
+                   (
+                     (beforeGrp.memberUids is list && beforeGrp.memberUids.size() <= 1) ||
+                     (
+                       ('lastChangeRequestId' in d) &&
+                       isValidId(d.lastChangeRequestId) &&
+                       exists(/databases/$(database)/documents/groups/$(groupId)/expense_change_requests/$(d.lastChangeRequestId)) &&
+                       existsAfter(/databases/$(database)/documents/groups/$(groupId)/expense_change_requests/$(d.lastChangeRequestId)) &&
+                       isApprovedExpenseChangeUpdate(groupId, expenseId, d.lastChangeRequestId)
+                     )
+                   )
+                 ) ||
+                 (
+                   d.diff(e).affectedKeys().hasOnly([
                      'cycleId', 'originalCycleId', 'isLateEntry', 'deleted', 'updatedBy', 'updatedAt'
-                   ])
+                   ]) &&
+                   isValidRolloverRevertTransition(beforeGrp, afterGrp) &&
+                   isGroupMemberData(afterGrp) &&
+                   (e.cycleId == beforeGrp.activeCycleId || e.cycleId == afterGrp.activeCycleId) &&
+                   d.cycleId == afterGrp.activeCycleId
                  )
                );
       }
@@ -794,7 +904,7 @@ service cloud.firestore {
                isOwnerResettingGroup(groupId);
       }
 
-      // 2a. Expenses Subcollection (All active members can create & correct)
+      // 2a. Expenses Subcollection (Edits/deletes in multi-member groups require peer confirmation)
       match /expenses/{expenseId} {
         allow get: if isValidId(groupId) && isGroupMember(groupId);
         allow list: if isGroupMember(groupId);
@@ -810,24 +920,38 @@ service cloud.firestore {
                          incoming().keys().hasOnly([
                            'groupId', 'cycleId', 'title', 'category', 'amountPaise',
                            'paidByMemberId', 'splitType', 'splitsPaise', 'notes', 'deleted',
-                           'originalCycleId', 'expenseDateMillis', 'isLateEntry',
+                           'lastChangeRequestId', 'originalCycleId', 'expenseDateMillis', 'isLateEntry',
                            'createdBy', 'updatedBy', 'memberUids', 'createdAt', 'updatedAt'
                          ]) &&
                          isValidExpense(incoming(), groupId) &&
                          incoming().createdBy == request.auth.uid &&
                          incoming().updatedBy == request.auth.uid &&
                          (request.auth.uid in incoming().memberUids) &&
-                         isGroupMemberAfter(groupId);
+                         isGroupMemberAfter(groupId) &&
+                         (
+                           !('lastChangeRequestId' in incoming()) ||
+                           incoming().lastChangeRequestId == null ||
+                           incoming().lastChangeRequestId == '' ||
+                           (
+                             get(/databases/$(database)/documents/groups/$(groupId)).data.memberUids.size() <= 1
+                           ) ||
+                           (
+                             isValidId(incoming().lastChangeRequestId) &&
+                             exists(/databases/$(database)/documents/groups/$(groupId)/expense_change_requests/$(incoming().lastChangeRequestId)) &&
+                             existsAfter(/databases/$(database)/documents/groups/$(groupId)/expense_change_requests/$(incoming().lastChangeRequestId)) &&
+                             isApprovedClosedCycleReplacementExpense(groupId, incoming().lastChangeRequestId)
+                           )
+                         );
 
         allow update: if isSignedIn() &&
                          isValidId(groupId) &&
                          isValidId(expenseId) &&
-                         isValidExpense(incoming(), groupId) &&
-                         incoming().groupId == existing().groupId &&
-                         incoming().createdBy == existing().createdBy &&
-                         incoming().createdAt == existing().createdAt &&
-                         incoming().updatedBy == request.auth.uid &&
-                         canUpdateExpenseInGroup(groupId);
+                         isValidExpense(request.resource.data, groupId) &&
+                         request.resource.data.groupId == resource.data.groupId &&
+                         request.resource.data.createdBy == resource.data.createdBy &&
+                         request.resource.data.createdAt == resource.data.createdAt &&
+                         request.resource.data.updatedBy == request.auth.uid &&
+                         canUpdateExpenseInGroup(groupId, expenseId);
 
         allow delete: if isValidId(groupId) && isOwnerResettingGroup(groupId);
       }
@@ -888,7 +1012,7 @@ service cloud.firestore {
                          ]) &&
                          incoming().keys().hasOnly([
                            'groupId', 'cycleId', 'originalCycleId', 'type',
-                           'sourceExpenseId', 'sourceSettlementId', 'amountPaise',
+                           'sourceExpenseId', 'sourceSettlementId', 'sourceChangeRequestId', 'amountPaise',
                            'memberDeltasPaise', 'idempotencyKey', 'reason',
                            'createdBy', 'memberUids', 'createdAt'
                          ]) &&
@@ -908,7 +1032,28 @@ service cloud.firestore {
                          incoming().createdBy == request.auth.uid &&
                          request.auth.uid in incoming().memberUids &&
                          incoming().memberUids == get(/databases/$(database)/documents/groups/$(groupId)).data.memberUids &&
-                         isGroupMemberAfter(groupId);
+                         isOptionalString(incoming(), 'sourceChangeRequestId', 128) &&
+                         isGroupMemberAfter(groupId) &&
+                         (
+                           incoming().type != 'EXPENSE_REVERSAL' ||
+                           get(/databases/$(database)/documents/groups/$(groupId)).data.memberUids.size() <= 1 ||
+                           (
+                             ('sourceExpenseId' in incoming()) &&
+                             incoming().sourceExpenseId is string &&
+                             incoming().sourceExpenseId != '' &&
+                             exists(/databases/$(database)/documents/groups/$(groupId)/expenses/$(incoming().sourceExpenseId)) &&
+                             get(/databases/$(database)/documents/groups/$(groupId)/expenses/$(incoming().sourceExpenseId)).data.deleted == true
+                           ) ||
+                           (
+                             ('sourceExpenseId' in incoming()) &&
+                             isValidId(incoming().sourceExpenseId) &&
+                             ('sourceChangeRequestId' in incoming()) &&
+                             isValidId(incoming().sourceChangeRequestId) &&
+                             exists(/databases/$(database)/documents/groups/$(groupId)/expense_change_requests/$(incoming().sourceChangeRequestId)) &&
+                             existsAfter(/databases/$(database)/documents/groups/$(groupId)/expense_change_requests/$(incoming().sourceChangeRequestId)) &&
+                             isApprovedAdjustmentChangeRequest(groupId, incoming().sourceChangeRequestId, incoming().sourceExpenseId)
+                           )
+                         );
         allow update: if isSignedIn() && isValidId(groupId) && canUpdateAdjustmentOnRevert(groupId);
         allow delete: if isSignedIn() && isValidId(groupId) && canDeleteAdjustmentOnRevertOrReset(groupId);
       }
@@ -967,6 +1112,100 @@ service cloud.firestore {
                          isGroupMemberAfter(groupId);
 
         allow update, delete: if false;
+      }
+
+      // 2e. Pending Expense Change Requests (Option A peer confirmation before DB updates)
+      match /expense_change_requests/{requestId} {
+        allow get: if isValidId(groupId) && isGroupMember(groupId);
+        allow list: if isGroupMember(groupId);
+
+        function matchesBeforeExpenseSnapshot(grpId, expId) {
+          let targetExp = get(/databases/$(database)/documents/groups/$(grpId)/expenses/$(expId)).data;
+          let d = request.resource.data;
+          return targetExp.groupId == grpId &&
+                 targetExp.deleted == false &&
+                 d.beforeTitle == targetExp.title &&
+                 d.beforeCategory == targetExp.category &&
+                 d.beforeAmountPaise == targetExp.amountPaise &&
+                 d.beforePaidByMemberId == targetExp.paidByMemberId &&
+                 d.beforeSplitType == targetExp.splitType &&
+                 d.beforeSplitsPaise == targetExp.splitsPaise &&
+                 d.beforeNotes == ((('notes' in targetExp) && targetExp.notes != null) ? targetExp.notes : '');
+        }
+
+        allow create: if isSignedIn() &&
+                         isValidId(groupId) &&
+                         isValidId(requestId) &&
+                         isGroupMember(groupId) &&
+                         request.resource.data.keys().hasAll([
+                           'groupId', 'expenseId', 'changeType', 'status', 'cycleId', 'isFromClosedCycle',
+                           'requestedByUid', 'requestedByMemberId', 'requestedByName', 'reason',
+                           'originalPaidByMemberId', 'originalPaidByUid', 'groupAdminUid',
+                           'beforeTitle', 'beforeCategory', 'beforeAmountPaise', 'beforePaidByMemberId',
+                           'beforeSplitType', 'beforeSplitsPaise', 'beforeNotes',
+                           'proposedTitle', 'proposedCategory', 'proposedAmountPaise', 'proposedPaidByMemberId',
+                           'proposedSplitType', 'proposedSplitsPaise', 'proposedNotes',
+                           'reviewedByUid', 'reviewedByName', 'reviewNote',
+                           'memberUids', 'createdAt', 'updatedAt'
+                         ]) &&
+                         request.resource.data.keys().hasOnly([
+                           'groupId', 'expenseId', 'changeType', 'status', 'cycleId', 'isFromClosedCycle',
+                           'requestedByUid', 'requestedByMemberId', 'requestedByName', 'reason',
+                           'originalPaidByMemberId', 'originalPaidByUid', 'groupAdminUid',
+                           'beforeTitle', 'beforeCategory', 'beforeAmountPaise', 'beforePaidByMemberId',
+                           'beforeSplitType', 'beforeSplitsPaise', 'beforeNotes',
+                           'proposedTitle', 'proposedCategory', 'proposedAmountPaise', 'proposedPaidByMemberId',
+                           'proposedSplitType', 'proposedSplitsPaise', 'proposedNotes',
+                           'reviewedByUid', 'reviewedByName', 'reviewNote', 'reviewedAt',
+                           'memberUids', 'createdAt', 'updatedAt'
+                         ]) &&
+                         isValidExpenseChangeRequest(request.resource.data, groupId) &&
+                         request.resource.data.status == 'PENDING' &&
+                         request.resource.data.requestedByUid == request.auth.uid &&
+                         request.resource.data.reviewedByUid == '' &&
+                         request.resource.data.reviewedByName == '' &&
+                         request.resource.data.reviewNote == '' &&
+                         (!('reviewedAt' in request.resource.data) || request.resource.data.reviewedAt == null) &&
+                         (request.auth.uid in request.resource.data.memberUids) &&
+                         exists(/databases/$(database)/documents/groups/$(groupId)/expenses/$(request.resource.data.expenseId)) &&
+                         matchesBeforeExpenseSnapshot(groupId, request.resource.data.expenseId) &&
+                         (
+                           request.resource.data.changeType != 'DELETE' ||
+                           (
+                             request.resource.data.proposedAmountPaise == request.resource.data.beforeAmountPaise &&
+                             request.resource.data.proposedSplitsPaise == request.resource.data.beforeSplitsPaise
+                           )
+                         );
+
+        allow update: if isSignedIn() &&
+                         isValidId(groupId) &&
+                         isValidId(requestId) &&
+                         isGroupMember(groupId) &&
+                         existing().status == 'PENDING' &&
+                         incoming().diff(existing()).affectedKeys().hasOnly([
+                           'status', 'reviewedByUid', 'reviewedByName', 'reviewNote', 'reviewedAt', 'updatedAt', 'memberUids'
+                         ]) &&
+                         incoming().reviewedByUid == request.auth.uid &&
+                         isBoundedString(incoming().reviewedByName, 1, 80) &&
+                         incoming().reviewNote is string &&
+                         incoming().reviewNote.size() <= 300 &&
+                         (!('reviewedAt' in incoming()) || incoming().reviewedAt == null || isValidTimestamp(incoming().reviewedAt)) &&
+                         isValidTimestamp(incoming().updatedAt) &&
+                         incoming().memberUids is list &&
+                         incoming().memberUids.size() >= 1 &&
+                         incoming().memberUids.size() <= 50 &&
+                         (
+                           (
+                             request.auth.uid != existing().requestedByUid &&
+                             incoming().status in ['APPROVED', 'REJECTED']
+                           ) ||
+                           (
+                             request.auth.uid == existing().requestedByUid &&
+                             incoming().status == 'CANCELLED'
+                           )
+                         );
+
+        allow delete: if isValidId(groupId) && isOwnerResettingGroup(groupId);
       }
     }
   }

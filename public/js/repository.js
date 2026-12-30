@@ -1157,6 +1157,8 @@ export async function correctExpense(groupId, expenseId, { title, category, amou
   const user = auth.currentUser;
   if (!user) throw new Error("Not signed in.");
   const cleanTitle = String(title || "").trim().slice(0, 120);
+  const cleanCategory = String(category || "Other").slice(0, 40);
+  const cleanNotes = String(notes || "").trim().slice(0, 300);
   const cleanReason = String(reason || "").trim().slice(0, 300);
   if (!cleanTitle || !cleanReason) throw new Error("Title and correction reason are required.");
   if (Object.values(splitsPaise || {}).reduce((a, b) => a + b, 0) !== amountPaise) {
@@ -1167,18 +1169,20 @@ export async function correctExpense(groupId, expenseId, { title, category, amou
   const expRef = doc(db, "groups", groupId, "expenses", expenseId);
   const auditRef = doc(collection(db, "groups", groupId, "audit_logs"));
   const msgRef = doc(collection(db, "groups", groupId, "messages"));
+  const requestRef = doc(collection(db, "groups", groupId, "expense_change_requests"));
   const replacementRef = doc(collection(db, "groups", groupId, "expenses"));
   const revAdjRef = doc(collection(db, "groups", groupId, "adjustments"));
   const repAdjRef = doc(collection(db, "groups", groupId, "adjustments"));
-  const actor = actorName(user);
+  const actor = String(actorName(user) || "Member").slice(0, 80);
 
-  const adjSnap = await getDocs(
-    query(collection(db, "groups", groupId, "adjustments"), where("sourceExpenseId", "==", expenseId))
-  );
+  const [adjSnap, existingPendingSnap] = await Promise.all([
+    getDocs(query(collection(db, "groups", groupId, "adjustments"), where("sourceExpenseId", "==", expenseId))),
+    getDocs(query(collection(db, "groups", groupId, "expense_change_requests"), where("expenseId", "==", expenseId), where("status", "==", "PENDING")))
+  ]);
   const existingExpenseAdjs = adjSnap.docs.map((d) => ({ id: d.id, ...d.data() }));
   const hasLateAdj = existingExpenseAdjs.some((a) => a.type === "LATE_EXPENSE");
 
-  await runTransaction(db, async (tx) => {
+  const applied = await runTransaction(db, async (tx) => {
     const groupSnap = await tx.get(groupRef);
     const expSnap = await tx.get(expRef);
     if (!groupSnap.exists() || !expSnap.exists()) throw new Error("Expense or group not found.");
@@ -1190,13 +1194,84 @@ export async function correctExpense(groupId, expenseId, { title, category, amou
     if (isClosed && hasFinalReversal) {
       throw new Error("This closed-month expense already has a reversal adjustment. Edit the replacement entry instead.");
     }
+
     const originalCycleId = existing.originalCycleId || existing.cycleId;
     const isCrossCycle = Boolean(originalCycleId && originalCycleId !== existing.cycleId);
     const needsLateAdj = Boolean(existing.isLateEntry || isClosed || isCrossCycle || hasLateAdj);
     const postedCycleId = needsLateAdj ? group.activeCycleId : existing.cycleId;
     const names = memberNamesMap(group);
-    const balances = { ...parsedBalances(group) };
+    const memberUids = Array.isArray(group.memberUids) ? group.memberUids : [];
+    const requiresApproval = memberUids.length > 1;
 
+    if (requiresApproval) {
+      if (!existingPendingSnap.empty) {
+        throw new Error("A change request is already pending for this expense. Confirm or cancel it first.");
+      }
+      const membersList = parsedMembers(group);
+      const requesterMember = membersList.find((m) => m.uid === user.uid);
+      const payerMember = membersList.find((m) => m.memberId === existing.paidByMemberId);
+      tx.set(requestRef, {
+        groupId,
+        expenseId,
+        changeType: "EDIT",
+        status: "PENDING",
+        cycleId: postedCycleId,
+        isFromClosedCycle: isClosed,
+        requestedByUid: user.uid,
+        requestedByMemberId: requesterMember?.memberId || user.uid,
+        requestedByName: actor,
+        reason: cleanReason,
+        originalPaidByMemberId: existing.paidByMemberId,
+        originalPaidByUid: payerMember?.uid || "",
+        groupAdminUid: group.createdBy || "",
+        beforeTitle: existing.title || "",
+        beforeCategory: existing.category || "Other",
+        beforeAmountPaise: existing.amountPaise,
+        beforePaidByMemberId: existing.paidByMemberId,
+        beforeSplitType: existing.splitType || "EQUAL",
+        beforeSplitsPaise: existing.splitsPaise || {},
+        beforeNotes: existing.notes || "",
+        proposedTitle: cleanTitle,
+        proposedCategory: cleanCategory,
+        proposedAmountPaise: amountPaise,
+        proposedPaidByMemberId: paidByMemberId,
+        proposedSplitType: splitType,
+        proposedSplitsPaise: splitsPaise,
+        proposedNotes: cleanNotes,
+        reviewedByUid: "",
+        reviewedByName: "",
+        reviewNote: "",
+        memberUids: group.memberUids,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp()
+      });
+      tx.set(auditRef, buildAuditPayload({
+        groupId,
+        cycleId: postedCycleId,
+        actionType: "EXPENSE_CHANGE_REQUESTED",
+        targetId: requestRef.id,
+        targetLabel: `${cleanTitle} (Edit Request)`,
+        actorId: user.uid,
+        actorNameStr: actor,
+        reason: cleanReason,
+        beforeState: {
+          title: existing.title,
+          amount: formatInr(existing.amountPaise),
+          paidBy: names[existing.paidByMemberId] || existing.paidByMemberId,
+          status: "PENDING_CONFIRMATION"
+        },
+        afterState: {
+          title: cleanTitle,
+          amount: formatInr(amountPaise),
+          paidBy: names[paidByMemberId] || paidByMemberId,
+          status: "AWAITING_CONFIRMATION"
+        },
+        memberUids: group.memberUids
+      }));
+      return false;
+    }
+
+    const balances = { ...parsedBalances(group) };
     if (postedCycleId === group.activeCycleId) {
       balances[existing.paidByMemberId] = (balances[existing.paidByMemberId] || 0) - existing.amountPaise;
       Object.entries(existing.splitsPaise || {}).forEach(([m, s]) => { balances[m] = (balances[m] || 0) + s; });
@@ -1213,9 +1288,9 @@ export async function correctExpense(groupId, expenseId, { title, category, amou
         groupId, cycleId: postedCycleId, originalCycleId,
         expenseDateMillis: existing.expenseDateMillis || Date.now(),
         isLateEntry: true,
-        title: cleanTitle, category: String(category || "Other").slice(0, 40),
+        title: cleanTitle, category: cleanCategory,
         amountPaise, paidByMemberId, splitType, splitsPaise,
-        notes: String(notes || "").trim().slice(0, 300),
+        notes: cleanNotes,
         deleted: false, createdBy: user.uid, updatedBy: user.uid,
         memberUids: group.memberUids,
         createdAt: serverTimestamp(), updatedAt: serverTimestamp()
@@ -1225,9 +1300,9 @@ export async function correctExpense(groupId, expenseId, { title, category, amou
         cycleId: postedCycleId, originalCycleId,
         expenseDateMillis: existing.expenseDateMillis || Date.now(),
         isLateEntry: needsLateAdj,
-        title: cleanTitle, category: String(category || "Other").slice(0, 40),
+        title: cleanTitle, category: cleanCategory,
         amountPaise, paidByMemberId, splitType, splitsPaise,
-        notes: String(notes || "").trim().slice(0, 300),
+        notes: cleanNotes,
         updatedBy: user.uid, updatedAt: serverTimestamp()
       });
     }
@@ -1269,34 +1344,38 @@ export async function correctExpense(groupId, expenseId, { title, category, amou
       metadata: { expenseId: targetId, action: "CORRECTED" },
       memberUids: group.memberUids, createdAt: serverTimestamp()
     });
+    return true;
   });
+  return { applied, requestId: applied ? null : requestRef.id };
 }
 
 export async function deleteExpense(groupId, expenseId, reason = "Removed expense entry") {
   const user = auth.currentUser;
   if (!user) throw new Error("Not signed in.");
-  const cleanReason = String(reason || "Removed expense entry").trim().slice(0, 300);
+  const cleanReason = String(reason || "Removed expense entry").trim().slice(0, 300) || "Removed expense entry";
   const groupRef = doc(db, "groups", groupId);
   const expRef = doc(db, "groups", groupId, "expenses", expenseId);
   const auditRef = doc(collection(db, "groups", groupId, "audit_logs"));
   const msgRef = doc(collection(db, "groups", groupId, "messages"));
+  const requestRef = doc(collection(db, "groups", groupId, "expense_change_requests"));
   const revAdjRef = doc(db, "groups", groupId, "adjustments", `rev_del_${expenseId}`);
-  const actor = actorName(user);
+  const actor = String(actorName(user) || "Member").slice(0, 80);
 
-  const adjSnap = await getDocs(
-    query(collection(db, "groups", groupId, "adjustments"), where("sourceExpenseId", "==", expenseId))
-  );
+  const [adjSnap, existingPendingSnap] = await Promise.all([
+    getDocs(query(collection(db, "groups", groupId, "adjustments"), where("sourceExpenseId", "==", expenseId))),
+    getDocs(query(collection(db, "groups", groupId, "expense_change_requests"), where("expenseId", "==", expenseId), where("status", "==", "PENDING")))
+  ]);
   const existingExpenseAdjs = adjSnap.docs.map((d) => ({ id: d.id, ...d.data() }));
   const hasLateAdj = existingExpenseAdjs.some((a) => a.type === "LATE_EXPENSE");
 
-  await runTransaction(db, async (tx) => {
+  const applied = await runTransaction(db, async (tx) => {
     const groupSnap = await tx.get(groupRef);
     const expSnap = await tx.get(expRef);
     const revSnap = await tx.get(revAdjRef);
     if (!groupSnap.exists() || !expSnap.exists()) throw new Error("Expense not found.");
     const group = groupSnap.data();
     const existing = { id: expSnap.id, ...expSnap.data() };
-    if (existing.deleted) return;
+    if (existing.deleted) return true;
     const isClosed = (group.closedCycles || []).includes(existing.cycleId);
     const hasFinalReversal = existingExpenseAdjs.some((a) => isFinalExpenseReversal(existing, a, existingExpenseAdjs));
     if (revSnap.exists() || (isClosed && hasFinalReversal)) throw new Error("This closed-month expense was already reversed.");
@@ -1305,8 +1384,75 @@ export async function deleteExpense(groupId, expenseId, reason = "Removed expens
     const needsLateAdj = Boolean(existing.isLateEntry || isClosed || isCrossCycle || hasLateAdj);
     const postedCycleId = needsLateAdj ? group.activeCycleId : existing.cycleId;
     const names = memberNamesMap(group);
-    const balances = { ...parsedBalances(group) };
+    const memberUids = Array.isArray(group.memberUids) ? group.memberUids : [];
+    const requiresApproval = memberUids.length > 1;
 
+    if (requiresApproval) {
+      if (!existingPendingSnap.empty) {
+        throw new Error("A change request is already pending for this expense. Confirm or cancel it first.");
+      }
+      const membersList = parsedMembers(group);
+      const requesterMember = membersList.find((m) => m.uid === user.uid);
+      const payerMember = membersList.find((m) => m.memberId === existing.paidByMemberId);
+      tx.set(requestRef, {
+        groupId,
+        expenseId,
+        changeType: "DELETE",
+        status: "PENDING",
+        cycleId: postedCycleId,
+        isFromClosedCycle: isClosed,
+        requestedByUid: user.uid,
+        requestedByMemberId: requesterMember?.memberId || user.uid,
+        requestedByName: actor,
+        reason: cleanReason,
+        originalPaidByMemberId: existing.paidByMemberId,
+        originalPaidByUid: payerMember?.uid || "",
+        groupAdminUid: group.createdBy || "",
+        beforeTitle: existing.title || "",
+        beforeCategory: existing.category || "Other",
+        beforeAmountPaise: existing.amountPaise,
+        beforePaidByMemberId: existing.paidByMemberId,
+        beforeSplitType: existing.splitType || "EQUAL",
+        beforeSplitsPaise: existing.splitsPaise || {},
+        beforeNotes: existing.notes || "",
+        proposedTitle: existing.title || "",
+        proposedCategory: existing.category || "Other",
+        proposedAmountPaise: existing.amountPaise,
+        proposedPaidByMemberId: existing.paidByMemberId,
+        proposedSplitType: existing.splitType || "EQUAL",
+        proposedSplitsPaise: existing.splitsPaise || {},
+        proposedNotes: existing.notes || "",
+        reviewedByUid: "",
+        reviewedByName: "",
+        reviewNote: "",
+        memberUids: group.memberUids,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp()
+      });
+      tx.set(auditRef, buildAuditPayload({
+        groupId,
+        cycleId: postedCycleId,
+        actionType: "EXPENSE_CHANGE_REQUESTED",
+        targetId: requestRef.id,
+        targetLabel: `${existing.title} (Delete Request)`,
+        actorId: user.uid,
+        actorNameStr: actor,
+        reason: cleanReason,
+        beforeState: {
+          title: existing.title,
+          amount: formatInr(existing.amountPaise),
+          paidBy: names[existing.paidByMemberId] || existing.paidByMemberId,
+          status: "ACTIVE"
+        },
+        afterState: {
+          status: "DELETE_AWAITING_CONFIRMATION"
+        },
+        memberUids: group.memberUids
+      }));
+      return false;
+    }
+
+    const balances = { ...parsedBalances(group) };
     if (postedCycleId === group.activeCycleId) {
       balances[existing.paidByMemberId] = (balances[existing.paidByMemberId] || 0) - existing.amountPaise;
       Object.entries(existing.splitsPaise || {}).forEach(([m, s]) => { balances[m] = (balances[m] || 0) + s; });
@@ -1349,6 +1495,273 @@ export async function deleteExpense(groupId, expenseId, reason = "Removed expens
       metadata: { expenseId, action: "DELETED" },
       memberUids: group.memberUids, createdAt: serverTimestamp()
     });
+    return true;
+  });
+  return { applied, requestId: applied ? null : requestRef.id };
+}
+
+export async function reviewExpenseChangeRequest(groupId, requestId, { approve, reviewNote = "" }) {
+  const user = auth.currentUser;
+  if (!user) throw new Error("Not signed in.");
+  const actor = String(actorName(user) || "Member").slice(0, 80);
+  const cleanNote = String(reviewNote || "").trim().slice(0, 300);
+
+  const groupRef = doc(db, "groups", groupId);
+  const requestRef = doc(db, "groups", groupId, "expense_change_requests", requestId);
+  const preReqSnap = await getDoc(requestRef);
+  if (!preReqSnap.exists()) throw new Error("Change request not found.");
+  const preReq = preReqSnap.data();
+  if (preReq.status !== "PENDING") throw new Error("This change request was already processed.");
+  if (preReq.requestedByUid === user.uid) {
+    throw new Error("You cannot review your own change request. Original payer, group admin, or another member must confirm it.");
+  }
+
+  const expRef = doc(db, "groups", groupId, "expenses", preReq.expenseId);
+  const revDelRef = doc(db, "groups", groupId, "adjustments", `rev_del_${preReq.expenseId}`);
+  const revEditRef = doc(collection(db, "groups", groupId, "adjustments"));
+  const repExpRef = doc(collection(db, "groups", groupId, "expenses"));
+  const repAdjRef = doc(collection(db, "groups", groupId, "adjustments"));
+  const auditRef = doc(collection(db, "groups", groupId, "audit_logs"));
+  const msgRef = doc(collection(db, "groups", groupId, "messages"));
+
+  const existingExpenseAdjs = approve
+    ? (await getDocs(query(collection(db, "groups", groupId, "adjustments"), where("sourceExpenseId", "==", preReq.expenseId))))
+        .docs.map((d) => ({ id: d.id, ...d.data() }))
+    : [];
+
+  await runTransaction(db, async (tx) => {
+    const groupSnap = await tx.get(groupRef);
+    const reqSnap = await tx.get(requestRef);
+    const expSnap = await tx.get(expRef);
+    const revDelSnap = approve ? await tx.get(revDelRef) : null;
+    if (!groupSnap.exists() || !reqSnap.exists()) throw new Error("Group or change request not found.");
+    const group = groupSnap.data();
+    const req = reqSnap.data();
+    if (req.status !== "PENDING") throw new Error("This change request was already processed.");
+    if (req.requestedByUid === user.uid) throw new Error("You cannot review your own change request.");
+    const names = memberNamesMap(group);
+
+    if (!approve) {
+      tx.update(requestRef, {
+        status: "REJECTED",
+        reviewedByUid: user.uid,
+        reviewedByName: actor,
+        reviewNote: cleanNote,
+        reviewedAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+        memberUids: group.memberUids
+      });
+      tx.set(auditRef, buildAuditPayload({
+        groupId,
+        cycleId: req.cycleId || group.activeCycleId,
+        actionType: "EXPENSE_CHANGE_REJECTED",
+        targetId: requestId,
+        targetLabel: req.beforeTitle || "Expense change",
+        actorId: user.uid,
+        actorNameStr: actor,
+        reason: cleanNote || `Rejected ${req.changeType.toLowerCase()} request by ${req.requestedByName}`,
+        beforeState: { status: "PENDING", requestedBy: req.requestedByName, changeType: req.changeType },
+        afterState: { status: "REJECTED", reviewedBy: actor },
+        memberUids: group.memberUids
+      }));
+      tx.set(msgRef, {
+        groupId,
+        cycleId: req.cycleId || group.activeCycleId,
+        type: "EXPENSE_UPDATE",
+        senderId: user.uid,
+        senderName: actor,
+        body: `${actor} rejected ${req.requestedByName}'s ${req.changeType.toLowerCase()} request for "${req.beforeTitle}". Original expense unchanged.`,
+        metadata: { requestId, expenseId: req.expenseId, action: "CHANGE_REJECTED" },
+        memberUids: group.memberUids,
+        createdAt: serverTimestamp()
+      });
+      return;
+    }
+
+    if (!expSnap.exists()) throw new Error("Original expense not found.");
+    const existing = { id: expSnap.id, ...expSnap.data() };
+    if (existing.deleted) throw new Error("Expense was already deleted.");
+    const isClosed = (group.closedCycles || []).includes(existing.cycleId);
+    const hasLateAdj = existingExpenseAdjs.some((a) => a.type === "LATE_EXPENSE");
+    const hasFinalReversal = existingExpenseAdjs.some((a) => isFinalExpenseReversal(existing, a, existingExpenseAdjs));
+    if (revDelSnap?.exists() || (isClosed && hasFinalReversal)) {
+      throw new Error("This closed-month expense already has a final reversal adjustment.");
+    }
+    const originalCycleId = existing.originalCycleId || existing.cycleId;
+    const isCrossCycle = Boolean(originalCycleId && originalCycleId !== existing.cycleId);
+    const needsLateAdj = Boolean(existing.isLateEntry || isClosed || isCrossCycle || hasLateAdj);
+    const postedCycleId = needsLateAdj ? group.activeCycleId : existing.cycleId;
+    const balances = { ...parsedBalances(group) };
+
+    if (req.changeType === "DELETE") {
+      if (postedCycleId === group.activeCycleId) {
+        balances[existing.paidByMemberId] = (balances[existing.paidByMemberId] || 0) - existing.amountPaise;
+        Object.entries(existing.splitsPaise || {}).forEach(([m, s]) => { balances[m] = (balances[m] || 0) + s; });
+        if (Object.values(balances).reduce((a, b) => a + b, 0) !== 0) throw new Error("Zero-sum invariant failed.");
+      }
+      if (needsLateAdj) {
+        const oldD = expenseMemberDeltas(existing.amountPaise, existing.paidByMemberId, existing.splitsPaise || {});
+        const revD = {};
+        Object.entries(oldD).forEach(([k, v]) => { revD[k] = -v; });
+        tx.set(revDelRef, {
+          groupId, cycleId: postedCycleId, originalCycleId, type: "EXPENSE_REVERSAL",
+          sourceExpenseId: req.expenseId, sourceChangeRequestId: requestId, amountPaise: -existing.amountPaise,
+          memberDeltasPaise: revD, idempotencyKey: `late-expense-delete:${req.expenseId}:${auditRef.id}`,
+          reason: `Confirmed delete (${req.requestedByName}): ${req.reason}`, createdBy: user.uid,
+          memberUids: group.memberUids, createdAt: serverTimestamp()
+        });
+      }
+      if (!isClosed) {
+        tx.update(expRef, {
+          deleted: true, lastChangeRequestId: requestId, updatedBy: user.uid, updatedAt: serverTimestamp(),
+          cycleId: postedCycleId, originalCycleId,
+          expenseDateMillis: existing.expenseDateMillis || Date.now(),
+          isLateEntry: needsLateAdj
+        });
+      }
+      tx.update(groupRef, { memberBalancesPaise: balances, updatedAt: serverTimestamp() });
+      tx.update(requestRef, {
+        status: "APPROVED", reviewedByUid: user.uid, reviewedByName: actor, reviewNote: cleanNote,
+        reviewedAt: serverTimestamp(), updatedAt: serverTimestamp(), memberUids: group.memberUids
+      });
+      tx.set(auditRef, buildAuditPayload({
+        groupId, cycleId: postedCycleId, actionType: "EXPENSE_CHANGE_APPROVED",
+        targetId: req.expenseId, targetLabel: existing.title, actorId: user.uid, actorNameStr: actor,
+        reason: `Confirmed delete requested by ${req.requestedByName}: ${req.reason}${cleanNote ? ` (${cleanNote})` : ""}`.slice(0, 300),
+        beforeState: { title: existing.title, amount: formatInr(existing.amountPaise), paidBy: names[existing.paidByMemberId] || existing.paidByMemberId, status: "ACTIVE" },
+        afterState: { title: existing.title, amount: "₹0.00", status: "DELETED", confirmedBy: actor },
+        memberUids: group.memberUids
+      }));
+      tx.set(msgRef, {
+        groupId, cycleId: postedCycleId,
+        type: needsLateAdj ? "LATE_EXPENSE_ADJUSTMENT" : "EXPENSE_UPDATE",
+        senderId: user.uid, senderName: actor,
+        body: `Expense "${existing.title}" (${formatInr(existing.amountPaise)}) was ${isClosed ? "reversed" : "removed"} (requested by ${req.requestedByName}, confirmed by ${actor}).`,
+        metadata: { expenseId: req.expenseId, requestId, action: "DELETED" },
+        memberUids: group.memberUids, createdAt: serverTimestamp()
+      });
+      return;
+    }
+
+    // EDIT approval
+    if (postedCycleId === group.activeCycleId) {
+      balances[existing.paidByMemberId] = (balances[existing.paidByMemberId] || 0) - existing.amountPaise;
+      Object.entries(existing.splitsPaise || {}).forEach(([m, s]) => { balances[m] = (balances[m] || 0) + s; });
+      balances[req.proposedPaidByMemberId] = (balances[req.proposedPaidByMemberId] || 0) + req.proposedAmountPaise;
+      Object.entries(req.proposedSplitsPaise || {}).forEach(([m, s]) => { balances[m] = (balances[m] || 0) - s; });
+      if (Object.values(balances).reduce((a, b) => a + b, 0) !== 0) throw new Error("Zero-sum invariant failed.");
+    }
+
+    const targetId = isClosed ? repExpRef.id : req.expenseId;
+    if (isClosed) {
+      tx.set(repExpRef, {
+        groupId, cycleId: postedCycleId, originalCycleId,
+        expenseDateMillis: existing.expenseDateMillis || Date.now(),
+        isLateEntry: true,
+        title: req.proposedTitle, category: req.proposedCategory,
+        amountPaise: req.proposedAmountPaise, paidByMemberId: req.proposedPaidByMemberId,
+        splitType: req.proposedSplitType, splitsPaise: req.proposedSplitsPaise,
+        notes: req.proposedNotes || "", lastChangeRequestId: requestId,
+        deleted: false, createdBy: user.uid, updatedBy: user.uid,
+        memberUids: group.memberUids, createdAt: serverTimestamp(), updatedAt: serverTimestamp()
+      });
+    } else {
+      tx.update(expRef, {
+        cycleId: postedCycleId, originalCycleId,
+        expenseDateMillis: existing.expenseDateMillis || Date.now(),
+        isLateEntry: needsLateAdj,
+        title: req.proposedTitle, category: req.proposedCategory,
+        amountPaise: req.proposedAmountPaise, paidByMemberId: req.proposedPaidByMemberId,
+        splitType: req.proposedSplitType, splitsPaise: req.proposedSplitsPaise,
+        notes: req.proposedNotes || "", lastChangeRequestId: requestId,
+        updatedBy: user.uid, updatedAt: serverTimestamp()
+      });
+    }
+
+    if (needsLateAdj) {
+      const oldD = expenseMemberDeltas(existing.amountPaise, existing.paidByMemberId, existing.splitsPaise || {});
+      const revD = {};
+      Object.entries(oldD).forEach(([k, v]) => { revD[k] = -v; });
+      const newD = expenseMemberDeltas(req.proposedAmountPaise, req.proposedPaidByMemberId, req.proposedSplitsPaise || {});
+      tx.set(revEditRef, {
+        groupId, cycleId: postedCycleId, originalCycleId, type: "EXPENSE_REVERSAL",
+        sourceExpenseId: req.expenseId, sourceChangeRequestId: requestId, amountPaise: -existing.amountPaise,
+        memberDeltasPaise: revD, idempotencyKey: `late-expense-reversal:${req.expenseId}:${auditRef.id}`,
+        reason: `Reverse previous values (${req.requestedByName}): ${req.reason}`, createdBy: user.uid,
+        memberUids: group.memberUids, createdAt: serverTimestamp()
+      });
+      tx.set(repAdjRef, {
+        groupId, cycleId: postedCycleId, originalCycleId, type: "LATE_EXPENSE",
+        sourceExpenseId: targetId, sourceChangeRequestId: requestId, amountPaise: req.proposedAmountPaise,
+        memberDeltasPaise: newD, idempotencyKey: `late-expense-revision:${targetId}:${auditRef.id}`,
+        reason: `Confirmed edit (${req.requestedByName}): ${req.reason}`, createdBy: user.uid,
+        memberUids: group.memberUids, createdAt: serverTimestamp()
+      });
+    }
+
+    tx.update(groupRef, { memberBalancesPaise: balances, updatedAt: serverTimestamp() });
+    tx.update(requestRef, {
+      status: "APPROVED", reviewedByUid: user.uid, reviewedByName: actor, reviewNote: cleanNote,
+      reviewedAt: serverTimestamp(), updatedAt: serverTimestamp(), memberUids: group.memberUids
+    });
+    tx.set(auditRef, buildAuditPayload({
+      groupId, cycleId: postedCycleId, actionType: "EXPENSE_CHANGE_APPROVED",
+      targetId, targetLabel: req.proposedTitle, actorId: user.uid, actorNameStr: actor,
+      reason: `Confirmed edit requested by ${req.requestedByName}: ${req.reason}${cleanNote ? ` (${cleanNote})` : ""}`.slice(0, 300),
+      beforeState: { title: existing.title, amount: formatInr(existing.amountPaise), paidBy: names[existing.paidByMemberId] || existing.paidByMemberId },
+      afterState: { title: req.proposedTitle, amount: formatInr(req.proposedAmountPaise), paidBy: names[req.proposedPaidByMemberId] || req.proposedPaidByMemberId, confirmedBy: actor },
+      memberUids: group.memberUids
+    }));
+    tx.set(msgRef, {
+      groupId, cycleId: postedCycleId,
+      type: needsLateAdj ? "LATE_EXPENSE_ADJUSTMENT" : "EXPENSE_UPDATE",
+      senderId: user.uid, senderName: actor,
+      body: `Expense "${req.proposedTitle}" updated: ${formatInr(existing.amountPaise)} → ${formatInr(req.proposedAmountPaise)} (requested by ${req.requestedByName}, confirmed by ${actor}).`,
+      metadata: { expenseId: targetId, requestId, action: "CORRECTED" },
+      memberUids: group.memberUids, createdAt: serverTimestamp()
+    });
+  });
+}
+
+export async function cancelExpenseChangeRequest(groupId, requestId) {
+  const user = auth.currentUser;
+  if (!user) throw new Error("Not signed in.");
+  const actor = String(actorName(user) || "Member").slice(0, 80);
+  const groupRef = doc(db, "groups", groupId);
+  const requestRef = doc(db, "groups", groupId, "expense_change_requests", requestId);
+  const auditRef = doc(collection(db, "groups", groupId, "audit_logs"));
+
+  await runTransaction(db, async (tx) => {
+    const groupSnap = await tx.get(groupRef);
+    const reqSnap = await tx.get(requestRef);
+    if (!groupSnap.exists() || !reqSnap.exists()) throw new Error("Change request not found.");
+    const group = groupSnap.data();
+    const req = reqSnap.data();
+    if (req.status !== "PENDING") throw new Error("Only pending requests can be cancelled.");
+    if (req.requestedByUid !== user.uid) throw new Error("Only the requester can cancel this change request.");
+
+    tx.update(requestRef, {
+      status: "CANCELLED",
+      reviewedByUid: user.uid,
+      reviewedByName: actor,
+      reviewNote: "Cancelled by requester",
+      reviewedAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+      memberUids: group.memberUids
+    });
+    tx.set(auditRef, buildAuditPayload({
+      groupId,
+      cycleId: req.cycleId || group.activeCycleId,
+      actionType: "EXPENSE_CHANGE_CANCELLED",
+      targetId: requestId,
+      targetLabel: req.beforeTitle || "Expense change",
+      actorId: user.uid,
+      actorNameStr: actor,
+      reason: "Cancelled pending change request",
+      beforeState: { status: "PENDING", changeType: req.changeType },
+      afterState: { status: "CANCELLED" },
+      memberUids: group.memberUids
+    }));
   });
 }
 
@@ -1705,17 +2118,19 @@ export async function ownerResetGroupFresh(groupId, reason) {
     throw new Error("Only the group owner can reset this group.");
   }
 
-  const [expSnap, setSnap, adjSnap, msgSnap] = await Promise.all([
+  const [expSnap, setSnap, adjSnap, msgSnap, reqSnap] = await Promise.all([
     getDocs(collection(db, "groups", groupId, "expenses")),
     getDocs(collection(db, "groups", groupId, "settlements")),
     getDocs(collection(db, "groups", groupId, "adjustments")),
-    getDocs(collection(db, "groups", groupId, "messages"))
+    getDocs(collection(db, "groups", groupId, "messages")),
+    getDocs(collection(db, "groups", groupId, "expense_change_requests"))
   ]);
   const allDeleteRefs = [
     ...expSnap.docs.map((d) => d.ref),
     ...setSnap.docs.map((d) => d.ref),
     ...adjSnap.docs.map((d) => d.ref),
-    ...msgSnap.docs.map((d) => d.ref)
+    ...msgSnap.docs.map((d) => d.ref),
+    ...reqSnap.docs.map((d) => d.ref)
   ];
 
   const chunkSize = 400;

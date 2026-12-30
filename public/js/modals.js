@@ -472,7 +472,9 @@ export function openExpenseModal({ group, existing = null, currentMemberId }) {
   amountInput.addEventListener("input", updatePreview);
   renderSplitControls();
 
-  const submitBtn = h("button", { type: "button", className: "btn btn-primary btn-full" }, existing ? "Save Correction" : "Add Expense");
+  const requiresPeerApproval = Boolean(existing && Array.isArray(group.memberUids) && group.memberUids.length > 1);
+  const submitBtn = h("button", { type: "button", className: "btn btn-primary btn-full" },
+    existing ? (requiresPeerApproval ? "Submit Edit for Confirmation" : "Save Correction") : "Add Expense");
   let close = () => {};
   submitBtn.addEventListener("click", withBusy(submitBtn, async () => {
     const res = computeCurrentSplits();
@@ -480,7 +482,7 @@ export function openExpenseModal({ group, existing = null, currentMemberId }) {
     if (!titleInput.value.trim()) throw new Error("Enter an expense title.");
     if (existing) {
       if (!reasonInput.value.trim()) throw new Error("Correction reason is required for the audit log.");
-      await correctExpense(group.id, existing.id, {
+      const out = await correctExpense(group.id, existing.id, {
         title: titleInput.value,
         category: catSelect.value,
         amountPaise: res.amt,
@@ -490,8 +492,12 @@ export function openExpenseModal({ group, existing = null, currentMemberId }) {
         notes: notesInput.value,
         reason: reasonInput.value
       });
-      triggerPackFeedback("EXPENSE_UPDATED", null, false, `${titleInput.value.trim()} • ${formatMoney(res.amt, group.currency)}`);
-      showToast("Expense corrected & audited!", "success");
+      if (out?.applied === false) {
+        showToast("Edit submitted for confirmation — expenses & balances unchanged until approved.", "success", 4000);
+      } else {
+        triggerPackFeedback("EXPENSE_UPDATED", null, false, `${titleInput.value.trim()} • ${formatMoney(res.amt, group.currency)}`);
+        showToast("Expense corrected & audited!", "success");
+      }
     } else {
       const parsedDate = new Date(`${dateInput.value}T12:00:00`).getTime();
       await createExpense(group.id, {
@@ -651,6 +657,9 @@ export function openExpenseModal({ group, existing = null, currentMemberId }) {
     wide: true,
     onClose: () => stopCameraScan(),
     content: h("div", { className: "col-lg" },
+      requiresPeerApproval ? h("div", { className: "inline-banner banner-amber" },
+        "Shared group rule: Submitting an edit creates a pending confirmation request. Expenses and balances stay unchanged until confirmed by the original payer, group admin, or another member."
+      ) : null,
       scanToggleBtn ? h("div", { className: "row-between" },
         h("span", { className: "small muted" }, "Scan merchant UPI QR to auto-fill amount & split"),
         scanToggleBtn

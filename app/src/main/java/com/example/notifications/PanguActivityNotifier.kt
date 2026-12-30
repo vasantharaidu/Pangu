@@ -70,7 +70,8 @@ object PanguActivityNotifier {
 
     fun channelForEventType(type: String?): String = when (type?.uppercase()) {
         "TEXT", "CHAT", "CHAT_MESSAGE" -> CHANNEL_CHAT
-        "EXPENSE_CREATED", "EXPENSE_ADDED", "EXPENSE_DELETED", "EXPENSE_REMOVED" -> CHANNEL_EXPENSES
+        "EXPENSE_CREATED", "EXPENSE_ADDED", "EXPENSE_DELETED", "EXPENSE_REMOVED",
+        "EXPENSE_CHANGE_REQUESTED", "EXPENSE_CHANGE_APPROVED", "EXPENSE_CHANGE_REJECTED" -> CHANNEL_EXPENSES
         else -> CHANNEL_GROUP_UPDATES
     }
 
@@ -144,6 +145,54 @@ object PanguActivityNotifier {
         )
     }
 
+    fun notifyExpenseChangeRequested(
+        context: Context,
+        groupId: String,
+        groupName: String,
+        actorName: String,
+        label: String,
+        eventId: String
+    ) {
+        val cleanGroup = groupName.ifBlank { "Pangu group" }
+        val cleanActor = actorName.ifBlank { "A member" }
+        val cleanLabel = label.ifBlank { "Expense change" }
+        post(
+            context = context,
+            channelId = CHANNEL_EXPENSES,
+            dedupeKey = "exp_chg_req:$groupId:$eventId",
+            title = "Confirmation needed • $cleanGroup",
+            body = "$cleanActor requested confirmation for: $cleanLabel",
+            groupId = groupId,
+            priority = NotificationCompat.PRIORITY_HIGH,
+            category = NotificationCompat.CATEGORY_STATUS
+        )
+    }
+
+    fun notifyExpenseChangeReviewed(
+        context: Context,
+        groupId: String,
+        groupName: String,
+        actorName: String,
+        label: String,
+        approved: Boolean,
+        eventId: String
+    ) {
+        val cleanGroup = groupName.ifBlank { "Pangu group" }
+        val cleanActor = actorName.ifBlank { "A member" }
+        val cleanLabel = label.ifBlank { "Expense change" }
+        val verb = if (approved) "confirmed" else "rejected"
+        post(
+            context = context,
+            channelId = CHANNEL_EXPENSES,
+            dedupeKey = "exp_chg_rev:$groupId:$eventId:$verb",
+            title = if (approved) "Change confirmed • $cleanGroup" else "Change rejected • $cleanGroup",
+            body = "$cleanActor $verb: $cleanLabel",
+            groupId = groupId,
+            priority = NotificationCompat.PRIORITY_DEFAULT,
+            category = NotificationCompat.CATEGORY_STATUS
+        )
+    }
+
     fun notifyFromPush(
         context: Context,
         eventType: String?,
@@ -153,7 +202,7 @@ object PanguActivityNotifier {
         eventId: String?
     ) {
         val channelId = channelForEventType(eventType)
-        val priority = if (channelId == CHANNEL_CHAT) {
+        val priority = if (channelId == CHANNEL_CHAT || eventType?.uppercase() == "EXPENSE_CHANGE_REQUESTED") {
             NotificationCompat.PRIORITY_HIGH
         } else {
             NotificationCompat.PRIORITY_DEFAULT
@@ -168,6 +217,9 @@ object PanguActivityNotifier {
                 "TEXT", "CHAT", "CHAT_MESSAGE" -> "chat:$groupId:$eventId"
                 "EXPENSE_CREATED", "EXPENSE_ADDED" -> "exp_add:$groupId:$eventId"
                 "EXPENSE_DELETED", "EXPENSE_REMOVED" -> "exp_del:$groupId:$eventId"
+                "EXPENSE_CHANGE_REQUESTED" -> "exp_chg_req:$groupId:$eventId"
+                "EXPENSE_CHANGE_APPROVED" -> "exp_chg_rev:$groupId:$eventId:confirmed"
+                "EXPENSE_CHANGE_REJECTED" -> "exp_chg_rev:$groupId:$eventId:rejected"
                 else -> "push:$groupId:$eventId"
             }
         } else {

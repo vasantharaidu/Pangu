@@ -123,6 +123,7 @@ const state = {
   adjustmentsByGroup: {},
   messagesByGroup: {},
   auditsByGroup: {},
+  expenseChangeRequestsByGroup: {},
   pendingJoinGroupId: null,
   deferredInstallPrompt: null,
   swRegistered: false,
@@ -327,6 +328,7 @@ function cleanupUserSubscriptions() {
   state.adjustmentsByGroup = {};
   state.messagesByGroup = {};
   state.auditsByGroup = {};
+  state.expenseChangeRequestsByGroup = {};
   state.selectedGroupId = null;
   state.myPremiumRequest = null;
   state.ownerRequests = [];
@@ -344,6 +346,7 @@ function syncGroupSubscriptions(groups) {
       delete state.adjustmentsByGroup[gid];
       delete state.messagesByGroup[gid];
       delete state.auditsByGroup[gid];
+      delete state.expenseChangeRequestsByGroup[gid];
     }
   }
   for (const g of groups) {
@@ -354,7 +357,8 @@ function syncGroupSubscriptions(groups) {
       observeSubcollection(g.id, "settlements", (items) => { state.settlementsByGroup[g.id] = items; render(); }, onErr),
       observeSubcollection(g.id, "adjustments", (items) => { state.adjustmentsByGroup[g.id] = items; render(); }, onErr),
       observeSubcollection(g.id, "messages", (items) => { state.messagesByGroup[g.id] = items; render(); }, onErr),
-      observeSubcollection(g.id, "audit_logs", (items) => { state.auditsByGroup[g.id] = items; render(); }, onErr)
+      observeSubcollection(g.id, "audit_logs", (items) => { state.auditsByGroup[g.id] = items; render(); }, onErr),
+      observeSubcollection(g.id, "expense_change_requests", (items) => { state.expenseChangeRequestsByGroup[g.id] = items; render(); }, onErr)
     ];
     groupSubs.set(g.id, unsubs);
   }
@@ -662,7 +666,15 @@ function renderActivityTab() {
   all.sort((a, b) => (b.log.timestamp?.toMillis?.() || 0) - (a.log.timestamp?.toMillis?.() || 0));
 
   const filtered = all.filter(({ log }) => {
-    if (state.auditFilter === "CORRECTIONS") return ["EXPENSE_CORRECTED", "EXPENSE_DELETED", "SETTLEMENT_UPDATED"].includes(log.actionType);
+    if (state.auditFilter === "CORRECTIONS") return [
+      "EXPENSE_CORRECTED",
+      "EXPENSE_DELETED",
+      "EXPENSE_CHANGE_REQUESTED",
+      "EXPENSE_CHANGE_APPROVED",
+      "EXPENSE_CHANGE_REJECTED",
+      "EXPENSE_CHANGE_CANCELLED",
+      "SETTLEMENT_UPDATED"
+    ].includes(log.actionType);
     if (state.auditFilter === "SETTLEMENTS") return ["SETTLEMENT_INITIATED", "SETTLEMENT_CONFIRMED", "SETTLEMENT_UPDATED"].includes(log.actionType);
     if (state.auditFilter === "ROLLOVERS") return ["MONTHLY_ROLLOVER", "MONTHLY_ROLLOVER_REVERTED"].includes(log.actionType);
     return true;
@@ -2480,6 +2492,7 @@ function render() {
         adjustments: state.adjustmentsByGroup[selectedGroup.id] || [],
         messages: state.messagesByGroup[selectedGroup.id] || [],
         auditLogs: state.auditsByGroup[selectedGroup.id] || [],
+        expenseChangeRequests: state.expenseChangeRequestsByGroup[selectedGroup.id] || [],
         user: state.user,
         currentUserPhotoDataUrl: state.profile?.photoDataUrl || "",
         detailTab: state.detailTab,

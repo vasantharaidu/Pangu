@@ -431,6 +431,7 @@ fun ExpenseEditorSheet(
     existingExpense: PanguExpense? = null,
     defaultPaidByMemberId: String,
     initialExpenseDateMillis: Long = System.currentTimeMillis(),
+    requiresPeerApproval: Boolean = false,
     onDismiss: () -> Unit,
     onSave: (
         title: String,
@@ -571,6 +572,34 @@ fun ExpenseEditorSheet(
                         )
                         Spacer(Modifier.width(6.dp))
                         Text(if (scannedUpi != null) "Rescan" else "Scan UPI")
+                    }
+                }
+            }
+
+            if (isCorrection && requiresPeerApproval) {
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.78f),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("expense_peer_approval_notice")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Info,
+                            contentDescription = "Confirmation required",
+                            tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                            modifier = Modifier.size(20.dp)
+                        )
+                        Text(
+                            text = "Submitting an edit sends a confirmation request. Expenses & balances stay unchanged until confirmed by the original payer, group admin, or another member.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSecondaryContainer
+                        )
                     }
                 }
             }
@@ -912,7 +941,13 @@ fun ExpenseEditorSheet(
                     .height(52.dp)
                     .testTag("save_expense_button")
             ) {
-                Text(if (isCorrection) "Save Correction & Log Diff" else "Save Expense")
+                Text(
+                    when {
+                        isCorrection && requiresPeerApproval -> "Submit Edit for Confirmation"
+                        isCorrection -> "Save Correction & Log Diff"
+                        else -> "Save Expense"
+                    }
+                )
             }
 
             Spacer(Modifier.height(12.dp))

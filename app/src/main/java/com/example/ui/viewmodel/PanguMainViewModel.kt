@@ -10,6 +10,7 @@ import com.example.data.model.ActivityAuditLog
 import com.example.data.model.GroupMember
 import com.example.data.model.GroupMessage
 import com.example.data.model.PanguExpense
+import com.example.data.model.PanguExpenseChangeRequest
 import com.example.data.model.PanguGroup
 import com.example.data.model.PanguLedgerAdjustment
 import com.example.data.model.PanguSettlement
@@ -69,7 +70,8 @@ data class GroupDetailState(
     val hasCarryForwardDrift: Boolean = false,
     val expectedOpeningBalancesPaise: Map<String, Long> = emptyMap(),
     val hasBalanceMismatch: Boolean = false,
-    val orphanedLateAdjustments: List<Pair<PanguExpense, PanguLedgerAdjustment>> = emptyList()
+    val orphanedLateAdjustments: List<Pair<PanguExpense, PanguLedgerAdjustment>> = emptyList(),
+    val expenseChangeRequests: List<PanguExpenseChangeRequest> = emptyList()
 )
 
 data class PanguActionFeedback(
@@ -204,6 +206,7 @@ class PanguMainViewModel(
                     repository.observeAdjustments(groupId, currentUserId),
                     repository.observeMessages(groupId, currentUserId),
                     repository.observeGroupAuditLogs(groupId, currentUserId),
+                    repository.observeExpenseChangeRequests(groupId, currentUserId),
                     _selectedCycleOverride
                 ) { array ->
                     val group = array[0] as PanguGroup?
@@ -217,7 +220,9 @@ class PanguMainViewModel(
                     val messages = array[4] as List<GroupMessage>
                     @Suppress("UNCHECKED_CAST")
                     val auditLogs = array[5] as List<ActivityAuditLog>
-                    val cycleOverride = array[6] as String?
+                    @Suppress("UNCHECKED_CAST")
+                    val expenseChangeRequests = array[6] as List<PanguExpenseChangeRequest>
+                    val cycleOverride = array[7] as String?
 
                     if (group == null) {
                         return@combine UiState.Success(null)
@@ -318,7 +323,8 @@ class PanguMainViewModel(
                             hasCarryForwardDrift = hasCarryForwardDrift,
                             expectedOpeningBalancesPaise = expectedOpening,
                             hasBalanceMismatch = hasBalanceMismatch,
-                            orphanedLateAdjustments = orphanedLateAdjustments
+                            orphanedLateAdjustments = orphanedLateAdjustments,
+                            expenseChangeRequests = expenseChangeRequests
                         )
                     )
                     state
@@ -720,15 +726,9 @@ class PanguMainViewModel(
     ) {
         val currency = (groupDetailState.value as? UiState.Success)?.data?.group?.currency ?: "INR"
         val amtText = com.example.domain.accounting.PanguCurrency.format(newAmountPaise, currency)
-        runMutation(
-            successMessage = "Correction saved to audit log",
-            feedback = PanguActionFeedback(
-                event = PanguSoundEvent.EXPENSE_UPDATED,
-                label = "Transaction Updated",
-                subtitle = "$newTitle • $amtText"
-            )
-        ) {
-            repository.correctExpense(
+        viewModelScope.launch {
+            _isBusy.value = true
+            val result = repository.correctExpense(
                 groupId = groupId,
                 expenseId = expenseId,
                 newTitle = newTitle,
@@ -740,6 +740,23 @@ class PanguMainViewModel(
                 newNotes = newNotes,
                 correctionReason = reason
             )
+            _isBusy.value = false
+            result.onSuccess { appliedDirectly ->
+                if (appliedDirectly) {
+                    _soundEvents.tryEmit(
+                        PanguActionFeedback(
+                            event = PanguSoundEvent.EXPENSE_UPDATED,
+                            label = "Transaction Updated",
+                            subtitle = "$newTitle • $amtText"
+                        )
+                    )
+                    emitMessage("Correction saved to audit log")
+                } else {
+                    emitMessage("Edit submitted for confirmation (original payer, admin, or another member)")
+                }
+            }.onFailure { err ->
+                emitMessage(err.message ?: "Operation failed")
+            }
         }
     }
 
@@ -749,15 +766,86 @@ class PanguMainViewModel(
         val detailLine = existing?.let {
             "${it.title} • ${com.example.domain.accounting.PanguCurrency.format(it.amountPaise, currency)}"
         }.orEmpty()
-        runMutation(
-            successMessage = "Expense removed & logged",
-            feedback = PanguActionFeedback(
-                event = PanguSoundEvent.EXPENSE_DELETED,
-                label = "Transaction Removed",
-                subtitle = detailLine.ifBlank { reason }
+        viewModelScope.launch {
+            _isBusy.value = true
+            val result = repository.deleteExpense(groupId, expenseId, reason)
+            _isBusy.value = false
+            result.onSuccess { appliedDirectly ->
+                if (appliedDirectly) {
+                    _soundEvents.tryEmit(
+                        PanguActionFeedback(
+                            event = PanguSoundEvent.EXPENSE_DELETED,
+                            label = "Transaction Removed",
+                            subtitle = detailLine.ifBlank { reason }
+                        )
+                    )
+                    emitMessage("Expense removed & logged")
+                } else {
+                    emitMessage("Deletion submitted for confirmation (original payer, admin, or another member)")
+                }
+            }.onFailure { err ->
+                emitMessage(err.message ?: "Operation failed")
+            }
+        }
+    }
+
+    fun approveExpenseChangeRequest(
+        groupId: String,
+        requestId: String,
+        reviewNote: String = ""
+    ) {
+        val req = (groupDetailState.value as? UiState.Success)?.data?.expenseChangeRequests?.firstOrNull { it.id == requestId }
+        val currency = (groupDetailState.value as? UiState.Success)?.data?.group?.currency ?: "INR"
+        viewModelScope.launch {
+            _isBusy.value = true
+            val result = repository.reviewExpenseChangeRequest(
+                groupId = groupId,
+                requestId = requestId,
+                approve = true,
+                reviewNote = reviewNote
             )
-        ) {
-            repository.deleteExpense(groupId, expenseId, reason)
+            _isBusy.value = false
+            result.onSuccess {
+                val isDelete = req?.changeType == "DELETE"
+                val title = if (isDelete) req?.beforeTitle.orEmpty() else req?.proposedTitle.orEmpty()
+                val paise = if (isDelete) (req?.beforeAmountPaise ?: 0L) else (req?.proposedAmountPaise ?: 0L)
+                val subtitle = if (title.isNotBlank()) {
+                    "$title • ${com.example.domain.accounting.PanguCurrency.format(paise, currency)}"
+                } else {
+                    "Ledger & balances updated"
+                }
+                _soundEvents.tryEmit(
+                    PanguActionFeedback(
+                        event = if (isDelete) PanguSoundEvent.EXPENSE_DELETED else PanguSoundEvent.EXPENSE_UPDATED,
+                        label = if (isDelete) "Deletion Confirmed" else "Edit Confirmed",
+                        subtitle = subtitle
+                    )
+                )
+                emitMessage(if (isDelete) "Expense deletion confirmed & applied" else "Expense edit confirmed & applied")
+            }.onFailure { err ->
+                emitMessage(err.message ?: "Could not confirm change request")
+            }
+        }
+    }
+
+    fun rejectExpenseChangeRequest(
+        groupId: String,
+        requestId: String,
+        reviewNote: String = ""
+    ) {
+        runMutation("Change request rejected — original expense kept unchanged") {
+            repository.reviewExpenseChangeRequest(
+                groupId = groupId,
+                requestId = requestId,
+                approve = false,
+                reviewNote = reviewNote
+            )
+        }
+    }
+
+    fun cancelExpenseChangeRequest(groupId: String, requestId: String) {
+        runMutation("Change request cancelled") {
+            repository.cancelExpenseChangeRequest(groupId, requestId)
         }
     }
 

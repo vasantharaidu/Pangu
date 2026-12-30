@@ -303,6 +303,18 @@ private fun auditVisualStyle(actionType: String): AuditVisualStyle = when (actio
     AuditActionType.EXPENSE_DELETED -> AuditVisualStyle(
         "DELETED", Icons.Rounded.DeleteOutline, PanguDeficitCoralContainer, PanguDeficitCoral
     )
+    AuditActionType.EXPENSE_CHANGE_REQUESTED -> AuditVisualStyle(
+        "CHANGE REQUESTED", Icons.Rounded.Schedule, PanguWarningAmberContainer, PanguWarningAmber
+    )
+    AuditActionType.EXPENSE_CHANGE_APPROVED -> AuditVisualStyle(
+        "CHANGE CONFIRMED", Icons.Rounded.CheckCircle, PanguCreditGreenContainer, PanguCreditGreen
+    )
+    AuditActionType.EXPENSE_CHANGE_REJECTED -> AuditVisualStyle(
+        "CHANGE REJECTED", Icons.Rounded.DeleteOutline, PanguDeficitCoralContainer, PanguDeficitCoral
+    )
+    AuditActionType.EXPENSE_CHANGE_CANCELLED -> AuditVisualStyle(
+        "REQUEST CANCELLED", Icons.Rounded.EditNote, PanguExcessIndigoContainer, PanguExcessIndigo
+    )
     AuditActionType.SETTLEMENT_INITIATED -> AuditVisualStyle(
         "UPI PENDING", Icons.Rounded.Schedule, PanguWarningAmberContainer, PanguWarningAmber
     )

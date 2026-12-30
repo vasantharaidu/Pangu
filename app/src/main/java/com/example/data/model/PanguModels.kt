@@ -207,6 +207,7 @@ data class PanguExpense(
     val splitsPaise: Map<String, Any> = emptyMap(),
     val notes: String = "",
     val deleted: Boolean = false,
+    val lastChangeRequestId: String = "",
     val createdBy: String = "",
     val updatedBy: String = "",
     val memberUids: List<String> = emptyList(),
@@ -313,6 +314,7 @@ data class PanguLedgerAdjustment(
     val type: String = "",
     val sourceExpenseId: String = "",
     val sourceSettlementId: String = "",
+    val sourceChangeRequestId: String = "",
     val amountPaise: Long = 0L,
     val memberDeltasPaise: Map<String, Any> = emptyMap(),
     val idempotencyKey: String = "",
@@ -334,10 +336,62 @@ data class PanguLedgerAdjustment(
     )
 }
 
+@Keep
+@IgnoreExtraProperties
+data class PanguExpenseChangeRequest(
+    @DocumentId val id: String = "",
+    val groupId: String = "",
+    val expenseId: String = "",
+    val changeType: String = "EDIT",
+    val status: String = "PENDING",
+    val cycleId: String = "",
+    @get:PropertyName("isFromClosedCycle")
+    @set:PropertyName("isFromClosedCycle")
+    var isFromClosedCycle: Boolean = false,
+    val requestedByUid: String = "",
+    val requestedByMemberId: String = "",
+    val requestedByName: String = "",
+    val reason: String = "",
+    val originalPaidByMemberId: String = "",
+    val originalPaidByUid: String = "",
+    val groupAdminUid: String = "",
+    val beforeTitle: String = "",
+    val beforeCategory: String = "",
+    val beforeAmountPaise: Long = 0L,
+    val beforePaidByMemberId: String = "",
+    val beforeSplitType: String = "EQUAL",
+    val beforeSplitsPaise: Map<String, Any> = emptyMap(),
+    val beforeNotes: String = "",
+    val proposedTitle: String = "",
+    val proposedCategory: String = "",
+    val proposedAmountPaise: Long = 0L,
+    val proposedPaidByMemberId: String = "",
+    val proposedSplitType: String = "EQUAL",
+    val proposedSplitsPaise: Map<String, Any> = emptyMap(),
+    val proposedNotes: String = "",
+    val reviewedByUid: String = "",
+    val reviewedByName: String = "",
+    val reviewNote: String = "",
+    val reviewedAt: Timestamp? = null,
+    val memberUids: List<String> = emptyList(),
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+) {
+    fun parsedBeforeSplitsPaise(): Map<String, Long> =
+        beforeSplitsPaise.mapValues { (_, value) -> (value as? Number)?.toLong() ?: 0L }
+
+    fun parsedProposedSplitsPaise(): Map<String, Long> =
+        proposedSplitsPaise.mapValues { (_, value) -> (value as? Number)?.toLong() ?: 0L }
+}
+
 object AuditActionType {
     const val EXPENSE_CREATED = "EXPENSE_CREATED"
     const val EXPENSE_CORRECTED = "EXPENSE_CORRECTED"
     const val EXPENSE_DELETED = "EXPENSE_DELETED"
+    const val EXPENSE_CHANGE_REQUESTED = "EXPENSE_CHANGE_REQUESTED"
+    const val EXPENSE_CHANGE_APPROVED = "EXPENSE_CHANGE_APPROVED"
+    const val EXPENSE_CHANGE_REJECTED = "EXPENSE_CHANGE_REJECTED"
+    const val EXPENSE_CHANGE_CANCELLED = "EXPENSE_CHANGE_CANCELLED"
     const val SETTLEMENT_INITIATED = "SETTLEMENT_INITIATED"
     const val SETTLEMENT_CONFIRMED = "SETTLEMENT_CONFIRMED"
     const val SETTLEMENT_UPDATED = "SETTLEMENT_UPDATED"

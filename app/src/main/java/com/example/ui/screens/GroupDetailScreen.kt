@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
@@ -82,6 +83,7 @@ import androidx.compose.ui.unit.dp
 import com.example.data.model.GroupMember
 import com.example.export.PanguReportExporter
 import com.example.data.model.PanguExpense
+import com.example.data.model.PanguExpenseChangeRequest
 import com.example.data.model.PanguSettlement
 import com.example.domain.accounting.MonthlyRolloverManager
 import com.example.domain.accounting.PaiseFormatter
@@ -145,6 +147,9 @@ fun GroupDetailScreen(
     onCreateExpense: (title: String, category: String, amountPaise: Long, paidBy: String, splitType: String, splits: Map<String, Long>, notes: String, expenseDateMillis: Long) -> Unit,
     onCorrectExpense: (expenseId: String, title: String, category: String, amountPaise: Long, paidBy: String, splitType: String, splits: Map<String, Long>, notes: String, reason: String) -> Unit,
     onDeleteExpense: (expenseId: String, reason: String) -> Unit,
+    onApproveExpenseChangeRequest: (requestId: String, reviewNote: String) -> Unit = { _, _ -> },
+    onRejectExpenseChangeRequest: (requestId: String, reviewNote: String) -> Unit = { _, _ -> },
+    onCancelExpenseChangeRequest: (requestId: String) -> Unit = {},
     onInitiateSettlement: (fromId: String, toId: String, expectedPaise: Long, actualPaise: Long, method: String, upiId: String, txnId: String, note: String) -> Unit,
     onConfirmSettlement: (settlementId: String) -> Unit,
     onCorrectSettlement: (settlementId: String, newPaidPaise: Long, reason: String) -> Unit,
@@ -296,6 +301,7 @@ fun GroupDetailScreen(
     var showAddExpenseSheet by remember { mutableStateOf(false) }
     var editingExpense by remember { mutableStateOf<PanguExpense?>(null) }
     var deletingExpense by remember { mutableStateOf<PanguExpense?>(null) }
+    var rejectingChangeRequest by remember { mutableStateOf<PanguExpenseChangeRequest?>(null) }
     var settlingDebt by remember { mutableStateOf<PairwiseDebt?>(null) }
     var editingSettlement by remember { mutableStateOf<PanguSettlement?>(null) }
     var whatsAppNudgeTarget by remember { mutableStateOf<PairwiseDebt?>(null) }
@@ -641,6 +647,9 @@ fun GroupDetailScreen(
                         onCancelOrRejectRevertCloseMonth = onCancelOrRejectRevertCloseMonth,
                         onEditExpense = { editingExpense = it },
                         onDeleteExpense = { deletingExpense = it },
+                        onApproveExpenseChangeRequest = { reqId -> onApproveExpenseChangeRequest(reqId, "") },
+                        onOpenRejectExpenseChangeRequest = { rejectingChangeRequest = it },
+                        onCancelExpenseChangeRequest = onCancelExpenseChangeRequest,
                         onSendSettlementReminder = onSendSettlementReminder,
                         onReconcileOrphanedLateExpense = onReconcileOrphanedLateExpense,
                         onReconcileBalances = { onReconcileBalances(false) },
@@ -737,10 +746,12 @@ fun GroupDetailScreen(
     // All-Member Expense Correction Sheet
     val targetEditExpense = editingExpense
     if (targetEditExpense != null) {
+        val requiresPeerApproval = detail.group.memberUids.size > 1
         ExpenseEditorSheet(
             members = members,
             existingExpense = targetEditExpense,
             defaultPaidByMemberId = targetEditExpense.paidByMemberId,
+            requiresPeerApproval = requiresPeerApproval,
             onDismiss = { editingExpense = null },
             onSave = { title, cat, paise, paidBy, splitType, splits, notes, reason, _ ->
                 onCorrectExpense(targetEditExpense.id, title, cat, paise, paidBy, splitType, splits, notes, reason)
@@ -753,13 +764,18 @@ fun GroupDetailScreen(
     val targetDeleteExpense = deletingExpense
     if (targetDeleteExpense != null) {
         var deleteReason by remember { mutableStateOf("") }
+        val requiresPeerApproval = detail.group.memberUids.size > 1
         AlertDialog(
             onDismissRequest = { deletingExpense = null },
-            title = { Text("Remove Expense (Audited)") },
+            title = { Text(if (requiresPeerApproval) "Request Expense Removal" else "Remove Expense (Audited)") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text(
-                        "Removing \"${targetDeleteExpense.title}\" (${com.example.domain.accounting.PanguCurrency.format(targetDeleteExpense.amountPaise, groupCurrency)}) updates balances atomically and logs a Before → After entry."
+                        if (requiresPeerApproval) {
+                            "Requesting removal of \"${targetDeleteExpense.title}\" (${com.example.domain.accounting.PanguCurrency.format(targetDeleteExpense.amountPaise, groupCurrency)}) will NOT alter balances yet. It applies only after confirmation by the original payer, group admin, or another member."
+                        } else {
+                            "Removing \"${targetDeleteExpense.title}\" (${com.example.domain.accounting.PanguCurrency.format(targetDeleteExpense.amountPaise, groupCurrency)}) updates balances atomically and logs a Before → After entry."
+                        }
                     )
                     OutlinedTextField(
                         value = deleteReason,
@@ -779,11 +795,52 @@ fun GroupDetailScreen(
                     },
                     colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)
                 ) {
-                    Text("Remove")
+                    Text(if (requiresPeerApproval) "Request Removal" else "Remove")
                 }
             },
             dismissButton = {
                 TextButton(onClick = { deletingExpense = null }) { Text("Cancel") }
+            }
+        )
+    }
+
+    val targetRejectRequest = rejectingChangeRequest
+    if (targetRejectRequest != null) {
+        var rejectNote by remember(targetRejectRequest.id) { mutableStateOf("") }
+        AlertDialog(
+            onDismissRequest = { rejectingChangeRequest = null },
+            title = { Text("Reject Expense Change?") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        "Rejecting ${targetRejectRequest.requestedByName}'s ${targetRejectRequest.changeType.lowercase()} request for \"${targetRejectRequest.beforeTitle}\" keeps the original expense and all group balances unchanged."
+                    )
+                    OutlinedTextField(
+                        value = rejectNote,
+                        onValueChange = { rejectNote = it },
+                        label = { Text("Note (optional)") },
+                        placeholder = { Text("e.g., Amount matches paper bill") },
+                        singleLine = true,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("reject_expense_change_note_input")
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        onRejectExpenseChangeRequest(targetRejectRequest.id, rejectNote.trim())
+                        rejectingChangeRequest = null
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
+                    modifier = Modifier.testTag("confirm_reject_expense_change_button")
+                ) {
+                    Text("Reject Request")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { rejectingChangeRequest = null }) { Text("Cancel") }
             }
         )
     }
@@ -1505,6 +1562,9 @@ private fun GroupOverviewTab(
     onCancelOrRejectRevertCloseMonth: (isReject: Boolean) -> Unit,
     onEditExpense: (PanguExpense) -> Unit,
     onDeleteExpense: (PanguExpense) -> Unit,
+    onApproveExpenseChangeRequest: (String) -> Unit = {},
+    onOpenRejectExpenseChangeRequest: (PanguExpenseChangeRequest) -> Unit = {},
+    onCancelExpenseChangeRequest: (String) -> Unit = {},
     onSendSettlementReminder: () -> Unit,
     onReconcileOrphanedLateExpense: (expenseId: String, title: String) -> Unit,
     onReconcileBalances: () -> Unit = {},
@@ -1519,6 +1579,12 @@ private fun GroupOverviewTab(
     val context = LocalContext.current
     val pendingSettlements = detail.cycleSettlements.filter { it.parsedStatus() == SettlementStatus.PENDING_CONFIRMATION }
     val confirmedSettlements = detail.cycleSettlements.filter { it.parsedStatus() == SettlementStatus.CONFIRMED }
+    val pendingExpenseChanges = remember(detail.expenseChangeRequests) {
+        detail.expenseChangeRequests.filter { it.status == "PENDING" }
+    }
+    val pendingExpenseChangeByExpenseId = remember(pendingExpenseChanges) {
+        pendingExpenseChanges.associateBy { it.expenseId }
+    }
 
     val outstandingDebts = detail.simplifiedDebts
     val unsettledMemberCount = outstandingDebts
@@ -1700,6 +1766,203 @@ private fun GroupOverviewTab(
                                 Icon(Icons.AutoMirrored.Rounded.Send, contentDescription = null, modifier = Modifier.size(16.dp))
                                 Spacer(Modifier.width(6.dp))
                                 Text("Email Request to Owner / Members (${ownerOrMemberEmails.size})")
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Pending Expense Change Confirmations (Option A: Payer, Group Admin, or Any Other Member)
+        if (pendingExpenseChanges.isNotEmpty()) {
+            item(key = "pending_expense_changes_header") {
+                Text(
+                    text = "Pending Expense Confirmations (${pendingExpenseChanges.size})",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = panguWarningFg()
+                )
+            }
+            items(pendingExpenseChanges, key = { "exp_chg_${it.id}" }) { req ->
+                val isRequester = req.requestedByUid == currentUserId
+                val isDelete = req.changeType == "DELETE"
+                val beforePayerName = membersById[req.beforePaidByMemberId]?.name ?: req.beforePaidByMemberId
+                val proposedPayerName = membersById[req.proposedPaidByMemberId]?.name ?: req.proposedPaidByMemberId
+                val beforeAmt = com.example.domain.accounting.PanguCurrency.format(req.beforeAmountPaise, detail.group.currency)
+                val proposedAmt = com.example.domain.accounting.PanguCurrency.format(req.proposedAmountPaise, detail.group.currency)
+                PanguCard(
+                    containerColor = panguWarningBg(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("pending_expense_change_card_${req.id}")
+                ) {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Row(
+                                modifier = Modifier.weight(1f),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Icon(
+                                    imageVector = if (isDelete) Icons.Rounded.DeleteOutline else Icons.Rounded.Edit,
+                                    contentDescription = null,
+                                    tint = panguWarningFg(),
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Text(
+                                    text = if (isDelete) "Delete Request: ${req.beforeTitle}" else "Edit Request: ${req.beforeTitle}",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = panguWarningFg()
+                                )
+                            }
+                            Surface(
+                                shape = RoundedCornerShape(50),
+                                color = MaterialTheme.colorScheme.surface.copy(alpha = 0.7f)
+                            ) {
+                                Text(
+                                    text = if (isDelete) "DELETE" else "EDIT",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = panguWarningFg(),
+                                    fontWeight = FontWeight.Bold,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                )
+                            }
+                        }
+
+                        Text(
+                            text = "Requested by ${req.requestedByName} • ${MonthlyRolloverManager.formatCycleLabel(req.cycleId)}" +
+                                if (req.isFromClosedCycle) " (Closed cycle — posts reversal + replacement)" else "",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        if (req.reason.isNotBlank()) {
+                            Text(
+                                text = "Reason: ${req.reason}",
+                                style = MaterialTheme.typography.bodySmall,
+                                fontWeight = FontWeight.Medium,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                        }
+
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = MaterialTheme.colorScheme.surface.copy(alpha = 0.72f),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(10.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                if (isDelete) {
+                                    Text(
+                                        text = "Original: ${req.beforeTitle} • $beforeAmt • Paid by $beforePayerName (${req.beforeCategory}, ${req.beforeSplitType})",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                    Text(
+                                        text = "Database & balances stay unchanged until confirmed.",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                } else {
+                                    if (req.beforeTitle != req.proposedTitle) {
+                                        Text(
+                                            text = "Title: ${req.beforeTitle} → ${req.proposedTitle}",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = MaterialTheme.colorScheme.onSurface
+                                        )
+                                    }
+                                    if (req.beforeAmountPaise != req.proposedAmountPaise) {
+                                        PanguAmountText(
+                                            text = "Amount: $beforeAmt → $proposedAmt",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            fontWeight = FontWeight.Bold,
+                                            color = MaterialTheme.colorScheme.onSurface
+                                        )
+                                    } else {
+                                        PanguAmountText(
+                                            text = "Amount: $beforeAmt",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                    if (req.beforePaidByMemberId != req.proposedPaidByMemberId) {
+                                        Text(
+                                            text = "Paid by: $beforePayerName → $proposedPayerName",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = MaterialTheme.colorScheme.onSurface
+                                        )
+                                    }
+                                    if (req.beforeCategory != req.proposedCategory) {
+                                        Text(
+                                            text = "Category: ${req.beforeCategory} → ${req.proposedCategory}",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurface
+                                        )
+                                    }
+                                    if (req.beforeSplitType != req.proposedSplitType || req.beforeSplitsPaise != req.proposedSplitsPaise) {
+                                        Text(
+                                            text = "Split: ${req.beforeSplitType} → ${req.proposedSplitType} (shares updated)",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurface
+                                        )
+                                    }
+                                    if (req.beforeNotes != req.proposedNotes) {
+                                        Text(
+                                            text = "Notes: ${req.beforeNotes.ifBlank { "—" }} → ${req.proposedNotes.ifBlank { "—" }}",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurface
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        Text(
+                            text = "Who can confirm: Original payer ($beforePayerName), group admin, or any other active member.",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = panguWarningFg()
+                        )
+
+                        if (!isRequester) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                PanguAnimatedButton(
+                                    onClick = { onApproveExpenseChangeRequest(req.id) },
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .heightIn(min = 48.dp)
+                                        .testTag("approve_expense_change_${req.id}")
+                                ) {
+                                    Icon(Icons.Rounded.CheckCircle, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(Modifier.width(4.dp))
+                                    Text("Confirm & Apply")
+                                }
+                                PanguAnimatedOutlinedButton(
+                                    onClick = { onOpenRejectExpenseChangeRequest(req) },
+                                    modifier = Modifier
+                                        .weight(0.7f)
+                                        .heightIn(min = 48.dp)
+                                        .testTag("reject_expense_change_${req.id}")
+                                ) {
+                                    Text("Reject")
+                                }
+                            }
+                        } else {
+                            PanguAnimatedOutlinedButton(
+                                onClick = { onCancelExpenseChangeRequest(req.id) },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 48.dp)
+                                    .testTag("cancel_expense_change_${req.id}")
+                            ) {
+                                Text("Cancel Pending Request")
                             }
                         }
                     }
@@ -2300,6 +2563,7 @@ private fun GroupOverviewTab(
                 val payerName = membersById[expense.paidByMemberId]?.name ?: expense.paidByMemberId
                 val reversedInCycle = reversedCycleByExpenseId[expense.id]
                 val isReversedClosedExpense = reversedInCycle != null && expense.cycleId in detail.group.closedCycles
+                val pendingReq = pendingExpenseChangeByExpenseId[expense.id]
                 PanguCard(modifier = Modifier.fillMaxWidth()) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -2322,6 +2586,26 @@ private fun GroupOverviewTab(
                                     else -> MaterialTheme.colorScheme.onSurfaceVariant
                                 }
                             )
+                            if (pendingReq != null) {
+                                Spacer(Modifier.height(4.dp))
+                                Surface(
+                                    shape = RoundedCornerShape(50),
+                                    color = panguWarningBg(),
+                                    modifier = Modifier.testTag("expense_pending_badge_${expense.id}")
+                                ) {
+                                    Text(
+                                        text = if (pendingReq.changeType == "DELETE") {
+                                            "Deletion pending confirmation (${pendingReq.requestedByName})"
+                                        } else {
+                                            "Edit pending confirmation (${pendingReq.requestedByName})"
+                                        },
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = panguWarningFg(),
+                                        fontWeight = FontWeight.SemiBold,
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                    )
+                                }
+                            }
                         }
                         PanguAmountText(
                             text = com.example.domain.accounting.PanguCurrency.format(expense.amountPaise, detail.group.currency),
@@ -2329,20 +2613,23 @@ private fun GroupOverviewTab(
                             fontWeight = FontWeight.Bold
                         )
                         if (!isReversedClosedExpense) {
+                            val canRequestChange = pendingReq == null
                             IconButton(
                                 onClick = { onEditExpense(expense) },
+                                enabled = canRequestChange,
                                 modifier = Modifier.testTag("edit_expense_${expense.id}")
                             ) {
                                 Icon(Icons.Rounded.Edit, contentDescription = "Correct expense", modifier = Modifier.size(18.dp))
                             }
                             IconButton(
                                 onClick = { onDeleteExpense(expense) },
+                                enabled = canRequestChange,
                                 modifier = Modifier.testTag("delete_expense_${expense.id}")
                             ) {
                                 Icon(
                                     Icons.Rounded.DeleteOutline,
                                     contentDescription = "Remove expense",
-                                    tint = MaterialTheme.colorScheme.error,
+                                    tint = if (canRequestChange) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.35f),
                                     modifier = Modifier.size(18.dp)
                                 )
                             }

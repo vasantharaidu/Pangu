@@ -7,6 +7,7 @@ import com.example.data.model.AuditActionType
 import com.example.data.model.GroupMember
 import com.example.data.model.GroupMessage
 import com.example.data.model.PanguExpense
+import com.example.data.model.PanguExpenseChangeRequest
 import com.example.data.model.PanguGroup
 import com.example.data.model.PanguLedgerAdjustment
 import com.example.data.model.PanguSettlement
@@ -755,6 +756,7 @@ class PanguRepository(
             groupRef.collection("adjustments").get(Source.SERVER).await()
             groupRef.collection("messages").get(Source.SERVER).await()
             groupRef.collection("audit_logs").get(Source.SERVER).await()
+            groupRef.collection("expense_change_requests").get(Source.SERVER).await()
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -921,6 +923,35 @@ class PanguRepository(
                     )
                     snap.toObjects(ActivityAuditLog::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
                         .sortedByDescending { it.timestamp ?: Timestamp(0, 0) }
+                }
+                .catch { error ->
+                    PanguDiagnosticsTracker.onListenerError(listenerKey, path, error)
+                    logStreamErrorIfAuthenticated(error, uid, OperationType.LIST, path)
+                    throw error
+                }
+                .onCompletion { PanguDiagnosticsTracker.onListenerClosed(listenerKey) }
+        )
+    }
+
+    fun observeExpenseChangeRequests(groupId: String, userId: String): Flow<List<PanguExpenseChangeRequest>> = flow {
+        val uid = requireUserId()
+        check(uid == userId)
+        val path = "groups/$groupId/expense_change_requests"
+        val listenerKey = "expense_change_requests:$groupId"
+        emitAll(
+            db.collection("groups").document(groupId).collection("expense_change_requests")
+                .snapshots()
+                .onStart { PanguDiagnosticsTracker.onListenerStarted(listenerKey, path) }
+                .map { snap ->
+                    PanguDiagnosticsTracker.onListenerSnapshot(
+                        key = listenerKey,
+                        path = path,
+                        documentCount = snap.size(),
+                        fromCache = snap.metadata.isFromCache,
+                        hasPendingWrites = snap.metadata.hasPendingWrites()
+                    )
+                    snap.toObjects(PanguExpenseChangeRequest::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                        .sortedByDescending { it.createdAt ?: Timestamp(0, 0) }
                 }
                 .catch { error ->
                     PanguDiagnosticsTracker.onListenerError(listenerKey, path, error)
@@ -1608,7 +1639,8 @@ class PanguRepository(
             val setRefs = groupRef.collection("settlements").get(Source.SERVER).await().documents.map { it.reference }
             val adjRefs = groupRef.collection("adjustments").get(Source.SERVER).await().documents.map { it.reference }
             val msgRefs = groupRef.collection("messages").get(Source.SERVER).await().documents.map { it.reference }
-            val allDeleteRefs = expRefs + setRefs + adjRefs + msgRefs
+            val reqRefs = groupRef.collection("expense_change_requests").get(Source.SERVER).await().documents.map { it.reference }
+            val allDeleteRefs = expRefs + setRefs + adjRefs + msgRefs + reqRefs
 
             // Chunk deletes safely under Firestore 500 writes/batch limit if needed.
             val chunked = allDeleteRefs.chunked(400)
@@ -2134,7 +2166,9 @@ class PanguRepository(
     }
 
     /**
-     * All-member correction of any expense in the group with atomic ledger adjustment and Before -> After audit log.
+     * Edits an expense: in a solo group (<= 1 UID) applies immediately; in a multi-member group (> 1 UID)
+     * creates a pending confirmation request without altering expenses, memberBalancesPaise, or adjustments.
+     * Returns `true` when applied directly, or `false` when queued for peer confirmation.
      */
     suspend fun correctExpense(
         groupId: String,
@@ -2147,19 +2181,32 @@ class PanguRepository(
         newSplitsPaise: Map<String, Long>,
         newNotes: String,
         correctionReason: String
-    ): Result<Unit> {
+    ): Result<Boolean> {
         val groupRef = db.collection("groups").document(groupId)
         val expenseRef = groupRef.collection("expenses").document(expenseId)
         return try {
             val uid = requireUserId()
-            val actorName = currentActorName()
+            val actorName = currentActorName().take(80).ifBlank { "Member" }
             val cleanTitle = newTitle.trim()
+            val cleanCategory = newCategory.trim().take(40)
+            val cleanNotes = newNotes.trim().take(300)
             val cleanReason = correctionReason.trim()
             require(cleanTitle.isNotEmpty() && cleanTitle.length <= 120) { "Title must be 1-120 characters." }
+            require(cleanCategory.isNotEmpty()) { "Category is required." }
             require(cleanReason.isNotEmpty() && cleanReason.length <= 300) { "Correction reason is required for the audit log." }
             require(newAmountPaise > 0L) { "Amount must be greater than ₹0.00." }
             require(newSplitsPaise.values.sum() == newAmountPaise) { "Split shares must equal total amount." }
 
+            val existingPending = groupRef.collection("expense_change_requests")
+                .whereEqualTo("expenseId", expenseId)
+                .whereEqualTo("status", "PENDING")
+                .get()
+                .await()
+            require(existingPending.isEmpty) {
+                "This expense already has a pending change awaiting confirmation."
+            }
+
+            val requestRef = groupRef.collection("expense_change_requests").document()
             val auditRef = groupRef.collection("audit_logs").document()
             val replacementExpenseRef = groupRef.collection("expenses").document()
             val reversalAdjustmentRef = groupRef.collection("adjustments").document()
@@ -2173,6 +2220,7 @@ class PanguRepository(
                 .toObjects(PanguLedgerAdjustment::class.java)
             val hasLateExpenseAdjustment = existingExpenseAdjustments.any { it.type == "LATE_EXPENSE" }
 
+            var appliedDirectly = false
             trackWrite("TX_CORRECT_EXPENSE", expenseRef.path, cleanTitle) {
                 db.runTransaction { tx ->
                     val group = tx.get(groupRef).toObject(PanguGroup::class.java)
@@ -2180,215 +2228,274 @@ class PanguRepository(
                     val expenseSnap = tx.get(expenseRef)
                     val existingExpense = expenseSnap.toObject(PanguExpense::class.java)
                         ?: throw IllegalStateException("Expense not found")
-                require(!existingExpense.deleted) { "Cannot correct a deleted expense." }
-                val isFromClosedCycle = existingExpense.cycleId in group.closedCycles
-                val originalCycleId = existingExpense.originalCycleId.ifBlank { existingExpense.cycleId }
-                val rawIsLateEntry = expenseSnap.getBoolean("isLateEntry") == true || existingExpense.isLateEntry
-                val isCrossCycleLate = originalCycleId.isNotBlank() && originalCycleId != existingExpense.cycleId
-                val needsLateAdjustment = rawIsLateEntry || isFromClosedCycle || isCrossCycleLate || hasLateExpenseAdjustment
-                val hasFinalReversal = existingExpenseAdjustments.any {
-                    it.type == "EXPENSE_REVERSAL" && MonthlyRolloverManager.isFinalExpenseReversal(
-                        expenseId = existingExpense.id,
-                        expenseCycleId = existingExpense.cycleId,
-                        reversalId = it.id,
-                        reversalCycleId = it.cycleId,
-                        reversalIdempotencyKey = it.idempotencyKey,
-                        sameSourceHasLateExpense = hasLateExpenseAdjustment
+                    require(!existingExpense.deleted) { "Cannot correct a deleted expense." }
+                    val isFromClosedCycle = existingExpense.cycleId in group.closedCycles
+                    val originalCycleId = existingExpense.originalCycleId.ifBlank { existingExpense.cycleId }
+                    val rawIsLateEntry = expenseSnap.getBoolean("isLateEntry") == true || existingExpense.isLateEntry
+                    val isCrossCycleLate = originalCycleId.isNotBlank() && originalCycleId != existingExpense.cycleId
+                    val needsLateAdjustment = rawIsLateEntry || isFromClosedCycle || isCrossCycleLate || hasLateExpenseAdjustment
+                    val hasFinalReversal = existingExpenseAdjustments.any {
+                        it.type == "EXPENSE_REVERSAL" && MonthlyRolloverManager.isFinalExpenseReversal(
+                            expenseId = existingExpense.id,
+                            expenseCycleId = existingExpense.cycleId,
+                            reversalId = it.id,
+                            reversalCycleId = it.cycleId,
+                            reversalIdempotencyKey = it.idempotencyKey,
+                            sameSourceHasLateExpense = hasLateExpenseAdjustment
+                        )
+                    }
+                    require(
+                        existingExpense.cycleId == group.activeCycleId ||
+                            isFromClosedCycle ||
+                            needsLateAdjustment
+                    ) { "Expense is not part of an open or settled accounting cycle." }
+                    require(!(isFromClosedCycle && hasFinalReversal)) {
+                        "This closed-month expense already has a reversal adjustment in the active cycle. Edit the replacement late-entry expense instead."
+                    }
+
+                    val memberNames = group.memberNamesMap()
+                    val beforeState = mapOf(
+                        "title" to existingExpense.title,
+                        "amount" to PaiseFormatter.formatInr(existingExpense.amountPaise),
+                        "category" to existingExpense.category,
+                        "paidBy" to (memberNames[existingExpense.paidByMemberId] ?: existingExpense.paidByMemberId),
+                        "splitType" to existingExpense.splitType
                     )
-                }
-                require(
-                    existingExpense.cycleId == group.activeCycleId ||
-                        isFromClosedCycle ||
-                        needsLateAdjustment
-                ) { "Expense is not part of an open or settled accounting cycle." }
-                require(!(isFromClosedCycle && hasFinalReversal)) {
-                    "This closed-month expense already has a reversal adjustment in the active cycle. Edit the replacement late-entry expense instead."
-                }
-                val postedCycleId = if (needsLateAdjustment) group.activeCycleId else existingExpense.cycleId
-                val expenseDateMillis = existingExpense.expenseDateMillis
-                    ?: existingExpense.createdAt?.toDate()?.time
-                    ?: System.currentTimeMillis()
+                    val afterState = mapOf(
+                        "title" to cleanTitle,
+                        "amount" to PaiseFormatter.formatInr(newAmountPaise),
+                        "category" to cleanCategory,
+                        "paidBy" to (memberNames[newPaidByMemberId] ?: newPaidByMemberId),
+                        "splitType" to newSplitType
+                    )
 
-                val memberNames = group.memberNamesMap()
-                val updatedBalances = group.parsedMemberBalances().toMutableMap()
-
-                // Closed-cycle corrections are posted into the active cycle as separate adjustments.
-                if (postedCycleId == group.activeCycleId) {
-                    // Reverse old
-                    updatedBalances[existingExpense.paidByMemberId] =
-                        (updatedBalances[existingExpense.paidByMemberId] ?: 0L) - existingExpense.amountPaise
-                    existingExpense.parsedSplitsPaise().forEach { (mId, share) ->
-                        updatedBalances[mId] = (updatedBalances[mId] ?: 0L) + share
+                    if (group.memberUids.size > 1) {
+                        val parsedMembers = group.parsedMembers()
+                        val requesterMemberId = parsedMembers.firstOrNull { it.uid == uid }?.memberId ?: uid
+                        val originalPaidByUid = parsedMembers
+                            .firstOrNull { it.memberId == existingExpense.paidByMemberId }
+                            ?.uid
+                            .orEmpty()
+                        tx.set(
+                            requestRef,
+                            mapOf(
+                                "groupId" to groupId,
+                                "expenseId" to expenseId,
+                                "changeType" to "EDIT",
+                                "status" to "PENDING",
+                                "cycleId" to existingExpense.cycleId,
+                                "isFromClosedCycle" to isFromClosedCycle,
+                                "requestedByUid" to uid,
+                                "requestedByMemberId" to requesterMemberId,
+                                "requestedByName" to actorName,
+                                "reason" to cleanReason,
+                                "originalPaidByMemberId" to existingExpense.paidByMemberId,
+                                "originalPaidByUid" to originalPaidByUid,
+                                "groupAdminUid" to group.createdBy.ifBlank { uid },
+                                "beforeTitle" to existingExpense.title,
+                                "beforeCategory" to existingExpense.category,
+                                "beforeAmountPaise" to existingExpense.amountPaise,
+                                "beforePaidByMemberId" to existingExpense.paidByMemberId,
+                                "beforeSplitType" to existingExpense.splitType,
+                                "beforeSplitsPaise" to existingExpense.parsedSplitsPaise(),
+                                "beforeNotes" to existingExpense.notes,
+                                "proposedTitle" to cleanTitle,
+                                "proposedCategory" to cleanCategory,
+                                "proposedAmountPaise" to newAmountPaise,
+                                "proposedPaidByMemberId" to newPaidByMemberId,
+                                "proposedSplitType" to newSplitType,
+                                "proposedSplitsPaise" to newSplitsPaise,
+                                "proposedNotes" to cleanNotes,
+                                "reviewedByUid" to "",
+                                "reviewedByName" to "",
+                                "reviewNote" to "",
+                                "memberUids" to group.memberUids,
+                                "createdAt" to FieldValue.serverTimestamp(),
+                                "updatedAt" to FieldValue.serverTimestamp()
+                            )
+                        )
+                        tx.set(
+                            auditRef,
+                            buildAuditPayload(
+                                groupId = groupId,
+                                cycleId = group.activeCycleId,
+                                actionType = AuditActionType.EXPENSE_CHANGE_REQUESTED,
+                                targetId = expenseId,
+                                targetLabel = "$cleanTitle (Edit Pending)",
+                                actorId = uid,
+                                actorName = actorName,
+                                reason = cleanReason,
+                                beforeState = beforeState,
+                                afterState = afterState + ("status" to "PENDING"),
+                                memberUids = group.memberUids
+                            )
+                        )
+                        appliedDirectly = false
+                        return@runTransaction
                     }
-                    // Apply new
-                    updatedBalances[newPaidByMemberId] =
-                        (updatedBalances[newPaidByMemberId] ?: 0L) + newAmountPaise
-                    newSplitsPaise.forEach { (mId, share) ->
-                        updatedBalances[mId] = (updatedBalances[mId] ?: 0L) - share
+
+                    // Solo group (1 UID): apply directly without peer confirmation
+                    val postedCycleId = if (needsLateAdjustment) group.activeCycleId else existingExpense.cycleId
+                    val expenseDateMillis = existingExpense.expenseDateMillis
+                        ?: existingExpense.createdAt?.toDate()?.time
+                        ?: System.currentTimeMillis()
+                    val updatedBalances = group.parsedMemberBalances().toMutableMap()
+                    if (postedCycleId == group.activeCycleId) {
+                        updatedBalances[existingExpense.paidByMemberId] =
+                            (updatedBalances[existingExpense.paidByMemberId] ?: 0L) - existingExpense.amountPaise
+                        existingExpense.parsedSplitsPaise().forEach { (mId, share) ->
+                            updatedBalances[mId] = (updatedBalances[mId] ?: 0L) + share
+                        }
+                        updatedBalances[newPaidByMemberId] =
+                            (updatedBalances[newPaidByMemberId] ?: 0L) + newAmountPaise
+                        newSplitsPaise.forEach { (mId, share) ->
+                            updatedBalances[mId] = (updatedBalances[mId] ?: 0L) - share
+                        }
+                        check(updatedBalances.values.sum() == 0L) { "Zero-sum invariant failed after expense correction." }
                     }
-                    check(updatedBalances.values.sum() == 0L) { "Zero-sum invariant failed after expense correction." }
-                }
 
-                val beforeState = mapOf(
-                    "title" to existingExpense.title,
-                    "amount" to PaiseFormatter.formatInr(existingExpense.amountPaise),
-                    "category" to existingExpense.category,
-                    "paidBy" to (memberNames[existingExpense.paidByMemberId] ?: existingExpense.paidByMemberId),
-                    "splitType" to existingExpense.splitType
-                )
-                val afterState = mapOf(
-                    "title" to cleanTitle,
-                    "amount" to PaiseFormatter.formatInr(newAmountPaise),
-                    "category" to newCategory,
-                    "paidBy" to (memberNames[newPaidByMemberId] ?: newPaidByMemberId),
-                    "splitType" to newSplitType
-                )
-
-                val targetExpenseId = if (isFromClosedCycle) replacementExpenseRef.id else expenseId
-                if (isFromClosedCycle) {
-                    // Keep the closed-cycle expense document completely immutable so historical
-                    // cycle totals and carry-forward balances never drift. Post the replacement
-                    // late-entry expense in the active cycle alongside reversal + replacement adjustments.
-                    tx.set(
-                        replacementExpenseRef,
-                        mapOf(
+                    val targetExpenseId = if (isFromClosedCycle) replacementExpenseRef.id else expenseId
+                    if (isFromClosedCycle) {
+                        tx.set(
+                            replacementExpenseRef,
+                            mapOf(
+                                "groupId" to groupId,
+                                "cycleId" to postedCycleId,
+                                "originalCycleId" to originalCycleId,
+                                "expenseDateMillis" to expenseDateMillis,
+                                "isLateEntry" to true,
+                                "title" to cleanTitle,
+                                "category" to cleanCategory,
+                                "amountPaise" to newAmountPaise,
+                                "paidByMemberId" to newPaidByMemberId,
+                                "splitType" to newSplitType,
+                                "splitsPaise" to newSplitsPaise,
+                                "notes" to cleanNotes,
+                                "deleted" to false,
+                                "createdBy" to uid,
+                                "updatedBy" to uid,
+                                "memberUids" to group.memberUids,
+                                "createdAt" to FieldValue.serverTimestamp(),
+                                "updatedAt" to FieldValue.serverTimestamp()
+                            )
+                        )
+                    } else {
+                        tx.update(
+                            expenseRef,
+                            mapOf(
+                                "cycleId" to postedCycleId,
+                                "originalCycleId" to originalCycleId,
+                                "expenseDateMillis" to expenseDateMillis,
+                                "isLateEntry" to needsLateAdjustment,
+                                "title" to cleanTitle,
+                                "category" to cleanCategory,
+                                "amountPaise" to newAmountPaise,
+                                "paidByMemberId" to newPaidByMemberId,
+                                "splitType" to newSplitType,
+                                "splitsPaise" to newSplitsPaise,
+                                "notes" to cleanNotes,
+                                "updatedBy" to uid,
+                                "updatedAt" to FieldValue.serverTimestamp()
+                            )
+                        )
+                    }
+                    if (needsLateAdjustment) {
+                        val oldDeltas = expenseMemberDeltas(
+                            existingExpense.amountPaise,
+                            existingExpense.paidByMemberId,
+                            existingExpense.parsedSplitsPaise()
+                        )
+                        val newDeltas = expenseMemberDeltas(
+                            newAmountPaise,
+                            newPaidByMemberId,
+                            newSplitsPaise
+                        )
+                        tx.set(reversalAdjustmentRef, mapOf(
                             "groupId" to groupId,
                             "cycleId" to postedCycleId,
                             "originalCycleId" to originalCycleId,
-                            "expenseDateMillis" to expenseDateMillis,
-                            "isLateEntry" to true,
-                            "title" to cleanTitle,
-                            "category" to newCategory.take(40),
-                            "amountPaise" to newAmountPaise,
-                            "paidByMemberId" to newPaidByMemberId,
-                            "splitType" to newSplitType,
-                            "splitsPaise" to newSplitsPaise,
-                            "notes" to newNotes.trim().take(300),
-                            "deleted" to false,
+                            "type" to "EXPENSE_REVERSAL",
+                            "sourceExpenseId" to expenseId,
+                            "amountPaise" to -existingExpense.amountPaise,
+                            "memberDeltasPaise" to oldDeltas.mapValues { -it.value },
+                            "idempotencyKey" to "late-expense-reversal:$expenseId:${auditRef.id}",
+                            "reason" to "Reverse previous expense values from ${MonthlyRolloverManager.formatCycleLabel(originalCycleId)}: $cleanReason",
                             "createdBy" to uid,
-                            "updatedBy" to uid,
                             "memberUids" to group.memberUids,
-                            "createdAt" to FieldValue.serverTimestamp(),
-                            "updatedAt" to FieldValue.serverTimestamp()
-                        )
-                    )
-                } else {
-                    tx.update(
-                        expenseRef,
-                        mapOf(
+                            "createdAt" to FieldValue.serverTimestamp()
+                        ))
+                        tx.set(replacementAdjustmentRef, mapOf(
+                            "groupId" to groupId,
                             "cycleId" to postedCycleId,
                             "originalCycleId" to originalCycleId,
-                            "expenseDateMillis" to expenseDateMillis,
-                            "isLateEntry" to needsLateAdjustment,
-                            "title" to cleanTitle,
-                            "category" to newCategory.take(40),
+                            "type" to "LATE_EXPENSE",
+                            "sourceExpenseId" to targetExpenseId,
                             "amountPaise" to newAmountPaise,
-                            "paidByMemberId" to newPaidByMemberId,
-                            "splitType" to newSplitType,
-                            "splitsPaise" to newSplitsPaise,
-                            "notes" to newNotes.trim().take(300),
-                            "updatedBy" to uid,
+                            "memberDeltasPaise" to newDeltas,
+                            "idempotencyKey" to "late-expense-revision:$targetExpenseId:${auditRef.id}",
+                            "reason" to "Replacement values after correction: $cleanReason",
+                            "createdBy" to uid,
+                            "memberUids" to group.memberUids,
+                            "createdAt" to FieldValue.serverTimestamp()
+                        ))
+                        tx.set(adjustmentMessageRef, mapOf(
+                            "groupId" to groupId,
+                            "cycleId" to postedCycleId,
+                            "type" to "LATE_EXPENSE_ADJUSTMENT",
+                            "senderId" to uid,
+                            "senderName" to actorName,
+                            "body" to "Expense \"${existingExpense.title}\" from ${MonthlyRolloverManager.formatCycleLabel(originalCycleId)} was corrected (${PaiseFormatter.formatInr(existingExpense.amountPaise)} → ${PaiseFormatter.formatInr(newAmountPaise)}). Prior month remains unchanged; reversal & replacement posted to ${MonthlyRolloverManager.formatCycleLabel(postedCycleId)}.",
+                            "metadata" to mapOf(
+                                "expenseId" to targetExpenseId,
+                                "originalExpenseId" to expenseId,
+                                "reversalAdjustmentId" to reversalAdjustmentRef.id,
+                                "replacementAdjustmentId" to replacementAdjustmentRef.id,
+                                "originalCycleId" to originalCycleId
+                            ),
+                            "memberUids" to group.memberUids,
+                            "createdAt" to FieldValue.serverTimestamp()
+                        ))
+                    } else {
+                        tx.set(expenseMessageRef, mapOf(
+                            "groupId" to groupId,
+                            "cycleId" to postedCycleId,
+                            "type" to "EXPENSE_UPDATE",
+                            "senderId" to uid,
+                            "senderName" to actorName,
+                            "body" to "Expense \"$cleanTitle\" was corrected: ${PaiseFormatter.formatInr(existingExpense.amountPaise)} → ${PaiseFormatter.formatInr(newAmountPaise)}.",
+                            "metadata" to mapOf("expenseId" to expenseId, "action" to "CORRECTED"),
+                            "memberUids" to group.memberUids,
+                            "createdAt" to FieldValue.serverTimestamp()
+                        ))
+                    }
+
+                    tx.update(
+                        groupRef,
+                        mapOf(
+                            "memberBalancesPaise" to updatedBalances,
                             "updatedAt" to FieldValue.serverTimestamp()
                         )
                     )
-                }
-                if (needsLateAdjustment) {
-                    val oldDeltas = expenseMemberDeltas(
-                        existingExpense.amountPaise,
-                        existingExpense.paidByMemberId,
-                        existingExpense.parsedSplitsPaise()
+                    tx.set(
+                        auditRef,
+                        buildAuditPayload(
+                            groupId = groupId,
+                            cycleId = postedCycleId,
+                            actionType = AuditActionType.EXPENSE_CORRECTED,
+                            targetId = targetExpenseId,
+                            targetLabel = cleanTitle,
+                            actorId = uid,
+                            actorName = actorName,
+                            reason = cleanReason,
+                            beforeState = beforeState,
+                            afterState = afterState,
+                            memberUids = group.memberUids
+                        )
                     )
-                    val newDeltas = expenseMemberDeltas(
-                        newAmountPaise,
-                        newPaidByMemberId,
-                        newSplitsPaise
-                    )
-                    tx.set(reversalAdjustmentRef, mapOf(
-                        "groupId" to groupId,
-                        "cycleId" to postedCycleId,
-                        "originalCycleId" to originalCycleId,
-                        "type" to "EXPENSE_REVERSAL",
-                        "sourceExpenseId" to expenseId,
-                        "amountPaise" to -existingExpense.amountPaise,
-                        "memberDeltasPaise" to oldDeltas.mapValues { -it.value },
-                        "idempotencyKey" to "late-expense-reversal:$expenseId:${auditRef.id}",
-                        "reason" to "Reverse previous expense values from ${MonthlyRolloverManager.formatCycleLabel(originalCycleId)}: $cleanReason",
-                        "createdBy" to uid,
-                        "memberUids" to group.memberUids,
-                        "createdAt" to FieldValue.serverTimestamp()
-                    ))
-                    tx.set(replacementAdjustmentRef, mapOf(
-                        "groupId" to groupId,
-                        "cycleId" to postedCycleId,
-                        "originalCycleId" to originalCycleId,
-                        "type" to "LATE_EXPENSE",
-                        "sourceExpenseId" to targetExpenseId,
-                        "amountPaise" to newAmountPaise,
-                        "memberDeltasPaise" to newDeltas,
-                        "idempotencyKey" to "late-expense-revision:$targetExpenseId:${auditRef.id}",
-                        "reason" to "Replacement values after correction: $cleanReason",
-                        "createdBy" to uid,
-                        "memberUids" to group.memberUids,
-                        "createdAt" to FieldValue.serverTimestamp()
-                    ))
-                    tx.set(adjustmentMessageRef, mapOf(
-                        "groupId" to groupId,
-                        "cycleId" to postedCycleId,
-                        "type" to "LATE_EXPENSE_ADJUSTMENT",
-                        "senderId" to uid,
-                        "senderName" to actorName,
-                        "body" to "Expense \"${existingExpense.title}\" from ${MonthlyRolloverManager.formatCycleLabel(originalCycleId)} was corrected (${PaiseFormatter.formatInr(existingExpense.amountPaise)} → ${PaiseFormatter.formatInr(newAmountPaise)}). Prior month remains unchanged; reversal & replacement posted to ${MonthlyRolloverManager.formatCycleLabel(postedCycleId)}.",
-                        "metadata" to mapOf(
-                            "expenseId" to targetExpenseId,
-                            "originalExpenseId" to expenseId,
-                            "reversalAdjustmentId" to reversalAdjustmentRef.id,
-                            "replacementAdjustmentId" to replacementAdjustmentRef.id,
-                            "originalCycleId" to originalCycleId
-                        ),
-                        "memberUids" to group.memberUids,
-                        "createdAt" to FieldValue.serverTimestamp()
-                    ))
-                }
-
-                tx.update(
-                    groupRef,
-                    mapOf(
-                        "memberBalancesPaise" to updatedBalances,
-                        "updatedAt" to FieldValue.serverTimestamp()
-                    )
-                )
-                tx.set(
-                    auditRef,
-                    buildAuditPayload(
-                        groupId = groupId,
-                        cycleId = postedCycleId,
-                        actionType = AuditActionType.EXPENSE_CORRECTED,
-                        targetId = targetExpenseId,
-                        targetLabel = cleanTitle,
-                        actorId = uid,
-                        actorName = actorName,
-                        reason = cleanReason,
-                        beforeState = beforeState,
-                        afterState = afterState,
-                        memberUids = group.memberUids
-                    )
-                )
-                if (!needsLateAdjustment) {
-                    tx.set(expenseMessageRef, mapOf(
-                        "groupId" to groupId,
-                        "cycleId" to postedCycleId,
-                        "type" to "EXPENSE_UPDATE",
-                        "senderId" to uid,
-                        "senderName" to actorName,
-                        "body" to "Expense \"$cleanTitle\" was corrected: ${PaiseFormatter.formatInr(existingExpense.amountPaise)} → ${PaiseFormatter.formatInr(newAmountPaise)}.",
-                        "metadata" to mapOf("expenseId" to expenseId, "action" to "CORRECTED"),
-                        "memberUids" to group.memberUids,
-                        "createdAt" to FieldValue.serverTimestamp()
-                    ))
-                }
+                    appliedDirectly = true
                 }.await()
             }
-            Result.success(Unit)
+            Result.success(appliedDirectly)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -2397,17 +2504,33 @@ class PanguRepository(
         }
     }
 
+    /**
+     * Deletes an expense: in a solo group (<= 1 UID) applies immediately; in a multi-member group (> 1 UID)
+     * creates a pending confirmation request without altering expenses, memberBalancesPaise, or adjustments.
+     * Returns `true` when applied directly, or `false` when queued for peer confirmation.
+     */
     suspend fun deleteExpense(
         groupId: String,
         expenseId: String,
         reason: String
-    ): Result<Unit> {
+    ): Result<Boolean> {
         val groupRef = db.collection("groups").document(groupId)
         val expenseRef = groupRef.collection("expenses").document(expenseId)
         return try {
             val uid = requireUserId()
-            val actorName = currentActorName()
+            val actorName = currentActorName().take(80).ifBlank { "Member" }
             val cleanReason = reason.trim().ifBlank { "Removed expense entry" }.take(300)
+
+            val existingPending = groupRef.collection("expense_change_requests")
+                .whereEqualTo("expenseId", expenseId)
+                .whereEqualTo("status", "PENDING")
+                .get()
+                .await()
+            require(existingPending.isEmpty) {
+                "This expense already has a pending change awaiting confirmation."
+            }
+
+            val requestRef = groupRef.collection("expense_change_requests").document()
             val auditRef = groupRef.collection("audit_logs").document()
             val reversalAdjustmentRef = groupRef.collection("adjustments").document("rev_del_$expenseId")
             val adjustmentMessageRef = groupRef.collection("messages").document()
@@ -2418,6 +2541,7 @@ class PanguRepository(
                 .toObjects(PanguLedgerAdjustment::class.java)
             val hasLateExpenseAdjustment = existingExpenseAdjustments.any { it.type == "LATE_EXPENSE" }
 
+            var appliedDirectly = false
             trackWrite("TX_DELETE_EXPENSE", expenseRef.path, cleanReason) {
                 db.runTransaction { tx ->
                     val group = tx.get(groupRef).toObject(PanguGroup::class.java)
@@ -2426,149 +2550,726 @@ class PanguRepository(
                     val existingExpense = expenseSnap.toObject(PanguExpense::class.java)
                         ?: throw IllegalStateException("Expense not found")
                     val reversalSnap = tx.get(reversalAdjustmentRef)
-                if (existingExpense.deleted) return@runTransaction
-                val isFromClosedCycle = existingExpense.cycleId in group.closedCycles
-                val originalCycleId = existingExpense.originalCycleId.ifBlank { existingExpense.cycleId }
-                val rawIsLateEntry = expenseSnap.getBoolean("isLateEntry") == true || existingExpense.isLateEntry
-                val isCrossCycleLate = originalCycleId.isNotBlank() && originalCycleId != existingExpense.cycleId
-                val needsLateAdjustment = rawIsLateEntry || isFromClosedCycle || isCrossCycleLate || hasLateExpenseAdjustment
-                val hasFinalReversal = existingExpenseAdjustments.any {
-                    it.type == "EXPENSE_REVERSAL" && MonthlyRolloverManager.isFinalExpenseReversal(
-                        expenseId = existingExpense.id,
-                        expenseCycleId = existingExpense.cycleId,
-                        reversalId = it.id,
-                        reversalCycleId = it.cycleId,
-                        reversalIdempotencyKey = it.idempotencyKey,
-                        sameSourceHasLateExpense = hasLateExpenseAdjustment
-                    )
-                }
-                require(
-                    existingExpense.cycleId == group.activeCycleId ||
-                        isFromClosedCycle ||
-                        needsLateAdjustment
-                ) { "Expense is not part of an open or settled accounting cycle." }
-                require(!(reversalSnap.exists() || (isFromClosedCycle && hasFinalReversal))) {
-                    "This closed-month expense has already been reversed in the active cycle."
-                }
-                val postedCycleId = if (needsLateAdjustment) group.activeCycleId else existingExpense.cycleId
-
-                val memberNames = group.memberNamesMap()
-                val updatedBalances = group.parsedMemberBalances().toMutableMap()
-                if (postedCycleId == group.activeCycleId) {
-                    updatedBalances[existingExpense.paidByMemberId] =
-                        (updatedBalances[existingExpense.paidByMemberId] ?: 0L) - existingExpense.amountPaise
-                    existingExpense.parsedSplitsPaise().forEach { (mId, share) ->
-                        updatedBalances[mId] = (updatedBalances[mId] ?: 0L) + share
+                    if (existingExpense.deleted) {
+                        appliedDirectly = true
+                        return@runTransaction
                     }
-                    check(updatedBalances.values.sum() == 0L) { "Zero-sum invariant failed after expense delete." }
-                }
+                    val isFromClosedCycle = existingExpense.cycleId in group.closedCycles
+                    val originalCycleId = existingExpense.originalCycleId.ifBlank { existingExpense.cycleId }
+                    val rawIsLateEntry = expenseSnap.getBoolean("isLateEntry") == true || existingExpense.isLateEntry
+                    val isCrossCycleLate = originalCycleId.isNotBlank() && originalCycleId != existingExpense.cycleId
+                    val needsLateAdjustment = rawIsLateEntry || isFromClosedCycle || isCrossCycleLate || hasLateExpenseAdjustment
+                    val hasFinalReversal = existingExpenseAdjustments.any {
+                        it.type == "EXPENSE_REVERSAL" && MonthlyRolloverManager.isFinalExpenseReversal(
+                            expenseId = existingExpense.id,
+                            expenseCycleId = existingExpense.cycleId,
+                            reversalId = it.id,
+                            reversalCycleId = it.cycleId,
+                            reversalIdempotencyKey = it.idempotencyKey,
+                            sameSourceHasLateExpense = hasLateExpenseAdjustment
+                        )
+                    }
+                    require(
+                        existingExpense.cycleId == group.activeCycleId ||
+                            isFromClosedCycle ||
+                            needsLateAdjustment
+                    ) { "Expense is not part of an open or settled accounting cycle." }
+                    require(!(reversalSnap.exists() || (isFromClosedCycle && hasFinalReversal))) {
+                        "This closed-month expense has already been reversed in the active cycle."
+                    }
 
-                if (needsLateAdjustment) {
-                    val oldDeltas = expenseMemberDeltas(
-                        existingExpense.amountPaise,
-                        existingExpense.paidByMemberId,
-                        existingExpense.parsedSplitsPaise()
-                    )
-                    tx.set(reversalAdjustmentRef, mapOf(
-                        "groupId" to groupId,
-                        "cycleId" to postedCycleId,
-                        "originalCycleId" to originalCycleId,
-                        "type" to "EXPENSE_REVERSAL",
-                        "sourceExpenseId" to expenseId,
-                        "amountPaise" to -existingExpense.amountPaise,
-                        "memberDeltasPaise" to oldDeltas.mapValues { -it.value },
-                        "idempotencyKey" to "late-expense-delete:$expenseId:${auditRef.id}",
-                        "reason" to "Reverse deleted expense from ${MonthlyRolloverManager.formatCycleLabel(originalCycleId)}: $cleanReason",
-                        "createdBy" to uid,
-                        "memberUids" to group.memberUids,
-                        "createdAt" to FieldValue.serverTimestamp()
-                    ))
-                    tx.set(adjustmentMessageRef, mapOf(
-                        "groupId" to groupId,
-                        "cycleId" to postedCycleId,
-                        "type" to "LATE_EXPENSE_ADJUSTMENT",
-                        "senderId" to uid,
-                        "senderName" to actorName,
-                        "body" to "Expense \"${existingExpense.title}\" (${PaiseFormatter.formatInr(existingExpense.amountPaise)}) from ${MonthlyRolloverManager.formatCycleLabel(originalCycleId)} was reversed in ${MonthlyRolloverManager.formatCycleLabel(postedCycleId)}. Prior month remains unchanged.",
-                        "metadata" to mapOf(
-                            "expenseId" to expenseId,
-                            "reversalAdjustmentId" to reversalAdjustmentRef.id,
-                            "originalCycleId" to originalCycleId
-                        ),
-                        "memberUids" to group.memberUids,
-                        "createdAt" to FieldValue.serverTimestamp()
-                    ))
-                } else {
-                    tx.set(adjustmentMessageRef, mapOf(
-                        "groupId" to groupId,
-                        "cycleId" to existingExpense.cycleId,
-                        "type" to "EXPENSE_UPDATE",
-                        "senderId" to uid,
-                        "senderName" to actorName,
-                        "body" to "Expense \"${existingExpense.title}\" (${PaiseFormatter.formatInr(existingExpense.amountPaise)}) was removed.",
-                        "metadata" to mapOf("expenseId" to expenseId, "action" to "DELETED"),
-                        "memberUids" to group.memberUids,
-                        "createdAt" to FieldValue.serverTimestamp()
-                    ))
-                }
+                    val memberNames = group.memberNamesMap()
+                    if (group.memberUids.size > 1) {
+                        val parsedMembers = group.parsedMembers()
+                        val requesterMemberId = parsedMembers.firstOrNull { it.uid == uid }?.memberId ?: uid
+                        val originalPaidByUid = parsedMembers
+                            .firstOrNull { it.memberId == existingExpense.paidByMemberId }
+                            ?.uid
+                            .orEmpty()
+                        val splits = existingExpense.parsedSplitsPaise()
+                        tx.set(
+                            requestRef,
+                            mapOf(
+                                "groupId" to groupId,
+                                "expenseId" to expenseId,
+                                "changeType" to "DELETE",
+                                "status" to "PENDING",
+                                "cycleId" to existingExpense.cycleId,
+                                "isFromClosedCycle" to isFromClosedCycle,
+                                "requestedByUid" to uid,
+                                "requestedByMemberId" to requesterMemberId,
+                                "requestedByName" to actorName,
+                                "reason" to cleanReason,
+                                "originalPaidByMemberId" to existingExpense.paidByMemberId,
+                                "originalPaidByUid" to originalPaidByUid,
+                                "groupAdminUid" to group.createdBy.ifBlank { uid },
+                                "beforeTitle" to existingExpense.title,
+                                "beforeCategory" to existingExpense.category,
+                                "beforeAmountPaise" to existingExpense.amountPaise,
+                                "beforePaidByMemberId" to existingExpense.paidByMemberId,
+                                "beforeSplitType" to existingExpense.splitType,
+                                "beforeSplitsPaise" to splits,
+                                "beforeNotes" to existingExpense.notes,
+                                "proposedTitle" to existingExpense.title,
+                                "proposedCategory" to existingExpense.category,
+                                "proposedAmountPaise" to existingExpense.amountPaise,
+                                "proposedPaidByMemberId" to existingExpense.paidByMemberId,
+                                "proposedSplitType" to existingExpense.splitType,
+                                "proposedSplitsPaise" to splits,
+                                "proposedNotes" to existingExpense.notes,
+                                "reviewedByUid" to "",
+                                "reviewedByName" to "",
+                                "reviewNote" to "",
+                                "memberUids" to group.memberUids,
+                                "createdAt" to FieldValue.serverTimestamp(),
+                                "updatedAt" to FieldValue.serverTimestamp()
+                            )
+                        )
+                        tx.set(
+                            auditRef,
+                            buildAuditPayload(
+                                groupId = groupId,
+                                cycleId = group.activeCycleId,
+                                actionType = AuditActionType.EXPENSE_CHANGE_REQUESTED,
+                                targetId = expenseId,
+                                targetLabel = "${existingExpense.title} (Delete Pending)",
+                                actorId = uid,
+                                actorName = actorName,
+                                reason = cleanReason,
+                                beforeState = mapOf(
+                                    "title" to existingExpense.title,
+                                    "amount" to PaiseFormatter.formatInr(existingExpense.amountPaise),
+                                    "paidBy" to (memberNames[existingExpense.paidByMemberId] ?: existingExpense.paidByMemberId),
+                                    "status" to "ACTIVE"
+                                ),
+                                afterState = mapOf(
+                                    "title" to existingExpense.title,
+                                    "action" to "DELETE",
+                                    "status" to "PENDING"
+                                ),
+                                memberUids = group.memberUids
+                            )
+                        )
+                        appliedDirectly = false
+                        return@runTransaction
+                    }
 
-                // Never mutate or soft-delete an expense belonging to a closed cycle;
-                // historical closed-month reports and carry-forward balances must remain immutable.
-                if (!isFromClosedCycle) {
-                    tx.update(
-                        expenseRef,
-                        mapOf(
+                    // Solo group (1 UID): apply directly without peer confirmation
+                    val postedCycleId = if (needsLateAdjustment) group.activeCycleId else existingExpense.cycleId
+                    val updatedBalances = group.parsedMemberBalances().toMutableMap()
+                    if (postedCycleId == group.activeCycleId) {
+                        updatedBalances[existingExpense.paidByMemberId] =
+                            (updatedBalances[existingExpense.paidByMemberId] ?: 0L) - existingExpense.amountPaise
+                        existingExpense.parsedSplitsPaise().forEach { (mId, share) ->
+                            updatedBalances[mId] = (updatedBalances[mId] ?: 0L) + share
+                        }
+                        check(updatedBalances.values.sum() == 0L) { "Zero-sum invariant failed after expense delete." }
+                    }
+
+                    if (needsLateAdjustment) {
+                        val oldDeltas = expenseMemberDeltas(
+                            existingExpense.amountPaise,
+                            existingExpense.paidByMemberId,
+                            existingExpense.parsedSplitsPaise()
+                        )
+                        tx.set(reversalAdjustmentRef, mapOf(
+                            "groupId" to groupId,
                             "cycleId" to postedCycleId,
                             "originalCycleId" to originalCycleId,
-                            "expenseDateMillis" to (existingExpense.expenseDateMillis
-                                ?: existingExpense.createdAt?.toDate()?.time
-                                ?: System.currentTimeMillis()),
-                            "isLateEntry" to needsLateAdjustment,
-                            "deleted" to true,
-                            "updatedBy" to uid,
+                            "type" to "EXPENSE_REVERSAL",
+                            "sourceExpenseId" to expenseId,
+                            "amountPaise" to -existingExpense.amountPaise,
+                            "memberDeltasPaise" to oldDeltas.mapValues { -it.value },
+                            "idempotencyKey" to "late-expense-delete:$expenseId:${auditRef.id}",
+                            "reason" to "Reverse deleted expense from ${MonthlyRolloverManager.formatCycleLabel(originalCycleId)}: $cleanReason",
+                            "createdBy" to uid,
+                            "memberUids" to group.memberUids,
+                            "createdAt" to FieldValue.serverTimestamp()
+                        ))
+                        tx.set(adjustmentMessageRef, mapOf(
+                            "groupId" to groupId,
+                            "cycleId" to postedCycleId,
+                            "type" to "LATE_EXPENSE_ADJUSTMENT",
+                            "senderId" to uid,
+                            "senderName" to actorName,
+                            "body" to "Expense \"${existingExpense.title}\" (${PaiseFormatter.formatInr(existingExpense.amountPaise)}) from ${MonthlyRolloverManager.formatCycleLabel(originalCycleId)} was reversed in ${MonthlyRolloverManager.formatCycleLabel(postedCycleId)}. Prior month remains unchanged.",
+                            "metadata" to mapOf(
+                                "expenseId" to expenseId,
+                                "reversalAdjustmentId" to reversalAdjustmentRef.id,
+                                "originalCycleId" to originalCycleId
+                            ),
+                            "memberUids" to group.memberUids,
+                            "createdAt" to FieldValue.serverTimestamp()
+                        ))
+                    } else {
+                        tx.set(adjustmentMessageRef, mapOf(
+                            "groupId" to groupId,
+                            "cycleId" to existingExpense.cycleId,
+                            "type" to "EXPENSE_UPDATE",
+                            "senderId" to uid,
+                            "senderName" to actorName,
+                            "body" to "Expense \"${existingExpense.title}\" (${PaiseFormatter.formatInr(existingExpense.amountPaise)}) was removed.",
+                            "metadata" to mapOf("expenseId" to expenseId, "action" to "DELETED"),
+                            "memberUids" to group.memberUids,
+                            "createdAt" to FieldValue.serverTimestamp()
+                        ))
+                    }
+
+                    if (!isFromClosedCycle) {
+                        tx.update(
+                            expenseRef,
+                            mapOf(
+                                "cycleId" to postedCycleId,
+                                "originalCycleId" to originalCycleId,
+                                "expenseDateMillis" to (existingExpense.expenseDateMillis
+                                    ?: existingExpense.createdAt?.toDate()?.time
+                                    ?: System.currentTimeMillis()),
+                                "isLateEntry" to needsLateAdjustment,
+                                "deleted" to true,
+                                "updatedBy" to uid,
+                                "updatedAt" to FieldValue.serverTimestamp()
+                            )
+                        )
+                    }
+                    tx.update(
+                        groupRef,
+                        mapOf(
+                            "memberBalancesPaise" to updatedBalances,
                             "updatedAt" to FieldValue.serverTimestamp()
                         )
                     )
-                }
-                tx.update(
-                    groupRef,
-                    mapOf(
-                        "memberBalancesPaise" to updatedBalances,
-                        "updatedAt" to FieldValue.serverTimestamp()
+                    tx.set(
+                        auditRef,
+                        buildAuditPayload(
+                            groupId = groupId,
+                            cycleId = postedCycleId,
+                            actionType = AuditActionType.EXPENSE_DELETED,
+                            targetId = expenseId,
+                            targetLabel = existingExpense.title,
+                            actorId = uid,
+                            actorName = actorName,
+                            reason = cleanReason,
+                            beforeState = mapOf(
+                                "title" to existingExpense.title,
+                                "amount" to PaiseFormatter.formatInr(existingExpense.amountPaise),
+                                "paidBy" to (memberNames[existingExpense.paidByMemberId] ?: existingExpense.paidByMemberId),
+                                "status" to "ACTIVE"
+                            ),
+                            afterState = mapOf(
+                                "title" to existingExpense.title,
+                                "amount" to "₹0.00",
+                                "status" to "DELETED"
+                            ),
+                            memberUids = group.memberUids
+                        )
                     )
-                )
-                tx.set(
-                    auditRef,
-                    buildAuditPayload(
-                        groupId = groupId,
-                        cycleId = postedCycleId,
-                        actionType = AuditActionType.EXPENSE_DELETED,
-                        targetId = expenseId,
-                        targetLabel = existingExpense.title,
-                        actorId = uid,
-                        actorName = actorName,
-                        reason = cleanReason,
-                        beforeState = mapOf(
-                            "title" to existingExpense.title,
-                            "amount" to PaiseFormatter.formatInr(existingExpense.amountPaise),
-                            "paidBy" to (memberNames[existingExpense.paidByMemberId] ?: existingExpense.paidByMemberId),
-                            "status" to "ACTIVE"
-                        ),
-                        afterState = mapOf(
-                            "title" to existingExpense.title,
-                            "amount" to "₹0.00",
-                            "status" to "DELETED"
-                        ),
-                        memberUids = group.memberUids
+                    appliedDirectly = true
+                }.await()
+            }
+            Result.success(appliedDirectly)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, expenseRef.path)
+            Result.failure(e)
+        }
+    }
+
+    /**
+     * Option A: Original payer, group admin, or any other active linked member apart from the requester
+     * confirms (`approve = true`) or rejects (`approve = false`) a pending expense change request.
+     * Approval applies the proposed change, updates balances/adjustments, and marks APPROVED atomically.
+     */
+    suspend fun reviewExpenseChangeRequest(
+        groupId: String,
+        requestId: String,
+        approve: Boolean,
+        reviewNote: String = ""
+    ): Result<Unit> {
+        val groupRef = db.collection("groups").document(groupId)
+        val requestRef = groupRef.collection("expense_change_requests").document(requestId)
+        return try {
+            val uid = requireUserId()
+            val actorName = currentActorName().take(80).ifBlank { "Member" }
+            val cleanNote = reviewNote.trim().take(300)
+
+            val preReq = requestRef.get().await().toObject(PanguExpenseChangeRequest::class.java)
+                ?: throw IllegalStateException("Change request not found.")
+            require(preReq.status == "PENDING") { "This request has already been processed." }
+            require(preReq.requestedByUid != uid) {
+                "You cannot review your own change request. Another member, the original payer, or the group admin must review it."
+            }
+
+            val expenseRef = groupRef.collection("expenses").document(preReq.expenseId)
+            val reversalDelRef = groupRef.collection("adjustments").document("rev_del_${preReq.expenseId}")
+            val reversalEditRef = groupRef.collection("adjustments").document()
+            val replacementExpenseRef = groupRef.collection("expenses").document()
+            val replacementAdjRef = groupRef.collection("adjustments").document()
+            val messageRef = groupRef.collection("messages").document()
+            val auditRef = groupRef.collection("audit_logs").document()
+
+            val existingExpenseAdjustments = if (approve) {
+                groupRef.collection("adjustments")
+                    .whereEqualTo("sourceExpenseId", preReq.expenseId)
+                    .get()
+                    .await()
+                    .toObjects(PanguLedgerAdjustment::class.java)
+            } else {
+                emptyList()
+            }
+            val hasLateExpenseAdjustment = existingExpenseAdjustments.any { it.type == "LATE_EXPENSE" }
+
+            trackWrite("TX_REVIEW_EXPENSE_CHANGE", requestRef.path, if (approve) "APPROVED" else "REJECTED") {
+                db.runTransaction { tx ->
+                    val req = tx.get(requestRef).toObject(PanguExpenseChangeRequest::class.java)
+                        ?: throw IllegalStateException("Change request not found.")
+                    val group = tx.get(groupRef).toObject(PanguGroup::class.java)
+                        ?: throw IllegalStateException("Group not found.")
+                    require(req.status == "PENDING") { "This request has already been processed." }
+                    require(req.requestedByUid != uid) {
+                        "You cannot review your own change request."
+                    }
+
+                    val memberNames = group.memberNamesMap()
+
+                    if (!approve) {
+                        tx.update(
+                            requestRef,
+                            mapOf(
+                                "status" to "REJECTED",
+                                "reviewedByUid" to uid,
+                                "reviewedByName" to actorName,
+                                "reviewNote" to cleanNote,
+                                "reviewedAt" to FieldValue.serverTimestamp(),
+                                "updatedAt" to FieldValue.serverTimestamp(),
+                                "memberUids" to group.memberUids
+                            )
+                        )
+                        tx.set(
+                            auditRef,
+                            buildAuditPayload(
+                                groupId = groupId,
+                                cycleId = group.activeCycleId,
+                                actionType = AuditActionType.EXPENSE_CHANGE_REJECTED,
+                                targetId = req.expenseId,
+                                targetLabel = "${req.beforeTitle} (${if (req.changeType == "DELETE") "Delete" else "Edit"} Rejected)",
+                                actorId = uid,
+                                actorName = actorName,
+                                reason = cleanNote.ifBlank { "Rejected change requested by ${req.requestedByName}" },
+                                beforeState = mapOf(
+                                    "title" to req.beforeTitle,
+                                    "amount" to PaiseFormatter.formatInr(req.beforeAmountPaise),
+                                    "requestedBy" to req.requestedByName
+                                ),
+                                afterState = mapOf(
+                                    "status" to "REJECTED",
+                                    "reviewedBy" to actorName
+                                ),
+                                memberUids = group.memberUids
+                            )
+                        )
+                        return@runTransaction
+                    }
+
+                    val expenseSnap = tx.get(expenseRef)
+                    val existingExpense = expenseSnap.toObject(PanguExpense::class.java)
+                        ?: throw IllegalStateException("Target expense not found.")
+                    require(!existingExpense.deleted) { "Cannot apply change to an already-deleted expense." }
+                    val reversalDelSnap = if (req.changeType == "DELETE") tx.get(reversalDelRef) else null
+
+                    val isFromClosedCycle = existingExpense.cycleId in group.closedCycles
+                    val originalCycleId = existingExpense.originalCycleId.ifBlank { existingExpense.cycleId }
+                    val rawIsLateEntry = expenseSnap.getBoolean("isLateEntry") == true || existingExpense.isLateEntry
+                    val isCrossCycleLate = originalCycleId.isNotBlank() && originalCycleId != existingExpense.cycleId
+                    val needsLateAdjustment = rawIsLateEntry || isFromClosedCycle || isCrossCycleLate || hasLateExpenseAdjustment
+                    val hasFinalReversal = existingExpenseAdjustments.any {
+                        it.type == "EXPENSE_REVERSAL" && MonthlyRolloverManager.isFinalExpenseReversal(
+                            expenseId = existingExpense.id,
+                            expenseCycleId = existingExpense.cycleId,
+                            reversalId = it.id,
+                            reversalCycleId = it.cycleId,
+                            reversalIdempotencyKey = it.idempotencyKey,
+                            sameSourceHasLateExpense = hasLateExpenseAdjustment
+                        )
+                    }
+                    require(
+                        existingExpense.cycleId == group.activeCycleId ||
+                            isFromClosedCycle ||
+                            needsLateAdjustment
+                    ) { "Expense is not part of an open or settled accounting cycle." }
+                    if (req.changeType == "DELETE") {
+                        require(!(reversalDelSnap?.exists() == true || (isFromClosedCycle && hasFinalReversal))) {
+                            "This closed-month expense has already been reversed in the active cycle."
+                        }
+                    } else {
+                        require(!(isFromClosedCycle && hasFinalReversal)) {
+                            "This closed-month expense already has a reversal adjustment in the active cycle."
+                        }
+                    }
+
+                    val postedCycleId = if (needsLateAdjustment) group.activeCycleId else existingExpense.cycleId
+                    val expenseDateMillis = existingExpense.expenseDateMillis
+                        ?: existingExpense.createdAt?.toDate()?.time
+                        ?: System.currentTimeMillis()
+                    val updatedBalances = group.parsedMemberBalances().toMutableMap()
+
+                    tx.update(
+                        requestRef,
+                        mapOf(
+                            "status" to "APPROVED",
+                            "reviewedByUid" to uid,
+                            "reviewedByName" to actorName,
+                            "reviewNote" to cleanNote,
+                            "reviewedAt" to FieldValue.serverTimestamp(),
+                            "updatedAt" to FieldValue.serverTimestamp(),
+                            "memberUids" to group.memberUids
+                        )
                     )
-                )
+
+                    if (req.changeType == "DELETE") {
+                        if (postedCycleId == group.activeCycleId) {
+                            updatedBalances[existingExpense.paidByMemberId] =
+                                (updatedBalances[existingExpense.paidByMemberId] ?: 0L) - existingExpense.amountPaise
+                            existingExpense.parsedSplitsPaise().forEach { (mId, share) ->
+                                updatedBalances[mId] = (updatedBalances[mId] ?: 0L) + share
+                            }
+                            check(updatedBalances.values.sum() == 0L) { "Zero-sum invariant failed after expense delete approval." }
+                        }
+
+                        if (needsLateAdjustment) {
+                            val oldDeltas = expenseMemberDeltas(
+                                existingExpense.amountPaise,
+                                existingExpense.paidByMemberId,
+                                existingExpense.parsedSplitsPaise()
+                            )
+                            tx.set(reversalDelRef, mapOf(
+                                "groupId" to groupId,
+                                "cycleId" to postedCycleId,
+                                "originalCycleId" to originalCycleId,
+                                "type" to "EXPENSE_REVERSAL",
+                                "sourceExpenseId" to req.expenseId,
+                                "sourceChangeRequestId" to requestId,
+                                "amountPaise" to -existingExpense.amountPaise,
+                                "memberDeltasPaise" to oldDeltas.mapValues { -it.value },
+                                "idempotencyKey" to "late-expense-delete:${req.expenseId}:${auditRef.id}",
+                                "reason" to "Reverse deleted expense from ${MonthlyRolloverManager.formatCycleLabel(originalCycleId)}: ${req.reason}",
+                                "createdBy" to uid,
+                                "memberUids" to group.memberUids,
+                                "createdAt" to FieldValue.serverTimestamp()
+                            ))
+                            tx.set(messageRef, mapOf(
+                                "groupId" to groupId,
+                                "cycleId" to postedCycleId,
+                                "type" to "LATE_EXPENSE_ADJUSTMENT",
+                                "senderId" to uid,
+                                "senderName" to actorName,
+                                "body" to "Confirmed removal of \"${existingExpense.title}\" (${PaiseFormatter.formatInr(existingExpense.amountPaise)}) requested by ${req.requestedByName}. Reversed in ${MonthlyRolloverManager.formatCycleLabel(postedCycleId)}.",
+                                "metadata" to mapOf(
+                                    "expenseId" to req.expenseId,
+                                    "reversalAdjustmentId" to reversalDelRef.id,
+                                    "originalCycleId" to originalCycleId
+                                ),
+                                "memberUids" to group.memberUids,
+                                "createdAt" to FieldValue.serverTimestamp()
+                            ))
+                        } else {
+                            tx.set(messageRef, mapOf(
+                                "groupId" to groupId,
+                                "cycleId" to existingExpense.cycleId,
+                                "type" to "EXPENSE_UPDATE",
+                                "senderId" to uid,
+                                "senderName" to actorName,
+                                "body" to "Confirmed removal of \"${existingExpense.title}\" (${PaiseFormatter.formatInr(existingExpense.amountPaise)}) requested by ${req.requestedByName}.",
+                                "metadata" to mapOf("expenseId" to req.expenseId, "action" to "DELETED"),
+                                "memberUids" to group.memberUids,
+                                "createdAt" to FieldValue.serverTimestamp()
+                            ))
+                        }
+
+                        if (!isFromClosedCycle) {
+                            tx.update(
+                                expenseRef,
+                                mapOf(
+                                    "cycleId" to postedCycleId,
+                                    "originalCycleId" to originalCycleId,
+                                    "expenseDateMillis" to expenseDateMillis,
+                                    "isLateEntry" to needsLateAdjustment,
+                                    "deleted" to true,
+                                    "lastChangeRequestId" to requestId,
+                                    "updatedBy" to uid,
+                                    "updatedAt" to FieldValue.serverTimestamp()
+                                )
+                            )
+                        }
+
+                        tx.update(
+                            groupRef,
+                            mapOf(
+                                "memberBalancesPaise" to updatedBalances,
+                                "updatedAt" to FieldValue.serverTimestamp()
+                            )
+                        )
+                        tx.set(
+                            auditRef,
+                            buildAuditPayload(
+                                groupId = groupId,
+                                cycleId = postedCycleId,
+                                actionType = AuditActionType.EXPENSE_CHANGE_APPROVED,
+                                targetId = req.expenseId,
+                                targetLabel = "${existingExpense.title} (Delete Confirmed)",
+                                actorId = uid,
+                                actorName = actorName,
+                                reason = req.reason,
+                                beforeState = mapOf(
+                                    "title" to existingExpense.title,
+                                    "amount" to PaiseFormatter.formatInr(existingExpense.amountPaise),
+                                    "paidBy" to (memberNames[existingExpense.paidByMemberId] ?: existingExpense.paidByMemberId),
+                                    "requestedBy" to req.requestedByName
+                                ),
+                                afterState = mapOf(
+                                    "title" to existingExpense.title,
+                                    "amount" to "₹0.00",
+                                    "status" to "DELETED",
+                                    "confirmedBy" to actorName
+                                ),
+                                memberUids = group.memberUids
+                            )
+                        )
+                    } else {
+                        val proposedSplits = req.parsedProposedSplitsPaise()
+                        if (postedCycleId == group.activeCycleId) {
+                            updatedBalances[existingExpense.paidByMemberId] =
+                                (updatedBalances[existingExpense.paidByMemberId] ?: 0L) - existingExpense.amountPaise
+                            existingExpense.parsedSplitsPaise().forEach { (mId, share) ->
+                                updatedBalances[mId] = (updatedBalances[mId] ?: 0L) + share
+                            }
+                            updatedBalances[req.proposedPaidByMemberId] =
+                                (updatedBalances[req.proposedPaidByMemberId] ?: 0L) + req.proposedAmountPaise
+                            proposedSplits.forEach { (mId, share) ->
+                                updatedBalances[mId] = (updatedBalances[mId] ?: 0L) - share
+                            }
+                            check(updatedBalances.values.sum() == 0L) { "Zero-sum invariant failed after expense edit approval." }
+                        }
+
+                        val targetExpenseId = if (isFromClosedCycle) replacementExpenseRef.id else req.expenseId
+                        if (isFromClosedCycle) {
+                            tx.set(
+                                replacementExpenseRef,
+                                mapOf(
+                                    "groupId" to groupId,
+                                    "cycleId" to postedCycleId,
+                                    "originalCycleId" to originalCycleId,
+                                    "expenseDateMillis" to expenseDateMillis,
+                                    "isLateEntry" to true,
+                                    "lastChangeRequestId" to requestId,
+                                    "title" to req.proposedTitle,
+                                    "category" to req.proposedCategory,
+                                    "amountPaise" to req.proposedAmountPaise,
+                                    "paidByMemberId" to req.proposedPaidByMemberId,
+                                    "splitType" to req.proposedSplitType,
+                                    "splitsPaise" to proposedSplits,
+                                    "notes" to req.proposedNotes,
+                                    "deleted" to false,
+                                    "createdBy" to uid,
+                                    "updatedBy" to uid,
+                                    "memberUids" to group.memberUids,
+                                    "createdAt" to FieldValue.serverTimestamp(),
+                                    "updatedAt" to FieldValue.serverTimestamp()
+                                )
+                            )
+                        } else {
+                            tx.update(
+                                expenseRef,
+                                mapOf(
+                                    "cycleId" to postedCycleId,
+                                    "originalCycleId" to originalCycleId,
+                                    "expenseDateMillis" to expenseDateMillis,
+                                    "isLateEntry" to needsLateAdjustment,
+                                    "lastChangeRequestId" to requestId,
+                                    "title" to req.proposedTitle,
+                                    "category" to req.proposedCategory,
+                                    "amountPaise" to req.proposedAmountPaise,
+                                    "paidByMemberId" to req.proposedPaidByMemberId,
+                                    "splitType" to req.proposedSplitType,
+                                    "splitsPaise" to proposedSplits,
+                                    "notes" to req.proposedNotes,
+                                    "deleted" to false,
+                                    "updatedBy" to uid,
+                                    "updatedAt" to FieldValue.serverTimestamp()
+                                )
+                            )
+                        }
+
+                        if (needsLateAdjustment) {
+                            val oldDeltas = expenseMemberDeltas(
+                                existingExpense.amountPaise,
+                                existingExpense.paidByMemberId,
+                                existingExpense.parsedSplitsPaise()
+                            )
+                            val newDeltas = expenseMemberDeltas(
+                                req.proposedAmountPaise,
+                                req.proposedPaidByMemberId,
+                                proposedSplits
+                            )
+                            tx.set(reversalEditRef, mapOf(
+                                "groupId" to groupId,
+                                "cycleId" to postedCycleId,
+                                "originalCycleId" to originalCycleId,
+                                "type" to "EXPENSE_REVERSAL",
+                                "sourceExpenseId" to req.expenseId,
+                                "sourceChangeRequestId" to requestId,
+                                "amountPaise" to -existingExpense.amountPaise,
+                                "memberDeltasPaise" to oldDeltas.mapValues { -it.value },
+                                "idempotencyKey" to "late-expense-reversal:${req.expenseId}:${auditRef.id}",
+                                "reason" to "Reverse previous expense values from ${MonthlyRolloverManager.formatCycleLabel(originalCycleId)}: ${req.reason}",
+                                "createdBy" to uid,
+                                "memberUids" to group.memberUids,
+                                "createdAt" to FieldValue.serverTimestamp()
+                            ))
+                            tx.set(replacementAdjRef, mapOf(
+                                "groupId" to groupId,
+                                "cycleId" to postedCycleId,
+                                "originalCycleId" to originalCycleId,
+                                "type" to "LATE_EXPENSE",
+                                "sourceExpenseId" to targetExpenseId,
+                                "sourceChangeRequestId" to requestId,
+                                "amountPaise" to req.proposedAmountPaise,
+                                "memberDeltasPaise" to newDeltas,
+                                "idempotencyKey" to "late-expense-revision:$targetExpenseId:${auditRef.id}",
+                                "reason" to "Replacement values after confirmed edit: ${req.reason}",
+                                "createdBy" to uid,
+                                "memberUids" to group.memberUids,
+                                "createdAt" to FieldValue.serverTimestamp()
+                            ))
+                            tx.set(messageRef, mapOf(
+                                "groupId" to groupId,
+                                "cycleId" to postedCycleId,
+                                "type" to "LATE_EXPENSE_ADJUSTMENT",
+                                "senderId" to uid,
+                                "senderName" to actorName,
+                                "body" to "Confirmed edit by ${req.requestedByName} to \"${req.proposedTitle}\" (${PaiseFormatter.formatInr(existingExpense.amountPaise)} → ${PaiseFormatter.formatInr(req.proposedAmountPaise)}). Posted to ${MonthlyRolloverManager.formatCycleLabel(postedCycleId)}.",
+                                "metadata" to mapOf(
+                                    "expenseId" to targetExpenseId,
+                                    "originalExpenseId" to req.expenseId,
+                                    "reversalAdjustmentId" to reversalEditRef.id,
+                                    "replacementAdjustmentId" to replacementAdjRef.id,
+                                    "originalCycleId" to originalCycleId
+                                ),
+                                "memberUids" to group.memberUids,
+                                "createdAt" to FieldValue.serverTimestamp()
+                            ))
+                        } else {
+                            tx.set(messageRef, mapOf(
+                                "groupId" to groupId,
+                                "cycleId" to postedCycleId,
+                                "type" to "EXPENSE_UPDATE",
+                                "senderId" to uid,
+                                "senderName" to actorName,
+                                "body" to "Confirmed edit by ${req.requestedByName} to \"${req.proposedTitle}\": ${PaiseFormatter.formatInr(existingExpense.amountPaise)} → ${PaiseFormatter.formatInr(req.proposedAmountPaise)}.",
+                                "metadata" to mapOf("expenseId" to req.expenseId, "action" to "CORRECTED"),
+                                "memberUids" to group.memberUids,
+                                "createdAt" to FieldValue.serverTimestamp()
+                            ))
+                        }
+
+                        tx.update(
+                            groupRef,
+                            mapOf(
+                                "memberBalancesPaise" to updatedBalances,
+                                "updatedAt" to FieldValue.serverTimestamp()
+                            )
+                        )
+                        tx.set(
+                            auditRef,
+                            buildAuditPayload(
+                                groupId = groupId,
+                                cycleId = postedCycleId,
+                                actionType = AuditActionType.EXPENSE_CHANGE_APPROVED,
+                                targetId = targetExpenseId,
+                                targetLabel = "${req.proposedTitle} (Edit Confirmed)",
+                                actorId = uid,
+                                actorName = actorName,
+                                reason = req.reason,
+                                beforeState = mapOf(
+                                    "title" to existingExpense.title,
+                                    "amount" to PaiseFormatter.formatInr(existingExpense.amountPaise),
+                                    "paidBy" to (memberNames[existingExpense.paidByMemberId] ?: existingExpense.paidByMemberId),
+                                    "requestedBy" to req.requestedByName
+                                ),
+                                afterState = mapOf(
+                                    "title" to req.proposedTitle,
+                                    "amount" to PaiseFormatter.formatInr(req.proposedAmountPaise),
+                                    "paidBy" to (memberNames[req.proposedPaidByMemberId] ?: req.proposedPaidByMemberId),
+                                    "confirmedBy" to actorName
+                                ),
+                                memberUids = group.memberUids
+                            )
+                        )
+                    }
                 }.await()
             }
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            handleFirestoreError(e, OperationType.UPDATE, expenseRef.path)
+            handleFirestoreError(e, OperationType.UPDATE, requestRef.path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun cancelExpenseChangeRequest(
+        groupId: String,
+        requestId: String
+    ): Result<Unit> {
+        val groupRef = db.collection("groups").document(groupId)
+        val requestRef = groupRef.collection("expense_change_requests").document(requestId)
+        return try {
+            val uid = requireUserId()
+            val actorName = currentActorName().take(80).ifBlank { "Member" }
+            val auditRef = groupRef.collection("audit_logs").document()
+            trackWrite("TX_CANCEL_EXPENSE_CHANGE", requestRef.path, "CANCELLED") {
+                db.runTransaction { tx ->
+                    val req = tx.get(requestRef).toObject(PanguExpenseChangeRequest::class.java)
+                        ?: throw IllegalStateException("Change request not found.")
+                    val group = tx.get(groupRef).toObject(PanguGroup::class.java)
+                        ?: throw IllegalStateException("Group not found.")
+                    require(req.status == "PENDING") { "Only pending requests can be cancelled." }
+                    require(req.requestedByUid == uid) { "Only the requester can cancel this change request." }
+                    tx.update(
+                        requestRef,
+                        mapOf(
+                            "status" to "CANCELLED",
+                            "reviewedByUid" to uid,
+                            "reviewedByName" to actorName,
+                            "reviewNote" to "Cancelled by requester",
+                            "reviewedAt" to FieldValue.serverTimestamp(),
+                            "updatedAt" to FieldValue.serverTimestamp(),
+                            "memberUids" to group.memberUids
+                        )
+                    )
+                    tx.set(
+                        auditRef,
+                        buildAuditPayload(
+                            groupId = groupId,
+                            cycleId = group.activeCycleId,
+                            actionType = AuditActionType.EXPENSE_CHANGE_CANCELLED,
+                            targetId = req.expenseId,
+                            targetLabel = "${req.beforeTitle} (Request Cancelled)",
+                            actorId = uid,
+                            actorName = actorName,
+                            reason = "Cancelled pending ${req.changeType.lowercase()} request",
+                            beforeState = mapOf("title" to req.beforeTitle, "status" to "PENDING"),
+                            afterState = mapOf("title" to req.beforeTitle, "status" to "CANCELLED"),
+                            memberUids = group.memberUids
+                        )
+                    )
+                }.await()
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, requestRef.path)
             Result.failure(e)
         }
     }

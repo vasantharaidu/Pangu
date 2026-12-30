@@ -139,6 +139,10 @@ fun ActivityTabScreen(
                 it.second.actionType in setOf(
                     AuditActionType.EXPENSE_CORRECTED,
                     AuditActionType.EXPENSE_DELETED,
+                    AuditActionType.EXPENSE_CHANGE_REQUESTED,
+                    AuditActionType.EXPENSE_CHANGE_APPROVED,
+                    AuditActionType.EXPENSE_CHANGE_REJECTED,
+                    AuditActionType.EXPENSE_CHANGE_CANCELLED,
                     AuditActionType.SETTLEMENT_UPDATED
                 )
             }
