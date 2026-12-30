@@ -307,13 +307,26 @@ val DEFAULT_CHANGELOG_CHAPTERS: List<ChangelogReelChapter> = listOf(
         fromVersion = "v1.0.58",
         toVersion = "v1.0.59",
         headline = "Install & Upgrade Welcome Showcase Video",
-        tag = "LATEST",
+        tag = "RELEASE",
         accentStart = Color(0xFF16A34A),
         accentEnd = Color(0xFFF59E0B),
         highlights = listOf(
             "New Tamil voiceover Pangu opening video (logo-free, 2.1 MB)",
             "Plays only on first install or newer version upgrade",
             "Instant daily launches & manual replay in Theme Packs"
+        )
+    ),
+    ChangelogReelChapter(
+        fromVersion = "v1.0.59",
+        toVersion = "v1.0.60",
+        headline = "Peer Confirmation for Expense Changes",
+        tag = "LATEST",
+        accentStart = Color(0xFF0A66FF),
+        accentEnd = Color(0xFF14B8A6),
+        highlights = listOf(
+            "All multi-member expense edits & deletes queue for confirmation",
+            "Balances & adjustments stay untouched until a peer confirms",
+            "Original payer, admin, or any other member can confirm/reject"
         )
     )
 )
@@ -389,7 +402,7 @@ fun ChangelogVideoBannerCard(
                                 color = Color.White
                             )
                             Text(
-                                text = "v1.0.44 → v1.0.59 • Animated reel with BGM",
+                                text = "v1.0.44 → v1.0.60 • Animated reel with BGM",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = Color(0xFFD6E2EA)
                             )
@@ -424,7 +437,7 @@ fun ChangelogVideoBannerCard(
                             .border(1.dp, Color.White.copy(alpha = 0.25f), RoundedCornerShape(99.dp))
                             .testTag("play_latest_changelog_video_button")
                     ) {
-                        Text("58 → 59", color = Color(0xFFFDE68A), fontWeight = FontWeight.SemiBold)
+                        Text("59 → 60", color = Color(0xFFFDE68A), fontWeight = FontWeight.SemiBold)
                     }
                 }
             }

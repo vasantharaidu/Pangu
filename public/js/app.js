@@ -1610,7 +1610,7 @@ function renderProfileTab() {
             h("div", { className: "cv-play-icon-box", "aria-hidden": "true" }, "▶"),
             h("div", { className: "col", style: { gap: "2px", minWidth: "0" } },
               h("div", { className: "cv-banner-title" }, "Release Changelog Video"),
-              h("div", { className: "cv-banner-sub" }, "v1.0.44 → v1.0.59 • Animated reel with BGM")
+              h("div", { className: "cv-banner-sub" }, "v1.0.44 → v1.0.60 • Animated reel with BGM")
             )
           ),
           h("span", { className: "cv-eq cv-active", "aria-hidden": "true" },
@@ -1629,11 +1629,17 @@ function renderProfileTab() {
             className: "cv-banner-latest-btn",
             "data-testid": "play-latest-changelog-video-btn",
             onClick: () => mountChangelogVideo({ startIndex: CHANGELOG_REEL_CHAPTERS.length - 1, autoPlay: true })
-          }, "58 → 59")
+          }, "59 → 60")
         )
       ),
       h("div", { className: "card col" },
-        h("div", { className: "row-between" }, h("h2", null, "v1.0.59"), h("span", { className: "badge" }, "NEW")),
+        h("div", { className: "row-between" }, h("h2", null, "v1.0.60"), h("span", { className: "badge" }, "NEW")),
+        h("span", { className: "body-sm" }, "• Option A peer confirmation for all multi-member expense edits and deletions before expenses, balances, or adjustments update"),
+        h("span", { className: "body-sm" }, "• Any other active member (original payer, group admin, or peer apart from requester) can confirm or reject with a note"),
+        h("span", { className: "body-sm" }, "• Pending change diff cards in Group Overview, requester cancel option, locked item controls, and full audit/notification logs")
+      ),
+      h("div", { className: "card col" },
+        h("div", { className: "row-between" }, h("h2", null, "v1.0.59"), h("span", { className: "badge" }, "RELEASE")),
         h("span", { className: "body-sm" }, "• New Pangu Tamil voiceover welcome video at app opening (cleaned, compressed 5.7 MB → 2.1 MB, zero B-frames & aligned A/V clocks)"),
         h("span", { className: "body-sm" }, "• Smart install/upgrade gate: opening showcase plays only on first install or after updating to a newer version (daily opens launch instantly)"),
         h("span", { className: "body-sm" }, "• Matching end-card poster & manual replay preserved in Theme Packs on Android and Web PWA")
@@ -1651,13 +1657,7 @@ function renderProfileTab() {
         h("span", { className: "body-sm" }, "• Calendar date pickers for editing seasonal theme windows and adding custom manual festivals (yearly repeat or specific date range)")
       ),
       h("div", { className: "card col" },
-        h("div", { className: "row-between" }, h("h2", null, "v1.0.56"), h("span", { className: "badge" }, "RELEASE")),
-        h("span", { className: "body-sm" }, "• Opening app video cleaned up: removed the bottom-right Gemini sparkle logo with full framing and original audio intact"),
-        h("span", { className: "body-sm" }, "• Update video now plays once (with Replay) when idle, or syncs dynamically 0% → 100% with active update progress"),
-        h("span", { className: "body-sm" }, "• Seasonal greetings auto-advance cleanly (Christmas ends Dec 26 → New Year Dec 27–Jan 5) and stay blank outside festival days")
-      ),
-      h("div", { className: "card col" },
-        h("strong", { className: "body-sm" }, "Full Version Archive (v1.0.0 – v1.0.59)"),
+        h("strong", { className: "body-sm" }, "Full Version Archive (v1.0.0 – v1.0.60)"),
         h("span", { className: "small muted" }, "Older release notes from v1.0.0 onward are stored cleanly in changelog/README.md inside the Pangu repository.")
       )
     ) : null,

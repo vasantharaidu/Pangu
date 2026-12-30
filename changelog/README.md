@@ -4,6 +4,11 @@ From the initial Pangu expense-splitting foundation to the latest release. Insid
 
 ---
 
+## v1.0.60 — Peer Confirmation for Expense Edits & Deletions
+- **Option A Peer Confirmation Gate (Firestore Rules, Android & Web PWA)**: In any multi-member group, **every** edit or deletion of an existing expense now creates a pending change request (`expense_change_requests`) without changing expenses, balances, or ledger adjustments until confirmed.
+- **Eligible Peer Reviewers**: Confirmation or rejection (with optional note) can be performed by the original payer, the group admin, or any other active linked member apart from the requester (`approverUid != requestedByUid`). Requesters can also cancel their own pending requests, while solo 1-member groups continue editing immediately.
+- **Full Audit & Notification Parity**: Added `EXPENSE_CHANGE_{REQUESTED,APPROVED,REJECTED,CANCELLED}` audit entries, Android notifications, pending change diff cards in Group Overview, and locked Edit/Delete buttons with pending status badges while a request is open.
+
 ## v1.0.59 — Install & Upgrade Welcome Showcase Video
 - **New Pangu Welcome Video (`pangu_opening_video.mp4`)**: Replaced the opening showcase video with the new Tamil voiceover Pangu reel, stripped the Gemini sparkle watermark (`delogo`), synced exact `0.000s–10.000s` clocks with zero B-frames and a smooth `9.60s–10.00s` audio fade-out, compressed from **5.7 MB → 2.1 MB**, and updated the matching `44 KB` end-card poster.
 - **First-Install & Upgrade-Only Gate (Android & Web PWA)**: Instead of playing on every cold launch, the opening video now plays automatically **only on first install or when upgrading to a newer app version** (`last_seen_splash_version_code < BuildConfig.VERSION_CODE` via `SharedPreferences` on Android; `localStorage.pangu_splash_version !== PANGU_WEB_VERSION` on Web PWA, SW cache `pangu-pwa-v1.0.59-r1`). Deep links bypass cleanly and manual replay remains available in **Profile → Theme Packs**.

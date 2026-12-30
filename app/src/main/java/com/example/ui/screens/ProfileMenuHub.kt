@@ -277,8 +277,17 @@ private data class ReleaseNoteEntry(
 
 private val WHATS_NEW_ENTRIES = listOf(
     ReleaseNoteEntry(
-        version = "v1.0.59",
+        version = "v1.0.60",
         tag = "NEW",
+        items = listOf(
+            "Option A peer confirmation for all multi-member expense edits and deletions before expenses, balances, or adjustments update",
+            "Any other active member (original payer, group admin, or peer apart from requester) can confirm or reject with a note",
+            "Pending change diff cards in Group Overview, requester cancel option, locked item controls, and full audit/notification logs"
+        )
+    ),
+    ReleaseNoteEntry(
+        version = "v1.0.59",
+        tag = "RELEASE",
         items = listOf(
             "New Pangu Tamil voiceover welcome video at app opening (cleaned, compressed 5.7 MB → 2.1 MB, zero B-frames & aligned A/V clocks)",
             "Smart install/upgrade gate: opening showcase plays only on first install or after updating to a newer version (daily opens launch instantly)",
@@ -301,15 +310,6 @@ private val WHATS_NEW_ENTRIES = listOf(
             "All 64 Indian & International festivals auto-computed perpetually for every year (solar, lunisolar, Hijri, lunar, Computus & fixed dates)",
             "Interactive Perpetual Festival Calendar browser inside Owner Admin with year stepper and Indian / International filters",
             "Calendar date pickers for editing seasonal theme windows and adding custom manual festivals (yearly repeat or specific date range)"
-        )
-    ),
-    ReleaseNoteEntry(
-        version = "v1.0.56",
-        tag = "RELEASE",
-        items = listOf(
-            "Opening app video cleaned up: removed the bottom-right Gemini sparkle logo with full framing and original audio intact",
-            "Update video now plays once (with Replay) when idle, or syncs dynamically 0% → 100% with active update progress",
-            "Seasonal greetings auto-advance cleanly (Christmas ends Dec 26 → New Year Dec 27–Jan 5) and stay blank outside festival days"
         )
     )
 )
@@ -394,7 +394,7 @@ fun WhatsNewSectionContent(modifier: Modifier = Modifier) {
         PanguCard(modifier = Modifier.fillMaxWidth()) {
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text(
-                    text = "Full Version Archive (v1.0.0 – v1.0.59)",
+                    text = "Full Version Archive (v1.0.0 – v1.0.60)",
                     style = MaterialTheme.typography.titleSmall,
                     fontWeight = FontWeight.Bold
                 )

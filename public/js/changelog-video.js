@@ -204,13 +204,26 @@ export const CHANGELOG_REEL_CHAPTERS = [
     fromVersion: "v1.0.58",
     toVersion: "v1.0.59",
     headline: "Install & Upgrade Welcome Showcase Video",
-    tag: "LATEST",
+    tag: "RELEASE",
     accentStart: "#16A34A",
     accentEnd: "#F59E0B",
     highlights: [
       "New Tamil voiceover Pangu opening video (logo-free, 2.1 MB)",
       "Plays only on first install or newer version upgrade",
       "Instant daily launches & manual replay in Theme Packs"
+    ]
+  },
+  {
+    fromVersion: "v1.0.59",
+    toVersion: "v1.0.60",
+    headline: "Peer Confirmation for Expense Changes",
+    tag: "LATEST",
+    accentStart: "#0A66FF",
+    accentEnd: "#14B8A6",
+    highlights: [
+      "All multi-member expense edits & deletes queue for confirmation",
+      "Balances & adjustments stay untouched until a peer confirms",
+      "Original payer, admin, or any other member can confirm/reject"
     ]
   }
 ];

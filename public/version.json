@@ -1,4 +1,4 @@
 {
-  "version": "1.0.59",
-  "notes": "New Pangu opening showcase video (logo-free, synced & compressed to 2.1 MB) that plays only on first install or after upgrading to a newer version."
+  "version": "1.0.60",
+  "notes": "Peer confirmation (Option A) for all expense edits and deletions in multi-member groups before expenses, balances, or adjustments change."
 }
