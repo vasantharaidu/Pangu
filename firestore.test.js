@@ -2124,5 +2124,231 @@ test("Option A pending expense changes: solo direct edits work, multi-member blo
   await assertSucceeds(aliceClosedBatch.commit());
 });
 
+test("Group creator and verified app admin can approve their own pending expense change request while regular member cannot", async () => {
+  const OWNER_UID = "app_owner_uid_1";
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const charlieDb = testEnv.authenticatedContext(CHARLIE_UID).firestore();
+  const ownerDb = testEnv.authenticatedContext(OWNER_UID, {
+    email: "vasantharaidu@gmail.com",
+    email_verified: true,
+  }).firestore();
+  const now = pastDate(8000);
+
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    const admin = ctx.firestore();
+    await admin.collection("groups").doc("grp_priv_approve").set({
+      ...validGroupPayload([ALICE_UID, CHARLIE_UID, OWNER_UID], ALICE_UID),
+      activeCycleId: "2026-12",
+      memberBalancesPaise: { [ALICE_UID]: 60000, [CHARLIE_UID]: -30000, [OWNER_UID]: -30000 },
+    });
+    await admin.collection("groups").doc("grp_priv_approve").collection("expenses").doc("exp_priv_1").set({
+      groupId: "grp_priv_approve",
+      cycleId: "2026-12",
+      title: "Shared Snack",
+      category: "Food & Dining",
+      amountPaise: 90000,
+      paidByMemberId: ALICE_UID,
+      splitType: "EQUAL",
+      splitsPaise: { [ALICE_UID]: 30000, [CHARLIE_UID]: 30000, [OWNER_UID]: 30000 },
+      notes: "",
+      deleted: false,
+      createdBy: ALICE_UID,
+      updatedBy: ALICE_UID,
+      memberUids: [ALICE_UID, CHARLIE_UID, OWNER_UID],
+      createdAt: now,
+      updatedAt: now,
+    });
+  });
+
+  // 1. Regular member Charlie submits edit and STILL cannot self-approve
+  const grpCharlie = charlieDb.collection("groups").doc("grp_priv_approve");
+  await assertSucceeds(
+    grpCharlie.collection("expense_change_requests").doc("req_charlie_self").set({
+      groupId: "grp_priv_approve",
+      expenseId: "exp_priv_1",
+      changeType: "EDIT",
+      status: "PENDING",
+      cycleId: "2026-12",
+      isFromClosedCycle: false,
+      requestedByUid: CHARLIE_UID,
+      requestedByMemberId: CHARLIE_UID,
+      requestedByName: "Charlie",
+      reason: "Try self approve",
+      originalPaidByMemberId: ALICE_UID,
+      originalPaidByUid: ALICE_UID,
+      groupAdminUid: ALICE_UID,
+      beforeTitle: "Shared Snack",
+      beforeCategory: "Food & Dining",
+      beforeAmountPaise: 90000,
+      beforePaidByMemberId: ALICE_UID,
+      beforeSplitType: "EQUAL",
+      beforeSplitsPaise: { [ALICE_UID]: 30000, [CHARLIE_UID]: 30000, [OWNER_UID]: 30000 },
+      beforeNotes: "",
+      proposedTitle: "Shared Snack",
+      proposedCategory: "Food & Dining",
+      proposedAmountPaise: 60000,
+      proposedPaidByMemberId: ALICE_UID,
+      proposedSplitType: "EQUAL",
+      proposedSplitsPaise: { [ALICE_UID]: 20000, [CHARLIE_UID]: 20000, [OWNER_UID]: 20000 },
+      proposedNotes: "Lowered",
+      reviewedByUid: "",
+      reviewedByName: "",
+      reviewNote: "",
+      memberUids: [ALICE_UID, CHARLIE_UID, OWNER_UID],
+      createdAt: pastDate(5000),
+      updatedAt: pastDate(5000),
+    })
+  );
+  const charlieSelfBatch = writeBatch(charlieDb);
+  charlieSelfBatch.update(grpCharlie.collection("expense_change_requests").doc("req_charlie_self"), {
+    status: "APPROVED",
+    reviewedByUid: CHARLIE_UID,
+    reviewedByName: "Charlie",
+    reviewNote: "Self approve",
+    reviewedAt: pastDate(4000),
+    updatedAt: pastDate(4000),
+  });
+  charlieSelfBatch.update(grpCharlie.collection("expenses").doc("exp_priv_1"), {
+    title: "Shared Snack",
+    category: "Food & Dining",
+    amountPaise: 60000,
+    paidByMemberId: ALICE_UID,
+    splitType: "EQUAL",
+    splitsPaise: { [ALICE_UID]: 20000, [CHARLIE_UID]: 20000, [OWNER_UID]: 20000 },
+    notes: "Lowered",
+    deleted: false,
+    lastChangeRequestId: "req_charlie_self",
+    updatedBy: CHARLIE_UID,
+    updatedAt: pastDate(4000),
+  });
+  await assertFails(charlieSelfBatch.commit());
+
+  // 2. Group creator Alice submits edit and CAN approve her own request
+  const grpAlice = aliceDb.collection("groups").doc("grp_priv_approve");
+  await assertSucceeds(
+    grpAlice.collection("expense_change_requests").doc("req_alice_self").set({
+      groupId: "grp_priv_approve",
+      expenseId: "exp_priv_1",
+      changeType: "EDIT",
+      status: "PENDING",
+      cycleId: "2026-12",
+      isFromClosedCycle: false,
+      requestedByUid: ALICE_UID,
+      requestedByMemberId: ALICE_UID,
+      requestedByName: "Alice",
+      reason: "Creator payer update",
+      originalPaidByMemberId: ALICE_UID,
+      originalPaidByUid: ALICE_UID,
+      groupAdminUid: ALICE_UID,
+      beforeTitle: "Shared Snack",
+      beforeCategory: "Food & Dining",
+      beforeAmountPaise: 90000,
+      beforePaidByMemberId: ALICE_UID,
+      beforeSplitType: "EQUAL",
+      beforeSplitsPaise: { [ALICE_UID]: 30000, [CHARLIE_UID]: 30000, [OWNER_UID]: 30000 },
+      beforeNotes: "",
+      proposedTitle: "Shared Snack",
+      proposedCategory: "Food & Dining",
+      proposedAmountPaise: 90000,
+      proposedPaidByMemberId: CHARLIE_UID,
+      proposedSplitType: "EQUAL",
+      proposedSplitsPaise: { [ALICE_UID]: 30000, [CHARLIE_UID]: 30000, [OWNER_UID]: 30000 },
+      proposedNotes: "Paid by Charlie",
+      reviewedByUid: "",
+      reviewedByName: "",
+      reviewNote: "",
+      memberUids: [ALICE_UID, CHARLIE_UID, OWNER_UID],
+      createdAt: pastDate(3500),
+      updatedAt: pastDate(3500),
+    })
+  );
+  const aliceSelfBatch = writeBatch(aliceDb);
+  aliceSelfBatch.update(grpAlice.collection("expense_change_requests").doc("req_alice_self"), {
+    status: "APPROVED",
+    reviewedByUid: ALICE_UID,
+    reviewedByName: "Alice",
+    reviewNote: "Approved by group creator",
+    reviewedAt: pastDate(3000),
+    updatedAt: pastDate(3000),
+  });
+  aliceSelfBatch.update(grpAlice.collection("expenses").doc("exp_priv_1"), {
+    title: "Shared Snack",
+    category: "Food & Dining",
+    amountPaise: 90000,
+    paidByMemberId: CHARLIE_UID,
+    splitType: "EQUAL",
+    splitsPaise: { [ALICE_UID]: 30000, [CHARLIE_UID]: 30000, [OWNER_UID]: 30000 },
+    notes: "Paid by Charlie",
+    deleted: false,
+    lastChangeRequestId: "req_alice_self",
+    updatedBy: ALICE_UID,
+    updatedAt: pastDate(3000),
+  });
+  await assertSucceeds(aliceSelfBatch.commit());
+
+  // 3. Verified app owner (even when not group creator) submits edit and CAN approve their own request
+  const grpOwner = ownerDb.collection("groups").doc("grp_priv_approve");
+  await assertSucceeds(
+    grpOwner.collection("expense_change_requests").doc("req_owner_self").set({
+      groupId: "grp_priv_approve",
+      expenseId: "exp_priv_1",
+      changeType: "EDIT",
+      status: "PENDING",
+      cycleId: "2026-12",
+      isFromClosedCycle: false,
+      requestedByUid: OWNER_UID,
+      requestedByMemberId: OWNER_UID,
+      requestedByName: "Vasantha",
+      reason: "App admin correction",
+      originalPaidByMemberId: CHARLIE_UID,
+      originalPaidByUid: CHARLIE_UID,
+      groupAdminUid: ALICE_UID,
+      beforeTitle: "Shared Snack",
+      beforeCategory: "Food & Dining",
+      beforeAmountPaise: 90000,
+      beforePaidByMemberId: CHARLIE_UID,
+      beforeSplitType: "EQUAL",
+      beforeSplitsPaise: { [ALICE_UID]: 30000, [CHARLIE_UID]: 30000, [OWNER_UID]: 30000 },
+      beforeNotes: "Paid by Charlie",
+      proposedTitle: "Shared Snack Verified",
+      proposedCategory: "Food & Dining",
+      proposedAmountPaise: 90000,
+      proposedPaidByMemberId: CHARLIE_UID,
+      proposedSplitType: "EQUAL",
+      proposedSplitsPaise: { [ALICE_UID]: 30000, [CHARLIE_UID]: 30000, [OWNER_UID]: 30000 },
+      proposedNotes: "Admin verified",
+      reviewedByUid: "",
+      reviewedByName: "",
+      reviewNote: "",
+      memberUids: [ALICE_UID, CHARLIE_UID, OWNER_UID],
+      createdAt: pastDate(2500),
+      updatedAt: pastDate(2500),
+    })
+  );
+  const ownerSelfBatch = writeBatch(ownerDb);
+  ownerSelfBatch.update(grpOwner.collection("expense_change_requests").doc("req_owner_self"), {
+    status: "APPROVED",
+    reviewedByUid: OWNER_UID,
+    reviewedByName: "Vasantha",
+    reviewNote: "Approved by app admin",
+    reviewedAt: pastDate(2000),
+    updatedAt: pastDate(2000),
+  });
+  ownerSelfBatch.update(grpOwner.collection("expenses").doc("exp_priv_1"), {
+    title: "Shared Snack Verified",
+    category: "Food & Dining",
+    amountPaise: 90000,
+    paidByMemberId: CHARLIE_UID,
+    splitType: "EQUAL",
+    splitsPaise: { [ALICE_UID]: 30000, [CHARLIE_UID]: 30000, [OWNER_UID]: 30000 },
+    notes: "Admin verified",
+    deleted: false,
+    lastChangeRequestId: "req_owner_self",
+    updatedBy: OWNER_UID,
+    updatedAt: pastDate(2000),
+  });
+  await assertSucceeds(ownerSelfBatch.commit());
+});
+
 
 

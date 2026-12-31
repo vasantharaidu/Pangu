@@ -31,7 +31,7 @@ import {
   FieldPath
 } from "https://www.gstatic.com/firebasejs/11.6.0/firebase-firestore.js";
 
-import { FIREBASE_CONFIG, FIRESTORE_DATABASE_ID } from "./firebase-config.js";
+import { FIREBASE_CONFIG, FIRESTORE_DATABASE_ID, PANGU_CREATOR_EMAIL } from "./firebase-config.js";
 import {
   formatInr,
   currentCycleId,
@@ -1508,11 +1508,15 @@ export async function reviewExpenseChangeRequest(groupId, requestId, { approve, 
 
   const groupRef = doc(db, "groups", groupId);
   const requestRef = doc(db, "groups", groupId, "expense_change_requests", requestId);
-  const preReqSnap = await getDoc(requestRef);
+  const isAppOwner = Boolean(
+    user.emailVerified && String(user.email || "").toLowerCase() === PANGU_CREATOR_EMAIL.toLowerCase()
+  );
+  const [preReqSnap, preGroupSnap] = await Promise.all([getDoc(requestRef), getDoc(groupRef)]);
   if (!preReqSnap.exists()) throw new Error("Change request not found.");
   const preReq = preReqSnap.data();
+  const preGroup = preGroupSnap.exists() ? preGroupSnap.data() : {};
   if (preReq.status !== "PENDING") throw new Error("This change request was already processed.");
-  if (preReq.requestedByUid === user.uid) {
+  if (preReq.requestedByUid === user.uid && preGroup.createdBy !== user.uid && !isAppOwner) {
     throw new Error("You cannot review your own change request. Original payer, group admin, or another member must confirm it.");
   }
 
@@ -1538,7 +1542,9 @@ export async function reviewExpenseChangeRequest(groupId, requestId, { approve, 
     const group = groupSnap.data();
     const req = reqSnap.data();
     if (req.status !== "PENDING") throw new Error("This change request was already processed.");
-    if (req.requestedByUid === user.uid) throw new Error("You cannot review your own change request.");
+    if (req.requestedByUid === user.uid && group.createdBy !== user.uid && !isAppOwner) {
+      throw new Error("You cannot review your own change request.");
+    }
     const names = memberNamesMap(group);
 
     if (!approve) {

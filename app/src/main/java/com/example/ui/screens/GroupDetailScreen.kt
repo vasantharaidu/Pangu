@@ -140,6 +140,7 @@ private val GROUP_TABS = listOf("Overview", "Activity", "Member", "Chat", "Chart
 fun GroupDetailScreen(
     detail: GroupDetailState,
     currentUserId: String,
+    isAppOwnerAccount: Boolean = false,
     onBack: () -> Unit,
     onSelectCycle: (String) -> Unit,
     onTriggerAutoRollover: (GroupDetailState) -> Unit,
@@ -632,6 +633,7 @@ fun GroupDetailScreen(
                     0 -> GroupOverviewTab(
                         detail = detail,
                         currentUserId = currentUserId,
+                        isAppOwnerAccount = isAppOwnerAccount,
                         currentUserPhotoDataUrl = currentUserPhotoDataUrl,
                         groupFestivalTheme = groupFestivalTheme,
                         membersById = membersById,
@@ -1547,6 +1549,7 @@ fun GroupDetailScreen(
 private fun GroupOverviewTab(
     detail: GroupDetailState,
     currentUserId: String,
+    isAppOwnerAccount: Boolean = false,
     currentUserPhotoDataUrl: String? = null,
     groupFestivalTheme: com.example.ui.theme.SeasonalThemeSpec,
     membersById: Map<String, GroupMember>,
@@ -1936,10 +1939,15 @@ private fun GroupOverviewTab(
                             if (adminIsDifferent) add("group admin")
                             add("any other active member")
                         }
-                        val confirmerText = if (isRequester) {
-                            "Waiting for another member to confirm — you cannot approve your own request. Eligible: ${eligibleRoles.joinToString(", ")}."
-                        } else {
-                            "Who can confirm: ${eligibleRoles.joinToString(", ")} (apart from ${req.requestedByName})."
+                        val isPrivilegedReviewer = detail.group.createdBy == currentUserId || isAppOwnerAccount
+                        val canReviewRequest = !isRequester || isPrivilegedReviewer
+                        val confirmerText = when {
+                            isRequester && isPrivilegedReviewer ->
+                                "As group creator/admin, you can confirm & apply, reject, or cancel this request. Regular members cannot approve their own edits."
+                            isRequester ->
+                                "Waiting for another member to confirm — you cannot approve your own request. Eligible: ${eligibleRoles.joinToString(", ")}."
+                            else ->
+                                "Who can confirm: ${eligibleRoles.joinToString(", ")} (apart from ${req.requestedByName})."
                         }
                         Text(
                             text = confirmerText,
@@ -1947,7 +1955,7 @@ private fun GroupOverviewTab(
                             color = panguWarningFg()
                         )
 
-                        if (!isRequester) {
+                        if (canReviewRequest) {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -1973,7 +1981,8 @@ private fun GroupOverviewTab(
                                     Text("Reject")
                                 }
                             }
-                        } else {
+                        }
+                        if (isRequester) {
                             PanguAnimatedOutlinedButton(
                                 onClick = { onCancelExpenseChangeRequest(req.id) },
                                 modifier = Modifier

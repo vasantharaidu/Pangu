@@ -744,7 +744,13 @@ service cloud.firestore {
       // Preserve subcollection history; the app archives a one-member group instead.
       allow delete: if false;
 
-      function isApprovedExpenseChangeUpdate(groupId, expenseId, requestId) {
+      function canReviewExpenseChange(groupData, requestedByUid) {
+        return request.auth.uid != requestedByUid ||
+               groupData.createdBy == request.auth.uid ||
+               isAppOwner();
+      }
+
+      function isApprovedExpenseChangeUpdate(beforeGrp, groupId, expenseId, requestId) {
         let reqBefore = get(/databases/$(database)/documents/groups/$(groupId)/expense_change_requests/$(requestId)).data;
         let reqAfter = getAfter(/databases/$(database)/documents/groups/$(groupId)/expense_change_requests/$(requestId)).data;
         let d = request.resource.data;
@@ -754,7 +760,7 @@ service cloud.firestore {
                reqBefore.isFromClosedCycle == false &&
                reqBefore.status == 'PENDING' &&
                reqAfter.status == 'APPROVED' &&
-               reqBefore.requestedByUid != request.auth.uid &&
+               canReviewExpenseChange(beforeGrp, reqBefore.requestedByUid) &&
                reqAfter.reviewedByUid == request.auth.uid &&
                (
                  (
@@ -790,7 +796,7 @@ service cloud.firestore {
                reqBefore.changeType == 'EDIT' &&
                reqBefore.status == 'PENDING' &&
                reqAfter.status == 'APPROVED' &&
-               reqBefore.requestedByUid != request.auth.uid &&
+               canReviewExpenseChange(get(/databases/$(database)/documents/groups/$(groupId)).data, reqBefore.requestedByUid) &&
                reqAfter.reviewedByUid == request.auth.uid &&
                d.deleted == false &&
                d.title == reqBefore.proposedTitle &&
@@ -809,7 +815,7 @@ service cloud.firestore {
                reqBefore.expenseId == sourceExpenseId &&
                reqBefore.status == 'PENDING' &&
                reqAfter.status == 'APPROVED' &&
-               reqBefore.requestedByUid != request.auth.uid &&
+               canReviewExpenseChange(get(/databases/$(database)/documents/groups/$(groupId)).data, reqBefore.requestedByUid) &&
                reqAfter.reviewedByUid == request.auth.uid;
       }
 
@@ -836,7 +842,7 @@ service cloud.firestore {
                        isValidId(d.lastChangeRequestId) &&
                        exists(/databases/$(database)/documents/groups/$(groupId)/expense_change_requests/$(d.lastChangeRequestId)) &&
                        existsAfter(/databases/$(database)/documents/groups/$(groupId)/expense_change_requests/$(d.lastChangeRequestId)) &&
-                       isApprovedExpenseChangeUpdate(groupId, expenseId, d.lastChangeRequestId)
+                       isApprovedExpenseChangeUpdate(beforeGrp, groupId, expenseId, d.lastChangeRequestId)
                      )
                    )
                  ) ||
@@ -1196,7 +1202,7 @@ service cloud.firestore {
                          incoming().memberUids.size() <= 50 &&
                          (
                            (
-                             request.auth.uid != existing().requestedByUid &&
+                             canReviewExpenseChange(get(/databases/$(database)/documents/groups/$(groupId)).data, existing().requestedByUid) &&
                              incoming().status in ['APPROVED', 'REJECTED']
                            ) ||
                            (

@@ -728,6 +728,7 @@ private fun AuthenticatedPanguShell(
                                 GroupDetailScreen(
                                     detail = detail,
                                     currentUserId = currentUserId,
+                                    isAppOwnerAccount = isOwner,
                                     onBack = { viewModel.closeGroupDetail() },
                                     onSelectCycle = { viewModel.selectCycle(it) },
                                     onTriggerAutoRollover = { viewModel.triggerAutoRolloverIfNeeded(it) },

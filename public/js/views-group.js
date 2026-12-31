@@ -33,6 +33,7 @@ import {
   shareMonthlyWrapImage,
   shareOrEmailGroupReport
 } from "./reports.js";
+import { PANGU_CREATOR_EMAIL } from "./firebase-config.js";
 import {
   parsedMembers,
   memberNamesMap,
@@ -576,7 +577,12 @@ function renderOverviewTab({ group, user, currentUserPhotoDataUrl = "", expenses
                   ? h("div", null, `Notes: ${req.beforeNotes || "—"} → ${req.proposedNotes || "—"}`) : null
               )
         ),
-        (() => {
+        ...(() => {
+          const isAppOwner = Boolean(
+            user?.emailVerified && String(user?.email || "").toLowerCase() === PANGU_CREATOR_EMAIL.toLowerCase()
+          );
+          const isPrivilegedReviewer = group.createdBy === user?.uid || isAppOwner;
+          const canReviewRequest = !isRequester || isPrivilegedReviewer;
           const beforePayerMember = (group.members || []).find((m) => m.memberId === req.beforePaidByMemberId);
           const beforePayerUid = (beforePayerMember?.uid || req.originalPaidByUid || "").trim();
           const payerIsDifferent = beforePayerUid
@@ -588,61 +594,73 @@ function renderOverviewTab({ group, user, currentUserPhotoDataUrl = "", expenses
           if (payerIsDifferent) eligibleRoles.push(`original payer (${beforePayer})`);
           if (adminIsDifferent) eligibleRoles.push("group admin");
           eligibleRoles.push("any other active member");
-          const text = isRequester
-            ? `Waiting for another member to confirm — you cannot approve your own request. Eligible: ${eligibleRoles.join(", ")}. Balances stay unchanged until confirmed.`
-            : `Who can confirm: ${eligibleRoles.join(", ")} (apart from ${req.requestedByName}). Balances stay unchanged until confirmed.`;
-          return h("span", { className: "small", style: { color: "var(--warning, #b45309)" } }, text);
-        })(),
-        !isRequester
-          ? h("div", { className: "grid-2" },
+          const text = isRequester && isPrivilegedReviewer
+            ? "As group creator/admin, you can confirm & apply, reject, or cancel this request. Regular members cannot approve their own edits."
+            : isRequester
+              ? `Waiting for another member to confirm — you cannot approve your own request. Eligible: ${eligibleRoles.join(", ")}. Balances stay unchanged until confirmed.`
+              : `Who can confirm: ${eligibleRoles.join(", ")} (apart from ${req.requestedByName}). Balances stay unchanged until confirmed.`;
+          const items = [
+            h("span", { className: "small", style: { color: "var(--warning, #b45309)" } }, text)
+          ];
+          if (canReviewRequest) {
+            items.push(
+              h("div", { className: "grid-2" },
+                h("button", {
+                  type: "button",
+                  className: "btn btn-primary btn-sm",
+                  onClick: async (ev) => {
+                    ev.currentTarget.disabled = true;
+                    try {
+                      await reviewExpenseChangeRequest(group.id, req.id, { approve: true });
+                      triggerPackFeedback(isDelete ? "EXPENSE_DELETED" : "EXPENSE_UPDATED", null, false,
+                        `${isDelete ? req.beforeTitle : req.proposedTitle} • ${formatMoney(isDelete ? req.beforeAmountPaise : req.proposedAmountPaise, group.currency)}`);
+                      showToast(isDelete ? "Expense deletion confirmed & applied!" : "Expense edit confirmed & applied!", "success");
+                    } catch (err) {
+                      ev.currentTarget.disabled = false;
+                      showToast(err?.message || "Could not confirm request.", "error");
+                    }
+                  }
+                }, "Confirm & Apply"),
+                h("button", {
+                  type: "button",
+                  className: "btn btn-outline btn-sm",
+                  onClick: () => openReasonModal({
+                    title: "Reject Expense Change?",
+                    subtitle: `Rejecting ${req.requestedByName}'s ${req.changeType.toLowerCase()} request keeps "${req.beforeTitle}" and balances unchanged.`,
+                    label: "Note (optional)",
+                    placeholder: "Optional rejection reason",
+                    confirmText: "Reject Request",
+                    danger: true,
+                    requireReason: false,
+                    onConfirm: async (note) => {
+                      await reviewExpenseChangeRequest(group.id, req.id, { approve: false, reviewNote: note });
+                      showToast("Change request rejected.", "success");
+                    }
+                  })
+                }, "Reject")
+              )
+            );
+          }
+          if (isRequester) {
+            items.push(
               h("button", {
                 type: "button",
-                className: "btn btn-primary btn-sm",
+                className: "btn btn-outline btn-sm btn-full",
                 onClick: async (ev) => {
                   ev.currentTarget.disabled = true;
                   try {
-                    await reviewExpenseChangeRequest(group.id, req.id, { approve: true });
-                    triggerPackFeedback(isDelete ? "EXPENSE_DELETED" : "EXPENSE_UPDATED", null, false,
-                      `${isDelete ? req.beforeTitle : req.proposedTitle} • ${formatMoney(isDelete ? req.beforeAmountPaise : req.proposedAmountPaise, group.currency)}`);
-                    showToast(isDelete ? "Expense deletion confirmed & applied!" : "Expense edit confirmed & applied!", "success");
+                    await cancelExpenseChangeRequest(group.id, req.id);
+                    showToast("Pending change request cancelled.", "success");
                   } catch (err) {
                     ev.currentTarget.disabled = false;
-                    showToast(err?.message || "Could not confirm request.", "error");
+                    showToast(err?.message || "Could not cancel request.", "error");
                   }
                 }
-              }, "Confirm & Apply"),
-              h("button", {
-                type: "button",
-                className: "btn btn-outline btn-sm",
-                onClick: () => openReasonModal({
-                  title: "Reject Expense Change?",
-                  subtitle: `Rejecting ${req.requestedByName}'s ${req.changeType.toLowerCase()} request keeps "${req.beforeTitle}" and balances unchanged.`,
-                  label: "Note (optional)",
-                  placeholder: "Optional rejection reason",
-                  confirmText: "Reject Request",
-                  danger: true,
-                  requireReason: false,
-                  onConfirm: async (note) => {
-                    await reviewExpenseChangeRequest(group.id, req.id, { approve: false, reviewNote: note });
-                    showToast("Change request rejected.", "success");
-                  }
-                })
-              }, "Reject")
-            )
-          : h("button", {
-              type: "button",
-              className: "btn btn-outline btn-sm btn-full",
-              onClick: async (ev) => {
-                ev.currentTarget.disabled = true;
-                try {
-                  await cancelExpenseChangeRequest(group.id, req.id);
-                  showToast("Pending change request cancelled.", "success");
-                } catch (err) {
-                  ev.currentTarget.disabled = false;
-                  showToast(err?.message || "Could not cancel request.", "error");
-                }
-              }
-            }, "Cancel Pending Request")
+              }, "Cancel Pending Request")
+            );
+          }
+          return items;
+        })()
       );
     }),
     (() => {

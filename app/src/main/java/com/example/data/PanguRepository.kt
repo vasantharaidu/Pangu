@@ -2793,10 +2793,13 @@ class PanguRepository(
             val actorName = currentActorName().take(80).ifBlank { "Member" }
             val cleanNote = reviewNote.trim().take(300)
 
+            val isAppOwner = UserProfile.isOwnerEmail(resolveAuthEmail(auth.currentUser))
             val preReq = requestRef.get().await().toObject(PanguExpenseChangeRequest::class.java)
                 ?: throw IllegalStateException("Change request not found.")
+            val preGroup = groupRef.get().await().toObject(PanguGroup::class.java)
+                ?: throw IllegalStateException("Group not found.")
             require(preReq.status == "PENDING") { "This request has already been processed." }
-            require(preReq.requestedByUid != uid) {
+            require(preReq.requestedByUid != uid || preGroup.createdBy == uid || isAppOwner) {
                 "You cannot review your own change request. Another member, the original payer, or the group admin must review it."
             }
 
@@ -2826,7 +2829,7 @@ class PanguRepository(
                     val group = tx.get(groupRef).toObject(PanguGroup::class.java)
                         ?: throw IllegalStateException("Group not found.")
                     require(req.status == "PENDING") { "This request has already been processed." }
-                    require(req.requestedByUid != uid) {
+                    require(req.requestedByUid != uid || group.createdBy == uid || isAppOwner) {
                         "You cannot review your own change request."
                     }
 
