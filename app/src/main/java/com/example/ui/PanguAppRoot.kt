@@ -72,13 +72,17 @@ import com.example.ui.components.CreateGroupDialog
 import com.example.ui.components.InviteGroupDialog
 import com.example.ui.components.JoinGroupDialog
 import com.example.ui.components.SecureInviteClaimDialog
+import androidx.activity.compose.BackHandler
+import androidx.compose.runtime.mutableStateListOf
 import com.example.ui.components.PanguCard
+import com.example.ui.components.PanguQuickNavBar
 import com.example.ui.screens.ActivityTabScreen
 import com.example.ui.screens.AuthScreen
 import com.example.ui.screens.DeveloperDiagnosticsScreen
 import com.example.ui.screens.GroupDetailScreen
 import com.example.ui.screens.GroupsTabScreen
 import com.example.ui.screens.HomeTabScreen
+import com.example.ui.screens.ProfileSection
 import com.example.ui.screens.ProfileTabScreen
 import com.example.ui.theme.LiquidDockItem
 import com.example.ui.theme.LiquidGlassBackdrop
@@ -362,9 +366,41 @@ private fun AuthenticatedPanguShell(
     }
 
     var activeTabIndex by remember { mutableIntStateOf(0) }
+    val tabHistory = remember { mutableStateListOf<Int>() }
+    var activeProfileSection by remember { mutableStateOf(ProfileSection.MENU) }
+    val navigateToTab: (Int) -> Unit = { target ->
+        if (target != activeTabIndex) {
+            tabHistory.add(activeTabIndex)
+            if (tabHistory.size > 20) tabHistory.removeAt(0)
+            activeTabIndex = target
+        }
+        if (target == 3) {
+            activeProfileSection = ProfileSection.MENU
+        }
+    }
+    val navigateBackFromMain: () -> Unit = {
+        when {
+            activeTabIndex == 3 && activeProfileSection != ProfileSection.MENU -> {
+                activeProfileSection = ProfileSection.MENU
+            }
+            tabHistory.isNotEmpty() -> {
+                activeTabIndex = tabHistory.removeAt(tabHistory.lastIndex)
+            }
+            activeTabIndex != 0 -> {
+                activeTabIndex = 0
+            }
+        }
+    }
     var showCreateGroupDialog by remember { mutableStateOf(false) }
     var showJoinGroupDialog by remember { mutableStateOf(false) }
     var showDiagnosticsScreen by remember { mutableStateOf(false) }
+    val navigateHome: () -> Unit = {
+        showDiagnosticsScreen = false
+        viewModel.closeGroupDetail()
+        tabHistory.clear()
+        activeProfileSection = ProfileSection.MENU
+        activeTabIndex = 0
+    }
     var showSecureInviteDialog by remember { mutableStateOf(false) }
     var manualSecureInvite by remember { mutableStateOf<PanguDeepLink.GroupInvite?>(null) }
     var inviteDialogState by remember { mutableStateOf<Triple<String, String, String>?>(null) } // groupId, groupName, inviteLink
@@ -684,6 +720,7 @@ private fun AuthenticatedPanguShell(
         ) { _ ->
             DeveloperDiagnosticsScreen(
                 onBack = { showDiagnosticsScreen = false },
+                onHome = { navigateHome() },
                 onMessage = { viewModel.emitMessage(it) }
             )
         }
@@ -730,6 +767,7 @@ private fun AuthenticatedPanguShell(
                                     currentUserId = currentUserId,
                                     isAppOwnerAccount = isOwner,
                                     onBack = { viewModel.closeGroupDetail() },
+                                    onHome = { navigateHome() },
                                     onSelectCycle = { viewModel.selectCycle(it) },
                                     onTriggerAutoRollover = { viewModel.triggerAutoRolloverIfNeeded(it) },
                                     onManualCloseMonth = { viewModel.closeMonthManually(it) },
@@ -873,6 +911,11 @@ private fun AuthenticatedPanguShell(
                 )
             }
         }
+        BackHandler(
+            enabled = activeTabIndex != 0 && !(activeTabIndex == 3 && activeProfileSection != ProfileSection.MENU)
+        ) {
+            navigateBackFromMain()
+        }
         Scaffold(
             containerColor = scaffoldContainer,
             snackbarHost = { SnackbarHost(snackbarHostState) },
@@ -881,7 +924,7 @@ private fun AuthenticatedPanguShell(
                     LiquidGlassBottomDock(
                         items = dockItems,
                         selectedIndex = activeTabIndex,
-                        onSelect = { activeTabIndex = it }
+                        onSelect = navigateToTab
                     )
                 } else {
                     NavigationBar {
@@ -889,7 +932,7 @@ private fun AuthenticatedPanguShell(
                             val selected = activeTabIndex == idx
                             NavigationBarItem(
                                 selected = selected,
-                                onClick = { activeTabIndex = idx },
+                                onClick = { navigateToTab(idx) },
                                 icon = {
                                     Icon(
                                         imageVector = if (selected) tab.selectedIcon else tab.unselectedIcon,
@@ -918,6 +961,25 @@ private fun AuthenticatedPanguShell(
                     onCompleteUpdate = onCompletePlayUpdate,
                     onOpenUpgradeScreen = { showSystemUpgradeScreen = true }
                 )
+                val showMainQuickNav = activeTabIndex != 0 || activeProfileSection != ProfileSection.MENU
+                if (showMainQuickNav) {
+                    val quickBreadcrumb = when (activeTabIndex) {
+                        1 -> "Groups"
+                        2 -> "Audit Activity"
+                        3 -> if (activeProfileSection != ProfileSection.MENU) {
+                            "Profile › ${activeProfileSection.title}"
+                        } else {
+                            "Profile"
+                        }
+                        else -> ""
+                    }
+                    PanguQuickNavBar(
+                        breadcrumb = quickBreadcrumb,
+                        onBack = navigateBackFromMain,
+                        onHome = navigateHome,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
+                    )
+                }
                 PullToRefreshBox(
                     isRefreshing = isRefreshing,
                     onRefresh = { viewModel.refreshAllData() },
@@ -927,7 +989,7 @@ private fun AuthenticatedPanguShell(
                         .testTag("main_pull_to_refresh")
                 ) {
                 val resolvedDisplayName = userProfile?.displayName?.ifBlank { userDisplayName } ?: userDisplayName
-                val openProfileTab = { activeTabIndex = 3 }
+                val openProfileTab = { navigateToTab(3) }
                 AnimatedContent(
                     targetState = activeTabIndex,
                     modifier = Modifier.fillMaxSize(),
@@ -1139,7 +1201,10 @@ private fun AuthenticatedPanguShell(
                         },
                         onDeleteAccount = { onResult ->
                             deletePanguAccount(context, credentialManager, scope, onResult)
-                        }
+                        },
+                        activeSectionOverride = activeProfileSection,
+                        onActiveSectionChange = { activeProfileSection = it },
+                        showSubPageBackButton = false
                     )
                     }
                 }

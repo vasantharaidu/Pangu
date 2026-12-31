@@ -29,6 +29,7 @@ import {
 import {
   parseUpiQrPayload,
   suggestUpiCategory,
+  smartSuggestExpenseCategory,
   scanUpiFromImageFile
 } from "./upi-qr.js";
 import {
@@ -319,11 +320,24 @@ export function openExpenseModal({ group, existing = null, currentMemberId }) {
     }
   });
 
-  const titleInput = h("input", { className: "input", placeholder: "e.g., D-Mart groceries", value: existing?.title || "", maxlength: 120 });
+  const titleInput = h("input", { className: "input", placeholder: "e.g., Chai, D-Mart, Auto, EB Bill", value: existing?.title || "", maxlength: 120 });
   const amountInput = h("input", { className: "input", placeholder: "0.00", inputmode: "decimal", value: existing ? toEditableRupees(existing.amountPaise) : "" });
-  const catSelect = h("select", { className: "select" },
+  let categoryManuallyPicked = Boolean(existing);
+  const autoCatBadge = h("span", { className: "badge hidden", style: { marginLeft: "6px", fontSize: "10px", padding: "2px 6px" } }, "✨ Auto");
+  const catSelect = h("select", { className: "select", onChange: () => { categoryManuallyPicked = true; autoCatBadge.classList.add("hidden"); } },
     EXPENSE_CATEGORIES.map((c) => h("option", { value: c, selected: (existing?.category || "Groceries") === c }, c))
   );
+  const maybeAutoSuggestCategory = () => {
+    if (categoryManuallyPicked) return;
+    const hit = smartSuggestExpenseCategory(titleInput.value, notesInput.value);
+    if (hit && EXPENSE_CATEGORIES.includes(hit)) {
+      catSelect.value = hit;
+      autoCatBadge.textContent = "✨ Auto";
+      autoCatBadge.classList.remove("hidden");
+    } else {
+      autoCatBadge.classList.add("hidden");
+    }
+  };
   const payerSelect = h("select", { className: "select" },
     splitMembers.map((m) => h("option", { value: m.memberId, selected: (existing?.paidByMemberId || currentMemberId) === m.memberId }, m.name))
   );
@@ -649,7 +663,8 @@ export function openExpenseModal({ group, existing = null, currentMemberId }) {
   ));
   scannerPanel.appendChild(scanStatus);
 
-  titleInput.addEventListener("input", refreshPayUpiLink);
+  titleInput.addEventListener("input", () => { refreshPayUpiLink(); maybeAutoSuggestCategory(); });
+  notesInput.addEventListener("input", maybeAutoSuggestCategory);
 
   close = openModal({
     title: existing ? "Correct Expense" : "Add Expense",
@@ -669,7 +684,7 @@ export function openExpenseModal({ group, existing = null, currentMemberId }) {
       h("div", { className: "field" }, h("label", null, "Title *"), titleInput),
       h("div", { className: "grid-2" },
         h("div", { className: "field" }, h("label", null, "Amount (₹) *"), amountInput),
-        h("div", { className: "field" }, h("label", null, "Category"), catSelect)
+        h("div", { className: "field" }, h("label", { className: "row", style: { alignItems: "center", gap: "2px" } }, "Category", autoCatBadge), catSelect)
       ),
       h("div", { className: "grid-2" },
         h("div", { className: "field" }, h("label", null, "Paid By"), payerSelect),

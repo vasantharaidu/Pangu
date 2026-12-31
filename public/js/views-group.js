@@ -277,7 +277,6 @@ export function renderGroupDetailScreen({ state, actions }) {
 
   const header = h("div", { className: "row-between" },
     h("div", { className: "row", style: { minWidth: "0", flex: "1", gap: "8px" } },
-      h("button", { type: "button", className: "icon-btn", "aria-label": "Back to groups", onClick: actions.onBack }, "←"),
       groupPhotoInput,
       groupAvatarBtn,
       h("div", { className: "col", style: { gap: "2px", minWidth: "0" } },

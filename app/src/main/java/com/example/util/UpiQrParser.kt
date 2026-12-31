@@ -39,17 +39,11 @@ data class ParsedUpiPayment(
     }
 
     fun suggestedCategory(fallback: String = "Groceries"): String {
-        val text = "${payeeName} ${transactionNote} ${upiId}".lowercase()
-        return when {
-            listOf("tea", "coffee", "cafe", "hotel", "restaurant", "biryani", "food", "snack", "bakery", "juice", "swiggy", "zomato", "pizza", "burger", "tiffin", "mess", "canteen").any { it in text } -> "Food & Dining"
-            listOf("mart", "grocery", "groceries", "supermarket", "vegetable", "veggie", "milk", "dairy", "nilgiris", "bigbasket", "blinkit", "zepto", "instamart", "kirana", "provision").any { it in text } -> "Groceries"
-            listOf("petrol", "diesel", "fuel", "uber", "ola", "rapido", "auto", "cab", "taxi", "metro", "bus", "train", "irctc", "parking", "toll").any { it in text } -> "Transport"
-            listOf("eb", "tneb", "electric", "water", "gas", "cylinder", "wifi", "broadband", "jio", "airtel", "vi", "bsnl", "recharge", "bill", "utility").any { it in text } -> "Utilities"
-            listOf("rent", "lease", "pg", "hostel", "maintenance", "flat").any { it in text } -> "Rent"
-            listOf("movie", "cinema", "pvr", "inox", "bookmyshow", "ticket", "game", "netflix", "hotstar").any { it in text } -> "Entertainment"
-            listOf("pharmacy", "medical", "apollo", "hospital", "clinic", "medplus", "doctor", "medicine").any { it in text } -> "Health"
-            else -> fallback
-        }
+        val suggestion = SmartCategoryEngine.suggest(
+            title = "${payeeName} ${transactionNote}",
+            notes = upiId
+        )
+        return suggestion?.category ?: fallback
     }
 }
 

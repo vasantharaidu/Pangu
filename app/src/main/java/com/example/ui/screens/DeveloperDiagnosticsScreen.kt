@@ -57,7 +57,11 @@ import androidx.work.WorkManager
 import com.example.BuildConfig
 import com.example.data.PanguDiagnosticsTracker
 import com.example.data.PanguFirestoreProvider
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.statusBarsPadding
 import com.example.ui.components.PanguCard
+import com.example.ui.components.PanguQuickNavBar
 import com.example.ui.theme.JetBrainsMonoFamily
 import com.example.ui.theme.LocalPanguLayout
 import com.example.ui.theme.LocalPanguTheme
@@ -77,6 +81,7 @@ import java.util.Locale
 @Composable
 fun DeveloperDiagnosticsScreen(
     onBack: () -> Unit,
+    onHome: () -> Unit = {},
     onMessage: (String) -> Unit
 ) {
     BackHandler(onBack = onBack)
@@ -120,20 +125,25 @@ fun DeveloperDiagnosticsScreen(
     Scaffold(
         containerColor = if (isGlass) Color.Transparent else MaterialTheme.colorScheme.background,
         topBar = {
-            TopAppBar(
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = if (isGlass) Color.Transparent else MaterialTheme.colorScheme.surface
-                ),
-                title = { Text("Diagnostics", style = MaterialTheme.typography.titleLarge) },
-                navigationIcon = {
-                    IconButton(
-                        onClick = onBack,
-                        modifier = Modifier.testTag("diagnostics_back_button")
-                    ) {
-                        Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back to Profile")
-                    }
-                }
-            )
+            Column(modifier = Modifier.fillMaxWidth()) {
+                PanguQuickNavBar(
+                    breadcrumb = "Diagnostics",
+                    onBack = onBack,
+                    onHome = onHome,
+                    backContentDescription = "Back to Profile",
+                    modifier = Modifier
+                        .statusBarsPadding()
+                        .padding(horizontal = 12.dp, vertical = 4.dp)
+                )
+                TopAppBar(
+                    windowInsets = WindowInsets(0),
+                    colors = TopAppBarDefaults.topAppBarColors(
+                        containerColor = if (isGlass) Color.Transparent else MaterialTheme.colorScheme.surface
+                    ),
+                    title = { Text("Diagnostics", style = MaterialTheme.typography.titleLarge) },
+                    navigationIcon = {}
+                )
+            }
         }
     ) { innerPadding ->
         LazyColumn(

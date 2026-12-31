@@ -236,22 +236,25 @@ fun ProfileSubPageHeader(
     title: String,
     subtitle: String,
     onBack: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    showBackButton: Boolean = true
 ) {
     Row(
         modifier = modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(6.dp)
     ) {
-        IconButton(
-            onClick = onBack,
-            modifier = Modifier.testTag("profile_subpage_back_button")
-        ) {
-            Icon(
-                imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
-                contentDescription = "Back to Profile menu",
-                tint = MaterialTheme.colorScheme.onBackground
-            )
+        if (showBackButton) {
+            IconButton(
+                onClick = onBack,
+                modifier = Modifier.testTag("profile_subpage_back_button")
+            ) {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                    contentDescription = "Back to Profile menu",
+                    tint = MaterialTheme.colorScheme.onBackground
+                )
+            }
         }
         Column(modifier = Modifier.weight(1f)) {
             Text(

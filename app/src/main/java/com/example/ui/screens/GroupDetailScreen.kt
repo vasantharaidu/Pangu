@@ -8,14 +8,17 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
@@ -33,6 +36,7 @@ import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.UploadFile
 import androidx.compose.material3.LinearProgressIndicator
 import com.example.data.PanguCsvTemplateImporter
@@ -104,6 +108,7 @@ import com.example.ui.components.GroupAvatar
 import com.example.ui.components.GroupStyleDialog
 import com.example.ui.components.ImageCropDialog
 import com.example.ui.components.PanguCard
+import com.example.ui.components.PanguQuickNavBar
 import com.example.ui.components.UserAvatar
 import com.example.ui.components.VariableSettlementSheet
 import com.example.ui.components.WhatsAppPreviewDialog
@@ -142,6 +147,7 @@ fun GroupDetailScreen(
     currentUserId: String,
     isAppOwnerAccount: Boolean = false,
     onBack: () -> Unit,
+    onHome: () -> Unit = {},
     onSelectCycle: (String) -> Unit,
     onTriggerAutoRollover: (GroupDetailState) -> Unit,
     onManualCloseMonth: (GroupDetailState) -> Unit,
@@ -418,10 +424,21 @@ fun GroupDetailScreen(
     Scaffold(
         containerColor = if (isGlass) Color.Transparent else MaterialTheme.colorScheme.background,
         topBar = {
-            TopAppBar(
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = if (isGlass) Color.Transparent else MaterialTheme.colorScheme.surface
-                ),
+            Column(modifier = Modifier.fillMaxWidth()) {
+                PanguQuickNavBar(
+                    breadcrumb = "Groups › ${detail.group.name}",
+                    onBack = onBack,
+                    onHome = onHome,
+                    backContentDescription = "Back to groups",
+                    modifier = Modifier
+                        .statusBarsPadding()
+                        .padding(horizontal = 12.dp, vertical = 4.dp)
+                )
+                TopAppBar(
+                    windowInsets = WindowInsets(0),
+                    colors = TopAppBarDefaults.topAppBarColors(
+                        containerColor = if (isGlass) Color.Transparent else MaterialTheme.colorScheme.surface
+                    ),
                 title = {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
@@ -504,15 +521,60 @@ fun GroupDetailScreen(
                         }
                     }
                 },
-                navigationIcon = {
-                    IconButton(
-                        onClick = onBack,
-                        modifier = Modifier.testTag("group_detail_back_button")
+                navigationIcon = {}
+            )
+            }
+        },
+        bottomBar = {
+            val isOnAuditTab = selectedTabIndex == 1
+            val auditCount = detail.auditLogs.size
+            Surface(
+                color = if (isGlass) MaterialTheme.colorScheme.surface.copy(alpha = 0.88f) else MaterialTheme.colorScheme.surface,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .navigationBarsPadding()
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    TextButton(
+                        onClick = { selectedTabIndex = 1 },
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .weight(1f)
+                            .testTag("group_bottom_audit_button")
                     ) {
-                        Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back to groups")
+                        Icon(
+                            imageVector = Icons.Rounded.History,
+                            contentDescription = "Activity Audit",
+                            tint = if (isOnAuditTab) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            text = if (auditCount > 0) "Activity Audit ($auditCount)" else "Activity Audit",
+                            fontWeight = if (isOnAuditTab) FontWeight.Bold else FontWeight.SemiBold,
+                            color = if (isOnAuditTab) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1
+                        )
+                    }
+                    if (isOnAuditTab) {
+                        TextButton(
+                            onClick = { selectedTabIndex = 0 },
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag("group_bottom_overview_button")
+                        ) {
+                            Text("Overview", fontWeight = FontWeight.SemiBold, maxLines = 1)
+                        }
                     }
                 }
-            )
+            }
         },
         floatingActionButton = {
             if (selectedTabIndex == 0) {
@@ -731,12 +793,25 @@ fun GroupDetailScreen(
     }
 
     // Add Expense Sheet
+    val historyCategoryByTitle = remember(detail.expenses) {
+        buildMap {
+            detail.expenses.forEach { exp ->
+                val key = exp.title.trim().lowercase()
+                if (key.length >= 2 && exp.category.isNotBlank()) {
+                    put(key, exp.category)
+                }
+            }
+        }
+    }
     if (showAddExpenseSheet) {
         ExpenseEditorSheet(
             members = activeMembers,
             existingExpense = null,
             defaultPaidByMemberId = currentMemberId,
             initialExpenseDateMillis = defaultExpenseDateMillis,
+            historyCategoryByTitle = historyCategoryByTitle,
+            closedCycles = detail.group.closedCycles.toSet(),
+            activeCycleId = detail.group.activeCycleId,
             onDismiss = { showAddExpenseSheet = false },
             onSave = { title, cat, paise, paidBy, splitType, splits, notes, _, expenseDateMillis ->
                 onCreateExpense(title, cat, paise, paidBy, splitType, splits, notes, expenseDateMillis)
@@ -754,6 +829,9 @@ fun GroupDetailScreen(
             existingExpense = targetEditExpense,
             defaultPaidByMemberId = targetEditExpense.paidByMemberId,
             requiresPeerApproval = requiresPeerApproval,
+            historyCategoryByTitle = historyCategoryByTitle,
+            closedCycles = detail.group.closedCycles.toSet(),
+            activeCycleId = detail.group.activeCycleId,
             onDismiss = { editingExpense = null },
             onSave = { title, cat, paise, paidBy, splitType, splits, notes, reason, _ ->
                 onCorrectExpense(targetEditExpense.id, title, cat, paise, paidBy, splitType, splits, notes, reason)
@@ -2816,7 +2894,7 @@ private fun GroupActivityTab(detail: GroupDetailState) {
     val layout = LocalPanguLayout.current
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(16.dp),
+        contentPadding = PaddingValues(start = 16.dp, top = 16.dp, end = 16.dp, bottom = 96.dp),
         verticalArrangement = Arrangement.spacedBy(layout.itemSpacing)
     ) {
         if (detail.auditLogs.isEmpty()) {

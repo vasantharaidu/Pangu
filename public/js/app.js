@@ -113,6 +113,7 @@ const state = {
   selectedGroupId: null,
   detailTab: "overview",
   viewingCycleId: null,
+  navHistory: [],
   auditFilter: "ALL",
   groupSearch: "",
   theme: localStorage.getItem("pangu_theme") || "LIQUID_GLASS",
@@ -314,6 +315,136 @@ function captureDeepLink() {
   }
 }
 
+function getNavSnapshot() {
+  return {
+    activeTab: state.activeTab || "home",
+    selectedGroupId: state.selectedGroupId || null,
+    detailTab: state.detailTab || "overview",
+    viewingCycleId: state.viewingCycleId || null,
+    profileSection: state.profileSection || "MENU"
+  };
+}
+
+function isSameNav(a, b) {
+  return a.activeTab === b.activeTab
+    && a.selectedGroupId === b.selectedGroupId
+    && a.detailTab === b.detailTab
+    && a.viewingCycleId === b.viewingCycleId
+    && a.profileSection === b.profileSection;
+}
+
+function applyNavSnapshot(snap) {
+  if (!snap) return;
+  state.activeTab = snap.activeTab || "home";
+  state.selectedGroupId = snap.selectedGroupId || null;
+  state.detailTab = snap.detailTab || "overview";
+  state.viewingCycleId = snap.viewingCycleId || null;
+  state.profileSection = snap.profileSection || "MENU";
+}
+
+function navHashFor(snap) {
+  if (snap.selectedGroupId) return `/#group/${encodeURIComponent(snap.selectedGroupId)}`;
+  if (snap.activeTab === "profile" && snap.profileSection && snap.profileSection !== "MENU") {
+    return `/#profile/${snap.profileSection.toLowerCase()}`;
+  }
+  return `/#${snap.activeTab || "home"}`;
+}
+
+function navigateTo(patch, { push = true } = {}) {
+  const prev = getNavSnapshot();
+  const next = {
+    activeTab: patch.activeTab !== undefined ? patch.activeTab : prev.activeTab,
+    selectedGroupId: patch.selectedGroupId !== undefined ? patch.selectedGroupId : prev.selectedGroupId,
+    detailTab: patch.detailTab !== undefined ? patch.detailTab : prev.detailTab,
+    viewingCycleId: patch.viewingCycleId !== undefined ? patch.viewingCycleId : prev.viewingCycleId,
+    profileSection: patch.profileSection !== undefined ? patch.profileSection : prev.profileSection
+  };
+  if (isSameNav(prev, next)) return;
+  if (push) {
+    state.navHistory.push(prev);
+    if (state.navHistory.length > 40) state.navHistory.shift();
+  }
+  applyNavSnapshot(next);
+  try {
+    if (push) window.history.pushState(next, "", navHashFor(next));
+    else window.history.replaceState(next, "", navHashFor(next));
+  } catch {}
+  render();
+  try { window.scrollTo({ top: 0, behavior: "instant" }); } catch { window.scrollTo(0, 0); }
+}
+
+function goBack() {
+  if (state.navHistory.length > 0) {
+    const prev = state.navHistory.pop();
+    applyNavSnapshot(prev);
+    try { window.history.replaceState(prev, "", navHashFor(prev)); } catch {}
+    render();
+    try { window.scrollTo({ top: 0, behavior: "instant" }); } catch { window.scrollTo(0, 0); }
+    return;
+  }
+  if (state.selectedGroupId) {
+    navigateTo({ selectedGroupId: null, detailTab: "overview", viewingCycleId: null }, { push: false });
+    return;
+  }
+  if (state.activeTab === "profile" && state.profileSection !== "MENU") {
+    navigateTo({ profileSection: "MENU" }, { push: false });
+    return;
+  }
+  if (state.activeTab !== "home") {
+    navigateTo({ activeTab: "home", selectedGroupId: null, profileSection: "MENU" }, { push: false });
+  }
+}
+
+function goHome() {
+  state.navHistory = [];
+  const home = { activeTab: "home", selectedGroupId: null, detailTab: "overview", viewingCycleId: null, profileSection: "MENU" };
+  applyNavSnapshot(home);
+  try { window.history.replaceState(home, "", "/#home"); } catch {}
+  render();
+  try { window.scrollTo({ top: 0, behavior: "instant" }); } catch { window.scrollTo(0, 0); }
+}
+
+const PROFILE_SECTION_LABELS = {
+  PERSONAL_INFO: "Personal Info",
+  OWNER_ADMIN: "Owner Admin",
+  THEME_PACKS: "Theme Packs",
+  SETTINGS: "Settings",
+  DIAGNOSTICS: "Diagnostics",
+  UPDATE: "Update",
+  WHATS_NEW: "What's New",
+  FEEDBACK: "Feedback"
+};
+
+function getNavBreadcrumb(selectedGroup) {
+  if (selectedGroup) {
+    const tabMap = { overview: "Overview", activity: "Activity", members: "Member", chat: "Chat", chart: "Chart" };
+    return `Groups › ${selectedGroup.name}${state.detailTab && state.detailTab !== "overview" ? ` › ${tabMap[state.detailTab] || ""}` : ""}`;
+  }
+  if (state.activeTab === "groups") return "Groups";
+  if (state.activeTab === "activity") return "Audit Activity";
+  if (state.activeTab === "profile") {
+    if (state.profileSection && state.profileSection !== "MENU") {
+      return `Profile › ${PROFILE_SECTION_LABELS[state.profileSection] || state.profileSection}`;
+    }
+    return "Profile";
+  }
+  return "";
+}
+
+window.addEventListener("popstate", (ev) => {
+  if (ev.state && ev.state.activeTab) {
+    if (state.navHistory.length > 0) state.navHistory.pop();
+    applyNavSnapshot(ev.state);
+    render();
+    return;
+  }
+  const hash = window.location.hash.replace("#", "");
+  if (["home", "groups", "activity", "profile"].includes(hash)) {
+    applyNavSnapshot({ activeTab: hash, selectedGroupId: null, detailTab: "overview", viewingCycleId: null, profileSection: "MENU" });
+    render();
+  }
+});
+
 function cleanupUserSubscriptions() {
   if (unsubProfile) { unsubProfile(); unsubProfile = null; }
   if (unsubGroups) { unsubGroups(); unsubGroups = null; }
@@ -371,13 +502,10 @@ async function handlePendingJoinIfReady() {
   try {
     await claimInvitedGroup(gid);
     showToast("Joined group successfully!", "success");
-    state.selectedGroupId = gid;
-    state.detailTab = "overview";
-    window.history.replaceState({}, "", "/");
-    render();
+    navigateTo({ selectedGroupId: gid, detailTab: "overview", viewingCycleId: null }, { push: false });
   } catch (err) {
     showToast(err?.message || "Could not join group.", "error", 4500);
-    openJoinGroupModal({ initialText: gid, onJoined: (joinedId) => { state.selectedGroupId = joinedId; render(); } });
+    openJoinGroupModal({ initialText: gid, onJoined: (joinedId) => navigateTo({ selectedGroupId: joinedId, detailTab: "overview", viewingCycleId: null }) });
   }
 }
 
@@ -487,7 +615,7 @@ function renderGroupCard(group) {
   const hasPhoto = isSafeAvatarDataUrl(group.photoDataUrl);
   return h("div", {
     className: "card card-interactive row-between",
-    onClick: () => { state.selectedGroupId = group.id; state.detailTab = "overview"; state.viewingCycleId = group.activeCycleId; render(); }
+    onClick: () => navigateTo({ selectedGroupId: group.id, detailTab: "overview", viewingCycleId: group.activeCycleId })
   },
     h("div", { className: "row", style: { minWidth: "0" } },
       hasPhoto
@@ -515,12 +643,7 @@ function renderProfileCornerButton() {
     className: "profile-corner-btn",
     "aria-label": "Open Profile",
     title: displayName,
-    onClick: () => {
-      state.activeTab = "profile";
-      state.selectedGroupId = null;
-      window.history.replaceState({}, "", "/#profile");
-      render();
-    }
+    onClick: () => navigateTo({ activeTab: "profile", selectedGroupId: null, profileSection: "MENU" })
   },
     hasPhoto
       ? h("span", { className: "profile-corner-avatar", style: { overflow: "hidden", padding: "0" } },
@@ -576,7 +699,7 @@ function renderHomeTab() {
         h("strong", null, daysLeft <= 0 ? "Pangu Pro expired" : (daysLeft === 1 ? "Pangu Pro expires tomorrow" : `Pangu Pro expires in ${daysLeft} days`)),
         h("span", { className: "small muted" }, expiryDateStr ? `Plan end date: ${expiryDateStr} · Open Profile to renew` : "Open Profile → Plan to renew.")
       ),
-      h("button", { type: "button", className: "btn btn-tonal btn-sm", onClick: () => { state.activeTab = "profile"; state.profileSection = "PERSONAL_INFO"; render(); } }, "Renew")
+      h("button", { type: "button", className: "btn btn-tonal btn-sm", onClick: () => navigateTo({ activeTab: "profile", selectedGroupId: null, profileSection: "PERSONAL_INFO" }) }, "Renew")
     ) : null,
     h("div", { className: "seasonal-hero col" },
       h("div", { className: `seasonal-overlay ${activeSeasonal.overlayEffect || "none"}` }),
@@ -597,12 +720,12 @@ function renderHomeTab() {
       h("button", {
         type: "button",
         className: "btn btn-primary",
-        onClick: () => openCreateGroupModal({ userProfile: state.profile, onCreated: (id) => { state.selectedGroupId = id; render(); } })
+        onClick: () => openCreateGroupModal({ userProfile: state.profile, onCreated: (id) => navigateTo({ selectedGroupId: id, detailTab: "overview", viewingCycleId: null }) })
       }, "+ Create Group"),
       h("button", {
         type: "button",
         className: "btn btn-tonal",
-        onClick: () => openJoinGroupModal({ onJoined: (id) => { state.selectedGroupId = id; render(); } })
+        onClick: () => openJoinGroupModal({ onJoined: (id) => navigateTo({ selectedGroupId: id, detailTab: "overview", viewingCycleId: null }) })
       }, "Join Group")
     ),
     pendingItems.length > 0 ? h("div", { className: "card card-warn col" },
@@ -610,12 +733,12 @@ function renderHomeTab() {
       pendingItems.slice(0, 3).map(({ group, settlement }) => h("button", {
         type: "button",
         className: "btn btn-outline btn-sm btn-full",
-        onClick: () => { state.selectedGroupId = group.id; state.detailTab = "activity"; render(); }
+        onClick: () => navigateTo({ selectedGroupId: group.id, detailTab: "activity", viewingCycleId: group.activeCycleId })
       }, `${group.name}: ${formatInr(settlement.actualPaidPaise)} (Review)`))
     ) : null,
     h("div", { className: "row-between" },
       h("h2", null, `Active Groups (${state.groups.length})`),
-      h("button", { type: "button", className: "btn btn-ghost btn-sm", onClick: () => { state.activeTab = "groups"; render(); } }, "See all")
+      h("button", { type: "button", className: "btn btn-ghost btn-sm", onClick: () => navigateTo({ activeTab: "groups", selectedGroupId: null }) }, "See all")
     ),
     state.groups.length === 0
       ? h("div", { className: "card empty-state" }, "No groups yet. Create one or join with an invite link.")
@@ -648,8 +771,8 @@ function renderGroupsTab() {
     h("div", { className: "row-between" },
       h("h1", null, "Groups"),
       h("div", { className: "row", style: { gap: "6px" } },
-        h("button", { type: "button", className: "btn btn-tonal btn-sm", onClick: () => openJoinGroupModal({ onJoined: (id) => { state.selectedGroupId = id; render(); } }) }, "Join"),
-        h("button", { type: "button", className: "btn btn-primary btn-sm", onClick: () => openCreateGroupModal({ userProfile: state.profile, onCreated: (id) => { state.selectedGroupId = id; render(); } }) }, "+ Create"),
+        h("button", { type: "button", className: "btn btn-tonal btn-sm", onClick: () => openJoinGroupModal({ onJoined: (id) => navigateTo({ selectedGroupId: id, detailTab: "overview", viewingCycleId: null }) }) }, "Join"),
+        h("button", { type: "button", className: "btn btn-primary btn-sm", onClick: () => openCreateGroupModal({ userProfile: state.profile, onCreated: (id) => navigateTo({ selectedGroupId: id, detailTab: "overview", viewingCycleId: null }) }) }, "+ Create"),
         renderProfileCornerButton()
       )
     ),
@@ -739,17 +862,9 @@ function renderProfileMenuRow({ icon, title, subtitle, badge = null, destructive
 }
 
 function renderProfileSubHeader(title, subtitle) {
-  return h("div", { className: "row", style: { gap: "8px", alignItems: "center" } },
-    h("button", {
-      type: "button",
-      className: "icon-btn",
-      "aria-label": "Back to Profile menu",
-      onClick: () => { state.profileSection = "MENU"; render(); }
-    }, "←"),
-    h("div", { className: "col", style: { gap: "2px", minWidth: "0", flex: "1" } },
-      h("h1", { style: { fontSize: "22px", margin: "0" } }, title),
-      h("span", { className: "small muted" }, subtitle)
-    )
+  return h("div", { className: "col", style: { gap: "2px", minWidth: "0" } },
+    h("h1", { style: { fontSize: "22px", margin: "0" } }, title),
+    h("span", { className: "small muted" }, subtitle)
   );
 }
 
@@ -824,50 +939,50 @@ function renderProfileTab() {
           title: "Owner Admin Console",
           subtitle: "Approve, grant or revoke Premium requests",
           badge: pendingReqCount > 0 ? String(pendingReqCount) : "OWNER",
-          onClick: () => { state.profileSection = "OWNER_ADMIN"; render(); }
+          onClick: () => navigateTo({ profileSection: "OWNER_ADMIN" })
         }) : null,
         renderProfileMenuRow({
           icon: "👤",
           title: "Personal Info",
           subtitle: "Photo, name, email, mobile, UPI ID & Pangu Plan",
-          onClick: () => { state.profileSection = "PERSONAL_INFO"; render(); }
+          onClick: () => navigateTo({ profileSection: "PERSONAL_INFO" })
         }),
         renderProfileMenuRow({
           icon: "✨",
           title: "Theme Packs",
           subtitle: `${PANGU_THEME_PACKS.length} 1-tap theme packs, palettes & fonts`,
-          onClick: () => { state.profileSection = "THEME_PACKS"; render(); }
+          onClick: () => navigateTo({ profileSection: "THEME_PACKS" })
         }),
         renderProfileMenuRow({
           icon: "⚙",
           title: "Settings",
           subtitle: "Share app links, CSV bulk import & credits",
-          onClick: () => { state.profileSection = "SETTINGS"; render(); }
+          onClick: () => navigateTo({ profileSection: "SETTINGS" })
         }),
         renderProfileMenuRow({
           icon: "🛠",
           title: "Developer Diagnostics",
           subtitle: "Quick sync health & cache status",
-          onClick: () => { state.profileSection = "DIAGNOSTICS"; render(); }
+          onClick: () => navigateTo({ profileSection: "DIAGNOSTICS" })
         }),
         renderProfileMenuRow({
           icon: "⬇",
           title: "Update",
           subtitle: `Pangu Web PWA v${PANGU_WEB_VERSION}`,
           badge: state.availableUpdate ? "NEW" : null,
-          onClick: () => { state.profileSection = "UPDATE"; render(); }
+          onClick: () => navigateTo({ profileSection: "UPDATE" })
         }),
         renderProfileMenuRow({
           icon: "🆕",
           title: "What's New",
           subtitle: "Recent releases & changelog archive",
-          onClick: () => { state.profileSection = "WHATS_NEW"; render(); }
+          onClick: () => navigateTo({ profileSection: "WHATS_NEW" })
         }),
         renderProfileMenuRow({
           icon: "✉",
           title: "Feedback",
           subtitle: "Submit anonymous feedback or ideas",
-          onClick: () => { state.profileSection = "FEEDBACK"; render(); }
+          onClick: () => navigateTo({ profileSection: "FEEDBACK" })
         }),
         h("div", { style: { height: "4px" } }),
         renderProfileMenuRow({
@@ -1457,7 +1572,7 @@ function renderProfileTab() {
                 h("strong", { style: { color: "#f8fafc" } }, g.name),
                 h("span", { className: "small", style: { color: "#94a3b8" } }, `${g.currency || "INR"} · ${(g.memberUids || []).length} members`)
               ),
-              h("button", { type: "button", className: "btn btn-outline btn-sm", style: { color: "#f8fafc" }, onClick: () => { state.selectedGroupId = g.id; render(); } }, "Open")
+              h("button", { type: "button", className: "btn btn-outline btn-sm", style: { color: "#f8fafc" }, onClick: () => navigateTo({ selectedGroupId: g.id, detailTab: "overview", viewingCycleId: g.activeCycleId }) }, "Open")
             )
           )
         );
@@ -2416,11 +2531,8 @@ function renderProfileTab() {
                       render();
                     });
                     state.csvImportProgress = null;
-                    state.selectedGroupId = groupId;
-                    state.detailTab = "overview";
-                    state.viewingCycleId = parsed.cycleId;
                     showToast(`Imported '${parsed.groupName}' (${parsed.expenses.length} txns · ₹${(parsed.totalPaise / 100).toFixed(2)})!`, "success", 4500);
-                    render();
+                    navigateTo({ selectedGroupId: groupId, detailTab: "overview", viewingCycleId: parsed.cycleId });
                   } catch (err) {
                     state.csvImportProgress = null;
                     showToast(err?.message || "CSV import failed.", "error", 5500);
@@ -2460,11 +2572,13 @@ function render() {
   }
 
   const goTab = (id) => {
-    state.activeTab = id;
-    state.selectedGroupId = null;
-    if (id === "profile") state.profileSection = "MENU";
-    window.history.replaceState({}, "", `/#${id}`);
-    render();
+    navigateTo({
+      activeTab: id,
+      selectedGroupId: null,
+      detailTab: "overview",
+      viewingCycleId: null,
+      profileSection: id === "profile" ? "MENU" : state.profileSection
+    });
   };
 
   const selectedGroup = state.groups.find((g) => g.id === state.selectedGroupId) || null;
@@ -2499,16 +2613,11 @@ function render() {
         viewingCycleId: state.viewingCycleId
       },
       actions: {
-        onBack: () => { state.selectedGroupId = null; render(); },
-        onTab: (t) => { state.detailTab = t; render(); },
+        onBack: () => goBack(),
+        onTab: (t) => navigateTo({ detailTab: t }),
         onCycle: (c) => { state.viewingCycleId = c; render(); },
         onOpenGroupStyle: (grp) => openGroupStyleModal(grp),
-        onSelectGroup: (gid) => {
-          state.selectedGroupId = gid;
-          state.detailTab = "overview";
-          state.viewingCycleId = null;
-          render();
-        }
+        onSelectGroup: (gid) => navigateTo({ selectedGroupId: gid, detailTab: "overview", viewingCycleId: null })
       }
     })
     : state.activeTab === "groups" ? renderGroupsTab()
@@ -2558,10 +2667,31 @@ function render() {
       )
     : null;
 
+  const showQuickNav = Boolean(selectedGroup || state.activeTab !== "home" || state.profileSection !== "MENU");
+  const quickNavBar = showQuickNav
+    ? h("nav", { className: "quick-nav-bar", "aria-label": "Quick navigation" },
+        h("button", {
+          type: "button",
+          className: "quick-nav-btn",
+          "data-testid": "web-nav-back-btn",
+          "aria-label": "Go back",
+          onClick: () => goBack()
+        }, "←", h("span", null, "Back")),
+        h("span", { className: "quick-nav-crumb", "data-testid": "web-nav-crumb" }, getNavBreadcrumb(selectedGroup)),
+        h("button", {
+          type: "button",
+          className: "quick-nav-btn",
+          "data-testid": "web-nav-home-btn",
+          "aria-label": "Go to Home",
+          onClick: () => goHome()
+        }, "⌂", h("span", null, "Home"))
+      )
+    : null;
+
   appRoot.appendChild(h("div", { className: "shell" },
     rail,
     h("main", { className: "main-col" },
-      h("div", { className: "col-lg screen-animate" }, updateBanner, content)
+      h("div", { className: "col-lg screen-animate" }, updateBanner, quickNavBar, content)
     ),
     dock
   ));

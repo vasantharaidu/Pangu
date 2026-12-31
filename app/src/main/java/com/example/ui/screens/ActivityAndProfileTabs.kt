@@ -165,7 +165,7 @@ fun ActivityTabScreen(
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(16.dp),
+        contentPadding = PaddingValues(start = 16.dp, top = 16.dp, end = 16.dp, bottom = 96.dp),
         verticalArrangement = Arrangement.spacedBy(layout.itemSpacing)
     ) {
         item {
@@ -334,7 +334,10 @@ fun ProfileTabScreen(
         onDone: (Result<Unit>) -> Unit
     ) -> Unit = { _, _, _, onDone -> onDone(Result.success(Unit)) },
     onSignOut: () -> Unit,
-    onDeleteAccount: (onResult: (Result<Unit>) -> Unit) -> Unit = { it(Result.failure(IllegalStateException("Unavailable"))) }
+    onDeleteAccount: (onResult: (Result<Unit>) -> Unit) -> Unit = { it(Result.failure(IllegalStateException("Unavailable"))) },
+    activeSectionOverride: ProfileSection? = null,
+    onActiveSectionChange: ((ProfileSection) -> Unit)? = null,
+    showSubPageBackButton: Boolean = true
 ) {
     val context = LocalContext.current
     val layout = LocalPanguLayout.current
@@ -425,13 +428,18 @@ fun ProfileTabScreen(
         }
     }
 
-    var activeSection by remember { mutableStateOf(ProfileSection.MENU) }
+    var localActiveSection by remember { mutableStateOf(ProfileSection.MENU) }
+    val activeSection = activeSectionOverride ?: localActiveSection
+    val setActiveSection: (ProfileSection) -> Unit = { next ->
+        if (onActiveSectionChange != null) onActiveSectionChange(next)
+        else localActiveSection = next
+    }
     var showDeleteDialog by remember { mutableStateOf(false) }
     var deletingAccount by remember { mutableStateOf(false) }
     var deleteError by remember { mutableStateOf<String?>(null) }
 
     BackHandler(enabled = activeSection != ProfileSection.MENU) {
-        activeSection = ProfileSection.MENU
+        setActiveSection(ProfileSection.MENU)
     }
 
     val planLabel = when {
@@ -536,7 +544,7 @@ fun ProfileTabScreen(
                         subtitle = "Approve, grant or revoke Premium requests",
                         badgeText = if (pendingRequestsCount > 0) "$pendingRequestsCount" else "OWNER",
                         testTag = "profile_menu_owner_admin",
-                        onClick = { activeSection = ProfileSection.OWNER_ADMIN }
+                        onClick = { setActiveSection(ProfileSection.OWNER_ADMIN) }
                     )
                 }
             }
@@ -546,7 +554,7 @@ fun ProfileTabScreen(
                     title = "Personal Info",
                     subtitle = "Photo, name, email, mobile, UPI ID & Pangu Plan",
                     testTag = "profile_menu_personal_info",
-                    onClick = { activeSection = ProfileSection.PERSONAL_INFO }
+                    onClick = { setActiveSection(ProfileSection.PERSONAL_INFO) }
                 )
             }
             item {
@@ -555,7 +563,7 @@ fun ProfileTabScreen(
                     title = "Theme Packs",
                     subtitle = "${PanguThemePack.entries.size} packs, voices, sound FX, themes & layouts",
                     testTag = "profile_menu_theme_packs",
-                    onClick = { activeSection = ProfileSection.THEME_PACKS }
+                    onClick = { setActiveSection(ProfileSection.THEME_PACKS) }
                 )
             }
             item {
@@ -564,7 +572,7 @@ fun ProfileTabScreen(
                     title = "Settings",
                     subtitle = "Reminders, quiet hours, share app, CSV & credits",
                     testTag = "profile_menu_settings",
-                    onClick = { activeSection = ProfileSection.SETTINGS }
+                    onClick = { setActiveSection(ProfileSection.SETTINGS) }
                 )
             }
             item {
@@ -583,7 +591,7 @@ fun ProfileTabScreen(
                     subtitle = "v${BuildConfig.VERSION_NAME} (build ${BuildConfig.VERSION_CODE})",
                     badgeText = hasUpdateBadge,
                     testTag = "profile_menu_update",
-                    onClick = { activeSection = ProfileSection.UPDATE }
+                    onClick = { setActiveSection(ProfileSection.UPDATE) }
                 )
             }
             item {
@@ -592,7 +600,7 @@ fun ProfileTabScreen(
                     title = "What's New",
                     subtitle = "Latest features, theme packs & fixes",
                     testTag = "profile_menu_whats_new",
-                    onClick = { activeSection = ProfileSection.WHATS_NEW }
+                    onClick = { setActiveSection(ProfileSection.WHATS_NEW) }
                 )
             }
             item {
@@ -601,7 +609,7 @@ fun ProfileTabScreen(
                     title = "Feedback",
                     subtitle = "Report bugs or share ideas with Vasantharaidu",
                     testTag = "profile_menu_feedback",
-                    onClick = { activeSection = ProfileSection.FEEDBACK }
+                    onClick = { setActiveSection(ProfileSection.FEEDBACK) }
                 )
             }
             item {
@@ -633,7 +641,8 @@ fun ProfileTabScreen(
                 ProfileSubPageHeader(
                     title = activeSection.title,
                     subtitle = activeSection.subtitle,
-                    onBack = { activeSection = ProfileSection.MENU }
+                    onBack = { setActiveSection(ProfileSection.MENU) },
+                    showBackButton = showSubPageBackButton
                 )
             }
         }

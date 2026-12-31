@@ -13,28 +13,44 @@ function decodeComponent(raw) {
 
 export function suggestUpiCategory({ payeeName = "", transactionNote = "", upiId = "" }, fallback = "Groceries") {
   const text = `${payeeName} ${transactionNote} ${upiId}`.toLowerCase();
-  if (/(tea|coffee|cafe|hotel|restaurant|biryani|food|snack|bakery|juice|swiggy|zomato|pizza|burger|tiffin|mess|canteen)/.test(text)) {
+  if (/(tea|chai|coffee|cafe|hotel|restaurant|biryani|biriyani|food|snack|bakery|juice|swiggy|zomato|pizza|burger|tiffin|mess|canteen|dosa|idli|dinner|lunch|breakfast)/.test(text)) {
     return "Food & Dining";
   }
-  if (/(mart|grocer|supermarket|vegetable|veggie|milk|dairy|nilgiris|bigbasket|blinkit|zepto|instamart|kirana|provision)/.test(text)) {
+  if (/(mart|d-mart|dmart|grocer|supermarket|vegetable|veggie|milk|dairy|curd|egg|bread|rice|nilgiris|bigbasket|blinkit|zepto|instamart|kirana|provision|fruits?|chicken|fish|mutton|ration|water can)/.test(text)) {
     return "Groceries";
   }
-  if (/(petrol|diesel|fuel|uber|ola|rapido|auto|cab|taxi|metro|bus|train|irctc|parking|toll)/.test(text)) {
+  if (/(petrol|diesel|fuel|uber|ola|rapido|auto|cab|taxi|metro|bus|train|irctc|parking|toll|fastag|commute)/.test(text)) {
     return "Transport";
   }
-  if (/(eb|tneb|electric|water|gas|cylinder|wifi|broadband|jio|airtel|bsnl|recharge|bill|utility)/.test(text)) {
+  if (/(flight|airport|resort|trip|vacation|booking\.com|makemytrip|goibibo|redbus)/.test(text)) {
+    return "Travel";
+  }
+  if (/(wifi|wi-fi|broadband|internet|fiber|jio|airtel|bsnl|recharge|mobile|bill|dth|netflix|hotstar|spotify|eb|tneb|electric|bescom|water|gas|cylinder|lpg|utility)/.test(text)) {
     return "Utilities";
   }
-  if (/(rent|lease|hostel|maintenance|flat|\bpg\b)/.test(text)) {
-    return "Rent";
+  if (/(rent|lease|hostel|maintenance|flat|\bpg\b|deposit|brokerage)/.test(text)) {
+    return "Rent & Bills";
   }
-  if (/(movie|cinema|pvr|inox|bookmyshow|ticket|game|netflix|hotstar)/.test(text)) {
+  if (/(maid|cook|laundry|cleaning|housekeeping|plumber|electrician)/.test(text)) {
+    return "Household";
+  }
+  if (/(movie|cinema|pvr|inox|bookmyshow|ticket|game)/.test(text)) {
     return "Entertainment";
   }
   if (/(pharmacy|medical|apollo|hospital|clinic|medplus|doctor|medicine)/.test(text)) {
-    return "Health";
+    return "Medical";
+  }
+  if (/(amazon|flipkart|myntra|ajio|meesho|nykaa|zudio|clothes|shirt|shoe|bag|shopping|mall|gift)/.test(text)) {
+    return "Shopping";
   }
   return fallback;
+}
+
+export function smartSuggestExpenseCategory(title = "", notes = "") {
+  const raw = `${title} ${notes}`.trim();
+  if (raw.length < 2) return null;
+  const hit = suggestUpiCategory({ payeeName: title, transactionNote: notes, upiId: "" }, "__NONE__");
+  return hit === "__NONE__" ? null : hit;
 }
 
 export function parseUpiQrPayload(rawInput) {

@@ -58,7 +58,17 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.CalendarToday
+import androidx.compose.material.icons.rounded.ExpandLess
+import androidx.compose.material.icons.rounded.ExpandMore
 import com.example.data.model.EXPENSE_CATEGORIES
+import com.example.util.SmartCategoryEngine
 import com.example.data.model.GroupMember
 import com.example.data.model.PanguExpense
 import com.example.domain.accounting.MonthlyRolloverManager
@@ -432,6 +442,9 @@ fun ExpenseEditorSheet(
     defaultPaidByMemberId: String,
     initialExpenseDateMillis: Long = System.currentTimeMillis(),
     requiresPeerApproval: Boolean = false,
+    historyCategoryByTitle: Map<String, String> = emptyMap(),
+    closedCycles: Set<String> = emptySet(),
+    activeCycleId: String = "",
     onDismiss: () -> Unit,
     onSave: (
         title: String,
@@ -455,10 +468,14 @@ fun ExpenseEditorSheet(
         )
     }
     var category by remember { mutableStateOf(existingExpense?.category ?: EXPENSE_CATEGORIES.first()) }
+    var categoryManuallyPicked by remember { mutableStateOf(isCorrection) }
+    var autoCategorySource by remember { mutableStateOf<String?>(null) }
     var paidBy by remember { mutableStateOf(existingExpense?.paidByMemberId ?: defaultPaidByMemberId) }
     var splitType by remember { mutableStateOf(existingExpense?.splitType ?: "EQUAL") }
     var notes by remember { mutableStateOf(existingExpense?.notes.orEmpty()) }
     var reason by remember { mutableStateOf("") }
+    var showSplitDetails by remember { mutableStateOf(isCorrection || splitType != "EQUAL") }
+    var showNotesField by remember { mutableStateOf(isCorrection || notes.isNotBlank()) }
     var showUpiScanner by remember { mutableStateOf(false) }
     var scannedUpi by remember { mutableStateOf<ParsedUpiPayment?>(null) }
     val context = LocalContext.current
@@ -468,6 +485,17 @@ fun ExpenseEditorSheet(
                 ?: existingExpense?.createdAt?.toDate()?.time
                 ?: initialExpenseDateMillis
         )
+    }
+    val smartSuggestion = remember(title, notes, historyCategoryByTitle) {
+        SmartCategoryEngine.suggest(title = title, notes = notes, historyCategoryByTitle = historyCategoryByTitle)
+    }
+    LaunchedEffect(smartSuggestion) {
+        if (smartSuggestion != null && !categoryManuallyPicked) {
+            category = smartSuggestion.category
+            autoCategorySource = if (smartSuggestion.confidence == "HISTORY") "Learned" else "Auto"
+        } else if (smartSuggestion == null && !categoryManuallyPicked) {
+            autoCategorySource = null
+        }
     }
 
     val selectedMembers = remember {
@@ -705,186 +733,351 @@ fun ExpenseEditorSheet(
                 }
             }
 
+            // Row 1: Amount + compact Date picker pill
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                OutlinedTextField(
+                    value = amountInput,
+                    onValueChange = { amountInput = it },
+                    label = { Text("Amount (₹)") },
+                    prefix = { Text("₹ ") },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("expense_amount_input")
+                )
+                if (!isCorrection) {
+                    val shortDate = remember(expenseDateMillis) {
+                        SimpleDateFormat("dd MMM", Locale.getDefault()).format(java.util.Date(expenseDateMillis))
+                    }
+                    OutlinedButton(
+                        onClick = {
+                            val selected = Calendar.getInstance().apply { timeInMillis = expenseDateMillis }
+                            DatePickerDialog(
+                                context,
+                                { _, year, month, day ->
+                                    expenseDateMillis = Calendar.getInstance().apply {
+                                        set(year, month, day, 12, 0, 0)
+                                        set(Calendar.MILLISECOND, 0)
+                                    }.timeInMillis
+                                },
+                                selected.get(Calendar.YEAR),
+                                selected.get(Calendar.MONTH),
+                                selected.get(Calendar.DAY_OF_MONTH)
+                            ).apply {
+                                datePicker.maxDate = System.currentTimeMillis()
+                            }.show()
+                        },
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier
+                            .height(56.dp)
+                            .testTag("expense_date_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.CalendarToday,
+                            contentDescription = "Pick expense date",
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text(shortDate, maxLines = 1)
+                    }
+                }
+            }
+
+            // Show closed-month adjustment note ONLY when picked date is actually in a closed cycle
+            if (!isCorrection) {
+                val pickedCycle = remember(expenseDateMillis) {
+                    SimpleDateFormat("yyyy-MM", Locale.US).format(java.util.Date(expenseDateMillis))
+                }
+                if (pickedCycle in closedCycles && pickedCycle != activeCycleId) {
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.65f),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = "${MonthlyRolloverManager.formatCycleLabel(pickedCycle)} is closed — Pangu will post an adjustment to the active month.",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onTertiaryContainer,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                        )
+                    }
+                }
+            }
+
+            // Row 2: Description (triggers live smart category detection)
             OutlinedTextField(
                 value = title,
                 onValueChange = { title = it },
                 label = { Text("Description") },
-                placeholder = { Text("e.g., Nilgiris Groceries, EB Bill") },
+                placeholder = { Text("e.g., Chai, Nilgiris, Auto, EB Bill") },
                 singleLine = true,
                 modifier = Modifier
                     .fillMaxWidth()
                     .testTag("expense_title_input")
             )
 
-            OutlinedTextField(
-                value = amountInput,
-                onValueChange = { amountInput = it },
-                label = { Text("Amount (₹)") },
-                prefix = { Text("₹ ") },
-                singleLine = true,
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("expense_amount_input")
-            )
-
-            if (!isCorrection) {
-                val formattedExpenseDate = remember(expenseDateMillis) {
-                    SimpleDateFormat("dd MMM yyyy", Locale.getDefault()).format(java.util.Date(expenseDateMillis))
-                }
-                OutlinedButton(
-                    onClick = {
-                        val selected = Calendar.getInstance().apply { timeInMillis = expenseDateMillis }
-                        DatePickerDialog(
-                            context,
-                            { _, year, month, day ->
-                                expenseDateMillis = Calendar.getInstance().apply {
-                                    set(year, month, day, 12, 0, 0)
-                                    set(Calendar.MILLISECOND, 0)
-                                }.timeInMillis
-                            },
-                            selected.get(Calendar.YEAR),
-                            selected.get(Calendar.MONTH),
-                            selected.get(Calendar.DAY_OF_MONTH)
-                        ).apply {
-                            datePicker.maxDate = System.currentTimeMillis()
-                        }.show()
-                    },
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Text("Expense date: $formattedExpenseDate")
-                }
-                Text(
-                    "If this date belongs to a closed month, Pangu posts a separate adjustment to the current month. The old settlement stays unchanged.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-
-            Text("Category", style = MaterialTheme.typography.labelLarge)
-            FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp)
+            // Row 3: Smart Category in a single scrollable row
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                EXPENSE_CATEGORIES.forEach { cat ->
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Text("Category", style = MaterialTheme.typography.labelLarge)
+                    if (autoCategorySource != null && !categoryManuallyPicked) {
+                        Surface(
+                            shape = RoundedCornerShape(99.dp),
+                            color = MaterialTheme.colorScheme.primaryContainer
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(3.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.AutoAwesome,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                                    modifier = Modifier.size(12.dp)
+                                )
+                                Text(
+                                    text = autoCategorySource.orEmpty(),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onPrimaryContainer
+                                )
+                            }
+                        }
+                    }
+                }
+                if (smartSuggestion != null && categoryManuallyPicked && smartSuggestion.category != category) {
+                    TextButton(
+                        onClick = {
+                            category = smartSuggestion.category
+                            categoryManuallyPicked = false
+                            autoCategorySource = if (smartSuggestion.confidence == "HISTORY") "Learned" else "Auto"
+                        },
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("apply_smart_category_button")
+                    ) {
+                        Icon(Icons.Rounded.AutoAwesome, contentDescription = null, modifier = Modifier.size(14.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("Use ${smartSuggestion.category}", style = MaterialTheme.typography.labelSmall, maxLines = 1)
+                    }
+                }
+            }
+            LazyRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                items(EXPENSE_CATEGORIES) { cat ->
+                    val emoji = SmartCategoryEngine.emojiForCategory(cat)
                     FilterChip(
                         selected = category == cat,
-                        onClick = { category = cat },
-                        label = { Text(cat) }
+                        onClick = {
+                            category = cat
+                            categoryManuallyPicked = true
+                            autoCategorySource = null
+                        },
+                        label = { Text("$emoji $cat", maxLines = 1) },
+                        modifier = Modifier.testTag("category_chip_${cat.lowercase().replace(Regex("[^a-z0-9]+"), "_")}")
                     )
                 }
             }
 
+            // Row 4: Paid By in a single scrollable row
             Text("Paid By", style = MaterialTheme.typography.labelLarge)
-            FlowRow(
+            LazyRow(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp)
+                modifier = Modifier.fillMaxWidth()
             ) {
-                members.forEach { m ->
+                items(members, key = { it.memberId }) { m ->
                     FilterChip(
                         selected = paidBy == m.memberId,
                         onClick = { paidBy = m.memberId },
-                        label = { Text(m.name) }
+                        label = { Text(m.name, maxLines = 1) },
+                        modifier = Modifier.testTag("paid_by_chip_${m.memberId}")
                     )
                 }
             }
 
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                FilterChip(
-                    selected = splitType == "EQUAL",
-                    onClick = { splitType = "EQUAL" },
-                    label = { Text("Equal Split") }
-                )
-                FilterChip(
-                    selected = splitType == "EXACT",
-                    onClick = { splitType = "EXACT" },
-                    label = { Text("Exact Amounts (₹)") }
-                )
-                FilterChip(
-                    selected = splitType == "PERCENTAGE",
-                    onClick = { splitType = "PERCENTAGE" },
-                    label = { Text("Percentage (%)") }
-                )
+            // Row 5: Collapsible Split Summary card (keeps default sheet fitting on 1 screen)
+            val splitSummaryLabel = when {
+                splitType == "EQUAL" -> {
+                    val count = selectedMembers.size.coerceAtLeast(1)
+                    val each = if (totalPaise != null && totalPaise > 0L) {
+                        " · ~${PaiseFormatter.formatInr(totalPaise / count)} each"
+                    } else ""
+                    "Split equally · $count member${if (count == 1) "" else "s"}$each"
+                }
+                splitType == "PERCENTAGE" -> "Custom percentage split"
+                else -> "Exact amount split"
             }
-
-            if (splitType == "EQUAL") {
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
+            Surface(
+                shape = RoundedCornerShape(14.dp),
+                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                onClick = { showSplitDetails = !showSplitDetails },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("toggle_split_details_button")
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    members.forEach { m ->
-                        val included = m.memberId in selectedMembers
-                        FilterChip(
-                            selected = included,
-                            onClick = {
-                                if (included && selectedMembers.size > 1) {
-                                    selectedMembers.remove(m.memberId)
-                                } else if (!included) {
-                                    selectedMembers.add(m.memberId)
-                                }
-                            },
-                            label = { Text(m.name) }
+                    Text(
+                        text = splitSummaryLabel,
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = FontWeight.Medium,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
+                        Text(
+                            text = if (showSplitDetails) "Done" else "Change",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                        Icon(
+                            imageVector = if (showSplitDetails) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                            contentDescription = if (showSplitDetails) "Hide split options" else "Customize split",
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(18.dp)
                         )
                     }
                 }
-            } else if (splitType == "PERCENTAGE") {
-                val percentSum = percentageInputs.values.mapNotNull {
-                    runCatching { BigDecimal(it.trim().removeSuffix("%")) }.getOrNull()
-                }.fold(BigDecimal.ZERO, BigDecimal::add)
-                val remainingPercent = BigDecimal("100").subtract(percentSum)
-                Text(
-                    text = if (remainingPercent.compareTo(BigDecimal.ZERO) == 0) {
-                        "Percentages total 100.00%"
+            }
+
+            AnimatedVisibility(visible = showSplitDetails) {
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FilterChip(
+                            selected = splitType == "EQUAL",
+                            onClick = { splitType = "EQUAL" },
+                            label = { Text("Equal") }
+                        )
+                        FilterChip(
+                            selected = splitType == "EXACT",
+                            onClick = { splitType = "EXACT" },
+                            label = { Text("Exact (₹)") }
+                        )
+                        FilterChip(
+                            selected = splitType == "PERCENTAGE",
+                            onClick = { splitType = "PERCENTAGE" },
+                            label = { Text("Percent (%)") }
+                        )
+                    }
+
+                    if (splitType == "EQUAL") {
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            members.forEach { m ->
+                                val included = m.memberId in selectedMembers
+                                FilterChip(
+                                    selected = included,
+                                    onClick = {
+                                        if (included && selectedMembers.size > 1) {
+                                            selectedMembers.remove(m.memberId)
+                                        } else if (!included) {
+                                            selectedMembers.add(m.memberId)
+                                        }
+                                    },
+                                    label = { Text(m.name) }
+                                )
+                            }
+                        }
+                    } else if (splitType == "PERCENTAGE") {
+                        val percentSum = percentageInputs.values.mapNotNull {
+                            runCatching { BigDecimal(it.trim().removeSuffix("%")) }.getOrNull()
+                        }.fold(BigDecimal.ZERO, BigDecimal::add)
+                        val remainingPercent = BigDecimal("100").subtract(percentSum)
+                        Text(
+                            text = if (remainingPercent.compareTo(BigDecimal.ZERO) == 0) {
+                                "Percentages total 100.00%"
+                            } else {
+                                "Percentage remaining: ${remainingPercent.stripTrailingZeros().toPlainString()}%"
+                            },
+                            style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
+                            color = if (remainingPercent.compareTo(BigDecimal.ZERO) == 0) PanguCreditGreen else PanguDeficitCoral
+                        )
+                        members.forEach { member ->
+                            OutlinedTextField(
+                                value = percentageInputs[member.memberId].orEmpty(),
+                                onValueChange = { percentageInputs[member.memberId] = it },
+                                label = { Text("${member.name}'s share (%)") },
+                                singleLine = true,
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                        }
                     } else {
-                        "Percentage remaining: ${remainingPercent.stripTrailingZeros().toPlainString()}%"
-                    },
-                    style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
-                    color = if (remainingPercent.compareTo(BigDecimal.ZERO) == 0) PanguCreditGreen else PanguDeficitCoral
-                )
-                members.forEach { member ->
-                    OutlinedTextField(
-                        value = percentageInputs[member.memberId].orEmpty(),
-                        onValueChange = { percentageInputs[member.memberId] = it },
-                        label = { Text("${member.name}'s share (%)") },
-                        singleLine = true,
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                }
-            } else {
-                val exactSum = members.sumOf {
-                    PaiseFormatter.parseRupeesToPaise(exactInputs[it.memberId].orEmpty()) ?: 0L
-                }
-                val diff = (totalPaise ?: 0L) - exactSum
-                Text(
-                    text = if (diff == 0L && (totalPaise ?: 0L) > 0L) {
-                        "Exact splits match total (₹0.00 remaining)"
-                    } else {
-                        "Remaining to allocate: ${PaiseFormatter.formatInr(diff)}"
-                    },
-                    style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
-                    color = if (diff == 0L) PanguCreditGreen else PanguDeficitCoral
-                )
-                members.forEach { member ->
-                    OutlinedTextField(
-                        value = exactInputs[member.memberId].orEmpty(),
-                        onValueChange = { exactInputs[member.memberId] = it },
-                        label = { Text("${member.name}'s share (₹)") },
-                        prefix = { Text("₹ ") },
-                        singleLine = true,
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                        modifier = Modifier.fillMaxWidth()
-                    )
+                        val exactSum = members.sumOf {
+                            PaiseFormatter.parseRupeesToPaise(exactInputs[it.memberId].orEmpty()) ?: 0L
+                        }
+                        val diff = (totalPaise ?: 0L) - exactSum
+                        Text(
+                            text = if (diff == 0L && (totalPaise ?: 0L) > 0L) {
+                                "Exact splits match total (₹0.00 remaining)"
+                            } else {
+                                "Remaining to allocate: ${PaiseFormatter.formatInr(diff)}"
+                            },
+                            style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
+                            color = if (diff == 0L) PanguCreditGreen else PanguDeficitCoral
+                        )
+                        members.forEach { member ->
+                            OutlinedTextField(
+                                value = exactInputs[member.memberId].orEmpty(),
+                                onValueChange = { exactInputs[member.memberId] = it },
+                                label = { Text("${member.name}'s share (₹)") },
+                                prefix = { Text("₹ ") },
+                                singleLine = true,
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                        }
+                    }
                 }
             }
 
-            OutlinedTextField(
-                value = notes,
-                onValueChange = { notes = it },
-                label = { Text("Notes (optional)") },
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth()
-            )
+            // Optional Notes toggle (auto-shown when editing or populated via UPI scan)
+            if (!showNotesField) {
+                TextButton(
+                    onClick = { showNotesField = true },
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag("add_note_toggle_button")
+                ) {
+                    Text("+ Add note (optional)")
+                }
+            } else {
+                OutlinedTextField(
+                    value = notes,
+                    onValueChange = { notes = it },
+                    label = { Text("Notes (optional)") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
 
             if (isCorrection) {
                 OutlinedTextField(
@@ -973,6 +1166,10 @@ fun ExpenseEditorSheet(
                 val upiNote = parsed.suggestedNotes()
                 if (upiNote.isNotBlank() && !notes.contains(parsed.upiId, ignoreCase = true)) {
                     notes = if (notes.isBlank()) upiNote else "$notes • $upiNote".take(280)
+                    showNotesField = true
+                }
+                if (suggestedCat in EXPENSE_CATEGORIES && !categoryManuallyPicked) {
+                    autoCategorySource = "UPI"
                 }
             }
         )
