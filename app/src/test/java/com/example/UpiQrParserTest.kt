@@ -22,7 +22,7 @@ class UpiQrParserTest {
         assertEquals("TXN12345", parsed.transactionRef)
         assertTrue(parsed.isInr)
         assertEquals("Evening tea", parsed.suggestedTitle())
-        assertEquals("Food & Dining", parsed.suggestedCategory())
+        assertEquals("Dining & Chai", parsed.suggestedCategory())
         assertTrue(parsed.suggestedNotes().contains("UPI: teashop@okaxis"))
         assertTrue(parsed.suggestedNotes().contains("Ref: TXN12345"))
     }
@@ -50,7 +50,7 @@ class UpiQrParserTest {
         val embedded = UpiQrParser.parse("Pay now: upi://pay?pa=cab@ybl&pn=City%20Auto&am=240")
         assertNotNull(embedded)
         assertEquals(24000L, embedded!!.amountPaise)
-        assertEquals("Transport", embedded.suggestedCategory())
+        assertEquals("Travel & Auto", embedded.suggestedCategory())
     }
 
     @Test
