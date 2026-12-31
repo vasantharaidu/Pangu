@@ -4,6 +4,11 @@ From the initial Pangu expense-splitting foundation to the latest release. Insid
 
 ---
 
+## v1.0.61 — Group Creator & App Admin Expense Change Review
+- **Creator & App Admin Approval (Firestore Rules, Android & Web PWA)**: Group creators (`createdBy`) and the verified app admin (`vasantharaidu@gmail.com`) can now confirm, reject, or cancel their own pending expense change requests while keeping the full pending diff and audit trail intact.
+- **Strict Peer Guard Preserved for Members**: Regular members still cannot approve or reject their own edits or deletions — another active member (original payer, group creator/admin, or peer) must review them.
+- **Accurate Eligible-Approver Labels**: Pending confirmation cards and edit/delete notices dynamically exclude the requester when listing eligible reviewers so the UI clearly matches enforcement rules.
+
 ## v1.0.60 — Peer Confirmation for Expense Edits & Deletions
 - **Option A Peer Confirmation Gate (Firestore Rules, Android & Web PWA)**: In any multi-member group, **every** edit or deletion of an existing expense now creates a pending change request (`expense_change_requests`) without changing expenses, balances, or ledger adjustments until confirmed.
 - **Eligible Peer Reviewers**: Confirmation or rejection (with optional note) can be performed by the original payer, the group admin, or any other active linked member apart from the requester (`approverUid != requestedByUid`). Requesters can also cancel their own pending requests, while solo 1-member groups continue editing immediately.

@@ -277,8 +277,17 @@ private data class ReleaseNoteEntry(
 
 private val WHATS_NEW_ENTRIES = listOf(
     ReleaseNoteEntry(
-        version = "v1.0.60",
+        version = "v1.0.61",
         tag = "NEW",
+        items = listOf(
+            "Group creators and the verified app admin can now confirm, reject, or cancel their own pending expense change requests with full audit trail",
+            "Regular members still cannot approve their own edits or deletions — another active member must review them",
+            "Updated confirmation cards and edit/delete notices to accurately exclude the requester from eligible reviewer labels"
+        )
+    ),
+    ReleaseNoteEntry(
+        version = "v1.0.60",
+        tag = "RELEASE",
         items = listOf(
             "Option A peer confirmation for all multi-member expense edits and deletions before expenses, balances, or adjustments update",
             "Any other active member (original payer, group admin, or peer apart from requester) can confirm or reject with a note",
@@ -301,15 +310,6 @@ private val WHATS_NEW_ENTRIES = listOf(
             "Update video, audio & live download progress now stay synced 0% → 100% (smooth clamped speed, stall pause & Replay at 100%)",
             "Re-timed \"boost without sugar\" & \"coffee half sugar\" bubbles to match spoken audio, removed end border flicker & added smooth audio fade-out",
             "Re-encoded opening splash video with zero B-frames & regular keyframes (smaller & smoother) + polite Android audio focus handling"
-        )
-    ),
-    ReleaseNoteEntry(
-        version = "v1.0.57",
-        tag = "RELEASE",
-        items = listOf(
-            "All 64 Indian & International festivals auto-computed perpetually for every year (solar, lunisolar, Hijri, lunar, Computus & fixed dates)",
-            "Interactive Perpetual Festival Calendar browser inside Owner Admin with year stepper and Indian / International filters",
-            "Calendar date pickers for editing seasonal theme windows and adding custom manual festivals (yearly repeat or specific date range)"
         )
     )
 )
@@ -394,7 +394,7 @@ fun WhatsNewSectionContent(modifier: Modifier = Modifier) {
         PanguCard(modifier = Modifier.fillMaxWidth()) {
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text(
-                    text = "Full Version Archive (v1.0.0 – v1.0.60)",
+                    text = "Full Version Archive (v1.0.0 – v1.0.61)",
                     style = MaterialTheme.typography.titleSmall,
                     fontWeight = FontWeight.Bold
                 )

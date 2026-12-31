@@ -1,4 +1,4 @@
 {
-  "version": "1.0.60",
-  "notes": "Peer confirmation (Option A) for all expense edits and deletions in multi-member groups before expenses, balances, or adjustments change."
+  "version": "1.0.61",
+  "notes": "Group creators and the verified app admin can now confirm, reject, or cancel their own pending expense change requests with clearer eligible-approver labels, while regular members still require another member's confirmation."
 }

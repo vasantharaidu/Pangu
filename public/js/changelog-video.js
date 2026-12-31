@@ -217,13 +217,26 @@ export const CHANGELOG_REEL_CHAPTERS = [
     fromVersion: "v1.0.59",
     toVersion: "v1.0.60",
     headline: "Peer Confirmation for Expense Changes",
-    tag: "LATEST",
+    tag: "RELEASE",
     accentStart: "#0A66FF",
     accentEnd: "#14B8A6",
     highlights: [
       "All multi-member expense edits & deletes queue for confirmation",
       "Balances & adjustments stay untouched until a peer confirms",
       "Original payer, admin, or any other member can confirm/reject"
+    ]
+  },
+  {
+    fromVersion: "v1.0.60",
+    toVersion: "v1.0.61",
+    headline: "Creator & Admin Review Controls",
+    tag: "LATEST",
+    accentStart: "#10B981",
+    accentEnd: "#0A66FF",
+    highlights: [
+      "Group creators & app admin can confirm, reject, or cancel own requests",
+      "Regular members still require another member's confirmation",
+      "Clearer eligible-approver labels excluding the requester"
     ]
   }
 ];

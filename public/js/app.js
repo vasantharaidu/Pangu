@@ -1610,7 +1610,7 @@ function renderProfileTab() {
             h("div", { className: "cv-play-icon-box", "aria-hidden": "true" }, "▶"),
             h("div", { className: "col", style: { gap: "2px", minWidth: "0" } },
               h("div", { className: "cv-banner-title" }, "Release Changelog Video"),
-              h("div", { className: "cv-banner-sub" }, "v1.0.44 → v1.0.60 • Animated reel with BGM")
+              h("div", { className: "cv-banner-sub" }, "v1.0.44 → v1.0.61 • Animated reel with BGM")
             )
           ),
           h("span", { className: "cv-eq cv-active", "aria-hidden": "true" },
@@ -1629,11 +1629,17 @@ function renderProfileTab() {
             className: "cv-banner-latest-btn",
             "data-testid": "play-latest-changelog-video-btn",
             onClick: () => mountChangelogVideo({ startIndex: CHANGELOG_REEL_CHAPTERS.length - 1, autoPlay: true })
-          }, "59 → 60")
+          }, "60 → 61")
         )
       ),
       h("div", { className: "card col" },
-        h("div", { className: "row-between" }, h("h2", null, "v1.0.60"), h("span", { className: "badge" }, "NEW")),
+        h("div", { className: "row-between" }, h("h2", null, "v1.0.61"), h("span", { className: "badge" }, "NEW")),
+        h("span", { className: "body-sm" }, "• Group creators and the verified app admin can now confirm, reject, or cancel their own pending expense change requests with full audit trail"),
+        h("span", { className: "body-sm" }, "• Regular members still cannot approve their own edits or deletions — another active member must review them"),
+        h("span", { className: "body-sm" }, "• Updated confirmation cards and edit/delete notices to accurately exclude the requester from eligible reviewer labels")
+      ),
+      h("div", { className: "card col" },
+        h("div", { className: "row-between" }, h("h2", null, "v1.0.60"), h("span", { className: "badge" }, "RELEASE")),
         h("span", { className: "body-sm" }, "• Option A peer confirmation for all multi-member expense edits and deletions before expenses, balances, or adjustments update"),
         h("span", { className: "body-sm" }, "• Any other active member (original payer, group admin, or peer apart from requester) can confirm or reject with a note"),
         h("span", { className: "body-sm" }, "• Pending change diff cards in Group Overview, requester cancel option, locked item controls, and full audit/notification logs")
@@ -1651,13 +1657,7 @@ function renderProfileTab() {
         h("span", { className: "body-sm" }, "• Re-encoded opening splash video with zero B-frames & regular keyframes (smaller & smoother) + polite Android audio focus handling")
       ),
       h("div", { className: "card col" },
-        h("div", { className: "row-between" }, h("h2", null, "v1.0.57"), h("span", { className: "badge" }, "RELEASE")),
-        h("span", { className: "body-sm" }, "• All 64 Indian & International festivals auto-computed perpetually for every year (solar, lunisolar, Hijri, lunar, Computus & fixed dates)"),
-        h("span", { className: "body-sm" }, "• Interactive Perpetual Festival Calendar browser inside Owner Admin with year stepper and Indian / International filters"),
-        h("span", { className: "body-sm" }, "• Calendar date pickers for editing seasonal theme windows and adding custom manual festivals (yearly repeat or specific date range)")
-      ),
-      h("div", { className: "card col" },
-        h("strong", { className: "body-sm" }, "Full Version Archive (v1.0.0 – v1.0.60)"),
+        h("strong", { className: "body-sm" }, "Full Version Archive (v1.0.0 – v1.0.61)"),
         h("span", { className: "small muted" }, "Older release notes from v1.0.0 onward are stored cleanly in changelog/README.md inside the Pangu repository.")
       )
     ) : null,
