@@ -346,13 +346,26 @@ val DEFAULT_CHANGELOG_CHAPTERS: List<ChangelogReelChapter> = listOf(
         fromVersion = "v1.0.61",
         toVersion = "v1.0.62",
         headline = "Quick Nav, Bottom Audit & Smart Categories",
-        tag = "LATEST",
+        tag = "RELEASE",
         accentStart = Color(0xFF14B8A6),
         accentEnd = Color(0xFF6366F1),
         highlights = listOf(
             "Back & Home navigation bar with history on Web & Android",
             "Pinned Activity Audit bar inside Group Details",
             "Simplified Add Expense & offline Smart Category auto-detection"
+        )
+    ),
+    ChangelogReelChapter(
+        fromVersion = "v1.0.62",
+        toVersion = "v1.0.63",
+        headline = "Silent Background Updates",
+        tag = "LATEST",
+        accentStart = Color(0xFF0EA5E9),
+        accentEnd = Color(0xFF10B981),
+        highlights = listOf(
+            "Silent Android APK downloads with archive validation & 1-tap Install",
+            "Auto-cleans stale update files after manual or in-app upgrades",
+            "Silent Web PWA cache refresh & safe auto-reload when idle"
         )
     )
 )
@@ -428,7 +441,7 @@ fun ChangelogVideoBannerCard(
                                 color = Color.White
                             )
                             Text(
-                                text = "v1.0.44 → v1.0.62 • Animated reel with BGM",
+                                text = "v1.0.44 → v1.0.63 • Animated reel with BGM",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = Color(0xFFD6E2EA)
                             )
@@ -463,7 +476,7 @@ fun ChangelogVideoBannerCard(
                             .border(1.dp, Color.White.copy(alpha = 0.25f), RoundedCornerShape(99.dp))
                             .testTag("play_latest_changelog_video_button")
                     ) {
-                        Text("61 → 62", color = Color(0xFFFDE68A), fontWeight = FontWeight.SemiBold)
+                        Text("62 → 63", color = Color(0xFFFDE68A), fontWeight = FontWeight.SemiBold)
                     }
                 }
             }

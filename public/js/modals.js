@@ -389,9 +389,55 @@ export function openExpenseModal({ group, existing = null, currentMemberId }) {
     }
   }
 
+  let exactSelectedOrder = [...selectedIds];
+  let exactResidualMemberId = (!existing && exactSelectedOrder.length >= 2)
+    ? exactSelectedOrder[exactSelectedOrder.length - 1]
+    : null;
+  const exactInputRefs = new Map();
+  const exactBadgeRefs = new Map();
+  const exactCheckboxRefs = new Map();
+
+  function applyExactResidual(targetTotalPaise) {
+    if (!exactResidualMemberId || !exactSelectedOrder.includes(exactResidualMemberId)) return;
+    if (!targetTotalPaise || targetTotalPaise <= 0) {
+      exactValues[exactResidualMemberId] = "";
+    } else {
+      let otherSum = 0;
+      for (const id of exactSelectedOrder) {
+        if (id === exactResidualMemberId) continue;
+        otherSum += parseRupeesToPaise(exactValues[id] || "0") || 0;
+      }
+      const residual = targetTotalPaise - otherSum;
+      exactValues[exactResidualMemberId] = residual > 0 ? toEditableRupees(residual) : "";
+    }
+    const targetInput = exactInputRefs.get(exactResidualMemberId);
+    if (targetInput && document.activeElement !== targetInput) {
+      targetInput.value = exactValues[exactResidualMemberId] || "";
+    }
+  }
+
+  function refreshExactBadges() {
+    const hasTotal = (parseRupeesToPaise(amountInput.value) || 0) > 0;
+    splitMembers.forEach((m) => {
+      const badge = exactBadgeRefs.get(m.memberId);
+      if (!badge) return;
+      const show = hasTotal && exactSelectedOrder.includes(m.memberId) && exactResidualMemberId === m.memberId;
+      badge.classList.toggle("hidden", !show);
+    });
+  }
+
   function computeCurrentSplits() {
     const amt = parseRupeesToPaise(amountInput.value);
-    if (!amt || amt <= 0) return { error: "Enter a positive amount in ₹." };
+    if (!amt || amt <= 0) {
+      if (splitType === "EXACT") {
+        let sum = 0;
+        for (const id of exactSelectedOrder) {
+          sum += parseRupeesToPaise(exactValues[id] || "0") || 0;
+        }
+        if (sum > 0) return { error: `Shares total ${formatInr(sum)} — enter total above or tap Use.`, sumPaise: sum };
+      }
+      return { error: "Enter a positive amount in ₹." };
+    }
     try {
       if (splitType === "EQUAL") {
         const ids = [...selectedIds];
@@ -402,10 +448,18 @@ export function openExpenseModal({ group, existing = null, currentMemberId }) {
         const splits = {};
         let sum = 0;
         for (const m of splitMembers) {
+          if (!exactSelectedOrder.includes(m.memberId)) continue;
           const val = parseRupeesToPaise(exactValues[m.memberId] || "0") || 0;
           if (val > 0) { splits[m.memberId] = val; sum += val; }
         }
-        if (sum !== amt) return { error: `Exact shares total ${formatInr(sum)} (needs ${formatInr(amt)}).` };
+        if (sum !== amt) {
+          const diff = amt - sum;
+          return {
+            error: diff > 0
+              ? `Remaining to allocate: ${formatInr(diff)} (${formatInr(sum)} / ${formatInr(amt)}).`
+              : `Over by ${formatInr(-diff)} (${formatInr(sum)} / ${formatInr(amt)}).`
+          };
+        }
         return { amt, splits };
       }
       const pcts = {};
@@ -420,7 +474,18 @@ export function openExpenseModal({ group, existing = null, currentMemberId }) {
     const res = computeCurrentSplits();
     if (res.error) {
       previewBanner.className = "inline-banner banner-amber";
-      previewBanner.textContent = res.error;
+      previewBanner.replaceChildren(h("span", null, res.error));
+      if (res.sumPaise && res.sumPaise > 0) {
+        previewBanner.appendChild(h("button", {
+          type: "button",
+          className: "btn btn-outline btn-sm",
+          style: { marginLeft: "8px", minHeight: "36px", padding: "0 10px" },
+          onClick: () => {
+            amountInput.value = toEditableRupees(res.sumPaise);
+            updatePreview();
+          }
+        }, `Use ${formatInr(res.sumPaise)}`));
+      }
     } else {
       previewBanner.className = "inline-banner banner-credit";
       const ids = Object.keys(res.splits);
@@ -429,45 +494,134 @@ export function openExpenseModal({ group, existing = null, currentMemberId }) {
         : "";
       previewBanner.textContent = `Balanced: ${ids.length} members · Total ${formatInr(res.amt)}${eachText}`;
     }
+    refreshExactBadges();
     refreshPayUpiLink();
   }
 
   function renderSplitControls() {
     while (splitContainer.firstChild) splitContainer.removeChild(splitContainer.firstChild);
-    splitMembers.forEach((m) => {
-      if (splitType === "EQUAL") {
+    exactInputRefs.clear();
+    exactBadgeRefs.clear();
+    exactCheckboxRefs.clear();
+
+    if (splitType === "EQUAL") {
+      splitMembers.forEach((m) => {
         const cb = h("input", {
           type: "checkbox",
           checked: selectedIds.has(m.memberId),
           onChange: () => {
             if (cb.checked) selectedIds.add(m.memberId);
-            else selectedIds.delete(m.memberId);
+            else if (selectedIds.size > 1) selectedIds.delete(m.memberId);
+            else { cb.checked = true; return; }
+            exactSelectedOrder = splitMembers.map((x) => x.memberId).filter((id) => selectedIds.has(id));
             updatePreview();
           }
         });
         splitContainer.appendChild(h("label", { className: "switch-row body-sm" }, h("span", null, m.name), cb));
-      } else if (splitType === "EXACT") {
-        const inp = h("input", {
-          className: "input",
-          style: { width: "120px", minHeight: "42px" },
-          inputmode: "decimal",
-          placeholder: "0.00",
-          value: exactValues[m.memberId] || "",
-          onInput: () => { exactValues[m.memberId] = inp.value; updatePreview(); }
+      });
+    } else if (splitType === "EXACT") {
+      const table = h("div", { className: "split-table", "data-testid": "exact-split-table" },
+        h("div", { className: "split-table-header" },
+          h("span", null, "Member"),
+          h("span", null, "Amount (₹)")
+        )
+      );
+      splitMembers.forEach((m) => {
+        const isIncluded = () => exactSelectedOrder.includes(m.memberId);
+        const autoPill = h("span", { className: "split-auto-pill hidden" }, "Auto");
+        const cb = h("input", {
+          type: "checkbox",
+          checked: isIncluded(),
+          "aria-label": `Include ${m.name}`,
+          onChange: () => {
+            if (cb.checked) {
+              if (!exactSelectedOrder.includes(m.memberId)) exactSelectedOrder.push(m.memberId);
+              exactResidualMemberId = exactSelectedOrder.length >= 2 ? m.memberId : null;
+              selectedIds.add(m.memberId);
+              applyExactResidual(parseRupeesToPaise(amountInput.value));
+            } else if (exactSelectedOrder.length > 1) {
+              exactSelectedOrder = exactSelectedOrder.filter((id) => id !== m.memberId);
+              selectedIds.delete(m.memberId);
+              exactValues[m.memberId] = "";
+              inp.value = "";
+              if (exactResidualMemberId === m.memberId) {
+                exactResidualMemberId = exactSelectedOrder.length >= 2
+                  ? exactSelectedOrder[exactSelectedOrder.length - 1]
+                  : null;
+              }
+              applyExactResidual(parseRupeesToPaise(amountInput.value));
+            } else {
+              cb.checked = true;
+              return;
+            }
+            updatePreview();
+          }
         });
-        splitContainer.appendChild(h("div", { className: "row-between body-sm" }, h("span", null, m.name), inp));
-      } else {
         const inp = h("input", {
-          className: "input",
-          style: { width: "100px", minHeight: "42px" },
+          className: "input split-amount-input",
+          inputmode: "decimal",
+          placeholder: "0",
+          value: isIncluded() ? (exactValues[m.memberId] || "") : "",
+          "data-testid": `exact-member-amount-${m.memberId}`,
+          onInput: () => {
+            if (!exactSelectedOrder.includes(m.memberId)) {
+              exactSelectedOrder.push(m.memberId);
+              selectedIds.add(m.memberId);
+              cb.checked = true;
+            }
+            exactValues[m.memberId] = inp.value;
+            if (exactResidualMemberId === m.memberId || exactResidualMemberId === null) {
+              const blankCandidates = exactSelectedOrder.filter(
+                (id) => id !== m.memberId && !String(exactValues[id] || "").trim()
+              );
+              exactResidualMemberId = blankCandidates.length > 0
+                ? blankCandidates[blankCandidates.length - 1]
+                : null;
+            }
+            applyExactResidual(parseRupeesToPaise(amountInput.value));
+            updatePreview();
+          }
+        });
+        exactInputRefs.set(m.memberId, inp);
+        exactBadgeRefs.set(m.memberId, autoPill);
+        exactCheckboxRefs.set(m.memberId, cb);
+        table.appendChild(
+          h("div", { className: "split-table-row" },
+            h("div", { className: "split-member-cell" },
+              cb,
+              h("span", { className: "split-member-name body-sm" }, m.name),
+              autoPill
+            ),
+            inp
+          )
+        );
+      });
+      splitContainer.appendChild(table);
+      applyExactResidual(parseRupeesToPaise(amountInput.value));
+    } else {
+      const table = h("div", { className: "split-table" },
+        h("div", { className: "split-table-header" },
+          h("span", null, "Member"),
+          h("span", null, "Share (%)")
+        )
+      );
+      splitMembers.forEach((m) => {
+        const inp = h("input", {
+          className: "input split-amount-input",
           inputmode: "decimal",
           placeholder: "%",
           value: pctValues[m.memberId] || "",
           onInput: () => { pctValues[m.memberId] = inp.value; updatePreview(); }
         });
-        splitContainer.appendChild(h("div", { className: "row-between body-sm" }, h("span", null, m.name), inp));
-      }
-    });
+        table.appendChild(
+          h("div", { className: "split-table-row" },
+            h("span", { className: "split-member-name body-sm" }, m.name),
+            inp
+          )
+        );
+      });
+      splitContainer.appendChild(table);
+    }
     updatePreview();
   }
 
@@ -477,13 +631,21 @@ export function openExpenseModal({ group, existing = null, currentMemberId }) {
       className: `chip${splitType === mode ? " active" : ""}`,
       onClick: () => {
         splitType = mode;
+        if (mode === "EXACT" && !existing && !exactResidualMemberId && exactSelectedOrder.length >= 2) {
+          exactResidualMemberId = exactSelectedOrder[exactSelectedOrder.length - 1];
+        }
         modeBtns.forEach((b, i) => b.classList.toggle("active", ["EQUAL", "EXACT", "PERCENTAGE"][i] === mode));
         renderSplitControls();
       }
     }, mode === "PERCENTAGE" ? "Percent %" : mode.charAt(0) + mode.slice(1).toLowerCase())
   );
 
-  amountInput.addEventListener("input", updatePreview);
+  amountInput.addEventListener("input", () => {
+    if (splitType === "EXACT") {
+      applyExactResidual(parseRupeesToPaise(amountInput.value));
+    }
+    updatePreview();
+  });
   renderSplitControls();
 
   const requiresPeerApproval = Boolean(existing && Array.isArray(group.memberUids) && group.memberUids.length > 1);

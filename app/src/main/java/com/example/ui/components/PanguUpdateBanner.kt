@@ -162,7 +162,11 @@ fun PanguUpdateBanner(
                             horizontalArrangement = Arrangement.SpaceBetween
                         ) {
                             Text(
-                                text = "Update ready to ${if (isGitHubChannel) "install" else "restart"}",
+                                text = if (isGitHubChannel) {
+                                    "Update downloaded silently — ready to install"
+                                } else {
+                                    "Update ready to restart"
+                                },
                                 style = MaterialTheme.typography.titleSmall,
                                 fontWeight = FontWeight.Bold,
                                 color = MaterialTheme.colorScheme.onPrimaryContainer,

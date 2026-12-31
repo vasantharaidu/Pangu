@@ -3,4 +3,7 @@
     <cache-path
         name="shared_apk"
         path="shared_apk/" />
+    <cache-path
+        name="pangu_updates"
+        path="pangu_updates/" />
 </paths>

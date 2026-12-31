@@ -243,13 +243,26 @@ export const CHANGELOG_REEL_CHAPTERS = [
     fromVersion: "v1.0.61",
     toVersion: "v1.0.62",
     headline: "Quick Nav, Bottom Audit & Smart Categories",
-    tag: "LATEST",
+    tag: "RELEASE",
     accentStart: "#14B8A6",
     accentEnd: "#6366F1",
     highlights: [
       "Back & Home navigation bar with history on Web & Android",
       "Pinned Activity Audit bar inside Group Details",
       "Simplified Add Expense & offline Smart Category auto-detection"
+    ]
+  },
+  {
+    fromVersion: "v1.0.62",
+    toVersion: "v1.0.63",
+    headline: "Silent Background Updates",
+    tag: "LATEST",
+    accentStart: "#0EA5E9",
+    accentEnd: "#10B981",
+    highlights: [
+      "Silent Android APK downloads with archive validation & 1-tap Install",
+      "Auto-cleans stale update files after manual or in-app upgrades",
+      "Silent Web PWA cache refresh & safe auto-reload when idle"
     ]
   }
 ];

@@ -1725,7 +1725,7 @@ function renderProfileTab() {
             h("div", { className: "cv-play-icon-box", "aria-hidden": "true" }, "▶"),
             h("div", { className: "col", style: { gap: "2px", minWidth: "0" } },
               h("div", { className: "cv-banner-title" }, "Release Changelog Video"),
-              h("div", { className: "cv-banner-sub" }, "v1.0.44 → v1.0.62 • Animated reel with BGM")
+              h("div", { className: "cv-banner-sub" }, "v1.0.44 → v1.0.63 • Animated reel with BGM")
             )
           ),
           h("span", { className: "cv-eq cv-active", "aria-hidden": "true" },
@@ -1744,11 +1744,17 @@ function renderProfileTab() {
             className: "cv-banner-latest-btn",
             "data-testid": "play-latest-changelog-video-btn",
             onClick: () => mountChangelogVideo({ startIndex: CHANGELOG_REEL_CHAPTERS.length - 1, autoPlay: true })
-          }, "61 → 62")
+          }, "62 → 63")
         )
       ),
       h("div", { className: "card col" },
-        h("div", { className: "row-between" }, h("h2", null, "v1.0.62"), h("span", { className: "badge" }, "NEW")),
+        h("div", { className: "row-between" }, h("h2", null, "v1.0.63"), h("span", { className: "badge" }, "NEW")),
+        h("span", { className: "body-sm" }, "• 2-column Member | Amount Exact split table with auto-residual on the last selected member & 1-tap 'Use total'"),
+        h("span", { className: "body-sm" }, "• Silent background APK downloads on Android with archive validation, stale-APK cleanup & 1-tap Install"),
+        h("span", { className: "body-sm" }, "• Silent Web PWA cache refresh & safe auto-reload when idle (never interrupts open forms or typing)")
+      ),
+      h("div", { className: "card col" },
+        h("div", { className: "row-between" }, h("h2", null, "v1.0.62"), h("span", { className: "badge" }, "RELEASE")),
         h("span", { className: "body-sm" }, "• Back & Home quick navigation bar across Web (with browser history) and Android (with hardware Back support)"),
         h("span", { className: "body-sm" }, "• Pinned Activity Audit bottom bar inside Group Details plus generous bottom padding on audit lists"),
         h("span", { className: "body-sm" }, "• Simplified Add Expense sheet and offline Smart Category auto-detection aligned across group history and UPI QR scans")
@@ -1766,13 +1772,7 @@ function renderProfileTab() {
         h("span", { className: "body-sm" }, "• Pending change diff cards in Group Overview, requester cancel option, locked item controls, and full audit/notification logs")
       ),
       h("div", { className: "card col" },
-        h("div", { className: "row-between" }, h("h2", null, "v1.0.59"), h("span", { className: "badge" }, "RELEASE")),
-        h("span", { className: "body-sm" }, "• New Pangu Tamil voiceover welcome video at app opening (cleaned, compressed 5.7 MB → 2.1 MB, zero B-frames & aligned A/V clocks)"),
-        h("span", { className: "body-sm" }, "• Smart install/upgrade gate: opening showcase plays only on first install or after updating to a newer version (daily opens launch instantly)"),
-        h("span", { className: "body-sm" }, "• Matching end-card poster & manual replay preserved in Theme Packs on Android and Web PWA")
-      ),
-      h("div", { className: "card col" },
-        h("strong", { className: "body-sm" }, "Full Version Archive (v1.0.0 – v1.0.62)"),
+        h("strong", { className: "body-sm" }, "Full Version Archive (v1.0.0 – v1.0.63)"),
         h("span", { className: "small muted" }, "Older release notes from v1.0.0 onward are stored cleanly in changelog/README.md inside the Pangu repository.")
       )
     ) : null,
@@ -2718,25 +2718,20 @@ function compareVersions(a, b) {
   return 0;
 }
 
-let lastWebVersionCheck = 0;
-async function checkWebVersion(force = false) {
-  if (!force && Date.now() - lastWebVersionCheck < 15 * 60 * 1000) return false;
-  lastWebVersionCheck = Date.now();
+function canAutoApplyWebUpdate(targetVersion) {
   try {
-    const res = await fetch(`/version.json?t=${Date.now()}`, { cache: "no-store" });
-    if (!res.ok) return false;
-    const data = await res.json();
-    if (data?.version && compareVersions(data.version, PANGU_WEB_VERSION) > 0) {
-      state.availableUpdate = { version: data.version, notes: data.notes || "" };
-      state.updateDismissed = false;
-      render();
-      return true;
-    }
-  } catch {}
-  return false;
+    if (!targetVersion) return false;
+    if (sessionStorage.getItem("pangu_auto_reloaded_for") === String(targetVersion)) return false;
+    if (document.querySelector("#modal-root .modal-backdrop")) return false;
+    const tag = (document.activeElement?.tagName || "").toUpperCase();
+    if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return false;
+    return true;
+  } catch {
+    return false;
+  }
 }
 
-async function applyWebUpdate() {
+async function silentRefreshWebCaches() {
   try {
     if ("caches" in window) {
       const keys = await caches.keys();
@@ -2747,6 +2742,34 @@ async function applyWebUpdate() {
       if (reg) await reg.update().catch(() => {});
     }
   } catch {}
+}
+
+let lastWebVersionCheck = 0;
+async function checkWebVersion(force = false) {
+  if (!force && Date.now() - lastWebVersionCheck < 15 * 60 * 1000) return false;
+  lastWebVersionCheck = Date.now();
+  try {
+    const res = await fetch(`/version.json?t=${Date.now()}`, { cache: "no-store" });
+    if (!res.ok) return false;
+    const data = await res.json();
+    if (data?.version && compareVersions(data.version, PANGU_WEB_VERSION) > 0) {
+      await silentRefreshWebCaches();
+      if (canAutoApplyWebUpdate(data.version)) {
+        try { sessionStorage.setItem("pangu_auto_reloaded_for", String(data.version)); } catch {}
+        window.location.reload();
+        return true;
+      }
+      state.availableUpdate = { version: data.version, notes: data.notes || "" };
+      state.updateDismissed = false;
+      render();
+      return true;
+    }
+  } catch {}
+  return false;
+}
+
+async function applyWebUpdate() {
+  await silentRefreshWebCaches();
   window.location.reload();
 }
 
@@ -2759,12 +2782,20 @@ setInterval(() => checkWebVersion(false), 30 * 60 * 1000);
 if ("serviceWorker" in navigator) {
   window.addEventListener("load", () => {
     const hadController = Boolean(navigator.serviceWorker.controller);
-    navigator.serviceWorker.addEventListener("controllerchange", () => {
+    navigator.serviceWorker.addEventListener("controllerchange", async () => {
       if (!hadController) return;
+      const versionKey = `sw-${Date.now()}`;
+      if (canAutoApplyWebUpdate("sw-update")) {
+        try { sessionStorage.setItem("pangu_auto_reloaded_for", "sw-update"); } catch {}
+        await silentRefreshWebCaches();
+        window.location.reload();
+        return;
+      }
       if (!state.availableUpdate) {
         state.availableUpdate = {
           version: "New",
-          notes: `Updated version ready (current: v${PANGU_WEB_VERSION}). Tap Update to refresh.`
+          notes: `Updated version ready (current: v${PANGU_WEB_VERSION}). Tap Update to refresh.`,
+          key: versionKey
         };
         state.updateDismissed = false;
         render();

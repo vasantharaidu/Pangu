@@ -31,8 +31,10 @@ import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -57,6 +59,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.layout.heightIn
@@ -533,6 +537,25 @@ fun ExpenseEditorSheet(
         }
     }
 
+    var exactResidualMemberId by remember {
+        mutableStateOf(
+            if (isCorrection) null else selectedMembers.lastOrNull()?.takeIf { selectedMembers.size >= 2 }
+        )
+    }
+
+    fun applyExactResidual(targetTotalPaise: Long?, residualId: String? = exactResidualMemberId) {
+        if (residualId == null || residualId !in selectedMembers) return
+        if (targetTotalPaise == null || targetTotalPaise <= 0L) {
+            exactInputs[residualId] = ""
+            return
+        }
+        val otherSum = selectedMembers
+            .filter { it != residualId }
+            .sumOf { PaiseFormatter.parseRupeesToPaise(exactInputs[it].orEmpty()) ?: 0L }
+        val residual = targetTotalPaise - otherSum
+        exactInputs[residualId] = if (residual > 0L) PaiseFormatter.toEditableRupees(residual) else ""
+    }
+
     val totalPaise = PaiseFormatter.parseRupeesToPaise(amountInput)
     val computedSplits: Map<String, Long>? = remember(
         totalPaise, splitType, selectedMembers.toList(), exactInputs.toMap(), percentageInputs.toMap()
@@ -553,8 +576,10 @@ fun ExpenseEditorSheet(
             else -> {
                 val map = linkedMapOf<String, Long>()
                 members.forEach { member ->
-                    val share = PaiseFormatter.parseRupeesToPaise(exactInputs[member.memberId].orEmpty()) ?: 0L
-                    if (share > 0L) map[member.memberId] = share
+                    if (member.memberId in selectedMembers) {
+                        val share = PaiseFormatter.parseRupeesToPaise(exactInputs[member.memberId].orEmpty()) ?: 0L
+                        if (share > 0L) map[member.memberId] = share
+                    }
                 }
                 if (map.isNotEmpty() && map.values.sum() == totalPaise) map else null
             }
@@ -741,7 +766,12 @@ fun ExpenseEditorSheet(
             ) {
                 OutlinedTextField(
                     value = amountInput,
-                    onValueChange = { amountInput = it },
+                    onValueChange = { next ->
+                        amountInput = next
+                        if (splitType == "EXACT") {
+                            applyExactResidual(PaiseFormatter.parseRupeesToPaise(next))
+                        }
+                    },
                     label = { Text("Amount (₹)") },
                     prefix = { Text("₹ ") },
                     singleLine = true,
@@ -976,7 +1006,13 @@ fun ExpenseEditorSheet(
                         )
                         FilterChip(
                             selected = splitType == "EXACT",
-                            onClick = { splitType = "EXACT" },
+                            onClick = {
+                                splitType = "EXACT"
+                                if (exactResidualMemberId == null && !isCorrection && selectedMembers.size >= 2) {
+                                    exactResidualMemberId = selectedMembers.lastOrNull()
+                                }
+                                applyExactResidual(totalPaise)
+                            },
                             label = { Text("Exact (₹)") }
                         )
                         FilterChip(
@@ -1020,40 +1056,235 @@ fun ExpenseEditorSheet(
                             style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
                             color = if (remainingPercent.compareTo(BigDecimal.ZERO) == 0) PanguCreditGreen else PanguDeficitCoral
                         )
-                        members.forEach { member ->
-                            OutlinedTextField(
-                                value = percentageInputs[member.memberId].orEmpty(),
-                                onValueChange = { percentageInputs[member.memberId] = it },
-                                label = { Text("${member.name}'s share (%)") },
-                                singleLine = true,
-                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                                modifier = Modifier.fillMaxWidth()
-                            )
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(modifier = Modifier.fillMaxWidth()) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Text(
+                                        text = "Member",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                    Text(
+                                        text = "Share (%)",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+                                members.forEachIndexed { idx, member ->
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .heightIn(min = 52.dp)
+                                            .padding(horizontal = 12.dp, vertical = 4.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                    ) {
+                                        Text(
+                                            text = member.name,
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                        OutlinedTextField(
+                                            value = percentageInputs[member.memberId].orEmpty(),
+                                            onValueChange = { percentageInputs[member.memberId] = it },
+                                            placeholder = { Text("0") },
+                                            suffix = { Text("%") },
+                                            singleLine = true,
+                                            textStyle = MaterialTheme.typography.bodyMedium.copy(
+                                                textAlign = TextAlign.End,
+                                                fontFeatureSettings = "tnum"
+                                            ),
+                                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                                            modifier = Modifier.width(104.dp)
+                                        )
+                                    }
+                                    if (idx < members.lastIndex) {
+                                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f))
+                                    }
+                                }
+                            }
                         }
                     } else {
-                        val exactSum = members.sumOf {
-                            PaiseFormatter.parseRupeesToPaise(exactInputs[it.memberId].orEmpty()) ?: 0L
+                        val exactSum = selectedMembers.sumOf {
+                            PaiseFormatter.parseRupeesToPaise(exactInputs[it].orEmpty()) ?: 0L
                         }
+                        val hasTotal = totalPaise != null && totalPaise > 0L
                         val diff = (totalPaise ?: 0L) - exactSum
-                        Text(
-                            text = if (diff == 0L && (totalPaise ?: 0L) > 0L) {
-                                "Exact splits match total (₹0.00 remaining)"
-                            } else {
-                                "Remaining to allocate: ${PaiseFormatter.formatInr(diff)}"
-                            },
-                            style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
-                            color = if (diff == 0L) PanguCreditGreen else PanguDeficitCoral
-                        )
-                        members.forEach { member ->
-                            OutlinedTextField(
-                                value = exactInputs[member.memberId].orEmpty(),
-                                onValueChange = { exactInputs[member.memberId] = it },
-                                label = { Text("${member.name}'s share (₹)") },
-                                prefix = { Text("₹ ") },
-                                singleLine = true,
-                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                                modifier = Modifier.fillMaxWidth()
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text(
+                                text = when {
+                                    !hasTotal && exactSum > 0L -> "Shares total ${PaiseFormatter.formatInr(exactSum)}"
+                                    !hasTotal -> "Enter total above or type member amounts"
+                                    diff == 0L -> "Balanced (${PaiseFormatter.formatInr(exactSum)})"
+                                    diff > 0L -> "Remaining: ${PaiseFormatter.formatInr(diff)}"
+                                    else -> "Over by ${PaiseFormatter.formatInr(-diff)}"
+                                },
+                                style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
+                                color = when {
+                                    !hasTotal -> MaterialTheme.colorScheme.onSurfaceVariant
+                                    diff == 0L -> PanguCreditGreen
+                                    else -> PanguDeficitCoral
+                                },
+                                modifier = Modifier.weight(1f)
                             )
+                            if (!hasTotal && exactSum > 0L) {
+                                TextButton(
+                                    onClick = {
+                                        amountInput = PaiseFormatter.toEditableRupees(exactSum)
+                                    },
+                                    modifier = Modifier
+                                        .heightIn(min = 48.dp)
+                                        .testTag("use_exact_sum_as_total_button")
+                                ) {
+                                    Text("Use ${PaiseFormatter.formatInr(exactSum)}", maxLines = 1)
+                                }
+                            }
+                        }
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("exact_split_table")
+                        ) {
+                            Column(modifier = Modifier.fillMaxWidth()) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Text(
+                                        text = "Member",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                    Text(
+                                        text = "Amount (₹)",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+                                members.forEachIndexed { idx, member ->
+                                    val included = member.memberId in selectedMembers
+                                    val isAutoResidual = included && exactResidualMemberId == member.memberId && hasTotal
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .heightIn(min = 52.dp)
+                                            .padding(start = 4.dp, end = 10.dp, top = 4.dp, bottom = 4.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        Checkbox(
+                                            checked = included,
+                                            onCheckedChange = { checked ->
+                                                if (checked) {
+                                                    if (member.memberId !in selectedMembers) {
+                                                        selectedMembers.add(member.memberId)
+                                                    }
+                                                    exactResidualMemberId = if (selectedMembers.size >= 2) member.memberId else null
+                                                    applyExactResidual(totalPaise, exactResidualMemberId)
+                                                } else if (selectedMembers.size > 1) {
+                                                    selectedMembers.remove(member.memberId)
+                                                    exactInputs[member.memberId] = ""
+                                                    if (exactResidualMemberId == member.memberId) {
+                                                        exactResidualMemberId = selectedMembers.lastOrNull()
+                                                            ?.takeIf { selectedMembers.size >= 2 }
+                                                    }
+                                                    applyExactResidual(totalPaise, exactResidualMemberId)
+                                                }
+                                            },
+                                            modifier = Modifier.testTag("exact_member_toggle_${member.memberId}")
+                                        )
+                                        Row(
+                                            modifier = Modifier.weight(1f),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                        ) {
+                                            Text(
+                                                text = member.name,
+                                                style = MaterialTheme.typography.bodyMedium,
+                                                fontWeight = if (isAutoResidual) FontWeight.SemiBold else FontWeight.Normal,
+                                                color = if (included) {
+                                                    MaterialTheme.colorScheme.onSurface
+                                                } else {
+                                                    MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f)
+                                                },
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                                modifier = Modifier.weight(1f, fill = false)
+                                            )
+                                            if (isAutoResidual) {
+                                                Surface(
+                                                    shape = RoundedCornerShape(99.dp),
+                                                    color = MaterialTheme.colorScheme.primaryContainer
+                                                ) {
+                                                    Text(
+                                                        text = "Auto",
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                                    )
+                                                }
+                                            }
+                                        }
+                                        OutlinedTextField(
+                                            value = if (included) exactInputs[member.memberId].orEmpty() else "",
+                                            onValueChange = { raw ->
+                                                if (member.memberId !in selectedMembers) {
+                                                    selectedMembers.add(member.memberId)
+                                                }
+                                                exactInputs[member.memberId] = raw
+                                                val nextResidualId = if (exactResidualMemberId == member.memberId) {
+                                                    selectedMembers.lastOrNull {
+                                                        it != member.memberId && exactInputs[it].isNullOrBlank()
+                                                    }
+                                                } else if (exactResidualMemberId == null) {
+                                                    selectedMembers.lastOrNull {
+                                                        it != member.memberId && exactInputs[it].isNullOrBlank()
+                                                    }
+                                                } else {
+                                                    exactResidualMemberId
+                                                }
+                                                exactResidualMemberId = nextResidualId
+                                                applyExactResidual(totalPaise, nextResidualId)
+                                            },
+                                            placeholder = { Text("0") },
+                                            prefix = { Text("₹") },
+                                            singleLine = true,
+                                            textStyle = MaterialTheme.typography.bodyMedium.copy(
+                                                textAlign = TextAlign.End,
+                                                fontFeatureSettings = "tnum"
+                                            ),
+                                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                                            modifier = Modifier
+                                                .width(116.dp)
+                                                .testTag("exact_member_amount_${member.memberId}")
+                                        )
+                                    }
+                                    if (idx < members.lastIndex) {
+                                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f))
+                                    }
+                                }
+                            }
                         }
                     }
                 }

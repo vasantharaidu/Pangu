@@ -4,6 +4,12 @@ From the initial Pangu expense-splitting foundation to the latest release. Insid
 
 ---
 
+## v1.0.63 — Silent Background Updates & Stale-APK Cleanup
+- **Silent Android Background Download (`PanguUpdateDownloader.kt`, `UpdateCheckWorker.kt`, `PanguGitHubUpdateController.kt`)**: Automatically detects newer signed GitHub Releases, silently downloads `Pangu.apk` into app cache with zero extra permissions and zero `DownloadManager` notification noise, validates package name and version via `PackageManager.getPackageArchiveInfo`, and surfaces a 1-tap **Install** prompt (Android OS requires user approval to install sideloaded APKs).
+- **Automatic Stale-APK Cleanup**: Clears cached APKs and pending update prompts automatically on resume and background check whenever the installed version is already equal to or newer than the cached file (for example, after a manual upgrade).
+- **Silent Web PWA Refresh (`public/js/app.js`, `public/sw.js`)**: Refreshes caches and updates the service worker silently when a newer `version.json` is published, auto-reloading once when no modal or input field is active so edits are never lost.
+- **2-Column Exact & Percent Split Table with Auto-Residual (Android & Web PWA)**: Replaced tall stacked share inputs with compact `Member | Amount (₹)` rows with checkboxes and right-aligned tabular inputs. In Exact mode, the remaining amount automatically fills into the last selected member (marked `Auto`), and when Total is blank a 1-tap `Use ₹…` button sets the total from the entered shares.
+
 ## v1.0.62 — Quick Navigation, Bottom Audit Bar & Smart Add Expense
 - **Back & Home Navigation (Web PWA & Android)**: Added a compact `Back` · breadcrumb · `Home` quick navigation bar across secondary tabs, Profile sub-pages, Diagnostics, and Group Details, with browser history/`popstate` support on Web and hardware `BackHandler` support on Android (duplicate back buttons removed).
 - **Pinned Activity Audit Access (Android)**: Added a compact bottom **Activity Audit** bar with live entry count inside Group Details plus extra bottom scroll padding on both Audit Activity lists so no cards sit hidden behind navigation chrome.

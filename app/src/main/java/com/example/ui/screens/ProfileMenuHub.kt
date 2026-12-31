@@ -280,8 +280,17 @@ private data class ReleaseNoteEntry(
 
 private val WHATS_NEW_ENTRIES = listOf(
     ReleaseNoteEntry(
-        version = "v1.0.62",
+        version = "v1.0.63",
         tag = "NEW",
+        items = listOf(
+            "2-column Member | Amount Exact split table with auto-residual on the last selected member and 1-tap 'Use total'",
+            "Silent background APK downloads on Android with archive validation and 1-tap Install",
+            "Automatic stale-APK cleanup after manual or in-app upgrades, plus silent Web PWA auto-refresh when idle"
+        )
+    ),
+    ReleaseNoteEntry(
+        version = "v1.0.62",
+        tag = "RELEASE",
         items = listOf(
             "Back & Home quick navigation bar across Web (with browser history) and Android (with hardware Back support)",
             "Pinned Activity Audit bottom bar inside Group Details plus generous bottom padding on audit lists",
@@ -304,15 +313,6 @@ private val WHATS_NEW_ENTRIES = listOf(
             "Option A peer confirmation for all multi-member expense edits and deletions before expenses, balances, or adjustments update",
             "Any other active member (original payer, group admin, or peer apart from requester) can confirm or reject with a note",
             "Pending change diff cards in Group Overview, requester cancel option, locked item controls, and full audit/notification logs"
-        )
-    ),
-    ReleaseNoteEntry(
-        version = "v1.0.59",
-        tag = "RELEASE",
-        items = listOf(
-            "New Pangu Tamil voiceover welcome video at app opening (cleaned, compressed 5.7 MB → 2.1 MB, zero B-frames & aligned A/V clocks)",
-            "Smart install/upgrade gate: opening showcase plays only on first install or after updating to a newer version (daily opens launch instantly)",
-            "Matching end-card poster & manual replay preserved in Theme Packs on Android and Web PWA"
         )
     )
 )
@@ -397,7 +397,7 @@ fun WhatsNewSectionContent(modifier: Modifier = Modifier) {
         PanguCard(modifier = Modifier.fillMaxWidth()) {
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text(
-                    text = "Full Version Archive (v1.0.0 – v1.0.62)",
+                    text = "Full Version Archive (v1.0.0 – v1.0.63)",
                     style = MaterialTheme.typography.titleSmall,
                     fontWeight = FontWeight.Bold
                 )

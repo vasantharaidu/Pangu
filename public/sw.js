@@ -1,4 +1,4 @@
-const CACHE_NAME = "pangu-pwa-v1.0.62-r1";
+const CACHE_NAME = "pangu-pwa-v1.0.63-r1";
 const APP_SHELL = [
   "/",
   "/index.html",

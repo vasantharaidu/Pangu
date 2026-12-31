@@ -1266,6 +1266,62 @@ body[data-theme="COSMIC_NEBULA"] {
   min-height: 48px;
 }
 input[type="checkbox"] { width: 20px; height: 20px; accent-color: var(--primary); }
+.split-table {
+  display: flex;
+  flex-direction: column;
+  border-radius: 14px;
+  border: 1px solid var(--border, rgba(148, 163, 184, 0.25));
+  background: var(--surface-alt, rgba(148, 163, 184, 0.08));
+  overflow: hidden;
+}
+.split-table-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 8px 12px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--muted);
+  border-bottom: 1px solid var(--border, rgba(148, 163, 184, 0.22));
+}
+.split-table-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  min-height: 52px;
+  padding: 6px 10px;
+  border-bottom: 1px solid var(--border, rgba(148, 163, 184, 0.14));
+}
+.split-table-row:last-child { border-bottom: none; }
+.split-member-cell {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  flex: 1;
+}
+.split-member-name {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.split-auto-pill {
+  flex-shrink: 0;
+  font-size: 11px;
+  font-weight: 700;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: var(--primary-soft);
+  color: var(--primary-soft-fg);
+}
+.split-amount-input {
+  width: 112px;
+  min-height: 44px;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  flex-shrink: 0;
+}
 .hidden { display: none !important; }
 
 /* --- Seasonal & Heroic Theme Engine (v1.0.43) --- */

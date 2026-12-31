@@ -8,7 +8,6 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
-import android.util.Log
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
@@ -22,16 +21,12 @@ import androidx.work.WorkerParameters
 import com.example.BuildConfig
 import com.example.MainActivity
 import com.example.R
-import org.json.JSONArray
-import org.json.JSONObject
-import java.net.HttpURLConnection
-import java.net.URL
 import java.util.concurrent.TimeUnit
 
 /**
  * Background WorkManager job checking GitHub Releases every 15 minutes (Android's minimum
- * JobScheduler interval, with a 5-minute flex window) and posting an actionable notification
- * when a newer version of Pangu is ready to install.
+ * JobScheduler interval, with a 5-minute flex window), silently pre-downloading newer signed
+ * Pangu.apk builds, validating the archive, and posting a 1-tap Install notification once ready.
  */
 class UpdateCheckWorker(
     appContext: Context,
@@ -43,99 +38,33 @@ class UpdateCheckWorker(
             return Result.success()
         }
 
-        val release = fetchLatestGitHubRelease() ?: return Result.success()
+        // Remove already-installed or corrupted APKs before checking.
+        PanguUpdateDownloader.cleanupStaleApks(applicationContext)
+
+        val release = PanguUpdateDownloader.fetchLatestReleaseResult().release ?: return Result.success()
         if (PanguVersionComparator.compare(release.version, BuildConfig.VERSION_NAME) <= 0) {
             return Result.success()
         }
 
-        val prefs = applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-        val alreadyNotified = prefs.getString(KEY_LAST_NOTIFIED_VERSION, null)
-        if (alreadyNotified == release.version) {
+        // Silently download & validate in the background so installation is instant when tapped.
+        val ready = PanguUpdateDownloader.downloadApkSilently(applicationContext, release)
+            ?: return Result.success()
+
+        val prefs = applicationContext.getSharedPreferences(PanguUpdateDownloader.PREFERENCES, Context.MODE_PRIVATE)
+        val alreadyNotified = prefs.getString(PanguUpdateDownloader.KEY_LAST_NOTIFIED_VERSION, null)
+        if (alreadyNotified == ready.version) {
             return Result.success()
         }
 
-        postUpdateNotification(release)
-        prefs.edit().putString(KEY_LAST_NOTIFIED_VERSION, release.version).apply()
+        postUpdateReadyNotification(release, ready.file.length())
+        prefs.edit().putString(PanguUpdateDownloader.KEY_LAST_NOTIFIED_VERSION, ready.version).apply()
         return Result.success()
     }
 
-    private fun fetchLatestGitHubRelease(): ReleaseMeta? {
-        val latestConn = openGitHubGet(RELEASES_API)
-        if (latestConn != null) {
-            try {
-                if (latestConn.responseCode == HttpURLConnection.HTTP_OK) {
-                    val json = JSONObject(latestConn.inputStream.bufferedReader().use { it.readText() })
-                    parseReleaseMeta(json)?.let { return it }
-                }
-            } catch (err: Exception) {
-                Log.w(TAG, "Latest release check failed: ${err.message}")
-            } finally {
-                latestConn.disconnect()
-            }
-        }
-
-        val listConn = openGitHubGet(RELEASES_LIST_API) ?: return null
-        return try {
-            if (listConn.responseCode != HttpURLConnection.HTTP_OK) return null
-            val array = JSONArray(listConn.inputStream.bufferedReader().use { it.readText() })
-            var newest: ReleaseMeta? = null
-            for (i in 0 until array.length()) {
-                val candidate = array.optJSONObject(i) ?: continue
-                val parsed = parseReleaseMeta(candidate) ?: continue
-                if (newest == null || PanguVersionComparator.compare(parsed.version, newest.version) > 0) {
-                    newest = parsed
-                }
-            }
-            newest
-        } catch (err: Exception) {
-            Log.w(TAG, "Background release list check failed: ${err.message}")
-            null
-        } finally {
-            listConn.disconnect()
-        }
-    }
-
-    private fun openGitHubGet(url: String): HttpURLConnection? = runCatching {
-        (URL(url).openConnection() as HttpURLConnection).apply {
-            requestMethod = "GET"
-            connectTimeout = 7_000
-            readTimeout = 7_000
-            setRequestProperty("Accept", "application/vnd.github+json")
-            setRequestProperty("User-Agent", "Pangu-Android")
-        }
-    }.getOrNull()
-
-    private fun parseReleaseMeta(json: JSONObject): ReleaseMeta? {
-        if (json.optBoolean("draft") || json.optBoolean("prerelease")) return null
-        val version = json.optString("tag_name").removePrefix("v").trim()
-        if (version.isBlank()) return null
-        val assets = json.optJSONArray("assets") ?: return null
-        var apkSize: Long? = null
-        var hasApk = false
-        for (i in 0 until assets.length()) {
-            val asset = assets.optJSONObject(i) ?: continue
-            if (asset.optString("name") == "Pangu.apk") {
-                val url = asset.optString("browser_download_url")
-                if (url.startsWith("https://github.com/vasantharaidu/Pangu/releases/download/") &&
-                    url.endsWith("/Pangu.apk")
-                ) {
-                    hasApk = true
-                    apkSize = asset.optLong("size", 0L).takeIf { it > 0L }
-                }
-                break
-            }
-        }
-        if (!hasApk) return null
-        val releasedDate = json.optString("published_at").take(10).ifBlank { null }
-        val summary = json.optString("body")
-            .lines()
-            .map { it.trim().removePrefix("- ").removePrefix("* ").trim() }
-            .firstOrNull { it.isNotBlank() && !it.startsWith("#") }
-            ?.take(120)
-        return ReleaseMeta(version, releasedDate, apkSize, summary)
-    }
-
-    private fun postUpdateNotification(release: ReleaseMeta) {
+    private fun postUpdateReadyNotification(
+        release: PanguUpdateDownloader.ReleaseInfo,
+        downloadedBytes: Long
+    ) {
         ensureNotificationChannel(applicationContext)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
             ContextCompat.checkSelfPermission(
@@ -157,41 +86,30 @@ class UpdateCheckWorker(
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
-        val sizeSuffix = release.apkSizeBytes?.let { " • ${formatMb(it)}" }.orEmpty()
-        val text = release.summary
-            ?: "v${release.version} is ready to install over v${BuildConfig.VERSION_NAME}$sizeSuffix."
+        val sizeSuffix = downloadedBytes.takeIf { it > 0L }?.let { " • ${formatMb(it)}" }.orEmpty()
+        val text = release.notes
+            ?.let { "Downloaded & ready: $it" }
+            ?: "v${release.version} downloaded silently in the background. Tap to install over v${BuildConfig.VERSION_NAME}$sizeSuffix."
 
         val notification = NotificationCompat.Builder(applicationContext, CHANNEL_ID)
             .setSmallIcon(R.mipmap.ic_launcher)
-            .setContentTitle("Pangu v${release.version} update ready$sizeSuffix")
+            .setContentTitle("Pangu v${release.version} ready to install$sizeSuffix")
             .setContentText(text)
             .setStyle(NotificationCompat.BigTextStyle().bigText(text))
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setAutoCancel(true)
             .setContentIntent(pendingIntent)
-            .addAction(0, "Update now", pendingIntent)
+            .addAction(0, "Install now", pendingIntent)
             .build()
 
         NotificationManagerCompat.from(applicationContext).notify(NOTIFICATION_ID, notification)
     }
 
-    private data class ReleaseMeta(
-        val version: String,
-        val releasedDate: String?,
-        val apkSizeBytes: Long?,
-        val summary: String?
-    )
-
     companion object {
-        private const val TAG = "PanguUpdateWorker"
         const val CHANNEL_ID = "pangu_app_updates"
         const val NOTIFICATION_ID = 40_079
         const val UNIQUE_WORK_NAME = "pangu_periodic_update_check"
         const val EXTRA_OPEN_UPDATE_SCREEN = "extra_open_update_screen"
-        private const val PREFS_NAME = "pangu_github_updates"
-        private const val KEY_LAST_NOTIFIED_VERSION = "last_notified_version"
-        private const val RELEASES_API = "https://api.github.com/repos/vasantharaidu/Pangu/releases/latest"
-        private const val RELEASES_LIST_API = "https://api.github.com/repos/vasantharaidu/Pangu/releases?per_page=10"
 
         fun formatMb(bytes: Long): String {
             val mb = bytes / (1024.0 * 1024.0)
@@ -207,7 +125,7 @@ class UpdateCheckWorker(
                         "Pangu App Updates",
                         NotificationManager.IMPORTANCE_HIGH
                     ).apply {
-                        description = "Alerts you as soon as a newer version of Pangu is available to install."
+                        description = "Alerts you when a newer version of Pangu has downloaded silently and is ready to install."
                     }
                     manager.createNotificationChannel(channel)
                 }

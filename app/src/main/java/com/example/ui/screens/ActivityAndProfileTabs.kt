@@ -1274,7 +1274,7 @@ fun ProfileTabScreen(
                         is PlayUpdateUiState.Idle -> {
                             Text(
                                 text = if (isGitHubUpdateChannel) {
-                                    "Checks for new releases and downloads & installs the signed Pangu APK right inside the app — no manual downloads."
+                                    "Checks for new releases, silently downloads the signed APK in the background, and keeps it ready for 1-tap install."
                                 } else {
                                     "Updates install seamlessly in-app via Google Play while keeping all groups and sign-in intact."
                                 },
