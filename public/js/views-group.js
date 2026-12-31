@@ -576,8 +576,23 @@ function renderOverviewTab({ group, user, currentUserPhotoDataUrl = "", expenses
                   ? h("div", null, `Notes: ${req.beforeNotes || "—"} → ${req.proposedNotes || "—"}`) : null
               )
         ),
-        h("span", { className: "small", style: { color: "var(--warning, #b45309)" } },
-          `Who can confirm: Original payer (${beforePayer}), group admin, or any other active member. Balances stay unchanged until confirmed.`),
+        (() => {
+          const beforePayerMember = (group.members || []).find((m) => m.memberId === req.beforePaidByMemberId);
+          const beforePayerUid = (beforePayerMember?.uid || req.originalPaidByUid || "").trim();
+          const payerIsDifferent = beforePayerUid
+            ? beforePayerUid !== req.requestedByUid
+            : req.beforePaidByMemberId !== req.requestedByMemberId;
+          const adminUid = (group.createdBy || req.groupAdminUid || "").trim();
+          const adminIsDifferent = Boolean(adminUid) && adminUid !== req.requestedByUid;
+          const eligibleRoles = [];
+          if (payerIsDifferent) eligibleRoles.push(`original payer (${beforePayer})`);
+          if (adminIsDifferent) eligibleRoles.push("group admin");
+          eligibleRoles.push("any other active member");
+          const text = isRequester
+            ? `Waiting for another member to confirm — you cannot approve your own request. Eligible: ${eligibleRoles.join(", ")}. Balances stay unchanged until confirmed.`
+            : `Who can confirm: ${eligibleRoles.join(", ")} (apart from ${req.requestedByName}). Balances stay unchanged until confirmed.`;
+          return h("span", { className: "small", style: { color: "var(--warning, #b45309)" } }, text);
+        })(),
         !isRequester
           ? h("div", { className: "grid-2" },
               h("button", {
@@ -993,7 +1008,7 @@ function renderActivityTab({ group, cycleExpenses, cycleSettlements, cycleAdjust
                 onClick: () => openReasonModal({
                   title: requiresPeerApproval ? "Request Expense Removal" : "Delete Expense",
                   subtitle: requiresPeerApproval
-                    ? `${e.title} (${formatMoney(e.amountPaise, group.currency)}) — balances stay unchanged until confirmed by original payer, admin, or another member.`
+                    ? `${e.title} (${formatMoney(e.amountPaise, group.currency)}) — balances stay unchanged until confirmed by another member (original payer, group admin, or any other active member apart from you).`
                     : `${e.title} (${formatMoney(e.amountPaise, group.currency)})`,
                   confirmText: requiresPeerApproval ? "Request Removal" : "Delete",
                   danger: true,

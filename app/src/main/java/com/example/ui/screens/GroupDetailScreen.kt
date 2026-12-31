@@ -772,7 +772,7 @@ fun GroupDetailScreen(
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text(
                         if (requiresPeerApproval) {
-                            "Requesting removal of \"${targetDeleteExpense.title}\" (${com.example.domain.accounting.PanguCurrency.format(targetDeleteExpense.amountPaise, groupCurrency)}) will NOT alter balances yet. It applies only after confirmation by the original payer, group admin, or another member."
+                            "Requesting removal of \"${targetDeleteExpense.title}\" (${com.example.domain.accounting.PanguCurrency.format(targetDeleteExpense.amountPaise, groupCurrency)}) will NOT alter balances yet. It applies only after another member (original payer, group admin, or any other active member apart from you) confirms."
                         } else {
                             "Removing \"${targetDeleteExpense.title}\" (${com.example.domain.accounting.PanguCurrency.format(targetDeleteExpense.amountPaise, groupCurrency)}) updates balances atomically and logs a Before → After entry."
                         }
@@ -1922,8 +1922,27 @@ private fun GroupOverviewTab(
                             }
                         }
 
+                        val beforePayerUid = membersById[req.beforePaidByMemberId]?.uid?.takeIf { it.isNotBlank() }
+                            ?: req.originalPaidByUid
+                        val payerIsDifferent = if (beforePayerUid.isNotBlank()) {
+                            beforePayerUid != req.requestedByUid
+                        } else {
+                            req.beforePaidByMemberId != req.requestedByMemberId
+                        }
+                        val adminUid = detail.group.createdBy.ifBlank { req.groupAdminUid }
+                        val adminIsDifferent = adminUid.isNotBlank() && adminUid != req.requestedByUid
+                        val eligibleRoles = buildList {
+                            if (payerIsDifferent) add("original payer ($beforePayerName)")
+                            if (adminIsDifferent) add("group admin")
+                            add("any other active member")
+                        }
+                        val confirmerText = if (isRequester) {
+                            "Waiting for another member to confirm — you cannot approve your own request. Eligible: ${eligibleRoles.joinToString(", ")}."
+                        } else {
+                            "Who can confirm: ${eligibleRoles.joinToString(", ")} (apart from ${req.requestedByName})."
+                        }
                         Text(
-                            text = "Who can confirm: Original payer ($beforePayerName), group admin, or any other active member.",
+                            text = confirmerText,
                             style = MaterialTheme.typography.labelSmall,
                             color = panguWarningFg()
                         )

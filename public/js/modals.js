@@ -658,7 +658,7 @@ export function openExpenseModal({ group, existing = null, currentMemberId }) {
     onClose: () => stopCameraScan(),
     content: h("div", { className: "col-lg" },
       requiresPeerApproval ? h("div", { className: "inline-banner banner-amber" },
-        "Shared group rule: Submitting an edit creates a pending confirmation request. Expenses and balances stay unchanged until confirmed by the original payer, group admin, or another member."
+        "Shared group rule: Submitting an edit creates a pending confirmation request. Expenses and balances stay unchanged until confirmed by another member (original payer, group admin, or any other active member apart from you)."
       ) : null,
       scanToggleBtn ? h("div", { className: "row-between" },
         h("span", { className: "small muted" }, "Scan merchant UPI QR to auto-fill amount & split"),

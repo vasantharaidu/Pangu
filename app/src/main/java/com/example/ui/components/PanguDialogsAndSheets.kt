@@ -596,7 +596,7 @@ fun ExpenseEditorSheet(
                             modifier = Modifier.size(20.dp)
                         )
                         Text(
-                            text = "Submitting an edit sends a confirmation request. Expenses & balances stay unchanged until confirmed by the original payer, group admin, or another member.",
+                            text = "Submitting an edit sends a confirmation request. Expenses & balances stay unchanged until confirmed by another member (original payer, group admin, or any other active member apart from you).",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSecondaryContainer
                         )
