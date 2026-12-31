@@ -1,4 +1,4 @@
 {
-  "version": "1.0.61",
-  "notes": "Group creators and the verified app admin can now confirm, reject, or cancel their own pending expense change requests with clearer eligible-approver labels, while regular members still require another member's confirmation."
+  "version": "1.0.62",
+  "notes": "Added Back & Home navigation across Web and Android, pinned Activity Audit bar inside Group Details, simplified Add Expense layout, and offline Smart Category auto-detection aligned across UPI scans and group history."
 }

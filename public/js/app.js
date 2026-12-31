@@ -1725,7 +1725,7 @@ function renderProfileTab() {
             h("div", { className: "cv-play-icon-box", "aria-hidden": "true" }, "▶"),
             h("div", { className: "col", style: { gap: "2px", minWidth: "0" } },
               h("div", { className: "cv-banner-title" }, "Release Changelog Video"),
-              h("div", { className: "cv-banner-sub" }, "v1.0.44 → v1.0.61 • Animated reel with BGM")
+              h("div", { className: "cv-banner-sub" }, "v1.0.44 → v1.0.62 • Animated reel with BGM")
             )
           ),
           h("span", { className: "cv-eq cv-active", "aria-hidden": "true" },
@@ -1744,11 +1744,17 @@ function renderProfileTab() {
             className: "cv-banner-latest-btn",
             "data-testid": "play-latest-changelog-video-btn",
             onClick: () => mountChangelogVideo({ startIndex: CHANGELOG_REEL_CHAPTERS.length - 1, autoPlay: true })
-          }, "60 → 61")
+          }, "61 → 62")
         )
       ),
       h("div", { className: "card col" },
-        h("div", { className: "row-between" }, h("h2", null, "v1.0.61"), h("span", { className: "badge" }, "NEW")),
+        h("div", { className: "row-between" }, h("h2", null, "v1.0.62"), h("span", { className: "badge" }, "NEW")),
+        h("span", { className: "body-sm" }, "• Back & Home quick navigation bar across Web (with browser history) and Android (with hardware Back support)"),
+        h("span", { className: "body-sm" }, "• Pinned Activity Audit bottom bar inside Group Details plus generous bottom padding on audit lists"),
+        h("span", { className: "body-sm" }, "• Simplified Add Expense sheet and offline Smart Category auto-detection aligned across group history and UPI QR scans")
+      ),
+      h("div", { className: "card col" },
+        h("div", { className: "row-between" }, h("h2", null, "v1.0.61"), h("span", { className: "badge" }, "RELEASE")),
         h("span", { className: "body-sm" }, "• Group creators and the verified app admin can now confirm, reject, or cancel their own pending expense change requests with full audit trail"),
         h("span", { className: "body-sm" }, "• Regular members still cannot approve their own edits or deletions — another active member must review them"),
         h("span", { className: "body-sm" }, "• Updated confirmation cards and edit/delete notices to accurately exclude the requester from eligible reviewer labels")
@@ -1766,13 +1772,7 @@ function renderProfileTab() {
         h("span", { className: "body-sm" }, "• Matching end-card poster & manual replay preserved in Theme Packs on Android and Web PWA")
       ),
       h("div", { className: "card col" },
-        h("div", { className: "row-between" }, h("h2", null, "v1.0.58"), h("span", { className: "badge" }, "RELEASE")),
-        h("span", { className: "body-sm" }, "• Update video, audio & live download progress now stay synced 0% → 100% (smooth clamped speed, stall pause & Replay at 100%)"),
-        h("span", { className: "body-sm" }, "• Re-timed \"boost without sugar\" & \"coffee half sugar\" bubbles to match spoken audio, removed end border flicker & added smooth audio fade-out"),
-        h("span", { className: "body-sm" }, "• Re-encoded opening splash video with zero B-frames & regular keyframes (smaller & smoother) + polite Android audio focus handling")
-      ),
-      h("div", { className: "card col" },
-        h("strong", { className: "body-sm" }, "Full Version Archive (v1.0.0 – v1.0.61)"),
+        h("strong", { className: "body-sm" }, "Full Version Archive (v1.0.0 – v1.0.62)"),
         h("span", { className: "small muted" }, "Older release notes from v1.0.0 onward are stored cleanly in changelog/README.md inside the Pangu repository.")
       )
     ) : null,

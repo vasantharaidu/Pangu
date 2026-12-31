@@ -4,6 +4,11 @@ From the initial Pangu expense-splitting foundation to the latest release. Insid
 
 ---
 
+## v1.0.62 — Quick Navigation, Bottom Audit Bar & Smart Add Expense
+- **Back & Home Navigation (Web PWA & Android)**: Added a compact `Back` · breadcrumb · `Home` quick navigation bar across secondary tabs, Profile sub-pages, Diagnostics, and Group Details, with browser history/`popstate` support on Web and hardware `BackHandler` support on Android (duplicate back buttons removed).
+- **Pinned Activity Audit Access (Android)**: Added a compact bottom **Activity Audit** bar with live entry count inside Group Details plus extra bottom scroll padding on both Audit Activity lists so no cards sit hidden behind navigation chrome.
+- **Simplified Add Expense & Smart Categories (Android & Web PWA)**: Streamlined the Add Expense sheet with side-by-side Amount & Date, single scrollable Category and Paid By rows, collapsible Split & Notes sections, conditional closed-month notices, and offline **Smart Category** auto-detection (learned group history + keyword matching) aligned with UPI QR scans.
+
 ## v1.0.61 — Group Creator & App Admin Expense Change Review
 - **Creator & App Admin Approval (Firestore Rules, Android & Web PWA)**: Group creators (`createdBy`) and the verified app admin (`vasantharaidu@gmail.com`) can now confirm, reject, or cancel their own pending expense change requests while keeping the full pending diff and audit trail intact.
 - **Strict Peer Guard Preserved for Members**: Regular members still cannot approve or reject their own edits or deletions — another active member (original payer, group creator/admin, or peer) must review them.

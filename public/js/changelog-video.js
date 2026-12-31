@@ -230,13 +230,26 @@ export const CHANGELOG_REEL_CHAPTERS = [
     fromVersion: "v1.0.60",
     toVersion: "v1.0.61",
     headline: "Creator & Admin Review Controls",
-    tag: "LATEST",
+    tag: "RELEASE",
     accentStart: "#10B981",
     accentEnd: "#0A66FF",
     highlights: [
       "Group creators & app admin can confirm, reject, or cancel own requests",
       "Regular members still require another member's confirmation",
       "Clearer eligible-approver labels excluding the requester"
+    ]
+  },
+  {
+    fromVersion: "v1.0.61",
+    toVersion: "v1.0.62",
+    headline: "Quick Nav, Bottom Audit & Smart Categories",
+    tag: "LATEST",
+    accentStart: "#14B8A6",
+    accentEnd: "#6366F1",
+    highlights: [
+      "Back & Home navigation bar with history on Web & Android",
+      "Pinned Activity Audit bar inside Group Details",
+      "Simplified Add Expense & offline Smart Category auto-detection"
     ]
   }
 ];

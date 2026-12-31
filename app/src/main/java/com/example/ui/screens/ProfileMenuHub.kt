@@ -280,8 +280,17 @@ private data class ReleaseNoteEntry(
 
 private val WHATS_NEW_ENTRIES = listOf(
     ReleaseNoteEntry(
-        version = "v1.0.61",
+        version = "v1.0.62",
         tag = "NEW",
+        items = listOf(
+            "Back & Home quick navigation bar across Web (with browser history) and Android (with hardware Back support)",
+            "Pinned Activity Audit bottom bar inside Group Details plus generous bottom padding on audit lists",
+            "Simplified Add Expense sheet and offline Smart Category auto-detection aligned across group history and UPI QR scans"
+        )
+    ),
+    ReleaseNoteEntry(
+        version = "v1.0.61",
+        tag = "RELEASE",
         items = listOf(
             "Group creators and the verified app admin can now confirm, reject, or cancel their own pending expense change requests with full audit trail",
             "Regular members still cannot approve their own edits or deletions — another active member must review them",
@@ -304,15 +313,6 @@ private val WHATS_NEW_ENTRIES = listOf(
             "New Pangu Tamil voiceover welcome video at app opening (cleaned, compressed 5.7 MB → 2.1 MB, zero B-frames & aligned A/V clocks)",
             "Smart install/upgrade gate: opening showcase plays only on first install or after updating to a newer version (daily opens launch instantly)",
             "Matching end-card poster & manual replay preserved in Theme Packs on Android and Web PWA"
-        )
-    ),
-    ReleaseNoteEntry(
-        version = "v1.0.58",
-        tag = "RELEASE",
-        items = listOf(
-            "Update video, audio & live download progress now stay synced 0% → 100% (smooth clamped speed, stall pause & Replay at 100%)",
-            "Re-timed \"boost without sugar\" & \"coffee half sugar\" bubbles to match spoken audio, removed end border flicker & added smooth audio fade-out",
-            "Re-encoded opening splash video with zero B-frames & regular keyframes (smaller & smoother) + polite Android audio focus handling"
         )
     )
 )
@@ -397,7 +397,7 @@ fun WhatsNewSectionContent(modifier: Modifier = Modifier) {
         PanguCard(modifier = Modifier.fillMaxWidth()) {
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text(
-                    text = "Full Version Archive (v1.0.0 – v1.0.61)",
+                    text = "Full Version Archive (v1.0.0 – v1.0.62)",
                     style = MaterialTheme.typography.titleSmall,
                     fontWeight = FontWeight.Bold
                 )
